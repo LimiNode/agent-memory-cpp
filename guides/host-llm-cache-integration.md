@@ -47,3 +47,17 @@ The host may receive a context fingerprint plus durable evidence identifiers
 from its retrieval adapter. It must revalidate a cache hit against the current
 canonical revisions before reuse. The embedded library remains usable without
 an LLM, a provider SDK or any cache implementation.
+
+## Cancellation and stale-result rules
+
+Provider adapters must propagate cancellation and attach an execution epoch to
+every request. A late response is discarded when its epoch, model revision,
+context fingerprint or authority scope no longer matches the waiting operation.
+Cancellation is not a rollback of canonical memory and a provider timeout is
+not evidence that the requested fact is absent. Hosts should record
+`completed`, `cancelled`, `failed` and `stale` outcomes separately.
+
+Structured output, grammar constraints and streaming callbacks are adapter
+capabilities. They do not grant the provider permission to write memory or
+dispatch effects; any such result returns to the host verifier and ordinary
+curation/write path.
