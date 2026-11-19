@@ -7,6 +7,8 @@
 
 #include "domain.hpp"
 
+#include "storage/ComponentStore.hpp"
+#include "storage/CompositeKey.hpp"
 #include "storage/IDocumentStorage.hpp"
 #include "storage/IResourceIndexRecordOwnerStorage.hpp"
 #include "storage/IResourceManifestStorage.hpp"
