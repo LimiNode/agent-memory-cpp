@@ -85,8 +85,6 @@ add_library(agent_memory STATIC
     src/agent_memory/retrieval/IRetriever.cpp
     src/agent_memory/retrieval/Retrieval.cpp
     src/agent_memory/storage/IDocumentStorage.cpp
-    src/agent_memory/storage/ComponentStore.cpp
-    src/agent_memory/storage/CompositeKey.cpp
     src/agent_memory/storage/IResourceIndexRecordOwnerStorage.cpp
     src/agent_memory/storage/IResourceManifestStorage.cpp
 )
@@ -122,11 +120,8 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     target_sources(agent_memory
         PRIVATE
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
-            src/agent_memory/infrastructure/mdbx/MdbxComponentStore.cpp
-            src/agent_memory/infrastructure/mdbx/MdbxReverseIndex.cpp
             src/agent_memory/infrastructure/mdbx/MdbxResourceIndexRecordOwnerStorage.cpp
             src/agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.cpp
-            src/agent_memory/infrastructure/mdbx/MdbxStorageEnvironment.cpp
     )
 
     agent_memory_provide_mdbx_containers(AGENT_MEMORY_MDBX_CONTAINERS_TARGET)
