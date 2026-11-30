@@ -31,6 +31,15 @@ The first PR adds no production interfaces; implementation follows owner approva
 and independent review. The proposal also separates the existing bounded
 Markdown byte-hydration proof from the missing whole-query frontier.
 
+The 2026-11-30 follow-up synchronizes this Draft with
+`main@ee086a359dd0c1ed97b73843c2b5fa21e385e618` and records concrete proposed
+M/A/F profiles in the metadata, access and backend-integration specifications.
+Their [approval/evidence ledger](product-lexical-path-proposal.md#canonical-owner-decisions)
+remains OPEN: no metadata keys, policy reader or complete query change witness
+have been approved. A16 now includes BM25 score/statistic and aggregate-counter
+disclosure as well as identifiers, text and diagnostics. No new product test
+or implementation is implied by these specification edits.
+
 ## R6 disposition (2026-11-21)
 
 All four PRs remain Draft; no merge or restack was performed. The exact-head

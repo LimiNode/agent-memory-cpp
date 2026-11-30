@@ -2,6 +2,10 @@
 
 Status: **Draft proposal / owner decisions pending**. Audited baseline:
 `main@aea7d89f657c04b7b6388353530d9418a6a6ad81` (2026-11-23).
+Specification follow-up (2026-11-30): synchronized with
+`main@ee086a359dd0c1ed97b73843c2b5fa21e385e618`; the relevant lexical,
+snapshot-admission and Markdown hydration source files are unchanged between
+these baselines. This is not a new product qualification or owner approval.
 This promotes the local next-slice plan into tracked review material. It adds
 no production API, test-double authority, persisted fields or defaults.
 
@@ -85,67 +89,22 @@ scope-local statistics are not, by themselves, permission to expose them.
 
 ## Canonical-owner decisions
 
-All three decisions are **OPEN**. Approval must name the owner contract, evidence
-source and acceptance cases below before production implementation starts.
+All three decisions remain **OPEN for owner approval**. The concrete proposed
+profiles now live in their existing specifications below, not a competing
+contract in this document. None is implemented by this documentation change.
 
-### M — Revision-qualified metadata authority
+| Decision / specification owner | Proposed bounded choice | Remaining approval / evidence source |
+| --- | --- | --- |
+| [M — metadata authority](knowledge-base-roadmap.md#714-product-lexical-metadata-authority-proposal-m) | Exact-string AND capability contract; no approved keys means every nonempty filter is `UnsupportedQuery`; absent field is distinct from failed authority | Per-key canonical record, exact string representation and revision/change predicate remain OPEN; no invented aliases or metadata store |
+| [A — application access](policies-roadmap.md#121-product-lexical-access-decision-proposal-a) | Affirmative allow before candidate creation; final revocation revalidation; changed/unverifiable evidence aborts the route; ordinary scores/work counters omitted without explicit disclosure permission | Host-issued context and concrete authoritative policy reader/version remain OPEN; scope is not ACL |
+| [F — query frontier](storage-backend-integration-roadmap.md#631-product-lexical-query-frontier-proposal-f) | One coherent T0 capture, close transaction for bounded CAS verification, one T1 validation of the whole-query change witness before release | Existing publication/version producers covering the complete lexical/canonical/M/A/source universe remain OPEN; lexical sequence alone is insufficient |
 
-[`MetadataFilter`](../src/agent_memory/domain/MetadataFilter.hpp) already means
-exact string equality and AND across **all** predicates; its matcher rejects
-a missing key. Do not invent a comparison language. `KnowledgeUnitEnvelope`
-has no metadata map. Which existing canonical record/version supplies each
-supported key, and which typed reader can observe it at the query frontier?
-Confirm case/normalization behavior without silently changing exact equality.
-
-Distinguish supported-but-absent key (predicate does not match) from unsupported
-key/type/operator (`UnsupportedQuery`) and unavailable/stale authority (explicit
-non-success, not an empty match set). Until approved, retain `UnsupportedQuery`
-for metadata-filtered queries. Neither copied posting metadata nor a mutable
-external map becomes authority. Acceptance: A07–A08.
-
-### A — Application-owned access admission
-
-Refine the existing **planned**, not implemented, `AccessPolicy` /
-`RetrievalAccessContext`; `RetrievalQuery` and `ScopeId` alone carry no principal
-proof. Which immutable host context and policy identity/revision are consumed,
-where does authoritative allow/deny evidence come from, and how is it pinned
-to M/F? Specify per-record deny, missing/stale/error and authority-budget outcomes.
-No ambient principal, scope-as-ACL inference or implicit allow is acceptable.
-
-Decide whether a policy change after pinning preserves an explicitly permitted
-pinned decision or requires revocation revalidation/abort; never combine newer
-policy evidence with old ranking while claiming one frontier. An external policy
-service needs an approved version/binding protocol or this route is unavailable.
-Ordinary trace/error outputs must not contain denied IDs, text, locators or
-sensitive backend diagnostics; aggregate counts also follow the policy owner.
-Acceptance: A09–A11, A14, A16.
-
-### F — One query frontier, publication and source-byte lifetime
-
-Approve one short, operation-owned MDBX read transaction for lexical descriptor,
-active epoch/statistics generation/publication sequence, units, projections,
-manifests and M/A evidence in the **same context and namespace**. A shared
-connection/path, admission-only snapshot or copied frontier is insufficient.
-Confirm that the selected publication producer supplies coherent membership;
-a snapshot alone cannot repair independently committed incomplete publication.
-Collection publication sequence is not one resource's generation. Mixed or
-missing evidence cannot become strict `Exact` or exhaustive product `Complete`.
-
-For the first bounded source profile, reuse the existing
-[`ResourceRevisionRef` artifact join](../src/agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp)
-and [`catalog transaction reader`](../src/agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp).
-No new resource-to-document map is needed for original Markdown. Other source
-profiles remain unsupported until approved; URI/path similarity is not a join.
-
-The article hydrator reads metadata, verifies bounded CAS bytes, then rechecks
-metadata in a **fresh** snapshot, its own linearization point. Approve either
-bounded reuse of the query snapshot/evidence or a revision-qualified
-revalidation protocol that reconciles the whole query, including M/A and
-membership/completeness. Dropping changed hits at a later snapshot alone does
-not establish coherent ranking or fill K. Keep the existing standalone hydration
-contract unchanged. CAS is a separate durability domain; never claim cross-domain
-ACID. Missing, corrupt, changed or unverifiable bytes yield no hydrated hit.
-Acceptance: A03–A06, A12–A16, A18.
+Approving M's unsupported-filter profile does not approve any metadata key or
+close filtered retrieval. Approving the A/F protocol does not manufacture the
+missing authority bindings or complete change witness. Implementation remains
+blocked until those sources and the completion/output representation are named
+and reviewed. No owner approval, formal GitHub `APPROVED`, production activation
+or Phase 1 closure is inferred from acceptance of the initial research stage.
 
 ## Minimal proposed API delta, not approved signatures
 
@@ -155,7 +114,7 @@ Acceptance: A03–A06, A12–A16, A18.
 | Candidate adapter | Consume that lexical view plus approved eligibility evidence; preserve complete persistent resource/projection observations, work counts and truncation |
 | Existing snapshot admission | Batch under the same transaction with full `ProjectionVersionRef`, resource generation and canonical checks; not repeated `admit_candidate()` calls |
 | Existing facade | Explicit opt-in composition with approved M/A/F and bounded runtime context; keep existing entry points/TF/defaults and dependency-free core unchanged |
-| Existing Markdown hydrator | Reuse metadata-validation/byte-verification logic under F's approved binding/lifetime rule; never manufacture `Hydrated` by changing an enum |
+| Existing Markdown hydrator | Reuse metadata-validation/byte-verification logic under F's proposed capture/verify/revalidate rule after approval; never manufacture `Hydrated` by changing an enum |
 
 No signature is frozen by this table. Prefer internal/optional MDBX overloads;
 do not introduce generic `ITransaction`, a public executor framework or another
@@ -192,15 +151,15 @@ reference engine. Existing component coverage does not close a SPEC gate.
 | A05 Source revision | Same URI with different resource generation/digest; stale artifact join | Reject substitution; no newer or similar source bytes | E1/E4/E5; shared query F SPEC |
 | A06 Manifest/scope | Missing/inactive manifest or canonical scope differs from query | No admitted product hit; failure not silently relabelled a no-match | E1/E2/E3; policy-safe product outcome SPEC |
 | A07 Metadata AND | Two predicates; one wrong or missing, then both matching | Only all exact conjuncts pass; missing supported key never ignored | Current route unsupported; authority-qualified positive/negative SPEC (M) |
-| A08 Metadata evidence | Matching copied/stale metadata; unsupported predicate; authority unavailable | No allow from copied/stale evidence; explicit unsupported/failure instead of successful empty | E1/E2 unsupported subset; M/F integration SPEC |
+| A08 Metadata evidence | Matching copied/stale metadata; unsupported predicate; unreadable authority; operational field changes without unit-revision increment | No allow from copied/stale evidence; explicit unsupported/failure instead of absent-field non-match or successful empty | E1/E2 unsupported subset; M/F integration SPEC |
 | A09 Denied leader | Highest BM25 scorer denied, next scorer allowed, K=1 | Leader never becomes visible candidate/hit; next eligible verified unit wins without early-K loss | SPEC (A/F); E1's stale/scope rejection is not ACL proof |
 | A10 Missing/error policy | Missing/stale allow, callback failure, authority budget exhausted | Fail closed, explicit non-success/incompleteness, never infer allow from scope | SPEC (A) |
-| A11 Policy change | Allow evidence changes before return | Approved pin/revocation rule observed; no mixed-policy hit or trace leak | SPEC (A/F) |
+| A11 Policy change | Allow/grant/revocation evidence changes between T0 and T1 | Under proposed A/F rule, discard whole pending result/bytes/trace; no mixed-policy pruning or hidden retry; post-T1 changes do not retroactively invalidate a completed proof | SPEC (A/F), pending approval |
 | A12 Truncation | Cap candidates, postings or terms so better eligible matches may be omitted | No exhaustive `Complete`/`Exact`; mapped failure retained through admission | E1 candidate/posting subset; final product mapping SPEC |
 | A13 Dedup/refill | Duplicate canonical ID or conflicting revision; leader rejected; insufficient window | One logical hit after checks; conflict rejected; bounded refill or explicit incomplete result | E1 duplicate rejection/window subset; product dedup/refill SPEC |
-| A14 Mixed publication | Publish replacement between generation/admission/source open; interrupt membership publication | One approved coherent observation or explicit failure; no "snapshot-consistent" claim from admission alone | E3 final-admission race only; E4 hydration race only; whole-query SPEC |
+| A14 Mixed publication | Publish replacement or add an unselected higher scorer between T0 and T1; ABA change; interrupt membership publication | Whole-query witness detects change even if selected hits match; reject mixed/incomplete evidence; no "snapshot-consistent" claim from admission alone | E3 final-admission race only; E4 hydration race only; whole-query SPEC |
 | A15 Hydration | Current preview; missing/corrupt CAS, wrong quote/range/UTF-8 or verification cap | `SummaryOnly` never promoted; only authorized exact verified bytes count as hydrated hits | E4/E5/E6 bounded Markdown; authorized query-frontier integration SPEC |
-| A16 Ordinary trace | Denied/stale protected leader and backend error containing sentinel ID/path/text | No protected IDs, text, locators or sensitive diagnostics in any ordinary result/trace/error channel | SPEC (A); existing trace is not redaction proof |
+| A16 Ordinary trace | Denied/stale protected leader; sentinel ID/path/text in backend error; distinct raw BM25 scores and work/deny/eligible counters; disclosure permission absent, granted, then revoked | No protected identities/content/diagnostics in ordinary hit/trace/error channels; scores/statistics/work counters omitted by default, never masked as zero; only expressly permitted fields disclosed under unchanged A/F evidence | SPEC (A/F); existing DTO/trace is not omission/redaction proof |
 | A17 Work/lifetime | Exhaust each budget, cancel mid-read/refill, attempt foreign-context evidence | No hidden scan/refill or leaked pin; explicit outcome and no completeness upgrade | E1/E2 budget subset; cancellation/provenance/product envelope SPEC |
 | A18 Reopen | Update/delete then close all handles; reopen same process, then distinct writer/reader processes | IDs/scores/order and eligibility/source bindings preserved; fail-closed faults still rejected | E1/E6 same-process subsets; full product fresh-process SPEC |
 
