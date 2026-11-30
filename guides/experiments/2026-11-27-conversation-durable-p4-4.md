@@ -136,19 +136,30 @@ Local logs are retained under `.artifacts/p4-4-final-20261130/`:
 | GNU MinGW 15.2 Release, MDBX ON / JSON OFF | Final full 113/113, 112.17 s |
 | MSVC 19.44 Release, MDBX ON / JSON OFF, bundled deps | Final full 117/117, 149.75 s |
 | WSL Ubuntu GCC 15.2 Release, MDBX ON | Final full 117/117, 53.85 s |
-| WSL GCC Debug ASan + UBSan + leak/halt | Final full build/test in progress |
+| WSL GCC Debug ASan + UBSan + leak/halt | Full 117/117, 437.81 s, no sanitizer failures |
+| WSL GCC Release, MDBX OFF / JSON OFF | Full 65/65, 1.89 s |
 | MSVC Release, MDBX OFF / JSON OFF | Full 65/65; install PASS |
 | Windows installed and relocated C++17 consumers | 6/6 each; 155 public header hashes match, private headers absent |
 | Header manifest and version policy | Positive/expected-negative controls PASS; exports have no source/build/dependency/original-prefix leakage |
 | #705 actual post-main Packaging | [46375675556](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46375675556) SUCCESS |
 | #705 actual post-main CI | [46375675546](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46375675546) SUCCESS |
-| #706 source `91f686ad` hosted CI / Packaging | [46377096237](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46377096237) / [46377096162](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46377096162), running at publication |
+| #706 source `91f686ad` hosted CI / Packaging | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46377096237) failed only MSVC Debug cache-test timeout; [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46377096162) SUCCESS |
+| #706 follow-up `c833e1ce` hosted CI / Packaging | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46380105507) running; [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46380105518) SUCCESS |
 
 The initial WSL full-suite failure was a Windows-format worktree gitdir in
 the numeric-storage receipt producer, not a backend failure. Explicit Linux
 `GIT_DIR`/`GIT_WORK_TREE` produced 117/117; no assertion or test was disabled.
 The earlier reported MSVC bundled blocker is superseded by the successful
 standard bundled build above.
+
+The hosted MSVC Debug cache timeout was isolated locally: all eight functional
+cache cases pass separately; the owning-result allocation sweep fails or hangs
+under checked STL. Existing allocation fixtures already exclude that mode
+because checked-STL proxy allocation can occur during noexcept construction.
+The follow-up retains every functional case, prints case names, and explicitly
+marks only that sweep NOT RUN for `_MSC_VER && _ITERATOR_DEBUG_LEVEL > 0`.
+Local Debug cache CTest passes 1/1 in 1.50 s; the original failed run remains
+linked above. It is not counted as a successful Debug fault-injection sweep.
 
 Windows OFF/package receipt SHA-256:
 `2a3712ba27d99bb3515a512c164131521c8db111dc6fdfafacfd2f528432c3cd`.
