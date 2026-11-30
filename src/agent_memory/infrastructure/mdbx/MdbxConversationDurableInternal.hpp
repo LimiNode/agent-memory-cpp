@@ -39,6 +39,16 @@ enum class WriteStep {
     BeforeTransaction, BeforeWrites, AfterRevision, AfterSource, AfterGeneration,
     AfterConversation, AfterProfile, BeforeCommit, BeforeSchemaCommit
 };
+// Private qualification counters. Logical reservations are not measured heap/RSS.
+// Complete frame decodes are distinct from bounded physical row visits.
+struct CurrentReadWork final {
+    std::uint64_t physical_rows = 0;
+    std::uint64_t raw_bytes = 0;
+    std::uint64_t frame_decodes = 0;
+    std::uint64_t decoded_bytes = 0;
+    std::uint64_t peak_live_bytes = 0;
+    std::uint64_t transaction_nanoseconds = 0;
+};
 struct QualificationHooks final {
     bool force_digest_collision = false;
     void (*before_commit_step)(WriteStep) = nullptr;
@@ -46,6 +56,9 @@ struct QualificationHooks final {
     // the operation returns. Not a native-commit-internal injection point. It
     // cannot throw or promise rollback; the process harness may terminate here.
     void (*after_commit)() noexcept = nullptr;
+    // Called after Current releases its read transaction, including refused work.
+    // The borrowed counter record is valid only during this nonthrowing callback.
+    void (*after_current_read)(const CurrentReadWork&) noexcept = nullptr;
 };
 
 class MdbxConversationDurable final : public IConversationImportSink, public IConversationHistory {
