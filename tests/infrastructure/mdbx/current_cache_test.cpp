@@ -483,6 +483,33 @@ void allocation_failure_keeps_cached_views_immutable_and_retryable() {
     std::cout << "cache_hit_allocation_ordinals=" << allocations << '\n';
 #endif
 }
+void phase_diagnostics_are_opt_in_and_preserve_pages() {
+    Fixture fixture;
+    auto options = fixture.options(true);
+    options.max_current_cache_bytes = kMiB;
+    cd::MdbxConversationDurable baseline(options, hooks());
+    create(baseline);
+    const auto root = admit(baseline, observation(1));
+    auto edit = observation(2);
+    edit.payload = am::ConversationEdited{root, {"replacement", {}}};
+    admit(baseline, edit);
+    const auto expected = baseline.read_current(access(), conversation());
+    expect(last_work.phase_clock_reads == 0, "default path must not sample phase clocks");
+    for(const auto duration : last_work.phase_nanoseconds)
+        expect(duration == 0, "default path must not report phase timing");
+    auto profiled_hooks = hooks();
+    profiled_hooks.profile_current_phases = true;
+    cd::MdbxConversationDurable profiled(options, profiled_hooks);
+    same_page(profiled.read_current(access(), conversation()), expected);
+    expect(last_work.frame_decodes == 2 && last_work.phase_clock_reads > 2 && !last_work.cache_hit,
+        "profiled miss retains full decode work");
+    std::uint64_t total = 0;
+    for(const auto duration : last_work.phase_nanoseconds) total += duration;
+    expect(total > 0 && total <= last_work.transaction_nanoseconds, "diagnostic phases are exclusive");
+    same_page(profiled.read_current(access(), conversation()), expected);
+    expect(last_work.cache_hit && !last_work.frame_decodes && last_work.phase_clock_reads > 2,
+        "profiled hit does not decode frames");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -502,6 +529,7 @@ int main(int argc, char** argv) {
         run("concurrent", conversation_keys_concurrent_hits_and_owning_results);
         run("profile", profile_is_revalidated_before_cache_hit);
         run("allocation", allocation_failure_keeps_cached_views_immutable_and_retryable);
+        run("phases", phase_diagnostics_are_opt_in_and_preserve_pages);
         std::cout << "Bounded immutable Current cache tests passed\n";
         return 0;
     } catch(const std::exception& error) {

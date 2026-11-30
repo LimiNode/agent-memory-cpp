@@ -941,10 +941,16 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         infrastructure/mdbx/conversation_durable_failure_test.cpp)
     target_link_libraries(agent_memory_conversation_durable_failure_test
         PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
-    add_test(NAME agent_memory_conversation_durable_failure_test
-        COMMAND agent_memory_conversation_durable_failure_test)
-    set_tests_properties(agent_memory_conversation_durable_failure_test
-        PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    # Each matrix already creates a fresh synchronous fixture per allocation
+    # ordinal. Register them separately so unrelated operation lifecycles do
+    # not share one timeout; preserve every ordinal and the existing limit.
+    foreach(operation IN ITEMS create composite-import edit tombstone restore)
+        string(REPLACE "-" "_" operation_name "${operation}")
+        add_test(NAME agent_memory_conversation_durable_failure_test_${operation_name}
+            COMMAND agent_memory_conversation_durable_failure_test ${operation})
+        set_tests_properties(agent_memory_conversation_durable_failure_test_${operation_name}
+            PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
 
     add_executable(agent_memory_mdbx_conversation_durable_test
         infrastructure/mdbx/mdbx_conversation_durable_test.cpp)
@@ -1037,6 +1043,10 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     set_tests_properties(agent_memory_mdbx_canonical_flat_storage_test PROPERTIES TIMEOUT 60)
 
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME agent_memory_conversation_current_runner_controls
+        COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tools/conversation-qualification/test_run_current_screen.py)
+    set_tests_properties(agent_memory_conversation_current_runner_controls PROPERTIES TIMEOUT 20)
     add_executable(agent_memory_flat_markdown_consumer
         infrastructure/mdbx/flat_markdown_consumer.cpp
     )

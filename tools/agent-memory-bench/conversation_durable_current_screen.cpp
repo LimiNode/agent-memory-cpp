@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <map>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,11 @@ void observe_read(const cd::CurrentReadWork& work) noexcept {
     g_read_work.frame_decodes += work.frame_decodes; g_read_work.decoded_bytes += work.decoded_bytes;
     g_read_work.peak_live_bytes = std::max(g_read_work.peak_live_bytes, work.peak_live_bytes);
     g_read_work.transaction_nanoseconds += work.transaction_nanoseconds;
+#if AGENT_MEMORY_QUALIFICATION_CURRENT_PHASES
+    for(std::size_t i = 0; i < work.phase_nanoseconds.size(); ++i)
+        g_read_work.phase_nanoseconds[i] += work.phase_nanoseconds[i];
+    g_read_work.phase_clock_reads += work.phase_clock_reads;
+#endif
 #if AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE
     // Count the attempt that ultimately serves the page, not an earlier cache
     // match that failed and then fell back to the baseline.
@@ -121,6 +127,10 @@ struct Store final {
 #if AGENT_MEMORY_QUALIFICATION_READ_METRICS
         hooks.after_current_read = observe_read;
 #endif
+#if AGENT_MEMORY_QUALIFICATION_CURRENT_PHASES
+        const auto* enable_phases = std::getenv("AGENT_MEMORY_PROFILE_CURRENT");
+        hooks.profile_current_phases = enable_phases && std::string{enable_phases} == "1";
+#endif
         sink = std::make_unique<cd::MdbxConversationDurable>(std::move(options), hooks);
     }
 };
@@ -138,6 +148,153 @@ am::ConversationReadLimits limits(std::size_t page, bool extended) {
     if(extended) { result.max_visited_records = 262144; result.max_decoded_bytes = 256 * kMiB; }
     return result;
 }
+bool valid_regime(const std::string& regime) {
+    return regime == "plain" || regime == "edit8" || regime == "edit64" || regime == "restore" ||
+        regime == "branches" || regime == "mixed";
+}
+
+// Replays the deterministic authored stream used by both the durable fixture
+// and the independent in-memory oracle.  The callback owns admission and must
+// return the newly admitted EntryRef; keeping generation of targets here avoids
+// verification accidentally drifting from the fixture generator.
+struct AuthoredReplay final {
+    std::vector<am::EntryRef> latest;
+    std::vector<am::EntryRef> originals;
+    std::size_t admissions = 0;
+
+    template <typename Admit>
+    void run(std::size_t roots, const std::string& regime, Admit&& admit) {
+        require(valid_regime(regime), "unknown authored fixture regime");
+        latest.clear(); originals.clear(); admissions = 0;
+        latest.reserve(roots); originals.reserve(roots);
+        auto add = [&](am::ConversationSourceObservation input) {
+            const auto ref = admit(std::move(input));
+            ++admissions;
+            return ref;
+        };
+        for(std::size_t root = 0; root < roots; ++root) {
+            auto input = observation(root + 1, "root-" + std::to_string(root + 1) + std::string(64, 'x'));
+            if(regime == "mixed" && root % 5 == 0)
+                std::get<am::ConversationSourceMessage>(input.payload).kind = am::ConversationSourceMessageKind::Snapshot;
+            const auto ref = add(std::move(input));
+            latest.push_back(ref); originals.push_back(ref);
+        }
+        if(regime == "mixed") {
+            for(std::size_t root = 0; root < roots; root += 10) {
+                auto call = observation(admissions + 2, "");
+                call.payload = am::ConversationSourceToolCall{{0, 255, static_cast<std::uint8_t>(root)}, "authored-tool",
+                    am::ArtifactBindingId{"original-arguments"}, am::ArtifactBindingId{"effective-arguments"}};
+                auto result = observation(admissions + 1, "");
+                result.payload = am::ConversationSourceToolResult{
+                    am::ConversationSourceTarget{call.conversation, call.scope, am::copy_conversation_source_binding(call.source)},
+                    {0, 255, static_cast<std::uint8_t>(root)}, am::ConversationSourceResultOrigin::Reported,
+                    am::ConversationToolOutcome::Succeeded, am::ArtifactBindingId{"immutable-result"}, false, std::int64_t{0}};
+                (void)add(std::move(result));
+                (void)add(std::move(call));
+            }
+        }
+        const std::size_t changes = regime == "edit8" ? 8 : regime == "edit64" ? 64 : 0;
+        for(std::size_t change = 0; change < changes; ++change) {
+            for(std::size_t root = 0; root < roots; ++root) {
+                auto input = observation(admissions + 1, "");
+                input.payload = am::ConversationEdited{latest[root],
+                    {"edit-" + std::to_string(change) + std::string(64, 'y'), {}}};
+                latest[root] = add(std::move(input));
+            }
+        }
+        if(regime == "restore" || regime == "branches") {
+            for(std::size_t root = 0; root < roots; root += 10) {
+                auto input = observation(admissions + 1, "");
+                input.payload = am::ConversationTombstoned{latest[root]};
+                latest[root] = add(std::move(input));
+                input = observation(admissions + 1, "");
+                input.payload = am::ConversationRestored{latest[root], originals[root]};
+                latest[root] = add(std::move(input));
+                if(regime == "branches") {
+                    for(std::size_t branch = 0; branch < 4; ++branch) {
+                        input = observation(admissions + 1, "");
+                        input.payload = am::ConversationEdited{originals[root], {"sibling", {}}};
+                        (void)add(std::move(input));
+                    }
+                }
+            }
+        }
+    }
+};
+
+void require_current_page_equal(const am::ConversationReadResult& actual,
+    const am::ConversationReadResult& expected, const char* context) {
+    // Work counters are intentionally not semantic parity fields: a cache hit
+    // need not decode the reference store's full history again.
+    require(actual.status == expected.status && actual.commit_generation == expected.commit_generation &&
+        actual.output_bytes == expected.output_bytes && actual.messages.size() == expected.messages.size() &&
+        actual.records.empty() && expected.records.empty() &&
+        actual.continuation.has_value() == expected.continuation.has_value(), context);
+    for(std::size_t i = 0; i < actual.messages.size(); ++i) {
+        const auto& x = actual.messages[i]; const auto& y = expected.messages[i];
+        require(x.origin == y.origin && x.state == y.state && x.content_ref == y.content_ref &&
+            x.status == y.status && x.is_snapshot_origin == y.is_snapshot_origin &&
+            x.content.has_value() == y.content.has_value(), "Current oracle identity mismatch");
+        if(x.content) require(x.content->text == y.content->text && x.content->attachments == y.content->attachments,
+            "Current oracle content mismatch");
+        am::ConversationEnvelope x_metadata, y_metadata;
+        x_metadata.metadata = am::copy_conversation_metadata(x.origin_metadata);
+        y_metadata.metadata = am::copy_conversation_metadata(y.origin_metadata);
+        x_metadata.payload = am::ConversationPayload{am::ConversationSnapshotObserved{{"metadata-probe", {}}}};
+        y_metadata.payload = am::ConversationPayload{am::ConversationSnapshotObserved{{"metadata-probe", {}}}};
+        require(am::serialize_conversation_envelope(x_metadata) == am::serialize_conversation_envelope(y_metadata),
+            "Current oracle metadata mismatch");
+    }
+}
+
+std::vector<am::ConversationReadResult> read_oracle_pages(const am::IConversationHistory& history,
+    const am::ConversationReadLimits& read_limits) {
+    std::vector<am::ConversationReadResult> pages;
+    std::optional<am::ConversationContinuation> token;
+    do {
+        auto result = history.read_current(access(), conversation(), read_limits, token);
+        require(result.status == am::ConversationReadStatus::Complete ||
+            result.status == am::ConversationReadStatus::Partial, "oracle Current read refused");
+        pages.push_back(std::move(result));
+        token = pages.back().continuation;
+    } while(token);
+    return pages;
+}
+
+void verify_comparator_self_test() {
+    am::InMemoryConversationImportSink oracle(oracle_options());
+    require(oracle.create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
+        "comparator self-test create failed");
+    for(std::size_t id = 1; id <= 2; ++id)
+        require(oracle.import_observation(access(), observation(id, "body")).status ==
+            am::ConversationWriteStatus::Applied, "comparator self-test admission failed");
+    const auto read_limits = limits(1, true);
+    const auto expected = oracle.history().read_current(access(), conversation(), read_limits);
+    const auto check = [&](auto&& corrupt) {
+        auto actual = oracle.history().read_current(access(), conversation(), read_limits);
+        corrupt(actual);
+        bool is_rejected = false;
+        try { require_current_page_equal(actual, expected, "self-test page mismatch"); }
+        catch(const std::runtime_error&) { is_rejected = true; }
+        require(is_rejected, "Current comparator accepted a semantic mismatch");
+    };
+    require_current_page_equal(expected, expected, "comparator rejected a matching page");
+    check([](auto& result) { result.status = am::ConversationReadStatus::Complete; });
+    check([](auto& result) { ++result.commit_generation; });
+    check([](auto& result) { ++result.output_bytes; });
+    check([](auto& result) { result.continuation.reset(); });
+    check([](auto& result) { result.messages.clear(); });
+    check([](auto& result) { result.records.resize(1); });
+    check([](auto& result) { result.messages[0].origin.entry = am::EntryId{std::uint64_t{99}}; });
+    check([](auto& result) { result.messages[0].state.revision = am::EventRevision{std::uint64_t{99}}; });
+    check([](auto& result) { result.messages[0].content_ref.reset(); });
+    check([](auto& result) { result.messages[0].is_snapshot_origin = true; });
+    check([](auto& result) { result.messages[0].content->text = "different"; });
+    check([](auto& result) { result.messages[0].content->attachments.push_back(am::ArtifactBindingId{"different"}); });
+    check([](auto& result) { result.messages[0].origin_metadata.source->adapter_recipe = "different-recipe"; });
+    check([](auto& result) { result.messages[0].status = am::ConversationMessageState::Deleted; });
+    std::cout << "{\"mode\":\"verify-self-test\",\"passed\":true,\"semantic_negative_controls\":14}\n";
+}
 double percentile(std::vector<double> values, double fraction) {
     if(values.empty()) return 0;
     std::sort(values.begin(), values.end());
@@ -149,8 +306,7 @@ void latency(const char* name, const std::vector<double>& samples) {
         << ",\"p99_ms\":" << percentile(samples, .99) << '}';
 }
 void build(const std::string& path, std::size_t roots, const std::string& regime, std::uint64_t cache_bytes) {
-    require(regime == "plain" || regime == "edit8" || regime == "edit64" || regime == "restore" ||
-        regime == "branches" || regime == "mixed", "unknown authored fixture regime");
+    require(valid_regime(regime), "unknown authored fixture regime");
     require(!std::filesystem::exists(path), "refuse to overwrite existing fixture");
     Store durable(path, true, true, cache_bytes);
     am::InMemoryConversationImportSink oracle(oracle_options());
@@ -158,11 +314,11 @@ void build(const std::string& path, std::size_t roots, const std::string& regime
         "durable create failed");
     require(oracle.create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
         "oracle create failed");
-    std::vector<am::EntryRef> latest, originals;
     std::vector<double> admission_ms;
     std::uint64_t canonical_bytes = 0, admissions = 0;
     const auto before_writes = written_bytes();
-    auto admit = [&](am::ConversationSourceObservation input) {
+    AuthoredReplay replay;
+    replay.run(roots, regime, [&](am::ConversationSourceObservation input) {
         const auto expected = oracle.import_observation(access(), input);
         const auto start = Clock::now();
         const auto actual = durable.sink->import_observation(access(), input);
@@ -174,53 +330,8 @@ void build(const std::string& path, std::size_t roots, const std::string& regime
         canonical_bytes += am::serialize_conversation_envelope(row.records[0].envelope).size();
         ++admissions;
         return *actual.ref;
-    };
-    for(std::size_t root = 0; root < roots; ++root) {
-        auto input = observation(root + 1, "root-" + std::to_string(root + 1) + std::string(64, 'x'));
-        if(regime == "mixed" && root % 5 == 0)
-            std::get<am::ConversationSourceMessage>(input.payload).kind = am::ConversationSourceMessageKind::Snapshot;
-        const auto ref = admit(std::move(input));
-        latest.push_back(ref); originals.push_back(ref);
-    }
-    if(regime == "mixed") {
-        for(std::size_t root = 0; root < roots; root += 10) {
-            auto call = observation(admissions + 2, "");
-            call.payload = am::ConversationSourceToolCall{{0, 255, static_cast<std::uint8_t>(root)}, "authored-tool",
-                am::ArtifactBindingId{"original-arguments"}, am::ArtifactBindingId{"effective-arguments"}};
-            auto result = observation(admissions + 1, "");
-            result.payload = am::ConversationSourceToolResult{
-                am::ConversationSourceTarget{call.conversation, call.scope, am::copy_conversation_source_binding(call.source)},
-                {0, 255, static_cast<std::uint8_t>(root)}, am::ConversationSourceResultOrigin::Reported,
-                am::ConversationToolOutcome::Succeeded, am::ArtifactBindingId{"immutable-result"}, false, std::int64_t{0}};
-            (void)admit(std::move(result)); // Unresolved result remains frozen after the late call.
-            (void)admit(std::move(call));
-        }
-    }
-    const std::size_t changes = regime == "edit8" ? 8 : regime == "edit64" ? 64 : 0;
-    for(std::size_t change = 0; change < changes; ++change) {
-        for(std::size_t root = 0; root < roots; ++root) {
-            auto input = observation(admissions + 1, "");
-            input.payload = am::ConversationEdited{latest[root], {"edit-" + std::to_string(change) + std::string(64, 'y'), {}}};
-            latest[root] = admit(std::move(input));
-        }
-    }
-    if(regime == "restore" || regime == "branches") {
-        for(std::size_t root = 0; root < roots; root += 10) {
-            auto input = observation(admissions + 1, "");
-            input.payload = am::ConversationTombstoned{latest[root]};
-            latest[root] = admit(std::move(input));
-            input = observation(admissions + 1, "");
-            input.payload = am::ConversationRestored{latest[root], originals[root]};
-            latest[root] = admit(std::move(input));
-            if(regime == "branches") {
-                for(std::size_t branch = 0; branch < 4; ++branch) {
-                    input = observation(admissions + 1, "");
-                    input.payload = am::ConversationEdited{originals[root], {"sibling", {}}};
-                    (void)admit(std::move(input));
-                }
-            }
-        }
-    }
+    });
+    require(admissions == replay.admissions, "authored admission accounting mismatch");
     // Full semantic parity before timing; the oracle itself is unchanged.
     auto read_limits = limits(128, true);
     std::optional<am::ConversationContinuation> a, b;
@@ -228,24 +339,7 @@ void build(const std::string& path, std::size_t roots, const std::string& regime
     do {
         const auto actual = durable.sink->read_current(access(), conversation(), read_limits, a);
         const auto expected = oracle.history().read_current(access(), conversation(), read_limits, b);
-        require(actual.status == expected.status && actual.messages.size() == expected.messages.size() &&
-            actual.commit_generation == expected.commit_generation && actual.output_bytes == expected.output_bytes,
-            "Current oracle page mismatch");
-        for(std::size_t i = 0; i < actual.messages.size(); ++i) {
-            const auto& x = actual.messages[i]; const auto& y = expected.messages[i];
-            require(x.origin == y.origin && x.state == y.state && x.content_ref == y.content_ref &&
-                x.status == y.status && x.is_snapshot_origin == y.is_snapshot_origin &&
-                x.content.has_value() == y.content.has_value(), "Current oracle identity mismatch");
-            if(x.content) require(x.content->text == y.content->text && x.content->attachments == y.content->attachments,
-                "Current oracle content mismatch");
-            am::ConversationEnvelope x_metadata, y_metadata;
-            x_metadata.metadata = am::copy_conversation_metadata(x.origin_metadata);
-            y_metadata.metadata = am::copy_conversation_metadata(y.origin_metadata);
-            x_metadata.payload = am::ConversationPayload{am::ConversationSnapshotObserved{{"metadata-probe", {}}}};
-            y_metadata.payload = am::ConversationPayload{am::ConversationSnapshotObserved{{"metadata-probe", {}}}};
-            require(am::serialize_conversation_envelope(x_metadata) == am::serialize_conversation_envelope(y_metadata),
-                "Current oracle metadata mismatch");
-        }
+        require_current_page_equal(actual, expected, "Current oracle page mismatch");
         count += actual.messages.size(); a = actual.continuation; b = expected.continuation;
     } while(a);
     require(count == roots, "Current oracle total mismatch");
@@ -254,6 +348,111 @@ void build(const std::string& path, std::size_t roots, const std::string& regime
         << ",\"process_write_bytes\":" << written_bytes() - before_writes << ",\"peak_rss_bytes\":" << peak_rss() << ',';
     latency("admission", admission_ms); std::cout << "}\n";
 }
+
+std::uint64_t authored_event_count(std::size_t roots, const std::string& regime) {
+    require(valid_regime(regime) && roots && roots <= 65536, "invalid authored roots/regime");
+    const std::uint64_t count = roots;
+    if(regime == "edit8") return 9 * count;
+    if(regime == "edit64") return 65 * count;
+    const auto selected = (count + 9) / 10;
+    if(regime == "restore" || regime == "mixed") return count + 2 * selected;
+    if(regime == "branches") return count + 6 * selected;
+    return count;
+}
+
+void verify(const std::string& path, std::size_t roots, const std::string& regime, std::size_t page,
+    bool extended, std::uint64_t cache_bytes, std::uint64_t requested_frontier) {
+    const auto event_count = authored_event_count(roots, regime);
+    require(event_count <= 65536, "authored stream exceeds the unchanged oracle quota");
+    const auto final_generation = event_count + 1;
+    require(requested_frontier <= final_generation, "requested frontier exceeds authored final generation");
+    // No oracle implementation or historical selector is added.  Capture each
+    // prefix from the unchanged reference store before admitting the suffix.
+    std::map<std::uint64_t, std::vector<am::ConversationReadResult>> snapshots;
+    for(const auto fraction : {1U, 2U, 3U, 4U})
+        snapshots.emplace(std::max<std::uint64_t>(1, final_generation * fraction / 4),
+            std::vector<am::ConversationReadResult>{});
+    if(requested_frontier) snapshots.emplace(requested_frontier, std::vector<am::ConversationReadResult>{});
+    am::InMemoryConversationImportSink oracle(oracle_options());
+    require(oracle.create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
+        "oracle create failed");
+    const auto read_limits = limits(page, extended);
+    const auto capture = [&](std::uint64_t generation) {
+        const auto found = snapshots.find(generation);
+        if(found != snapshots.end()) found->second = read_oracle_pages(oracle.history(), read_limits);
+    };
+    capture(1);
+    AuthoredReplay replay;
+    replay.run(roots, regime, [&](am::ConversationSourceObservation input) {
+        const auto result = oracle.import_observation(access(), input);
+        require(result.status == am::ConversationWriteStatus::Applied && result.ref.has_value(),
+            "authored oracle admission failed");
+        capture(result.commit_generation);
+        return *result.ref;
+    });
+    require(replay.admissions == event_count, "authored event count mismatch");
+    Store durable(path, false, extended, cache_bytes);
+    // Validate fixture lineage against all canonical authored rows, not merely
+    // the root count. This rejects a mislabeled regime or an unexpected suffix
+    // even if one selected Current prefix happens to have matching output.
+    std::optional<am::ConversationContinuation> actual_token, expected_token;
+    std::size_t history_count = 0;
+    // Keep audit pages small enough for the default owning-result live budget;
+    // this independent history check does not widen the Current profile tested.
+    const auto history_limits = limits(16, true);
+    do {
+        const auto actual = durable.sink->read_history(access(), conversation(), history_limits, actual_token);
+        const auto expected = oracle.history().read_history(access(), conversation(), history_limits, expected_token);
+        require((actual.status == am::ConversationReadStatus::Complete || actual.status == am::ConversationReadStatus::Partial) &&
+            actual.status == expected.status && actual.records.size() == expected.records.size() &&
+            actual.commit_generation == final_generation && actual.commit_generation == expected.commit_generation &&
+            actual.continuation.has_value() == expected.continuation.has_value(), "authored fixture history mismatch");
+        for(std::size_t i = 0; i < actual.records.size(); ++i) {
+            require(actual.records[i].commit_generation == expected.records[i].commit_generation &&
+                actual.records[i].correction.has_value() == expected.records[i].correction.has_value() &&
+                am::serialize_conversation_envelope(actual.records[i].envelope) ==
+                    am::serialize_conversation_envelope(expected.records[i].envelope),
+                "authored fixture canonical row mismatch");
+        }
+        history_count += actual.records.size();
+        actual_token = actual.continuation; expected_token = expected.continuation;
+    } while(actual_token);
+    require(history_count == event_count, "authored fixture row count mismatch");
+    std::size_t checked_pages = 0, checked_messages = 0, checked_first_pages = 0;
+    for(const auto& snapshot : snapshots) {
+        require(!snapshot.second.empty(), "oracle prefix was not captured");
+        std::optional<am::ConversationContinuation> token;
+        std::size_t index = 0;
+        do {
+            const auto actual = token ? durable.sink->read_current(access(), conversation(), read_limits, token) :
+                durable.sink->read_current_at(access(), conversation(), read_limits, snapshot.first);
+            require(index < snapshot.second.size(), "durable continuation has an extra page");
+            require_current_page_equal(actual, snapshot.second[index], "Current oracle prefix page mismatch");
+            checked_messages += actual.messages.size(); ++checked_pages; ++index;
+            token = actual.continuation;
+        } while(token);
+        require(index == snapshot.second.size(), "durable continuation omitted oracle pages");
+        // Match the isolated first-page path separately after a completed fold.
+        // Tokens are instance-bound, so compare presence/progress by consumption,
+        // never their backend-specific representation.
+        const auto first = durable.sink->read_current_at(access(), conversation(), read_limits, snapshot.first);
+        require_current_page_equal(first, snapshot.second.front(), "Current oracle repeated first-page mismatch");
+        ++checked_first_pages;
+    }
+    const auto latest = durable.sink->read_current(access(), conversation(), read_limits);
+    require_current_page_equal(latest, snapshots.at(final_generation).front(), "Current oracle latest first-page mismatch");
+    ++checked_first_pages;
+    std::cout << "{\"mode\":\"verify\",\"verified\":true,\"outside_timing\":true,\"roots\":" << roots
+        << ",\"regime\":\"" << regime << "\",\"page_size\":" << page << ",\"extended\":" << extended
+        << ",\"cache_capacity_bytes\":" << cache_bytes << ",\"requested_frontier\":" << requested_frontier
+        << ",\"canonical_rows_checked\":" << history_count << ",\"final_generation\":" << final_generation
+        << ",\"pages_checked\":" << checked_pages << ",\"messages_checked\":" << checked_messages
+        << ",\"first_pages_checked\":" << checked_first_pages << ",\"frontiers\":[";
+    bool comma = false;
+    for(const auto& snapshot : snapshots) { if(comma) std::cout << ','; std::cout << snapshot.first; comma = true; }
+    std::cout << "]}\n";
+}
+
 void query(const std::string& path, std::size_t roots, std::size_t page, std::size_t warmups,
     std::size_t repeats, bool extended, std::size_t page_limit, std::uint64_t cache_bytes,
     std::uint64_t frontier) {
@@ -269,6 +468,10 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
     std::uint64_t cache_hits = 0, cached_live_bytes = 0;
     std::uint64_t max_repeated_page_rows = 0, max_repeated_page_decoded_bytes = 0;
     std::vector<double> transaction_ms;
+#if AGENT_MEMORY_QUALIFICATION_CURRENT_PHASES
+    std::array<std::uint64_t, static_cast<std::size_t>(cd::CurrentReadPhase::Count)> phase_nanoseconds{};
+    std::uint64_t phase_clock_reads = 0;
+#endif
     for(std::size_t sequence = 0; sequence < warmups + repeats; ++sequence) {
         std::optional<am::ConversationContinuation> token;
         std::size_t count = 0;
@@ -287,6 +490,14 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
                 durable.sink->read_current(access(), conversation(), read_limits, token);
             g_count_allocations = false;
             const auto ms = elapsed_ms(start);
+            if(result.status != am::ConversationReadStatus::Complete && result.status != am::ConversationReadStatus::Partial) {
+                ++refused;
+                is_refused = true;
+                require(result.messages.empty(), "refused input fold leaked Current output");
+                break;
+            }
+            require(result.continuation.has_value() == (result.status == am::ConversationReadStatus::Partial),
+                "accepted Current page has inconsistent continuation status");
             if(timed) {
                 pages_ms.push_back(ms);
                 allocations += g_allocations; allocated_bytes += g_allocated_bytes;
@@ -299,6 +510,11 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
                 }
                 peak_live_bytes = std::max(peak_live_bytes, g_read_work.peak_live_bytes);
                 transaction_ms.push_back(static_cast<double>(g_read_work.transaction_nanoseconds) / 1000000.0);
+#if AGENT_MEMORY_QUALIFICATION_CURRENT_PHASES
+                for(std::size_t i = 0; i < phase_nanoseconds.size(); ++i)
+                    phase_nanoseconds[i] += g_read_work.phase_nanoseconds[i];
+                phase_clock_reads += g_read_work.phase_clock_reads;
+#endif
 #if AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE
                 cache_hits += g_read_work.cache_hit ? 1 : 0;
                 cached_live_bytes = std::max(cached_live_bytes, g_read_work.cached_live_bytes);
@@ -307,16 +523,10 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
                 decodes += result.visited_records; decoded_bytes += result.decoded_bytes;
 #endif
             }
-            if(result.status != am::ConversationReadStatus::Complete && result.status != am::ConversationReadStatus::Partial) {
-                if(timed) ++refused;
-                is_refused = true;
-                require(result.messages.empty(), "refused input fold leaked Current output");
-                break;
-            }
             count += result.messages.size(); token = result.continuation;
             if(page_limit && ++pages >= page_limit) break;
         } while(token);
-        if(timed) sequences_ms.push_back(elapsed_ms(sequence_start));
+        if(timed && !is_refused) sequences_ms.push_back(elapsed_ms(sequence_start));
         const auto expected = frontier ? std::min<std::uint64_t>(roots, frontier - 1) : roots;
         if(!is_refused && !page_limit) require(count == expected, "pagination lost roots");
     }
@@ -328,6 +538,15 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
         << ",\"complete_decodes\":" << decodes << ",\"decoded_bytes\":" << decoded_bytes
         << ",\"allocations\":" << allocations << ",\"cumulative_requested_bytes\":" << allocated_bytes
         << ",\"peak_rss_before_bytes\":" << rss_before << ",\"peak_rss_bytes\":" << peak_rss() << ',';
+#if AGENT_MEMORY_QUALIFICATION_CURRENT_PHASES
+    constexpr const char* phase_names[] = {"setup", "row_lookup", "row_validation", "frame_decode", "fold", "cache_promotion", "output"};
+    std::cout << "\"diagnostic_phase_clock_reads\":" << phase_clock_reads << ",\"diagnostic_phase_nanoseconds\":{";
+    for(std::size_t i = 0; i < phase_nanoseconds.size(); ++i) {
+        if(i) std::cout << ',';
+        std::cout << '"' << phase_names[i] << "\":" << phase_nanoseconds[i];
+    }
+    std::cout << "},";
+#endif
 #if AGENT_MEMORY_QUALIFICATION_READ_METRICS
     std::cout << "\"raw_metrics_available\":true,\"physical_rows\":" << physical_rows << ",\"raw_bytes\":" << raw_bytes
         << ",\"peak_logical_live_bytes\":" << peak_live_bytes
@@ -429,7 +648,8 @@ void operator delete[](void* pointer, std::size_t) noexcept { std::free(pointer)
 
 int main(int argc, char** argv) {
     try {
-        require(argc >= 5, "usage: current-screen build|query|first DB ROOTS REGIME|PAGE [WARMUPS REPEATS EXTENDED]");
+        if(argc == 2 && std::string{argv[1]} == "verify-self-test") { verify_comparator_self_test(); return 0; }
+        require(argc >= 5, "usage: current-screen build|verify|query|first DB ROOTS REGIME|PAGE [OPTIONS]");
         const std::string mode = argv[1]; const auto roots = static_cast<std::size_t>(std::stoull(argv[3]));
         if(mode == "memory") {
 #if defined(_WIN32) && AGENT_MEMORY_QUALIFICATION_READ_METRICS && AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE
@@ -444,6 +664,13 @@ int main(int argc, char** argv) {
             const auto cache_mib = argc == 6 ? std::stoull(argv[5]) : 0;
             require((argc == 5 || argc == 6) && cache_mib <= 64, "build needs REGIME [CACHE_MIB<=64]");
             build(argv[2], roots, argv[4], cache_mib * kMiB);
+        }
+        else if(mode == "verify") {
+            require(argc == 9, "verify needs DB ROOTS REGIME PAGE EXTENDED CACHE_MIB FRONTIER");
+            const auto cache_mib = std::stoull(argv[7]);
+            require(cache_mib <= 64, "cache cap is 64 MiB");
+            verify(argv[2], roots, argv[4], std::stoull(argv[5]), std::stoul(argv[6]) != 0,
+                cache_mib * kMiB, std::stoull(argv[8]));
         }
         else {
             require((mode == "query" || mode == "first" || mode == "two-pages") && argc >= 8 && argc <= 10,

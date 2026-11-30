@@ -126,11 +126,47 @@ std::optional<ConversationCorrectionReceipt> public_receipt(const RevisionRow& r
     return ConversationCorrectionReceipt{row.receipt->previous_revision, row.receipt->reason_code};
 }
 
+// Exclusive, opt-in phase diagnostics; no clock reads in the default path.
+class CurrentPhaseProfile final {
+public:
+    CurrentPhaseProfile(CurrentReadWork& report, bool enabled) noexcept : m_report(report), m_enabled(enabled) {
+        if(m_enabled) m_start = now();
+    }
+    ~CurrentPhaseProfile() { if(m_enabled) enter(m_phase); }
+    CurrentReadPhase enter(CurrentReadPhase phase) noexcept {
+        const auto previous = m_phase;
+        if(m_enabled) {
+            const auto end = now();
+            m_report.phase_nanoseconds[static_cast<std::size_t>(previous)] += static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end - m_start).count());
+            m_start = end;
+        }
+        m_phase = phase;
+        return previous;
+    }
+private:
+    std::chrono::steady_clock::time_point now() noexcept {
+        ++m_report.phase_clock_reads;
+        return std::chrono::steady_clock::now();
+    }
+    CurrentReadWork& m_report;
+    bool m_enabled;
+    CurrentReadPhase m_phase = CurrentReadPhase::Setup;
+    std::chrono::steady_clock::time_point m_start{};
+};
+struct CurrentPhaseScope final {
+    CurrentPhaseProfile* profile;
+    CurrentReadPhase previous;
+    CurrentPhaseScope(CurrentPhaseProfile* input, CurrentReadPhase phase) noexcept : profile(input),
+        previous(input ? input->enter(phase) : phase) {}
+    ~CurrentPhaseScope() { if(profile) profile->enter(previous); }
+};
 // Counts physical rows/bytes before any copies. Persistent preparation charges
 // are conservative; bounded bucket scratch is reused one row at a time.
 struct Work final {
     const DurableOptions& options;
     CurrentReadWork* report = nullptr;
+    CurrentPhaseProfile* phase_profile = nullptr;
     std::uint64_t rows = 0, bytes = 0, live = 0;
     explicit Work(const DurableOptions& input, CurrentReadWork* output = nullptr) : options(input), report(output) {
         // Profile, fixed keys, row-vector storage and small result identities.
@@ -220,6 +256,7 @@ std::uint64_t content_live_bytes(const ConversationContent& content) {
 
 std::optional<ByteView> get(MDBX_txn* txn, MDBX_dbi dbi, const ByteBuffer& key, Work& work,
     std::uint64_t max_value_bytes) {
+    const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
     auto k = val(view(key));
     MDBX_val value{};
     const auto code = mdbx_get(txn, dbi, &k, &value);
@@ -487,6 +524,7 @@ struct MdbxConversationDurable::Impl final {
 
     std::optional<RevisionRow> revision(MDBX_txn* txn, const Profile& profile, const EntryRef& ref,
         const ScopeId& scope, Work& work) const {
+        const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
         const auto key = encode_revision_key({ref.conversation.id, ref.entry, ref.revision});
         const auto raw = get(txn, dbis[1], key, work,
             profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
@@ -515,6 +553,7 @@ struct MdbxConversationDurable::Impl final {
 
     std::optional<EntryRef> latest(MDBX_txn* txn, const Profile& profile,
         const ConversationRef& ref, EntryId entry, Work& work) const {
+        const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
         const auto start = encode_revision_key({ref.id, entry, EventRevision{kMax}});
         Cursor cursor(txn, dbis[1]);
         auto key = val(view(start));
@@ -1156,7 +1195,9 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         seek_root = requested_seek_root;
         CurrentReadWork report;
         CurrentReadReport reporting{hooks.after_current_read, report, &cache_lock};
+        CurrentPhaseProfile phase_profile(report, hooks.profile_current_phases);
         Work work{options, &report};
+        if(hooks.profile_current_phases) work.phase_profile = &phase_profile;
         if(use_cache && current_cache) {
             report.cached_live_bytes = current_cache->owned_bytes;
             work.prepare(current_cache->owned_bytes);
@@ -1178,6 +1219,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             return std::move(result);
         };
         const auto cached_output = [&](bool hit) {
+            const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::Output);
             report.cache_hit = hit;
             for(auto item = current_cache->folds.upper_bound(seek_root); item != current_cache->folds.end(); ++item) {
                 const auto& fold = item->second;
@@ -1212,6 +1254,8 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             current_cache.reset();
             report.cached_live_bytes = 0;
         }
+        // Includes bookkeeping and destruction of temporary occurrence maps.
+        const CurrentPhaseScope fold_phase(work.phase_profile, CurrentReadPhase::Fold);
         struct State final {
             std::uint64_t root = 0;
             int type = -1;
@@ -1221,6 +1265,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         std::map<std::uint64_t, CurrentFold> folds;
         std::uint64_t state_live_bytes = 0;
         const auto decode_input = [&](const RevisionRow& row, const EntryRef& exact) {
+            const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::FrameDecode);
             if(result.visited_records >= limits.max_visited_records ||
                 row.frame.size() > limits.max_decoded_bytes - result.decoded_bytes) resource_limit();
             auto envelope = decode(profile, row, exact, access.scope);
@@ -1382,6 +1427,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             return stop(ConversationReadStatus::BudgetExhausted);
         }
         if(use_cache) {
+            const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::CachePromotion);
             // Move the completed fold, never copy a second full snapshot.
             // A too-small optional cache is a plain conformant baseline miss.
             const auto key_bytes = sum(sizeof(CurrentCache) + 1024,
@@ -1410,6 +1456,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 return cached_output(false);
             }
         }
+        const CurrentPhaseScope output_phase(work.phase_profile, CurrentReadPhase::Output);
         for(auto& item : folds) {
             if(item.first <= seek_root) continue;
             auto& fold = item.second;

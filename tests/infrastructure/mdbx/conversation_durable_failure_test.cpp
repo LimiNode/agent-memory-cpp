@@ -3,10 +3,13 @@
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
@@ -109,6 +112,28 @@ void operator delete[](void* pointer, std::align_val_t, const std::nothrow_t&) n
 namespace am = agent_memory;
 namespace cd = agent_memory::detail::conversation_durable;
 namespace {
+using Clock = std::chrono::steady_clock;
+enum class Phase {
+    FixtureSetup, InitialOpen, BaselineCreate, BaselineImport, Attempt, PostBeforeCommit,
+    Verification, Reopen, ExistingOpen, Snapshot, ExpectedState, Close, Cleanup, Count
+};
+struct PhaseWork final {
+    std::uint64_t nanoseconds = 0;
+    std::size_t calls = 0;
+};
+thread_local std::array<PhaseWork, static_cast<std::size_t>(Phase::Count)> g_phases;
+void record_phase(Phase phase, Clock::time_point start) noexcept {
+    auto& work = g_phases[static_cast<std::size_t>(phase)];
+    work.nanoseconds += static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
+    ++work.calls;
+}
+struct PhaseTimer final {
+    Phase phase;
+    Clock::time_point start = Clock::now();
+    explicit PhaseTimer(Phase value) noexcept : phase(value) {}
+    ~PhaseTimer() { record_phase(phase, start); }
+};
 constexpr const char* kTables[] = {"agent_memory_conversation_meta_v1", "agent_memory_conversation_events_v1",
     "agent_memory_conversation_sources_v1"};
 void expect(bool condition, const char* message) {
@@ -132,6 +157,7 @@ struct RawRow final {
 };
 using Snapshot = std::vector<RawRow>;
 Snapshot snapshot(const std::shared_ptr<am::MdbxStorageContext>& context) {
+    const PhaseTimer timer(Phase::Snapshot);
     Snapshot result;
     auto transaction = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     for(std::size_t table = 0; table < 3; ++table) {
@@ -190,15 +216,18 @@ am::ConversationSourceObservation observation(std::uint64_t id) {
 }
 
 enum class Operation { Create, CompositeImport, EditImport, TombstoneImport, RestoreImport };
+constexpr const char* kOperationNames[] = {"create", "composite-import", "edit", "tombstone", "restore"};
 struct CommitObservation final {
     bool has_seen_before_commit = false;
     std::size_t allocations_before_commit = 0;
+    Clock::time_point before_commit_at;
 };
 thread_local CommitObservation* g_commit = nullptr;
 void observe_commit(cd::WriteStep step) {
     if(g_commit && step == cd::WriteStep::BeforeCommit) {
         g_commit->has_seen_before_commit = true;
         g_commit->allocations_before_commit = g_gate.calls;
+        g_commit->before_commit_at = Clock::now();
     }
 }
 
@@ -214,6 +243,7 @@ struct Fixture final {
     Snapshot before;
     CommitObservation commit;
     explicit Fixture(Operation operation) {
+        const PhaseTimer timer(Phase::FixtureSetup);
         if(operation != Operation::Create && operation != Operation::CompositeImport) {
             baseline.payload = am::ConversationSourceMessage{am::ConversationSourceMessageKind::Created,
                 {std::string(160, 'm'), {}}};
@@ -229,21 +259,29 @@ struct Fixture final {
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
             std::to_string(++serial) + ".mdbx");
         open(true);
-        expect(store->create_conversation(authority, stream).status == am::ConversationWriteStatus::Applied,
-            "Baseline create failed");
-        baseline_receipt = store->import_observation(authority, baseline);
+        {
+            const PhaseTimer baseline_timer(Phase::BaselineCreate);
+            expect(store->create_conversation(authority, stream).status == am::ConversationWriteStatus::Applied,
+                "Baseline create failed");
+        }
+        {
+            const PhaseTimer baseline_timer(Phase::BaselineImport);
+            baseline_receipt = store->import_observation(authority, baseline);
+        }
         expect(baseline_receipt.status == am::ConversationWriteStatus::Applied &&
             baseline_receipt.ref->entry.value() == 1 && baseline_receipt.commit_generation == 2, "Baseline import failed");
         before = snapshot(context);
     }
     ~Fixture() {
-        store.reset(); context.reset();
+        const PhaseTimer timer(Phase::Cleanup);
+        close();
         std::error_code error;
         // Exact fixture-owned files only; never recursively remove a shared temp path.
         std::filesystem::remove(path, error);
         std::filesystem::remove(path.string() + "-lck", error);
     }
     void open(bool initialize) {
+        const PhaseTimer timer(initialize ? Phase::InitialOpen : Phase::ExistingOpen);
         mdbxc::Config config;
         config.pathname = path.string(); config.no_subdir = true; config.relative_to_exe = false;
         config.max_dbs = 96; config.size_upper = 64U * 1024U * 1024U; config.growth_step = 1024U * 1024U;
@@ -256,17 +294,30 @@ struct Fixture final {
         options.allow_initialize = initialize;
         store = std::make_unique<cd::MdbxConversationDurable>(std::move(options), cd::QualificationHooks{false, observe_commit});
     }
-    void reopen() { store.reset(); context.reset(); open(false); }
+    void close() {
+        const PhaseTimer timer(Phase::Close);
+        store.reset(); context.reset();
+    }
+    void reopen() {
+        const PhaseTimer timer(Phase::Reopen);
+        close(); open(false);
+    }
     void attempt(Operation operation) {
+        const PhaseTimer timer(Phase::Attempt);
         commit = {};
         g_commit = &commit;
         try {
             if(operation == Operation::Create) result = store->create_conversation(authority, another);
             else result = store->import_observation(authority, candidate);
-        } catch(...) { g_commit = nullptr; throw; }
+        } catch(...) {
+            if(commit.has_seen_before_commit) record_phase(Phase::PostBeforeCommit, commit.before_commit_at);
+            g_commit = nullptr; throw;
+        }
+        if(commit.has_seen_before_commit) record_phase(Phase::PostBeforeCommit, commit.before_commit_at);
         g_commit = nullptr;
     }
     Snapshot expected_after(Operation operation) const {
+        const PhaseTimer timer(Phase::ExpectedState);
         // Derive the exact next physical state from the published row/charge
         // grammar, retaining this fixture's incarnation. No trial commit or
         // restoration is used to obtain the expected state.
@@ -323,6 +374,7 @@ struct Fixture final {
         return expected;
     }
     void verify_unchanged(Operation operation) {
+        const PhaseTimer timer(Phase::Verification);
         expect(snapshot(context) == before, "bad_alloc changed raw rows/flags/profile/counters/generation");
         expect(cd::encode_witness(candidate) == candidate_before, "bad_alloc changed original composite witness");
         const auto history = store->read_history(authority, stream);
@@ -342,6 +394,7 @@ struct Fixture final {
         expect(snapshot(context) == before, "Reopen found partial durable admission after bad_alloc");
     }
     bool verify_commit_boundary(const Snapshot& after) {
+        const PhaseTimer timer(Phase::Verification);
         expect(result.status != am::ConversationWriteStatus::Applied && !result.ref && !result.commit_generation,
             "Commit exception exposed speculative Applied/receipt");
         expect(cd::encode_witness(candidate) == candidate_before, "Commit exception changed original witness");
@@ -356,6 +409,7 @@ struct Fixture final {
         return has_committed;
     }
     void verify_success(Operation operation, am::ConversationWriteStatus expected_status = am::ConversationWriteStatus::Applied) {
+        const PhaseTimer timer(Phase::Verification);
         expect(result.status == expected_status && result.commit_generation == 3,
             "Successful retry consumed generation or refused admission");
         if(operation == Operation::Create) {
@@ -382,7 +436,7 @@ struct Fixture final {
             !conflict.commit_generation && snapshot(context) == unchanged,
             "Changed witness after retry must conflict without mutation or receipt");
         const auto canonical = am::serialize_conversation_envelope(history.records.back().envelope);
-        store.reset(); context.reset();
+        close();
         expect(am::serialize_conversation_envelope(history.records.back().envelope) == canonical,
             "Owning history result retained transaction/environment views");
         if(operation != Operation::Create)
@@ -392,6 +446,11 @@ struct Fixture final {
 };
 
 void run_matrix(Operation operation) {
+    g_phases = {};
+    const auto start = Clock::now();
+    const auto* name = kOperationNames[static_cast<std::size_t>(operation)];
+    std::printf("START durable %s: synchronous fresh fixture for every allocation ordinal\n", name);
+    std::fflush(stdout);
     std::size_t count = 0, precommit_count = 0, largest = 0, total_bytes = 0;
     {
         Fixture fixture(operation);
@@ -407,6 +466,13 @@ void run_matrix(Operation operation) {
     const bool trace = std::getenv("AGENT_MEMORY_TRACE_ALLOCATIONS") != nullptr;
     std::size_t boundary_committed = 0, boundary_rolled_back = 0;
     for(std::size_t ordinal = 1; ordinal <= count; ++ordinal) {
+        if((ordinal - 1) % 32 == 0) {
+            std::printf("PROGRESS durable %s completed=%zu/%zu elapsed_ms=%.3f setup_ms=%.3f reopen_ms=%.3f\n",
+                name, ordinal - 1, count, std::chrono::duration<double, std::milli>(Clock::now() - start).count(),
+                static_cast<double>(g_phases[static_cast<std::size_t>(Phase::FixtureSetup)].nanoseconds) / 1000000.0,
+                static_cast<double>(g_phases[static_cast<std::size_t>(Phase::Reopen)].nanoseconds) / 1000000.0);
+            std::fflush(stdout);
+        }
         Fixture fixture(operation);
         const auto after = fixture.expected_after(operation);
         if(trace) std::fprintf(stderr, "durable operation %d ordinal %zu/%zu\n", static_cast<int>(operation), ordinal, count);
@@ -443,19 +509,40 @@ void run_matrix(Operation operation) {
         "commit-boundary=%zu (committed=%zu, rolled-back=%zu); success allocations=%zu, "
         "largest=%zu bytes, cumulative-new-C++-bytes=%zu\n", static_cast<int>(operation), count, precommit_count,
         count - precommit_count, boundary_committed, boundary_rolled_back, count, largest, total_bytes);
+    // Inclusive diagnostics: setup contains open/baseline writes; verification
+    // contains snapshots/reopen/close. Post-before-commit is the synchronous
+    // commit plus wrapper/result tail, not a native-commit-only measurement.
+    constexpr const char* names[] = {"fixture-setup", "initial-open", "baseline-create", "baseline-import",
+        "attempt", "post-before-commit", "verification", "reopen", "existing-open", "snapshot", "expected-state",
+        "close", "cleanup"};
+    static_assert(std::size(names) == static_cast<std::size_t>(Phase::Count));
+    std::printf("TIMING durable %s total_ms=%.3f (inclusive phase totals):\n",
+        name, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+    for(std::size_t index = 0; index < g_phases.size(); ++index)
+        std::printf("  %s calls=%zu ms=%.3f\n", names[index], g_phases[index].calls,
+            static_cast<double>(g_phases[index].nanoseconds) / 1000000.0);
     std::fflush(stdout);
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    std::size_t selected = std::size(kOperationNames);
+    if(argc == 2) {
+        for(std::size_t index = 0; index < std::size(kOperationNames); ++index)
+            if(std::strcmp(argv[1], kOperationNames[index]) == 0) selected = index;
+    }
+    if(argc > 2 || (argc == 2 && selected == std::size(kOperationNames))) {
+        std::fputs("usage: durable_failure_test [create|composite-import|edit|tombstone|restore]\n", stderr);
+        return 2;
+    }
 #if defined(_MSC_VER) && _ITERATOR_DEBUG_LEVEL > 0
     std::puts("SKIP durable allocation matrix: MSVC checked STL allocates inside noexcept construction");
     return 77;
 #else
     try {
         static_assert(std::is_nothrow_move_constructible_v<am::ConversationWriteResult>);
-        run_matrix(Operation::Create); run_matrix(Operation::CompositeImport);
-        run_matrix(Operation::EditImport); run_matrix(Operation::TombstoneImport); run_matrix(Operation::RestoreImport);
+        for(std::size_t index = 0; index < std::size(kOperationNames); ++index)
+            if(selected == std::size(kOperationNames) || selected == index) run_matrix(static_cast<Operation>(index));
         std::puts("PASS durable allocation atomicity; no malloc/OS/crash/power-loss/RSS guarantee");
         return 0;
     } catch(const std::exception& error) {

@@ -7,6 +7,7 @@ The optional cache is derived, instance-local state and is not persisted.
 import argparse
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import time
@@ -39,6 +40,8 @@ def invoke(executable, arguments, output):
     write_new(output, receipt)
     if result.returncode:
         raise RuntimeError(f"screen refused/failed; preserve {output}: {result.stderr}")
+    if receipt["result"].get("refused", 0):
+        raise RuntimeError(f"refused reads are not successful performance samples; preserve {output}")
     return receipt
 
 
@@ -50,7 +53,8 @@ def main():
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--roots", type=int, required=True)
     parser.add_argument("--page", type=int, default=32)
-    parser.add_argument("--regime", default="plain")
+    parser.add_argument("--regime", choices=("plain", "edit8", "edit64", "restore", "branches", "mixed"), required=True,
+                        help="Explicit authored fixture lineage; never infer plain for an existing database")
     parser.add_argument("--create", action="store_true")
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--cache-mib", type=int, default=0)
@@ -59,6 +63,10 @@ def main():
     parser.add_argument("--repeats", type=int, default=100)
     parser.add_argument("--fresh-processes", type=int, default=10)
     args = parser.parse_args()
+    if os.environ.get("AGENT_MEMORY_PROFILE_CURRENT") == "1":
+        parser.error("phase profiling is diagnostic-only; use the standalone screen, not the serving-gate runner")
+    if args.roots <= 0 or args.page <= 0 or args.repeats <= 0 or args.fresh_processes <= 0 or args.warmups < 0:
+        parser.error("roots, page, repeats and fresh-processes must be positive; warmups must be nonnegative")
     args.output.mkdir(parents=True, exist_ok=False)
     contract = {"fixture_generator": "conversation-current-screen-v1", "roots": args.roots,
                 "regime": args.regime, "seed": "authored-deterministic-no-prng",
@@ -74,8 +82,18 @@ def main():
     write_new(args.output / "manifest-before-timing.json", manifest)
     if args.create:
         invoke(args.exe, ["build", args.database, args.roots, args.regime, args.cache_mib], args.output / "fixture.json")
-    write_new(args.output / "database-before-timing.json", {"sha256": sha256(args.database),
+    database_hash = sha256(args.database)
+    write_new(args.output / "database-before-timing.json", {"sha256": database_hash,
               "bytes": args.database.stat().st_size})
+    # Separate process: the unchanged oracle validates the requested page size,
+    # latest and 25/50/75% prefixes, then exits. Timed fresh processes inherit no
+    # durable instance/cache, oracle allocations or process working-set peaks.
+    verification = invoke(args.exe, ["verify", args.database, args.roots, args.regime, args.page,
+                          int(args.extended), args.cache_mib, args.frontier], args.output / "oracle-verification.json")
+    if not verification["result"].get("verified") or not verification["result"].get("outside_timing"):
+        raise RuntimeError("outside-timer oracle verification did not succeed")
+    if sha256(args.database) != database_hash:
+        raise RuntimeError("verification changed the database fixture")
     suffix = [args.database, args.roots, args.page, args.warmups, args.repeats,
               int(args.extended), args.cache_mib, args.frontier]
     query = invoke(args.exe, ["query", *suffix], args.output / "warm-process.json")
@@ -88,10 +106,15 @@ def main():
         fresh.append(receipt)
     times = sorted(item["result"]["open_ms"] + item["result"]["page"]["p95_ms"] for item in fresh)
     refused = query["result"]["refused"] + sum(item["result"]["refused"] for item in fresh)
-    summary = {"eligible_successful_reads": refused == 0, "refused_sequences": refused,
+    database_after_hash = sha256(args.database)
+    if database_after_hash != database_hash:
+        raise RuntimeError("timing changed the verified database fixture; timings are not eligible evidence")
+    summary = {"eligible_successful_reads": refused == 0 and verification["result"]["verified"], "refused_sequences": refused,
+               "oracle_verification": verification["result"], "oracle_verification_sha256": sha256(args.output / "oracle-verification.json"),
+               "verified_database_sha256": database_hash,
                "query": query["result"], "fresh_process_samples": len(fresh),
                "fresh_open_plus_first_page_p95_ms": times[int(.95 * (len(times) - 1))] if times else None,
-               "cold_cache": "NOT RUN", "database_after_sha256": sha256(args.database)}
+               "cold_cache": "NOT RUN", "database_after_sha256": database_after_hash}
     write_new(args.output / "summary.json", summary)
     print(json.dumps(summary, sort_keys=True))
 

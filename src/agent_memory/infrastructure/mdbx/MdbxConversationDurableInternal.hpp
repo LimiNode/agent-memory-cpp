@@ -7,6 +7,8 @@
 #include "ConversationDurableCodecInternal.hpp"
 #include "MdbxStorageContext.hpp"
 
+#include <array>
+
 #if AGENT_MEMORY_HAS_MDBX
 namespace agent_memory::detail::conversation_durable {
 
@@ -46,6 +48,7 @@ enum class WriteStep {
 };
 // Private qualification counters. Logical reservations are not measured heap/RSS.
 // Complete frame decodes are distinct from bounded physical row visits.
+enum class CurrentReadPhase { Setup, RowLookup, RowValidation, FrameDecode, Fold, CachePromotion, Output, Count };
 struct CurrentReadWork final {
     std::uint64_t physical_rows = 0;
     std::uint64_t raw_bytes = 0;
@@ -54,6 +57,10 @@ struct CurrentReadWork final {
     std::uint64_t peak_live_bytes = 0;
     std::uint64_t transaction_nanoseconds = 0;
     std::uint64_t cached_live_bytes = 0;
+    // Exclusive diagnostic durations, never serving-gate timing. Disabled by
+    // default: no per-phase clock reads unless explicitly requested by hooks.
+    std::array<std::uint64_t, static_cast<std::size_t>(CurrentReadPhase::Count)> phase_nanoseconds{};
+    std::uint64_t phase_clock_reads = 0;
     bool cache_hit = false;
 };
 struct QualificationHooks final {
@@ -66,6 +73,7 @@ struct QualificationHooks final {
     // Called after Current releases its read transaction, including refused work.
     // The borrowed counter record is valid only during this nonthrowing callback.
     void (*after_current_read)(const CurrentReadWork&) noexcept = nullptr;
+    bool profile_current_phases = false;
 };
 
 class MdbxConversationDurable final : public IConversationImportSink, public IConversationHistory {
