@@ -31,6 +31,7 @@ add_library(agent_memory STATIC
     src/agent_memory/domain/Document.cpp
     src/agent_memory/domain/ExternalObjectRef.cpp
     src/agent_memory/domain/Conversation.cpp
+    src/agent_memory/domain/conversation_codec.cpp
     src/agent_memory/domain/CanonicalContent.cpp
     src/agent_memory/domain/PromptComposition.cpp
     src/agent_memory/domain/CanonicalNavigation.cpp
@@ -106,6 +107,11 @@ add_library(agent_memory STATIC
     src/agent_memory/retrieval/Retrieval.cpp
     src/agent_memory/storage/IDocumentStorage.cpp
     src/agent_memory/storage/CanonicalContentStore.cpp
+    src/agent_memory/storage/ConversationStore.cpp
+    src/agent_memory/storage/ConversationStoreInternal.cpp
+    src/agent_memory/ingestion/ConversationSourceImporter.cpp
+    src/agent_memory/ingestion/ConversationSourceImporterInternal.cpp
+    src/agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.cpp
     src/agent_memory/storage/CanonicalFlatStorage.cpp
     src/agent_memory/storage/CanonicalNavigationStore.cpp
     src/agent_memory/storage/FileRawBlobStore.cpp
@@ -166,6 +172,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         PRIVATE
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageContext.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageIdentityMapping.cpp
             src/agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxCanonicalContentStore.cpp
@@ -2626,6 +2633,10 @@ install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
+        PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
+        PATTERN "ConversationStoreInternal.hpp" EXCLUDE
+        PATTERN "ConversationDurableCodecInternal.hpp" EXCLUDE
+        PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
