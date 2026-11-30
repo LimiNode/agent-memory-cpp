@@ -10,6 +10,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <random>
 #include <type_traits>
 #include <utility>
@@ -84,6 +85,38 @@ struct HistoryState final : ConversationContinuation::BackendState {
     bool is_current = false;
 };
 
+struct CurrentFold final {
+    ConversationMessageView view;
+    std::size_t root_bytes = 0, state_bytes = 0, content_bytes = 0;
+    std::uint64_t origin_live_bytes = 0, retained_content_bytes = 0;
+};
+
+// One immutable derived result, not evidence, authorization or a token snapshot.
+// Current callers serialize ownership changes/copying under the instance mutex,
+// so eviction cannot leave arbitrarily many old snapshots alive in other calls.
+struct CurrentCache final {
+    std::shared_ptr<const int> instance;
+    Incarnation incarnation{};
+    ConversationRef conversation;
+    std::string scope, policy_binding;
+    std::uint64_t frontier = 0, owned_bytes = 0;
+    std::map<std::uint64_t, CurrentFold> folds;
+};
+
+ConversationMessageView copy_message_view(const ConversationMessageView& value) {
+    ConversationMessageView result;
+    result.origin = value.origin;
+    result.state = value.state;
+    result.content_ref = value.content_ref;
+    // External identities contain variants: use the explicit exception-safe
+    // active-alternative copying shared by the domain, never aggregate copying.
+    result.origin_metadata = copy_conversation_metadata(value.origin_metadata);
+    result.content = value.content;
+    result.status = value.status;
+    result.is_snapshot_origin = value.is_snapshot_origin;
+    return result;
+}
+
 std::uint64_t revision_charge(const RevisionRow& row) {
     return sum(row.frame.size(), row.receipt ? row.receipt->reason_code.size() : 0);
 }
@@ -130,8 +163,12 @@ struct Work final {
 struct CurrentReadReport final {
     void (*callback)(const CurrentReadWork&) noexcept;
     CurrentReadWork& work;
+    std::unique_lock<std::mutex>* cache_lock = nullptr;
     const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~CurrentReadReport() {
+        // The qualification callback never runs under the cache mutex or an
+        // MDBX transaction. A retry reacquires the mutex before touching cache.
+        if(cache_lock && cache_lock->owns_lock()) cache_lock->unlock();
         if(callback) {
             work.transaction_nanoseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<
                 std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
@@ -252,7 +289,8 @@ void validate_options(const DurableOptions& options) {
         options.table_prefix.front() < 'a' || options.table_prefix.front() > 'z' ||
         !options.map_policy.upper_bytes || options.map_policy.growth_bytes > options.map_policy.upper_bytes ||
         options.max_live_bytes > 512 * kMiB || options.max_read_raw_bytes > 256 * kMiB ||
-        options.max_read_rows > 262144 || options.other_profile_peak_dbis > kMax - 19) {
+        options.max_read_rows > 262144 || options.max_current_cache_bytes > 64 * kMiB ||
+        options.other_profile_peak_dbis > kMax - 19) {
         throw std::invalid_argument("Invalid durable conversation configuration");
     }
     for(char c : options.table_prefix) {
@@ -281,6 +319,8 @@ struct MdbxConversationDurable::Impl final {
     Profile identity;
     ByteBuffer descriptor;
     const std::shared_ptr<const int> instance = std::make_shared<const int>(0);
+    mutable std::mutex current_cache_mutex;
+    mutable std::unique_ptr<const CurrentCache> current_cache;
 
     Impl(DurableOptions input, QualificationHooks input_hooks) : options(std::move(input)), hooks(input_hooks) {
         validate_options(options);
@@ -1103,10 +1143,22 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         frontier = state->frontier;
         seek_root = state->entry;
     }
-    try {
+    std::unique_lock<std::mutex> cache_lock(current_cache_mutex, std::defer_lock);
+    bool use_cache = options.max_current_cache_bytes != 0;
+    if(use_cache) cache_lock.lock();
+    const auto requested_seek_root = seek_root;
+    // At most one cache-to-baseline retry. A derived cache must not turn an
+    // otherwise admissible baseline read into a live-byte refusal.
+    for(;;) try {
+        if(options.max_current_cache_bytes && !cache_lock.owns_lock()) cache_lock.lock();
+        seek_root = requested_seek_root;
         CurrentReadWork report;
-        CurrentReadReport reporting{hooks.after_current_read, report};
+        CurrentReadReport reporting{hooks.after_current_read, report, &cache_lock};
         Work work{options, &report};
+        if(use_cache && current_cache) {
+            report.cached_live_bytes = current_cache->owned_bytes;
+            work.prepare(current_cache->owned_bytes);
+        }
         auto txn = options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto profile = load(txn.handle(), work, false);
         const auto stream = conversation(txn.handle(), profile, ref, access, work);
@@ -1123,18 +1175,49 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             result.continuation = continuation(access, ref, frontier, seek_root, 0, true);
             return std::move(result);
         };
+        const auto cached_output = [&](bool hit) {
+            report.cache_hit = hit;
+            for(auto item = current_cache->folds.upper_bound(seek_root); item != current_cache->folds.end(); ++item) {
+                const auto& fold = item->second;
+                const auto charge = sum(fold.root_bytes, sum(fold.state_bytes, fold.content_bytes));
+                if(result.messages.size() >= limits.max_items ||
+                    charge > limits.max_output_bytes - result.output_bytes)
+                    return stop(result.messages.empty() ? (limits.max_items ? ConversationReadStatus::OversizedItem :
+                        ConversationReadStatus::BudgetExhausted) : ConversationReadStatus::Partial);
+                if(result.messages.size() == result.messages.capacity()) {
+                    const auto capacity = std::min({result.messages.capacity() ? 2U * result.messages.capacity() :
+                        std::size_t{1}, limits.max_items, current_cache->folds.size()});
+                    // Reallocation briefly retains both old and new vector storage.
+                    work.scratch(capacity * sizeof(ConversationMessageView));
+                    work.prepare((capacity - result.messages.capacity()) * sizeof(ConversationMessageView));
+                    result.messages.reserve(capacity);
+                }
+                // Cache views stay immutable; every output owns an independent
+                // copy, charged before metadata/identity/content allocations.
+                work.prepare(sum(fold.origin_live_bytes, fold.retained_content_bytes));
+                result.messages.push_back(copy_message_view(fold.view));
+                result.output_bytes += static_cast<std::size_t>(charge);
+                seek_root = item->first;
+            }
+            return std::move(result);
+        };
+        if(use_cache && current_cache) {
+            if(current_cache->instance == instance && current_cache->incarnation == profile.incarnation &&
+                current_cache->conversation == ref && current_cache->scope == access.scope.value() &&
+                current_cache->policy_binding == access.policy_binding && current_cache->frontier == frontier)
+                return cached_output(true);
+            work.live -= current_cache->owned_bytes;
+            current_cache.reset();
+            report.cached_live_bytes = 0;
+        }
         struct State final {
             std::uint64_t root = 0;
             int type = -1;
             std::optional<EntryRef> content_ref;
         };
-        struct Fold final {
-            ConversationMessageView view;
-            std::size_t root_bytes = 0, state_bytes = 0, content_bytes = 0;
-            std::uint64_t retained_content_bytes = 0;
-        };
         std::map<std::uint64_t, State> states;
-        std::map<std::uint64_t, Fold> folds;
+        std::map<std::uint64_t, CurrentFold> folds;
+        std::uint64_t state_live_bytes = 0;
         const auto decode_input = [&](const RevisionRow& row, const EntryRef& exact) {
             if(result.visited_records >= limits.max_visited_records ||
                 row.frame.size() > limits.max_decoded_bytes - result.decoded_bytes) resource_limit();
@@ -1154,7 +1237,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     row_work.retained = retained;
                     work.observe(retained);
                 };
-                const auto clear_content = [&](Fold& fold) {
+                const auto clear_content = [&](CurrentFold& fold) {
                     fold.view.content.reset();
                     fold.view.content_ref.reset();
                     // Release only content actually freed; origin metadata and
@@ -1185,6 +1268,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 const auto state_charge = sum(512, 3U * ref.allocation_namespace.size());
                 work.prepare(state_charge);
                 retain(state_charge);
+                state_live_bytes = sum(state_live_bytes, state_charge);
                 State state;
                 state.type = type;
                 auto* payload = std::get_if<ConversationPayload>(&envelope.payload);
@@ -1202,7 +1286,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     if(!content) corrupt();
                     const auto metadata_bytes = inspect_conversation_frame(view(row->frame),
                         profile.descriptor.codec).metadata_bytes;
-                    const auto node_charge = sum(sizeof(Fold) + 128, 4U * ref.allocation_namespace.size());
+                    const auto node_charge = sum(sizeof(CurrentFold) + 128, 4U * ref.allocation_namespace.size());
                     work.prepare(node_charge);
                     // Wire metadata bounds its retained string bytes; container
                     // element storage is charged separately. No payload bytes
@@ -1213,7 +1297,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     retain(sum(origin_charge, content_charge));
                     state.root = entry;
                     state.content_ref = *selected;
-                    Fold fold;
+                    CurrentFold fold;
                     fold.view.origin = *selected;
                     fold.view.state = *selected;
                     fold.view.origin_metadata = std::move(envelope.metadata);
@@ -1221,6 +1305,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     fold.view.content_ref = *selected;
                     fold.view.is_snapshot_origin = type == 1;
                     fold.root_bytes = fold.state_bytes = fold.content_bytes = row->frame.size();
+                    fold.origin_live_bytes = origin_charge;
                     fold.retained_content_bytes = content_charge;
                     folds.emplace(entry, std::move(fold));
                 } else if(type >= 2 && type <= 4) {
@@ -1294,6 +1379,34 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             // An incomplete input fold never exposes an unqualified Current prefix.
             return stop(ConversationReadStatus::BudgetExhausted);
         }
+        if(use_cache) {
+            // Move the completed fold, never copy a second full snapshot.
+            // A too-small optional cache is a plain conformant baseline miss.
+            const auto key_bytes = sum(sizeof(CurrentCache) + 1024,
+                sum(2U * ref.allocation_namespace.size(), sum(2U * access.scope.value().size(),
+                    2U * access.policy_binding.size())));
+            auto owned_bytes = key_bytes;
+            for(const auto& item : folds)
+                owned_bytes = sum(owned_bytes,
+                    sum(item.second.origin_live_bytes, item.second.retained_content_bytes));
+            if(owned_bytes <= options.max_current_cache_bytes && fits(work.live, key_bytes, options.max_live_bytes)) {
+                work.prepare(key_bytes);
+                auto candidate = std::make_unique<CurrentCache>();
+                candidate->instance = instance;
+                candidate->incarnation = profile.incarnation;
+                candidate->conversation = ref;
+                candidate->scope = access.scope.value();
+                candidate->policy_binding = access.policy_binding;
+                candidate->frontier = frontier;
+                candidate->owned_bytes = owned_bytes;
+                candidate->folds = std::move(folds);
+                states.clear();
+                work.live -= state_live_bytes;
+                current_cache = std::move(candidate);
+                report.cached_live_bytes = owned_bytes;
+                return cached_output(false);
+            }
+        }
         for(auto& item : folds) {
             if(item.first <= seek_root) continue;
             auto& fold = item.second;
@@ -1317,7 +1430,15 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         }
         return result;
     } catch(const CodecError& error) {
-        if(error.code() == CodecCode::ResourceLimit) return refused(ConversationReadStatus::BudgetExhausted);
+        if(error.code() == CodecCode::ResourceLimit) {
+            if(use_cache && !cache_lock.owns_lock()) cache_lock.lock();
+            if(use_cache && current_cache) {
+                current_cache.reset();
+                use_cache = false;
+                continue;
+            }
+            return refused(ConversationReadStatus::BudgetExhausted);
+        }
         throw;
     }
 }

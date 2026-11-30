@@ -32,6 +32,11 @@ struct DurableOptions final {
     std::uint64_t max_live_bytes = 128U * 1024U * 1024U;
     std::uint64_t max_read_raw_bytes = 32U * 1024U * 1024U;
     std::uint64_t max_read_rows = 262144;
+    // Opt-in, instance-local single completed Current fold. Zero disables it;
+    // hard cap 64 MiB. Retained cache plus per-call scratch/output must also fit
+    // max_live_bytes. A capacity miss evicts/falls back to the bounded full fold.
+    // Derived views only: never persisted, authoritative, or owned by tokens.
+    std::uint64_t max_current_cache_bytes = 0;
 };
 
 // Test-only hooks are passed explicitly, never persisted. They may throw before commit.
@@ -48,6 +53,8 @@ struct CurrentReadWork final {
     std::uint64_t decoded_bytes = 0;
     std::uint64_t peak_live_bytes = 0;
     std::uint64_t transaction_nanoseconds = 0;
+    std::uint64_t cached_live_bytes = 0;
+    bool cache_hit = false;
 };
 struct QualificationHooks final {
     bool force_digest_collision = false;
