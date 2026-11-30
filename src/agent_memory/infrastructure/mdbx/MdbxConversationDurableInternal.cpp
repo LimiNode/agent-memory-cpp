@@ -1147,10 +1147,12 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
     bool use_cache = options.max_current_cache_bytes != 0;
     if(use_cache) cache_lock.lock();
     const auto requested_seek_root = seek_root;
+    bool cache_participated = false;
     // At most one cache-to-baseline retry. A derived cache must not turn an
     // otherwise admissible baseline read into a live-byte refusal.
     for(;;) try {
         if(options.max_current_cache_bytes && !cache_lock.owns_lock()) cache_lock.lock();
+        cache_participated = use_cache && current_cache != nullptr;
         seek_root = requested_seek_root;
         CurrentReadWork report;
         CurrentReadReport reporting{hooks.after_current_read, report, &cache_lock};
@@ -1403,6 +1405,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 states.clear();
                 work.live -= state_live_bytes;
                 current_cache = std::move(candidate);
+                cache_participated = true;
                 report.cached_live_bytes = owned_bytes;
                 return cached_output(false);
             }
@@ -1417,7 +1420,10 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             if(result.messages.size() == result.messages.capacity()) {
                 const auto capacity = std::min({result.messages.capacity() ? 2U * result.messages.capacity() :
                     std::size_t{1}, limits.max_items, folds.size()});
-                try { work.prepare((capacity - result.messages.capacity()) * sizeof(ConversationMessageView)); }
+                try {
+                    work.scratch(capacity * sizeof(ConversationMessageView));
+                    work.prepare((capacity - result.messages.capacity()) * sizeof(ConversationMessageView));
+                }
                 catch(const CodecError& error) {
                     if(error.code() != CodecCode::ResourceLimit) throw;
                     return stop(ConversationReadStatus::BudgetExhausted);
@@ -1432,7 +1438,10 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
     } catch(const CodecError& error) {
         if(error.code() == CodecCode::ResourceLimit) {
             if(use_cache && !cache_lock.owns_lock()) cache_lock.lock();
-            if(use_cache && current_cache) {
+            // Reporting releases the mutex before invoking the observer. Another
+            // read may have evicted the cache during stack unwinding; eligibility
+            // belongs to this attempt, not to mutable instance state afterward.
+            if(use_cache && cache_participated) {
                 current_cache.reset();
                 use_cache = false;
                 continue;

@@ -189,7 +189,7 @@ am::ConversationSourceObservation observation(std::uint64_t id) {
     return result;
 }
 
-enum class Operation { Create, CompositeImport };
+enum class Operation { Create, CompositeImport, EditImport, TombstoneImport, RestoreImport };
 struct CommitObservation final {
     bool has_seen_before_commit = false;
     std::size_t allocations_before_commit = 0;
@@ -206,14 +206,24 @@ struct Fixture final {
     const am::ConversationStoreAccess authority = access();
     const am::ConversationRef stream = conversation(), another = conversation(2);
     am::ConversationSourceObservation baseline = observation(1), candidate = observation(2);
-    const am::ByteBuffer candidate_before = cd::encode_witness(candidate);
+    am::ByteBuffer candidate_before;
     std::filesystem::path path;
     std::shared_ptr<am::MdbxStorageContext> context;
     std::unique_ptr<cd::MdbxConversationDurable> store;
     am::ConversationWriteResult baseline_receipt, result;
     Snapshot before;
     CommitObservation commit;
-    Fixture() {
+    explicit Fixture(Operation operation) {
+        if(operation != Operation::Create && operation != Operation::CompositeImport) {
+            baseline.payload = am::ConversationSourceMessage{am::ConversationSourceMessageKind::Created,
+                {std::string(160, 'm'), {}}};
+            const am::EntryRef root{stream, am::EntryId{std::uint64_t{1}}, am::EventRevision{std::uint64_t{1}}};
+            if(operation == Operation::EditImport)
+                candidate.payload = am::ConversationEdited{root, {std::string(160, 'e'), {}}};
+            else if(operation == Operation::TombstoneImport) candidate.payload = am::ConversationTombstoned{root};
+            else candidate.payload = am::ConversationRestored{root, root};
+        }
+        candidate_before = cd::encode_witness(candidate);
         static std::uint64_t serial = 0;
         path = std::filesystem::temp_directory_path() / ("agent_memory_durable_bad_alloc_" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
@@ -364,7 +374,7 @@ struct Fixture final {
         const auto history = store->read_history(authority, stream);
         expect(history.status == am::ConversationReadStatus::Complete && history.records.size() == 2,
             "Committed candidate history absent");
-        auto changed = observation(2);
+        auto changed = candidate;
         changed.producer = "changed-original-witness";
         const auto unchanged = snapshot(context);
         const auto conflict = store->import_observation(authority, changed);
@@ -375,7 +385,7 @@ struct Fixture final {
         store.reset(); context.reset();
         expect(am::serialize_conversation_envelope(history.records.back().envelope) == canonical,
             "Owning history result retained transaction/environment views");
-        if(operation == Operation::CompositeImport)
+        if(operation != Operation::Create)
             expect(result.ref->conversation.allocation_namespace == stream.allocation_namespace,
                 "Owning import receipt namespace did not survive environment close");
     }
@@ -384,7 +394,7 @@ struct Fixture final {
 void run_matrix(Operation operation) {
     std::size_t count = 0, precommit_count = 0, largest = 0, total_bytes = 0;
     {
-        Fixture fixture;
+        Fixture fixture(operation);
         { ScopedGate gate(0); fixture.attempt(operation); }
         count = g_gate.calls; largest = g_gate.largest; total_bytes = g_gate.total_bytes;
         expect(!g_gate.has_failed && count > 0 && count < 10000, "Invalid allocation probe");
@@ -397,7 +407,7 @@ void run_matrix(Operation operation) {
     const bool trace = std::getenv("AGENT_MEMORY_TRACE_ALLOCATIONS") != nullptr;
     std::size_t boundary_committed = 0, boundary_rolled_back = 0;
     for(std::size_t ordinal = 1; ordinal <= count; ++ordinal) {
-        Fixture fixture;
+        Fixture fixture(operation);
         const auto after = fixture.expected_after(operation);
         if(trace) std::fprintf(stderr, "durable operation %d ordinal %zu/%zu\n", static_cast<int>(operation), ordinal, count);
         bool has_thrown = false;
@@ -423,7 +433,7 @@ void run_matrix(Operation operation) {
         }
     }
     {
-        Fixture fixture;
+        Fixture fixture(operation);
         { ScopedGate gate(count + 1); fixture.attempt(operation); }
         expect(!g_gate.has_failed && g_gate.calls == count && fixture.commit.has_seen_before_commit &&
             fixture.commit.allocations_before_commit == precommit_count, "Successful exact allocation count drift");
@@ -445,6 +455,7 @@ int main() {
     try {
         static_assert(std::is_nothrow_move_constructible_v<am::ConversationWriteResult>);
         run_matrix(Operation::Create); run_matrix(Operation::CompositeImport);
+        run_matrix(Operation::EditImport); run_matrix(Operation::TombstoneImport); run_matrix(Operation::RestoreImport);
         std::puts("PASS durable allocation atomicity; no malloc/OS/crash/power-loss/RSS guarantee");
         return 0;
     } catch(const std::exception& error) {

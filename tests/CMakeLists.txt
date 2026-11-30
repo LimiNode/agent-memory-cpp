@@ -863,6 +863,30 @@ target_compile_definitions(agent_memory_feature_flags_test
 add_test(NAME agent_memory_feature_flags_test COMMAND agent_memory_feature_flags_test)
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    add_executable(agent_memory_conversation_current_cache_test
+        infrastructure/mdbx/current_cache_test.cpp)
+    target_link_libraries(agent_memory_conversation_current_cache_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_conversation_current_cache_test
+        COMMAND agent_memory_conversation_current_cache_test)
+    set_tests_properties(agent_memory_conversation_current_cache_test PROPERTIES TIMEOUT 180)
+
+    add_executable(agent_memory_conversation_durable_state_qualification_test
+        infrastructure/mdbx/conversation_durable_state_qualification_test.cpp)
+    target_link_libraries(agent_memory_conversation_durable_state_qualification_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_conversation_durable_state_qualification_test
+        COMMAND agent_memory_conversation_durable_state_qualification_test)
+    set_tests_properties(agent_memory_conversation_durable_state_qualification_test PROPERTIES TIMEOUT 180)
+
+    add_executable(agent_memory_conversation_durable_current_regression_test
+        infrastructure/mdbx/conversation_durable_current_regression_test.cpp)
+    target_link_libraries(agent_memory_conversation_durable_current_regression_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_conversation_durable_current_regression_test
+        COMMAND agent_memory_conversation_durable_current_regression_test)
+    set_tests_properties(agent_memory_conversation_durable_current_regression_test PROPERTIES TIMEOUT 180)
+
     # The deterministic termination/IPC harness has Windows and Linux implementations.
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(agent_memory_conversation_durable_correction_process_test

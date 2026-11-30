@@ -35,7 +35,32 @@ void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
 namespace {
 constexpr std::uint64_t kMiB = 1024U * 1024U;
 thread_local cd::CurrentReadWork last_work;
-void capture_work(const cd::CurrentReadWork& work) noexcept { last_work = work; }
+thread_local cd::MdbxConversationDurable* evict_on_report = nullptr;
+thread_local bool did_evict_on_report = false;
+void capture_work(const cd::CurrentReadWork& work) noexcept {
+    last_work = work;
+    if(evict_on_report && work.cached_live_bytes) {
+        auto* store = evict_on_report;
+        evict_on_report = nullptr;
+        try {
+            // The observer runs after unlocking. Force another reader into
+            // exactly the unwind window before the original attempt retries.
+            std::thread competing_reader([&] {
+                try {
+                    am::ConversationReadLimits limits;
+                    limits.max_visited_records = 0;
+                    const auto result = store->read_current(
+                        {am::ScopeId{"scope"}, "host-policy"},
+                        {"current-cache", am::ConversationId{std::uint64_t{2}}}, limits);
+                    if(result.status != am::ConversationReadStatus::BudgetExhausted)
+                        throw std::runtime_error("competing reader did not evict cache");
+                } catch(...) { store = nullptr; }
+            });
+            competing_reader.join();
+            did_evict_on_report = store != nullptr;
+        } catch(...) { did_evict_on_report = false; }
+    }
+}
 void expect(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
 }
@@ -306,6 +331,10 @@ void live_capacity_falls_back_without_skipping_output() {
     cd::MdbxConversationDurable writer(fixture.options(true));
     create(writer);
     for(std::uint64_t i = 1; i <= 32; ++i) admit(writer, observation(i, std::string(4096, 'r')));
+    create(writer, conversation(2));
+    auto other = observation(1);
+    other.conversation = conversation(2);
+    admit(writer, other);
     const auto expected = writer.read_current(access(), conversation());
     std::uint64_t low = 0, high = kMiB;
     while(low < high) {
@@ -320,10 +349,31 @@ void live_capacity_falls_back_without_skipping_output() {
     options.max_live_bytes = low;
     options.max_current_cache_bytes = kMiB;
     cd::MdbxConversationDurable cached(options, hooks());
+    evict_on_report = &cached;
+    did_evict_on_report = false;
     same_page(cached.read_current(access(), conversation()), expected);
+    expect(did_evict_on_report && !evict_on_report,
+        "competing reader evicts cache before attempt-local baseline retry");
     expect(!last_work.cache_hit && !last_work.cached_live_bytes && last_work.peak_live_bytes <= low,
         "cache/output overlap that exceeds live budget evicts and retries original seek using baseline");
     same_page(cached.read_current(access(), conversation()), expected);
+}
+
+void baseline_vector_growth_charges_old_and_new_storage() {
+    Fixture fixture;
+    cd::MdbxConversationDurable store(fixture.options(true), hooks());
+    create(store);
+    for(std::uint64_t i = 1; i <= 128; ++i) admit(store, observation(i));
+    am::ConversationReadLimits limits;
+    limits.max_items = 64;
+    expect(store.read_current(access(), conversation(), limits).messages.size() == 64, "sixty-four baseline outputs");
+    const auto smaller_peak = last_work.peak_live_bytes;
+    limits.max_items = 65;
+    expect(store.read_current(access(), conversation(), limits).messages.size() == 65, "sixty-five baseline outputs");
+    // Growing 32->64 retains 96 slots transiently; growing 64->65 retains
+    // 129. Charging only the retained capacity delta would increase by one.
+    expect(last_work.peak_live_bytes >= smaller_peak + 32U * sizeof(am::ConversationMessageView),
+        "baseline vector reallocation preflights simultaneously live old/new buffers");
 }
 
 void conversation_keys_concurrent_hits_and_owning_results() {
@@ -437,6 +487,7 @@ int main() {
         output_limits_and_complete_input_before_cache();
         source_state_prefixes_and_exact_content_are_cached_losslessly();
         live_capacity_falls_back_without_skipping_output();
+        baseline_vector_growth_charges_old_and_new_storage();
         conversation_keys_concurrent_hits_and_owning_results();
         profile_is_revalidated_before_cache_hit();
         allocation_failure_keeps_cached_views_immutable_and_retryable();
