@@ -28,6 +28,7 @@ def main():
     database_hash = sha256(args.database)
     binding = json.loads((args.verification.parent / "database-before-timing.json").read_text(encoding="utf-8"))
     if (not verified.get("verified") or not verified.get("outside_timing") or
+            not verified.get("extended") or
             verified.get("page_size") != args.page or verified.get("cache_capacity_bytes") != args.cache_mib * 1024**2 or
             verified.get("requested_frontier") != 0 or binding["sha256"] != database_hash):
         parser.error("verification must match the immutable database and latest/page/cache settings")
