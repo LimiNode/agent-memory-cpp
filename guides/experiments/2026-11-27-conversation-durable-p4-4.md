@@ -3,6 +3,8 @@
 - Date: 2026-11-27.
 - Status: **implementation tested; qualification OPEN**. This is an internal
   Draft result, not a deployment, release or merge receipt.
+  The original receipt below is historical; see the dated 2026-11-30
+  combined-tree qualification and HOLD decision appended below.
 - Source: `feat/conversation-durable-p4-4-implementation@369e53a7`.
 - Base: integrated P4-3 tree `8a092d515f99ed34e50ffbc7642cd2fb80e4ef8d`.
 - Owner-approved contract: [admission v2 proposal](../conversation-durable-admission-v2-proposal.md),
@@ -55,3 +57,112 @@ in Draft #705 and has not been merged into this P4-4 branch.
 
 The next acceptance action is the frozen Current decision screen on a named
 host, followed by combined-tree qualification with the dependency-update line.
+
+## 2026-11-30 combined-tree qualification
+
+**Decision: HOLD, no automatic #706 merge.** Architecture and exercised semantic
+regressions are qualified; the complete Current serving screen is not. The
+2048-root/eight-edits fresh-process p95 is 320.535 ms after the final fixes,
+above the frozen 100 ms threshold (earlier run: 481.965 ms). See the
+[executed Current screen](2026-11-24-conversation-durable-current-plan.md#2026-11-30-execution-bounded-fold-and-opt-in-immutable-cache)
+for setup, distributions, actual mapped-memory accounting, rejected baseline
+and explicit unexecuted regimes. P4-5 is not started while this gate is open.
+
+### Integrated dependency and reviewed corrections
+
+#705 was independently qualified and ordinarily merged as
+`db01d79dcc24452cfe822c7eb72a91aa50e4e43f`, preserving both upstream fixes and
+the exact directional OLD-to-NEW guard. Reconciliation is
+`29cc5f51ed1993c7c96a8088dbd794c755bf41a0`; mdbx-containers is
+`b28ce3a969ccde427e699cbb3ece74d35acc08c5`, libmdbx remains
+`fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`.
+
+- `c84cd215`: retained fold memory is separate from cumulative decoded work;
+  replaced content is released, preparation precedes oversized ownership,
+  historical scans stop at the first later original admission, and ancestry
+  validates decreasing EntryIds instead of quadratic visited lookup. Four
+  regressions failed against preserved `7048e76c` before the fix.
+- `b9ffaedd`: optional bounded immutable instance-local Current cache, disabled
+  by default, without a new DBI or persisted schema.
+- Independent source review found transient vector-storage undercharging and
+  a concurrent-eviction fallback race. `a9df2dcb` fixes both, with vector-growth
+  and deterministic cross-reader unwind-window regressions. The same review
+  identified false-zero Linux write metrics, failed-attempt cache-hit counting
+  and incomplete benchmark metadata comparison; the harness at `91f686ad`
+  corrects all three.
+
+Three DBI, numeric IDs, ByteBuffer/ByteView, AMCE/AMXR wire formats and the
+v2-only durable path are unchanged. Correction remains separate from source
+occurrences; no raw append bypass, migration, activation or release.
+
+### Semantic and failure evidence
+
+- Unchanged in-memory oracle: three seeds x 192 source-shaped steps (576),
+  256 edits and 128 Restore-to-Restore transitions; exact historical refs,
+  revisions, metadata/provenance, ambiguity, deletion/restore and quotas.
+- Later admissions and representation corrections after a pinned continuation;
+  old frontiers after later suffixes; replay/conflict at quota and after reopen.
+  No retargeting of stored targets to latest revisions.
+- Large historical Restore passes exact live minimum (319,408 bytes in the
+  pre-final vector fixture) and refuses one below. A 64 KiB preparation budget
+  refuses before a >=64 KiB owning allocation or complete decode.
+- GNU Release allocation matrix: 300 actual precommit faults: create 18, import 58,
+  Edit 70, Tombstone 70, Restore 84; coordinated mapping/witness/allocator/
+  history/generation rollback verified. The prior post-commit diagnostic
+  allocation is gone in the separately qualified dependency matrix.
+- Process harness: 52 crash points and 34 admission races with native
+  MDBX_BUSY writer-lock evidence (18 state races), plus initialization and
+  reader races; reopen/raw/history/Current parity retained.
+- Cache tests: owning metadata/identity/content, scope and token keys, exact
+  retained frontier after corrections, capacity fallback, eight owning-result
+  allocation faults and four threads x 20 cache-hit reads. Observed tools are
+  never executed by decoding.
+- Actual historical witness1 executable created a populated DB; witness2
+  executable refused it with initialization enabled and all three DBI logical
+  rows unchanged. Reverse witness2-to-witness1 refusal also preserved rows;
+  the creating executable reopened each DB at one Entry/generation 2.
+  Logical snapshot SHA-256:
+  `e0a2e3597f5ef9e3649ae7369bfd833a9ecf5e9b65535205c990d493fbec995e`
+  (v1), `e1a4c4aadd6d6ec8a0718695391f9a2cf3f85c66176219f9b79d9fe9500b77bf`
+  (v2). This is real cross-executable rejection, not marker mutation, and
+  does not claim a dual-reader or bytewise witness-version equality.
+
+### Build, install and hosted receipts
+
+Local logs are retained under `.artifacts/p4-4-final-20261130/`:
+
+| Lane | Result at publication |
+| --- | --- |
+| GNU MinGW 15.2 Release, MDBX ON / JSON OFF | Final full 113/113, 112.17 s |
+| MSVC 19.44 Release, MDBX ON / JSON OFF, bundled deps | Final full 117/117, 149.75 s |
+| WSL Ubuntu GCC 15.2 Release, MDBX ON | Final full 117/117, 53.85 s |
+| WSL GCC Debug ASan + UBSan + leak/halt | Final full build/test in progress |
+| MSVC Release, MDBX OFF / JSON OFF | Full 65/65; install PASS |
+| Windows installed and relocated C++17 consumers | 6/6 each; 155 public header hashes match, private headers absent |
+| Header manifest and version policy | Positive/expected-negative controls PASS; exports have no source/build/dependency/original-prefix leakage |
+| #705 actual post-main Packaging | [46375675556](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46375675556) SUCCESS |
+| #705 actual post-main CI | [46375675546](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46375675546) SUCCESS |
+| #706 source `91f686ad` hosted CI / Packaging | [46377096237](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46377096237) / [46377096162](https://github.com/LimiNode/agent-memory-cpp/actions/runs/46377096162), running at publication |
+
+The initial WSL full-suite failure was a Windows-format worktree gitdir in
+the numeric-storage receipt producer, not a backend failure. Explicit Linux
+`GIT_DIR`/`GIT_WORK_TREE` produced 117/117; no assertion or test was disabled.
+The earlier reported MSVC bundled blocker is superseded by the successful
+standard bundled build above.
+
+Windows OFF/package receipt SHA-256:
+`2a3712ba27d99bb3515a512c164131521c8db111dc6fdfafacfd2f528432c3cd`.
+Final outcomes are appended when complete, not inferred from older green
+workflows. Benchmark and populated cross-version fixtures remain at
+`C:/tmp/current-screen-evidence-20261130/`; no unique logs were cleaned.
+
+### Open findings and explicit NOT RUN
+
+- Failed state-heavy fresh-process Current gate; full declared screen and
+  paired sync-write/correction performance comparison remain incomplete.
+- No beyond-65536/P4-5 evidence, public durable API or installed durable
+  consumer claim. Public read-only/import consumers are not a public durable
+  profile. A separate stacked Draft is conditional on P4-4 acceptance.
+- Controlled cold OS-cache, device/power-loss tests and valuable-v1-data
+  activation inventory are NOT RUN. Process termination is not power-loss proof.
+- No production activation, database deletion, migration, release or #706 merge.

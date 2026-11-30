@@ -20,8 +20,11 @@ checked review projection. P4-1 executable evidence and its unrun gates are
 tracked in the [qualification note](experiments/2026-11-25-conversation-durable-p4-1.md).
 P4-2 crash/race qualification and P4-3 private corrections/frontiers are integrated
 through #702/#703. P4-4 adds coordinated state-event admission and bounded
-Current in a separate internal Draft; Current measurements and full scale remain
-later gates. Complete state-event admission follows the owner-approved
+Current in a separate internal Draft. The
+[dated qualification](experiments/2026-11-27-conversation-durable-p4-4.md)
+records measured full-fold/cache results and a HOLD for state-heavy fresh-process
+latency; full scale/public-profile qualification remains gated. Complete
+state-event admission follows the owner-approved
 [exact DTO/witness2/read-only delta](conversation-durable-admission-v2-proposal.md).
 The owner accepted exact proposal `aa0bae40` and authorized implementation on
 fresh experimental environments. The grammar below describes the integrated
@@ -592,6 +595,7 @@ measured peak-heap/RSS guarantees.
 | Strategy | Advantage | Cost / acceptance issue |
 | --- | --- | --- |
 | Bounded full fold | Smallest implementation, oracle-like reconstruction | Repeats full input work on every output page; no long-dialogue SLA |
+| Optional immutable instance-local fold cache | Reuses one exact-frontier completed fold; no DBI/write path | Bounded ownership, fresh authorization and baseline fallback; first fold remains expensive |
 | Materialized Current | Small hot-page reads | Atomic projection updates, corrections/branches, historical version retention; new measured DBI delta |
 | Periodic checkpoints | Amortized prefix reconstruction | Checkpoint schema/frontier/invalidation, tail folds and retention; separate measured DBI delta |
 
@@ -604,6 +608,15 @@ tombstone, edit-after-tombstone Ambiguous, explicit Restore selecting old
 content, snapshots, tools/unresolved and pinned historical frontier.
 On incomplete input fold return BudgetExhausted with no unqualified Current
 output. A partial output page does not make a partial-input fold valid.
+
+The 2026-11-30 execution screens a default-disabled cache (64 MiB cap) over
+the same three DBI, keyed by instance/incarnation/conversation/scope/policy and
+exact frontier. It improves repeated pages without promoting derived state to
+evidence or weakening input/output limits. Eviction is reconstructible; tokens
+do not own snapshots. This is not a production strategy selection: the failed
+state-heavy first-page gate keeps P4-4 on HOLD. See the experiment for exact
+SHAs, measured memory/latency and unexecuted regimes. No persisted projection
+or checkpoint schema is approved by this update.
 
 ## 7. Deterministic failure, crash and concurrency qualification
 
