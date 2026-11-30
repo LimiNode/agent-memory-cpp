@@ -177,3 +177,36 @@ workflows. Benchmark and populated cross-version fixtures remain at
 - Controlled cold OS-cache, device/power-loss tests and valuable-v1-data
   activation inventory are NOT RUN. Process termination is not power-loss proof.
 - No production activation, database deletion, migration, release or #706 merge.
+
+### 2026-11-30 follow-up: fault isolation, phase profile and oracle closure
+
+The hosted MSVC Release timeout at `06b77ee3` was reproduced as a scheduling
+reliability risk, not as a semantic failure: the same 788 allocation ordinals
+pass locally when the five operation matrices are registered as five independent
+CTest cases, each retaining the original 120-second timeout. The matrices still
+perform synchronous fixture creation, every real `bad_alloc` ordinal, raw
+three-DBI rollback checks, reopen/replay, retry, conflict and owning-result
+assertions. Three MSVC repeats were 15/15; GNU was 5/5. Local phase totals show
+fixture setup and reopen dominate, but the runner-specific hosted variance is
+not proven. See the source-bound external receipt
+`E:/_repoz/agent-memory-workspaces/p4-4-release-fault-v1/README.md`.
+
+An opt-in diagnostic profiler was added for Current. On the existing 2048-root,
+eight-edit fixture (18,432 events, page 32), an unprofiled fresh read measured
+about 240 ms and the profiled read about 252 ms; the latter is diagnostic only
+and must not be used for the 100 ms serving gate. The unprofiled work was
+55,298 physical rows, 18,432 frame decodes and 17.5 MiB raw bytes. One sample's
+exclusive diagnostic phases were approximately row lookup 66.4 ms, row
+validation 113.1 ms, frame decode 45.2 ms, fold 27.5 ms, cache promotion 1.8
+ms and output 0.15 ms. The phase hook is disabled by default and performs no
+clock reads in the normal serving path.
+
+The benchmark now has a separate `verify` process. It reconstructs the unchanged
+in-memory authored oracle, checks canonical history lineage, compares complete
+Current pages including identity, exact content, status, references, origin
+metadata and continuation shape, and covers 25/50/75% plus latest frontiers and
+isolated first pages. Verification runs before timing in a fresh process, checks
+that the database hash is unchanged, and refuses to treat declined reads as
+successful timing samples. The comparator has 13 negative semantic controls.
+Timed query execution remains separate and its results are not presented as a
+substitute for the outside-timer oracle verification.

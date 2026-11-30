@@ -157,7 +157,7 @@ cmake -S tools/conversation-qualification -B .build/current-screen -G Ninja \
 cmake --build .build/current-screen --target conversation-current-screen
 python tools/conversation-qualification/run_current_screen.py \
   --exe .build/current-screen/conversation-current-screen \
-  --database .artifacts/current-new.mdbx --roots 2048 --create \
+  --database .artifacts/current-new.mdbx --roots 2048 --regime plain --create \
   --cache-mib 64 --output .artifacts/current-new-receipts \
   --source-commit "$(git rev-parse HEAD)"
 ```
