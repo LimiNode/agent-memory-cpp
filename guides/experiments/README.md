@@ -1,5 +1,9 @@
 # Experiment Notes
 
+For query-conditioned soft-token memory, external results and a future
+false-recall comparison, see the [Memorilla reference](2026-12-01-memorilla-latent-memory-reference.md).
+It is documentation-only research; local experiments are NOT RUN.
+
 `guides/experiments/` stores human-readable experiment records. These notes are
 not raw benchmark dumps; they are compact research logs that explain why a run
 was performed, what was expected, what happened, and what should be checked
