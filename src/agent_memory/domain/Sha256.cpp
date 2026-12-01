@@ -16,6 +16,15 @@ constexpr std::array<std::uint32_t, 64> K{{
     0x748F82EEU,0x78A5636FU,0x84C87814U,0x8CC70208U,0x90BEFFFAU,0xA4506CEBU,0xBEF9A3F7U,0xC67178F2U
 }};
 constexpr std::uint32_t rotr(std::uint32_t x, unsigned n) { return (x >> n) | (x << (32U - n)); }
+// Eight rotated argument calls avoid the per-round register-shuffle assignments.
+// Unsigned arithmetic, schedule, constants and digest representation are unchanged.
+inline void sha_round(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t& d,
+    std::uint32_t e, std::uint32_t f, std::uint32_t g, std::uint32_t& h, std::uint32_t word) noexcept {
+    const auto first = h + (rotr(e, 6U) ^ rotr(e, 11U) ^ rotr(e, 25U)) + ((e & f) ^ ((~e) & g)) + word;
+    const auto second = (rotr(a, 2U) ^ rotr(a, 13U) ^ rotr(a, 22U)) + ((a & b) ^ (a & c) ^ (b & c));
+    d += first;
+    h = first + second;
+}
 }
 
 Sha256Accumulator::Sha256Accumulator() noexcept
@@ -39,14 +48,15 @@ void Sha256Accumulator::process_block(const std::uint8_t* block) noexcept {
     }
     auto a = m_state[0]; auto b = m_state[1]; auto c = m_state[2]; auto d = m_state[3];
     auto e = m_state[4]; auto f = m_state[5]; auto g = m_state[6]; auto h = m_state[7];
-    for(unsigned i = 0; i < 64U; ++i) {
-        const auto s1 = rotr(e, 6U) ^ rotr(e, 11U) ^ rotr(e, 25U);
-        const auto choose = (e & f) ^ ((~e) & g);
-        const auto first = h + s1 + choose + K[i] + w[i];
-        const auto s0 = rotr(a, 2U) ^ rotr(a, 13U) ^ rotr(a, 22U);
-        const auto majority = (a & b) ^ (a & c) ^ (b & c);
-        const auto second = s0 + majority;
-        h = g; g = f; f = e; e = d + first; d = c; c = b; b = a; a = first + second;
+    for(unsigned i = 0; i < 64U; i += 8U) {
+        sha_round(a, b, c, d, e, f, g, h, K[i] + w[i]);
+        sha_round(h, a, b, c, d, e, f, g, K[i + 1U] + w[i + 1U]);
+        sha_round(g, h, a, b, c, d, e, f, K[i + 2U] + w[i + 2U]);
+        sha_round(f, g, h, a, b, c, d, e, K[i + 3U] + w[i + 3U]);
+        sha_round(e, f, g, h, a, b, c, d, K[i + 4U] + w[i + 4U]);
+        sha_round(d, e, f, g, h, a, b, c, K[i + 5U] + w[i + 5U]);
+        sha_round(c, d, e, f, g, h, a, b, K[i + 6U] + w[i + 6U]);
+        sha_round(b, c, d, e, f, g, h, a, K[i + 7U] + w[i + 7U]);
     }
     m_state[0] += a; m_state[1] += b; m_state[2] += c; m_state[3] += d;
     m_state[4] += e; m_state[5] += f; m_state[6] += g; m_state[7] += h;

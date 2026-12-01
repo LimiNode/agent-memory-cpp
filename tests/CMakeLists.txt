@@ -9,6 +9,10 @@ target_link_libraries(agent_memory_smoke
 
 add_test(NAME agent_memory_smoke COMMAND agent_memory_smoke)
 
+add_executable(agent_memory_sha256_test domain/sha256_test.cpp)
+target_link_libraries(agent_memory_sha256_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_sha256_test COMMAND agent_memory_sha256_test)
+
 add_executable(agent_memory_conversation_durable_codec_test
     storage/conversation_durable_codec_test.cpp)
 target_link_libraries(agent_memory_conversation_durable_codec_test PRIVATE agent_memory::agent_memory)
