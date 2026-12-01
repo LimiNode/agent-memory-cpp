@@ -495,10 +495,12 @@ struct MdbxConversationDurable::Impl final {
     }
 
     std::optional<RevisionRow> revision(MDBX_txn* txn, const Profile& profile, const EntryRef& ref,
-        const ScopeId& scope, Work& work) const {
+        const ScopeId& scope, Work& work, const std::optional<ByteView>& fetched = std::nullopt) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
         const auto key = encode_revision_key({ref.conversation.id, ref.entry, ref.revision});
-        const auto raw = get(txn, dbis[1], key, work,
+        // A selected cursor value already passed the physical visit budget.
+        // It borrows the same active transaction; integrity is still checked below.
+        const auto raw = fetched ? fetched : get(txn, dbis[1], key, work,
             profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes, CurrentReadPhase::RevisionGet);
         if(!raw) return std::nullopt;
         work.prepare(sum(sum(raw->size, sum(raw->size, raw->size)), object_reserve(profile.descriptor.codec)));
@@ -530,7 +532,7 @@ struct MdbxConversationDurable::Impl final {
     }
 
     std::optional<EntryRef> latest(MDBX_txn* txn, const Profile& profile,
-        const ConversationRef& ref, EntryId entry, Work& work) const {
+        const ConversationRef& ref, EntryId entry, Work& work, std::optional<ByteView>* fetched = nullptr) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
         const auto start = encode_revision_key({ref.id, entry, EventRevision{kMax}});
         Cursor cursor(txn, dbis[1], work.phase_profile);
@@ -550,6 +552,7 @@ struct MdbxConversationDurable::Impl final {
             std::memcmp(key.iov_base, start.data(), 18) != 0) return std::nullopt;
         work.visit(view(key), view(raw), profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
         const auto physical = decode_revision_key(view(key));
+        if(fetched) *fetched = view(raw);
         return EntryRef{ref, physical.entry, physical.revision};
     }
 
@@ -1275,11 +1278,13 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     fold.retained_content_bytes = 0;
                     fold.content_bytes = 0;
                 };
-                auto selected = latest(txn.handle(), profile, ref, EntryId{entry}, work);
+                std::optional<ByteView> fetched;
+                auto selected = latest(txn.handle(), profile, ref, EntryId{entry}, work, &fetched);
                 if(!selected) corrupt();
                 std::optional<RevisionRow> row;
                 for(;;) {
-                    row = revision(txn.handle(), profile, *selected, access.scope, work);
+                    row = revision(txn.handle(), profile, *selected, access.scope, work,
+                        std::exchange(fetched, std::nullopt));
                     if(!row) corrupt();
                     if(row->generation <= frontier) break;
                     if(selected->revision.value() == 1) { row.reset(); break; }
