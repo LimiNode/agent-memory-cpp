@@ -126,41 +126,6 @@ std::optional<ConversationCorrectionReceipt> public_receipt(const RevisionRow& r
     return ConversationCorrectionReceipt{row.receipt->previous_revision, row.receipt->reason_code};
 }
 
-// Exclusive, opt-in phase diagnostics; no clock reads in the default path.
-class CurrentPhaseProfile final {
-public:
-    CurrentPhaseProfile(CurrentReadWork& report, bool enabled) noexcept : m_report(report), m_enabled(enabled) {
-        if(m_enabled) m_start = now();
-    }
-    ~CurrentPhaseProfile() { if(m_enabled) enter(m_phase); }
-    CurrentReadPhase enter(CurrentReadPhase phase) noexcept {
-        const auto previous = m_phase;
-        if(m_enabled) {
-            const auto end = now();
-            m_report.phase_nanoseconds[static_cast<std::size_t>(previous)] += static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(end - m_start).count());
-            m_start = end;
-        }
-        m_phase = phase;
-        return previous;
-    }
-private:
-    std::chrono::steady_clock::time_point now() noexcept {
-        ++m_report.phase_clock_reads;
-        return std::chrono::steady_clock::now();
-    }
-    CurrentReadWork& m_report;
-    bool m_enabled;
-    CurrentReadPhase m_phase = CurrentReadPhase::Setup;
-    std::chrono::steady_clock::time_point m_start{};
-};
-struct CurrentPhaseScope final {
-    CurrentPhaseProfile* profile;
-    CurrentReadPhase previous;
-    CurrentPhaseScope(CurrentPhaseProfile* input, CurrentReadPhase phase) noexcept : profile(input),
-        previous(input ? input->enter(phase) : phase) {}
-    ~CurrentPhaseScope() { if(profile) profile->enter(previous); }
-};
 // Counts physical rows/bytes before any copies. Persistent preparation charges
 // are conservative; bounded bucket scratch is reused one row at a time.
 struct Work final {
@@ -255,8 +220,8 @@ std::uint64_t content_live_bytes(const ConversationContent& content) {
 }
 
 std::optional<ByteView> get(MDBX_txn* txn, MDBX_dbi dbi, const ByteBuffer& key, Work& work,
-    std::uint64_t max_value_bytes) {
-    const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
+    std::uint64_t max_value_bytes, CurrentReadPhase kind = CurrentReadPhase::RowLookup) {
+    const CurrentPhaseScope phase(work.phase_profile, kind);
     auto k = val(view(key));
     MDBX_val value{};
     const auto code = mdbx_get(txn, dbi, &k, &value);
@@ -273,13 +238,20 @@ void put(MDBX_txn* txn, MDBX_dbi dbi, const ByteBuffer& key, const ByteBuffer& v
 }
 class Cursor final {
 public:
-    Cursor(MDBX_txn* txn, MDBX_dbi dbi) { checked(mdbx_cursor_open(txn, dbi, &m_cursor)); }
-    ~Cursor() { mdbx_cursor_close(m_cursor); }
+    Cursor(MDBX_txn* txn, MDBX_dbi dbi, CurrentPhaseProfile* phases = nullptr) : m_phases(phases) {
+        const CurrentPhaseScope phase(m_phases, CurrentReadPhase::CursorLifetime);
+        checked(mdbx_cursor_open(txn, dbi, &m_cursor));
+    }
+    ~Cursor() {
+        const CurrentPhaseScope phase(m_phases, CurrentReadPhase::CursorLifetime);
+        mdbx_cursor_close(m_cursor);
+    }
     Cursor(const Cursor&) = delete;
     Cursor& operator=(const Cursor&) = delete;
     MDBX_cursor* handle() const { return m_cursor; }
 private:
     MDBX_cursor* m_cursor = nullptr;
+    CurrentPhaseProfile* m_phases;
 };
 
 void validate_environment(const DurableOptions& options, MDBX_txn* txn, bool writing) {
@@ -527,11 +499,14 @@ struct MdbxConversationDurable::Impl final {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
         const auto key = encode_revision_key({ref.conversation.id, ref.entry, ref.revision});
         const auto raw = get(txn, dbis[1], key, work,
-            profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
+            profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes, CurrentReadPhase::RevisionGet);
         if(!raw) return std::nullopt;
         work.prepare(sum(sum(raw->size, sum(raw->size, raw->size)), object_reserve(profile.descriptor.codec)));
-        auto row = stored([&profile, &key, &raw] {
-            return decode_revision_row(unwrap_value(profile, TableKind::Events, view(key), *raw));
+        auto row = stored([&profile, &key, &raw, &work] {
+            const auto body = unwrap_value(profile, TableKind::Events, view(key), *raw,
+                kMaxPhysicalBytes, work.phase_profile);
+            const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RevisionFraming);
+            return decode_revision_row(body, kMaxPhysicalBytes, work.phase_profile);
         });
         if(!row.generation || row.generation > profile.generation ||
             ref.revision.value() > profile.quotas.revisions_per_entry) corrupt();
@@ -540,10 +515,13 @@ struct MdbxConversationDurable::Impl final {
             row.receipt->previous_revision.value() != ref.revision.value() - 1)) corrupt();
         static_cast<void>(scope); // Envelope identity is checked only when decode work is permitted.
         const auto generation_key = encode_generation_key(row.generation);
-        const auto generation_raw = get(txn, dbis[1], generation_key, work, kMaxGenerationValueBytes);
+        const auto generation_raw = get(txn, dbis[1], generation_key, work, kMaxGenerationValueBytes,
+            CurrentReadPhase::GenerationLookup);
         if(!generation_raw) corrupt();
-        const auto generation = stored([&profile, &generation_key, &generation_raw] {
-            return decode_generation_row(unwrap_value(profile, TableKind::Events, view(generation_key), *generation_raw));
+        const CurrentPhaseScope generation_phase(work.phase_profile, CurrentReadPhase::GenerationValidation);
+        const auto generation = stored([&profile, &generation_key, &generation_raw, &work] {
+            return decode_generation_row(unwrap_value(profile, TableKind::Events, view(generation_key), *generation_raw,
+                kMaxPhysicalBytes, work.phase_profile));
         });
         if(generation.kind != (is_original ? GenerationKind::Import : GenerationKind::Correction) ||
             generation.conversation != ref.conversation ||
@@ -555,15 +533,18 @@ struct MdbxConversationDurable::Impl final {
         const ConversationRef& ref, EntryId entry, Work& work) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
         const auto start = encode_revision_key({ref.id, entry, EventRevision{kMax}});
-        Cursor cursor(txn, dbis[1]);
+        Cursor cursor(txn, dbis[1], work.phase_profile);
         auto key = val(view(start));
         MDBX_val raw{};
-        auto code = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_SET_RANGE);
-        if(code == MDBX_NOTFOUND) code = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_LAST);
-        else if(code == MDBX_SUCCESS && (key.iov_len != start.size() ||
-            std::memcmp(key.iov_base, start.data(), start.size()) != 0)) {
-            code = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_PREV);
-        }
+        const auto code = [&] {
+            const CurrentPhaseScope seek_phase(work.phase_profile, CurrentReadPhase::CursorSeek);
+            auto result = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_SET_RANGE);
+            if(result == MDBX_NOTFOUND) result = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_LAST);
+            else if(result == MDBX_SUCCESS && (key.iov_len != start.size() ||
+                std::memcmp(key.iov_base, start.data(), start.size()) != 0))
+                result = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_PREV);
+            return result;
+        }();
         if(code != MDBX_SUCCESS && code != MDBX_NOTFOUND) checked(code);
         if(code == MDBX_NOTFOUND || key.iov_len < 18 ||
             std::memcmp(key.iov_base, start.data(), 18) != 0) return std::nullopt;

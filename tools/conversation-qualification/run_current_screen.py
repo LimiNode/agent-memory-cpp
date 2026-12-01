@@ -113,6 +113,10 @@ def main():
                "oracle_verification": verification["result"], "oracle_verification_sha256": sha256(args.output / "oracle-verification.json"),
                "verified_database_sha256": database_hash,
                "query": query["result"], "fresh_process_samples": len(fresh),
+               "percentile_estimator": "sorted[floor(p*(n-1))], zero-based; n=10 p95 is ninth order statistic",
+               "fresh_open_plus_first_page_samples_ms": [item["result"]["open_ms"] +
+                   item["result"]["page"]["p95_ms"] for item in fresh],
+               "fresh_open_plus_first_page_max_ms": max(times) if times else None,
                "fresh_open_plus_first_page_p95_ms": times[int(.95 * (len(times) - 1))] if times else None,
                "cold_cache": "NOT RUN", "database_after_sha256": database_after_hash}
     write_new(args.output / "summary.json", summary)

@@ -4,6 +4,7 @@
 
 // Private physical grammar. Owner: guides/conversation-durable-physical-contract.md.
 #include <agent_memory/ingestion/ConversationSourceImporter.hpp>
+#include "ConversationReadDiagnosticsInternal.hpp"
 
 #include <array>
 #include <stdexcept>
@@ -110,7 +111,8 @@ void decode_profile_key(ByteView);
 [[nodiscard]] ByteBuffer encode_conversation_row(const ConversationRow&, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ConversationRow decode_conversation_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_revision_row(const RevisionRow&, std::size_t max_bytes = kMaxPhysicalBytes);
-[[nodiscard]] RevisionRow decode_revision_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
+[[nodiscard]] RevisionRow decode_revision_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes,
+    CurrentPhaseProfile* phases = nullptr);
 [[nodiscard]] ByteBuffer encode_source_row(const SourceRow&, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] SourceRow decode_source_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_generation_row(const GenerationRow&);
@@ -120,7 +122,7 @@ void decode_profile_key(ByteView);
 [[nodiscard]] ByteBuffer wrap_value(const Profile&, TableKind, ByteView key, ByteView body,
     std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteView unwrap_value(const Profile&, TableKind, ByteView key, ByteView value,
-    std::size_t max_bytes = kMaxPhysicalBytes);
+    std::size_t max_bytes = kMaxPhysicalBytes, CurrentPhaseProfile* phases = nullptr);
 // Bootstrap only: bounded profile decoding followed by its complete integrity check.
 [[nodiscard]] Profile decode_profile_value(ByteView value);
 

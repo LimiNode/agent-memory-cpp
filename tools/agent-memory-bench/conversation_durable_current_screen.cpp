@@ -539,7 +539,10 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
         << ",\"allocations\":" << allocations << ",\"cumulative_requested_bytes\":" << allocated_bytes
         << ",\"peak_rss_before_bytes\":" << rss_before << ",\"peak_rss_bytes\":" << peak_rss() << ',';
 #if AGENT_MEMORY_QUALIFICATION_CURRENT_PHASES
-    constexpr const char* phase_names[] = {"setup", "row_lookup", "row_validation", "frame_decode", "fold", "cache_promotion", "output"};
+    constexpr const char* phase_names[] = {"setup", "row_lookup", "row_validation", "frame_decode", "fold",
+        "cache_promotion", "output", "cursor_lifetime", "cursor_seek", "revision_get", "generation_lookup",
+        "digest", "physical_framing", "revision_framing", "frame_copy", "generation_validation"};
+    static_assert(std::size(phase_names) == static_cast<std::size_t>(cd::CurrentReadPhase::Count));
     std::cout << "\"diagnostic_phase_clock_reads\":" << phase_clock_reads << ",\"diagnostic_phase_nanoseconds\":{";
     for(std::size_t i = 0; i < phase_nanoseconds.size(); ++i) {
         if(i) std::cout << ',';

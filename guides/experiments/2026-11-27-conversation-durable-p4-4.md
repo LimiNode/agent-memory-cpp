@@ -195,7 +195,8 @@ An opt-in diagnostic profiler was added for Current. On the existing 2048-root,
 eight-edit fixture (18,432 events, page 32), an unprofiled fresh read measured
 about 240 ms and the profiled read about 252 ms; the latter is diagnostic only
 and must not be used for the 100 ms serving gate. The unprofiled work was
-55,298 physical rows, 18,432 frame decodes and 17.5 MiB raw bytes. One sample's
+55,298 physical rows, 18,432 frame decodes and 17,525,646 raw bytes
+(approximately 16.7 MiB / 17.5 MB). One sample's
 exclusive diagnostic phases were approximately row lookup 66.4 ms, row
 validation 113.1 ms, frame decode 45.2 ms, fold 27.5 ms, cache promotion 1.8
 ms and output 0.15 ms. The phase hook is disabled by default and performs no
@@ -207,6 +208,6 @@ Current pages including identity, exact content, status, references, origin
 metadata and continuation shape, and covers 25/50/75% plus latest frontiers and
 isolated first pages. Verification runs before timing in a fresh process, checks
 that the database hash is unchanged, and refuses to treat declined reads as
-successful timing samples. The comparator has 13 negative semantic controls.
+successful timing samples. The comparator has 14 negative semantic controls.
 Timed query execution remains separate and its results are not presented as a
 substitute for the outside-timer oracle verification.

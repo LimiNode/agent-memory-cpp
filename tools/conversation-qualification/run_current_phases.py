@@ -60,6 +60,13 @@ def main():
     if after_hash != database_hash:
         raise RuntimeError("phase probe changed the verified database")
     summary = {
+        "percentile_estimator": "sorted[floor(p*(n-1))], zero-based; n=10 p95 is ninth order statistic",
+        "unprofiled_fresh_samples_ms": [total(x) for x in samples[0]],
+        "profiled_fresh_samples_ms": [total(x) for x in samples[1]],
+        "unprofiled_fresh_max_ms": max(total(x) for x in samples[0]),
+        "profiled_fresh_max_ms": max(total(x) for x in samples[1]),
+        "profiled_digest_calls": samples[1][0].get("digest_calls"),
+        "profiled_digest_bytes": samples[1][0].get("digest_bytes"),
         "unprofiled_fresh_open_plus_first_page_p95_ms": p95([total(x) for x in samples[0]]),
         "profiled_fresh_open_plus_first_page_p95_ms": p95([total(x) for x in samples[1]]),
         "unprofiled_read_median_ms": statistics.median(x["read_ms"] for x in samples[0]),

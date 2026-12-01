@@ -144,8 +144,9 @@ public:
         if(!is_valid_conversation_namespace(text_view(value))) fail();
         return m_own ? std::string{text_view(value)} : std::string{};
     }
-    ByteBuffer buffer(std::size_t maximum = kMaxPhysicalBytes) {
+    ByteBuffer buffer(std::size_t maximum = kMaxPhysicalBytes, CurrentPhaseProfile* phases = nullptr) {
         const auto value = blob(maximum);
+        const CurrentPhaseScope phase(phases, CurrentReadPhase::FrameCopy);
         return m_own && value.size ? ByteBuffer{value.data, value.data + value.size} : ByteBuffer{};
     }
     std::int64_t i64() {
@@ -652,14 +653,14 @@ ByteBuffer encode_revision_row(const RevisionRow& value, std::size_t maximum) {
         }); out.blob(bytes(value.frame), kMaxConversationEntryBytes);
     });
 }
-RevisionRow decode_revision_row(ByteView value, std::size_t maximum) {
-    return decode(value, maximum, [](Reader& in) {
+RevisionRow decode_revision_row(ByteView value, std::size_t maximum, CurrentPhaseProfile* phases) {
+    return decode(value, maximum, [phases](Reader& in) {
         RevisionRow row; row.generation = in.nonzero();
         if(in.presence()) {
             const auto revision = EventRevision{in.nonzero()}; auto reason = in.text(128);
             if(in.owns() && !reason_valid(reason)) fail();
             row.receipt = CorrectionReceipt{revision, std::move(reason)};
-        } row.frame = in.buffer(kMaxConversationEntryBytes); return row;
+        } row.frame = in.buffer(kMaxConversationEntryBytes, phases); return row;
     });
 }
 ByteBuffer encode_source_row(const SourceRow& value, std::size_t maximum) {
@@ -719,9 +720,14 @@ ByteBuffer wrap_value(const Profile& profile, TableKind table, ByteView key, Byt
         out.u16(1); out.blob(body); out.raw({digest.data(), digest.size()});
     });
 }
-ByteView unwrap_value(const Profile& profile, TableKind table, ByteView key, ByteView value, std::size_t maximum) {
+ByteView unwrap_value(const Profile& profile, TableKind table, ByteView key, ByteView value, std::size_t maximum,
+    CurrentPhaseProfile* phases) {
+    const CurrentPhaseScope framing(phases, CurrentReadPhase::PhysicalFraming);
     check_key(table, key);
     const auto body = value_body(value, maximum);
+    const CurrentPhaseScope digest_phase(phases, CurrentReadPhase::Digest);
+    if(phases) phases->digest(4 + std::char_traits<char>::length(kSchemaMarker) + 4 +
+        profile.allocation_namespace.size() + profile.incarnation.size() + 1 + 4 + key.size + 2 + 4 + body.size);
     const auto expected = value_digest(profile, table, key, body);
     if(!std::equal(expected.begin(), expected.end(), value.data + value.size - expected.size())) fail();
     return body;

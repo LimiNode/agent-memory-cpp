@@ -23,6 +23,8 @@ void observe(const cd::CurrentReadWork& work) noexcept {
     g_work.raw_bytes += work.raw_bytes;
     g_work.phase_clock_reads += work.phase_clock_reads;
     g_work.transaction_nanoseconds += work.transaction_nanoseconds;
+    g_work.digest_calls += work.digest_calls;
+    g_work.digest_bytes += work.digest_bytes;
     for(std::size_t index = 0; index < work.phase_nanoseconds.size(); ++index)
         g_work.phase_nanoseconds[index] += work.phase_nanoseconds[index];
 }
@@ -76,13 +78,15 @@ int main(int argc, char** argv) {
         require(phase_total <= g_work.transaction_nanoseconds, "exclusive phase durations overlap");
         require(profile || (!phase_total && !g_work.phase_clock_reads), "disabled profiler read phase clocks");
         constexpr const char* names[] = {"setup", "row_lookup", "row_validation", "frame_decode", "fold",
-            "cache_promotion", "output"};
+            "cache_promotion", "output", "cursor_lifetime", "cursor_seek", "revision_get", "generation_lookup",
+            "digest", "physical_framing", "revision_framing", "frame_copy", "generation_validation"};
         static_assert(std::size(names) == static_cast<std::size_t>(cd::CurrentReadPhase::Count));
         std::cout << "{\"mode\":\"phase-probe\",\"profile_enabled\":" << profile << ",\"open_ms\":" << open_ms
             << ",\"read_ms\":" << read_ms << ",\"messages\":" << result.messages.size()
             << ",\"generation\":" << result.commit_generation << ",\"physical_rows\":" << g_work.physical_rows
             << ",\"frame_decodes\":" << g_work.frame_decodes << ",\"raw_bytes\":" << g_work.raw_bytes
             << ",\"phase_clock_reads\":" << g_work.phase_clock_reads
+            << ",\"digest_calls\":" << g_work.digest_calls << ",\"digest_bytes\":" << g_work.digest_bytes
             << ",\"transaction_ns\":" << g_work.transaction_nanoseconds << ",\"phase_ns\":{";
         for(std::size_t index = 0; index < std::size(names); ++index) {
             if(index) std::cout << ',';
