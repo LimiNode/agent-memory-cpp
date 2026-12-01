@@ -508,7 +508,10 @@ struct MdbxConversationDurable::Impl final {
         const ScopeId& scope, Work& work, const std::optional<ByteView>& fetched = std::nullopt,
         const Sha256Accumulator* digest_prefix = nullptr) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
-        const auto key = revision_key_bytes({ref.conversation.id, ref.entry, ref.revision});
+        const auto key = [&] {
+            if constexpr(Borrowed) return revision_key_bytes({ref.conversation.id, ref.entry, ref.revision});
+            else return encode_revision_key({ref.conversation.id, ref.entry, ref.revision});
+        }();
         // A selected cursor value already passed the physical visit budget.
         // It borrows the same active transaction; integrity is still checked below.
         const auto raw = fetched ? fetched : get(txn, dbis[1], view(key), work,
@@ -528,7 +531,10 @@ struct MdbxConversationDurable::Impl final {
         if(is_original ? row.receipt.has_value() : (!row.receipt ||
             row.receipt->previous_revision.value() != ref.revision.value() - 1)) corrupt();
         static_cast<void>(scope); // Envelope identity is checked only when decode work is permitted.
-        const auto generation_key = generation_key_bytes(row.generation);
+        const auto generation_key = [&] {
+            if constexpr(Borrowed) return generation_key_bytes(row.generation);
+            else return encode_generation_key(row.generation);
+        }();
         const auto generation_raw = get(txn, dbis[1], view(generation_key), work, kMaxGenerationValueBytes,
             CurrentReadPhase::GenerationLookup);
         if(!generation_raw) corrupt();
@@ -543,11 +549,15 @@ struct MdbxConversationDurable::Impl final {
         return row;
     }
 
+    template<bool Borrowed = false>
     std::optional<EntryRef> latest(MDBX_txn* txn, const Profile& profile,
         const ConversationRef& ref, EntryId entry, Work& work, std::optional<ByteView>* fetched = nullptr,
         MDBX_cursor* reused_cursor = nullptr) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
-        const auto start = revision_key_bytes({ref.id, entry, EventRevision{kMax}});
+        const auto start = [&] {
+            if constexpr(Borrowed) return revision_key_bytes({ref.id, entry, EventRevision{kMax}});
+            else return encode_revision_key({ref.id, entry, EventRevision{kMax}});
+        }();
         std::optional<Cursor> owned_cursor;
         if(!reused_cursor) {
             owned_cursor.emplace(txn, dbis[1], work.phase_profile);
@@ -1300,7 +1310,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     fold.content_bytes = 0;
                 };
                 std::optional<ByteView> fetched;
-                auto selected = latest(txn.handle(), profile, ref, EntryId{entry}, work, &fetched,
+                auto selected = latest<true>(txn.handle(), profile, ref, EntryId{entry}, work, &fetched,
                     current_cursor.handle());
                 if(!selected) corrupt();
                 std::optional<RevisionRowView> row;
