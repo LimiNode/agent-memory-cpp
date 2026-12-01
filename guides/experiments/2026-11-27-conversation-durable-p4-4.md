@@ -211,3 +211,90 @@ that the database hash is unchanged, and refuses to treat declined reads as
 successful timing samples. The comparator has 14 negative semantic controls.
 Timed query execution remains separate and its results are not presented as a
 substitute for the outside-timer oracle verification.
+
+## 2026-12-01 Cold Current optimization qualification
+
+**HOLD remains.** The accepted baseline is
+`6dc1d5944a447d5eeee57c2a77374c63d376b406`; optimized backend/SHA/test source is
+`afdd08f35aedf2802d5315b6dff802e408bf13cf`. The
+[dated Current screen](2026-11-24-conversation-durable-current-plan.md#2026-12-01-cold-current-optimization-local-improvements-hold-retained)
+and [compact receipt](2026-12-01-current-optimization.receipt.json) record the
+eight cumulative ablation candidates, all fresh-process observations/maxima,
+thirteen complete formal regimes, refined phase attribution and separate
+resident-memory sampling. Raw artifacts and build/test logs are retained at
+`E:/_repoz/agent-memory-cpp/.artifacts/2026-12-01-current-optimization-v1/`.
+
+The rotating edit8 baseline/combined p95 is 272.139/216.800 ms. The final
+independent formal candidate screen gives **206.494 ms**, still above the
+unchanged 100 ms criterion; repeated edit8 pages are 0.094 ms p95. Do not mix
+these batches into a more favorable speedup ratio. The prior 320-to-252 ms
+change in qualification runs was not an algorithmic optimization. The cache
+remains opt-in/default zero, capped at 64 MiB. No serving-envelope narrowing,
+fourth DBI, persistent checkpoint, checksum change, migration, production
+activation, merge or P4-5 work is included.
+
+### Regression, integrity and ownership checks
+
+- GNU MinGW 15.2 Release, MDBX ON / JSON OFF: full **119/119**, 86.67 s.
+- MSVC 19.44 Release, MDBX ON / JSON OFF: full **123/123**, 109.63 s.
+- MSVC Release, MDBX OFF / JSON OFF: full **66/66**, 11.22 s.
+- The five fault cases retain 120-second timeouts and all original actual
+  ordinals: GNU **18/58/70/70/84 = 300**; MSVC
+  **21/130/193/189/255 = 788**. Every injected failure remains precommit rollback,
+  with raw three-DBI, reopen/replay and retry checks. The fixed-key optimization
+  is scoped to Current rather than reducing writer fault coverage.
+- Complete durable golden/corruption, crash/concurrent admission, historical
+  frontier, correction, Restore ancestry, retained-memory and refused-budget
+  regressions pass in those full suites. The optimized traversal removes only
+  a duplicate physical fetch; generation and checksum validation remain.
+- SHA known answers cover independent binary/block-boundary vectors, million-a,
+  all incremental splits of a binary fixture, copied accumulator states,
+  repeated finish and empty update. The algorithm and persisted digest bytes
+  are unchanged. This host has no native CPUID SHA support; no hardware path or
+  new crypto dependency is present.
+- Borrowed/private revision decoding shares framing with owning decoding;
+  parity, every truncation, null/empty input, correction receipt and prefixed
+  versus unprefixed checksum/corruption controls pass. Owning AMCE/public
+  results are constructed before transaction exit; no borrowed view escapes.
+- Standalone comparator/runner controls: **2/2**, including all **14** semantic
+  negative controls and seven Python runner controls. An independent PowerShell
+  recomputation also confirms the receipt's estimators, maxima, oracle success
+  and immutable database hashes for eight ablations and thirteen formal regimes.
+- Windows C++17 installed consumers **6/6** and relocated consumers **6/6**
+  pass against the rebuilt MDBX-OFF package. All 155 installed public header
+  hashes match source; private headers are absent. Relocation uses a fresh
+  consumer build with the original prefix unavailable, and exported CMake files
+  contain no source/build/dependency paths. Header-manifest positive/expected
+  negative and package-version controls pass. This does not advertise an
+  installed public durable backend; that remains gated beyond P4-4.
+
+Read-only independent source review covers the optimization from `6dc1d594`
+through `afdd08f3`, including a separate SHA calculation review. It reports no
+actionable correctness findings; the suggestion to distinguish logical
+authenticated preimage bytes from actual SHA update bytes is incorporated.
+That review did not execute builds or measurements and does not close the
+serving gate. A further packaging guard explicitly rejects accidental install
+of the new private diagnostic header; it is excluded from installation and
+the public-header self-sufficiency manifest.
+
+ASan/UBSan and exact-head hosted CI/Packaging receipts are reported with their actual final outcomes in the
+[#706 handoff](https://github.com/LimiNode/agent-memory-cpp/pull/706).
+No success for an unfinished lane is inferred here. Earlier successful
+receipts above remain historical evidence, not substitutes for that handoff.
+
+### Open acceptance and next decision
+
+The 2048/edit8 first-page gate remains a measured failure, not a harness or CI
+problem. Separate sampled non-database memory remains below 64 MiB, but does
+not establish absence of unsampled peaks. Controlled cold OS cache, full
+factorial standalone optimization attribution, all declared Cartesian regimes,
+paired synchronous write/correction timing, beyond-65536 streaming/P4-5 and
+device power-loss qualification remain **NOT RUN**.
+
+The Current note contains only a measured proposal for a separately approved
+versioned checkpoint/materialization experiment. It explicitly requires an
+integrity-coverage decision rather than hiding corrupt retained canonical
+history behind a derived checkpoint, exact correction/frontier invalidation,
+oracle parity, bounded memory and the already fixed persistence/write gates.
+No new persistent format or source of truth is implemented. Owner review of
+that proposal is the next architectural decision; #706 stays Draft/HOLD.

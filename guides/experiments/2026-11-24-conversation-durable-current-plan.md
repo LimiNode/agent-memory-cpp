@@ -274,3 +274,219 @@ The cache is neither authoritative evidence nor a storage activation profile.
 The failed state-heavy fresh-process gate and incomplete declared regimes
 remain open. Owner direction is needed before narrowing the serving claim,
 relaxing a threshold, or approving a further optimization. P4-5 is not started.
+
+## 2026-12-01 Cold Current optimization: local improvements, HOLD retained
+
+Baseline is the accepted corrective pass
+`6dc1d5944a447d5eeee57c2a77374c63d376b406`. The earlier approximately
+320-to-252 ms difference was not evidence of an algorithmic optimization:
+that corrective pass changed qualification, not the serving algorithm. The
+controlled comparisons below are new measurements of actual implementation
+changes. No threshold, workload, physical schema or integrity check is relaxed.
+
+### Reproduction and bounded implementation delta
+
+The named host is `DESKTOP-R3KPOTS`, Xeon E5-2696 v3, 18 cores/36 threads,
+128 GiB RAM, Samsung 870 EVO SATA SSD, Windows 11 Pro 26100/NTFS, GNU MinGW
+15.2 `-O3` C++17. Dependency pins remain mdbx-containers
+`b28ce3a969ccde427e699cbb3ece74d35acc08c5` and libmdbx
+`fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`. Task-owned builds and tests did
+not run concurrently with these latency samples; this is not an exclusive-host
+or hardware-portable SLA. Fresh process still means **warm OS cache**;
+controlled cold OS-cache runs remain **NOT RUN**.
+
+Raw evidence is preserved under
+`E:/_repoz/agent-memory-cpp/.artifacts/2026-12-01-current-optimization-v1/`.
+`alternating-edit8/manifest.json` binds eight frozen source commits and
+executables, the host and database hash before measurement. The deterministic
+2048-root/eight-edit fixture is unchanged:
+`c35223ea03040163f551497f8f570c4b8aac21e0018b737aa658dd08edc10807`.
+Each binary independently verifies canonical history and Current against the
+unchanged authored oracle before timing. `run_current_ablations.py` rotates
+candidate order across ten fresh-process samples. Raw per-process results,
+oracle receipts and pre/post database hashes are retained; declined reads are
+not successful latency evidence.
+The [compact curated receipt](2026-12-01-current-optimization.receipt.json)
+includes all ablation/formal fresh-process observations, maxima, exact source
+and binary identities, raw summary hashes, work counters and memory results.
+
+The optimized serving source is
+`afdd08f35aedf2802d5315b6dff802e408bf13cf`; its frozen screen executable SHA-256
+is `a47a04213eeb5548a6543a12b35623f5841ef18edfa9eb0ee61f9abe5d0f6bb7`.
+Changes are private: reuse the already fetched revision value, one read-transaction
+cursor, fixed-size read keys, a transaction-scoped borrowed revision frame,
+copied immutable profile/table SHA prefix state, and an eight-round portable
+scalar SHA compression loop. Public pages still own their contents. Owning
+writer/correction paths retain their original key allocations; the fixed-array
+optimization is scoped to Current. No new dependency or hardware-specific path
+is added. All original digest bytes, generation checks, frontier selection,
+Restore ancestry and input/live/output budgets remain required.
+
+### Rotating cumulative ablation
+
+All times are open plus first-page milliseconds, page 32, extended fixture
+budgets and opt-in cache 64 MiB. The estimator is the existing
+`sorted[floor(p*(n-1))]`, zero-based: with ten observations p95 selects the
+ninth order statistic, **not** the maximum or an interpolated tail estimate.
+The maximum and all individual observations are retained. The diagnostic-build
+row below has its clocks disabled, as do all serving measurements.
+
+| Cumulative candidate / source | Median | p95 | Maximum | Physical rows | C++ allocations |
+|---|---:|---:|---:|---:|---:|
+| Accepted baseline `6dc1d594` | 263.027 | 272.139 | 348.413 | 55,298 | 94,222 |
+| Diagnostic partition only `529773e6` | 274.761 | 303.789 | 316.610 | 55,298 | 94,222 |
+| Reuse fetched value `9e38fd8d` | 253.451 | 268.540 | 268.680 | 36,866 | 94,222 |
+| + reused cursor `ee616323` | 247.425 | 260.432 | 279.015 | 36,866 | 94,222 |
+| + fixed keys `05049910` | 240.866 | 256.872 | 318.626 | 36,866 | 38,926 |
+| + borrowed frame `c99134cb` | 242.865 | 253.293 | 327.662 | 36,866 | 20,494 |
+| + prehashed prefix `ab281932` | 219.536 | 236.667 | 237.019 | 36,866 | 20,494 |
+| + scalar SHA `bee10c74` | 205.334 | 216.800 | 219.396 | 36,866 | 20,494 |
+
+These are incremental cumulative ablations, not a factorial experiment or
+proof of each optimization's standalone benefit against the original baseline.
+Small adjacent differences overlap host variance; do not rank them by one p95.
+The paired baseline-to-combination p95 reduction is approximately 20.3%, still
+far short of 100 ms. Physical raw bytes fall from 17,525,646 to 9,592,485;
+18,432 complete decodes / 6,513,897 AMCE bytes and all 36,864 authenticated-row
+digests remain. Cumulatively requested C++ allocation bytes fall from
+12,431,033 to 4,774,352. These counters do not include native malloc or MDBX
+mapping allocations. Retained cache charge is unchanged at 3,795,912 bytes;
+the 15,282,152-byte conservative logical live reservation is not measured RSS.
+Observed edit8 process high water is approximately 47.7 MB, not incremental
+non-database memory.
+
+### Refined diagnostic attribution and digest controls
+
+`baseline-detail/` and `final-detail/` each alternate ten profiled and ten
+unprofiled fresh processes on the same verified edit8 database. The following
+are **exclusive phase medians**, not a decomposition of p95 or serving-gate
+latencies. The two batches ran at different times; their phase differences
+are directional attribution, not an isolated causal speedup measurement.
+
+| Diagnostic component | Baseline partition `529773e6`, ms | Final `afdd08f3`, ms |
+|---|---:|---:|
+| SHA digest computation | 99.505 | 67.528 |
+| Cursor create/destroy | 5.729 | 0.003 |
+| SET_RANGE/PREV work | 17.843 | 16.530 |
+| Duplicate revision get | 8.145 | 0 |
+| Generation lookup | 33.086 | 29.056 |
+| Physical framing | 5.189 | 5.021 |
+| Revision framing | 3.958 | 1.398 |
+| Owning intermediate frame copy | 4.182 | 0 |
+| Generation validation | 5.900 | 4.806 |
+| Other row validation / lookup | 13.070 / 8.856 | 6.400 / 3.172 |
+| AMCE decode | 45.625 | 39.708 |
+| Fold | 27.695 | 21.444 |
+| Cache promotion / output | 1.951 / 0.092 | 1.746 / 0.083 |
+
+Both profiles authenticate 36,864 digests / 11,988,201 **logical preimage
+bytes**, including prehashed prefixes. That byte count is not actual SHA
+update input or compressed blocks. Disabled serving runs have zero phase
+clock reads. The final paired unprofiled/profiler p95 values are
+195.820/212.572 ms; neither supersedes the separate formal screen below.
+
+The standalone `conversation-digest-probe` samples 128 actual Events rows
+and 128 actual source keys from that database, 100 repetitions per fresh
+process, ten processes. Median full/prefix physical-value unwrap cost is
+35.604/30.829 ms per 12,800 operations; direct `source_digest` is 9.207 ms per
+12,800 keys (10,674 logical source-key bytes per repetition). Value unwrap
+includes framing as well as digest; the phase hook above isolates hashing.
+The probe always measures full then prefix then source, so this is a fixed-order
+component diagnostic, not randomized serving evidence. Native x86 CPUID reports
+**no SHA instructions** on this host. No hardware acceleration is implemented.
+Database hashes remain unchanged. Known-answer, binary/block-boundary,
+incremental, copied-state, repeated-finish and stored-byte/corruption tests
+remain mandatory for the portable scalar change.
+
+AMCE decoding and fold still matter, but these measurements do not identify a
+specific metadata/container allocation change that justifies a second state
+implementation. No dense-ID allocation or alternative semantic fold was added.
+
+### Formal candidate screen on the frozen optimized binary
+
+Each of these thirteen regimes uses ten warmups, 100 full timed pagination
+sequences and ten fresh processes, with independent outside-timer oracle
+verification before measurement. All completed without refusals or semantic
+mismatch and preserved their database hashes. Cache is explicitly 64 MiB;
+default remains zero. Fixture/input budgets are explicitly extended, not
+silently changed library defaults. All times below are milliseconds.
+
+| Regime / page / frontier | First p95 | First max | Warm page p95 / p99 | Full sequence p95 |
+|---|---:|---:|---:|---:|
+| 2048 plain / 32 / latest | 30.024 | 30.586 | 0.089 / 0.152 | 5.476 |
+| 2048 edit8 / 32 / latest | **206.494** | 209.275 | 0.094 / 0.150 | 5.846 |
+| 32768 plain / 32 / latest | 392.042 | 399.779 | 0.102 / 0.168 | 89.242 |
+| 2048 tombstone/Restore / 32 / latest | 41.170 | 51.966 | 0.082 / 0.143 | 5.195 |
+| 2048 snapshot/late-tool mixed / 32 / latest | 37.178 | 37.286 | 0.086 / 0.152 | 5.505 |
+| 128 sibling branches / 32 / latest | 9.611 | 9.888 | 0.303 / 0.341 | 1.409 |
+| 128 edit64 / 32 / latest | 100.716 | 106.712 | 0.135 / 0.224 | 0.522 |
+| 128 plain / 32 / latest | 9.467 | 9.865 | 0.201 / 0.228 | 0.952 |
+| 2048 edit8 / 1 / latest | 199.460 | 200.722 | 0.035 / 0.049 | 52.219 |
+| 2048 edit8 / 128 / latest | 189.864 | 191.249 | 0.202 / 0.343 | 3.266 |
+| 2048 edit8 / 32 / generation 4608 | 99.679 | 100.500 | 0.153 / 0.182 | 9.623 |
+| 2048 edit8 / 32 / generation 9216 | 96.722 | 98.550 | 0.084 / 0.106 | 4.585 |
+| 2048 edit8 / 32 / generation 13824 | 145.252 | 147.372 | 0.094 / 0.145 | 4.749 |
+
+The original **2048-root/page-32 first-page 100 ms p95 gate still fails**.
+No 100 ms first-page criterion was predeclared for 128 or 32768 roots, so
+their results are disclosed rather than assigned that gate. Every repeated
+page inspects at most two physical rows and performs zero complete decodes;
+the 32768-root repeated work/latency gates pass on this host. Its warm process
+high-water RSS is 111,009,792 bytes, not incremental working-set memory.
+Sequential regime timings do not establish monotonic frontier costs: the
+25% batch in particular has visible host variance. All ten observations and
+the maxima are retained, including the slow observations selected out by the
+pre-existing p95 estimator.
+
+These runs are not the full Cartesian workload specification. Larger edited
+histories beyond the authored oracle quota, all page/frontier combinations,
+correction timing distributions, paired synchronous write/correction
+regression, controlled cold OS cache and the beyond-65536 streaming/P4-5
+regime remain **NOT RUN**. Read-only optimizations do not alter stored rows or
+issue writes, but that is not a measured pass of the 25% synchronous-write
+regression gate.
+
+Separate resident-memory sampling uses ten fresh processes per database,
+one cold fold and three warm-cache sequences. Exact-file resident mapped
+pages and the pre-query non-database baseline are subtracted, not the file
+size or reserved map. Maximum observed incremental non-DB cold/warm memory
+is 5,632,000/4,517,888 bytes for edit8 and 49,369,088/46,465,024 bytes for
+32768 plain, all below 64 MiB. Maximum sampling gaps are 3.165/4.452 ms.
+These are observed sampled passes, **not proof against shorter unsampled
+peaks**, and are not latency measurements. Databases remain byte-identical.
+
+### Smallest proposed next experiment, not an adopted storage design
+
+Local improvements retain the full-fold asymptotic cost: the edit8 first page
+still authenticates 36,866 physical visits and decodes 18,432 frames before
+returning 32 messages. A versioned checkpoint/materialization experiment is
+therefore worth owner consideration, but is **not implemented or approved**.
+The frozen 100 ms gate is not reinterpreted as a warm-cache-only requirement.
+
+A minimal candidate would be a discardable, versioned derived Current fold
+bound to profile/incarnation/conversation/scope/policy, an exact generation
+frontier, selected historical revisions and a fold-algorithm version. Retain
+exact content references, chain membership, ambiguity, tombstone,
+edit-after-tombstone and Restore semantics. Source occurrences are ordered by
+EntryId, while representation corrections change selected revisions by
+generation; a blindly appended suffix is not correct. Initially invalidate
+and rebuild on an affected correction rather than inventing incremental
+correction semantics. Old pinned frontiers need their own validated inputs or
+the existing bounded fallback; never silently use the latest checkpoint.
+
+The unresolved integrity boundary is substantive: a checkpoint digest alone
+does not prove the still-retained canonical history has not been corrupted.
+Qualification must specify what original rows are checked on every read,
+what trusted validation receipt (if any) permits reuse, how later corruption
+is detected, and when serving must fall back/refuse. Include tampered historic
+AMCE, generation and provenance inputs. Merely skipping original checks is not
+a same-contract speedup. If full reauthentication is still required, measure
+its lower bound before claiming checkpoint viability.
+
+Use the already frozen fold baseline, the same history/frontiers/authorization,
+and the existing 2x pagination, 2x live persistence, 3x written-byte, synchronous
+write and 64 MiB working-set gates. Measure checkpoint construction,
+invalidation/rebuild, reads, corruption checks, rollback/reopen and concurrent
+admission separately. A fourth DBI, persisted grammar/profile, migration or
+production adoption requires a separate explicit owner decision. Reducing the
+18,432 decodes is a hypothesis, not proof that this host will meet 100 ms.
