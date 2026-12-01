@@ -24,6 +24,8 @@ constexpr auto kMax = std::numeric_limits<std::uint64_t>::max();
 constexpr std::size_t kConversationValueOverheadBytes = 4 + 8 + 8 + kValueOverheadBytes;
 constexpr std::size_t kRevisionValueOverheadBytes = 8 + 1 + 8 + 4 + 128 + 4 + kValueOverheadBytes;
 ByteView view(const ByteBuffer& value) { return {value.data(), value.size()}; }
+template<std::size_t Size>
+ByteView view(const std::array<std::uint8_t, Size>& value) { return {value.data(), value.size()}; }
 ByteView view(const MDBX_val& value) { return {static_cast<const std::uint8_t*>(value.iov_base), value.iov_len}; }
 MDBX_val val(ByteView value) { return {const_cast<std::uint8_t*>(value.data), value.size}; }
 void checked(int code) {
@@ -219,16 +221,20 @@ std::uint64_t content_live_bytes(const ConversationContent& content) {
     return charge;
 }
 
-std::optional<ByteView> get(MDBX_txn* txn, MDBX_dbi dbi, const ByteBuffer& key, Work& work,
+std::optional<ByteView> get(MDBX_txn* txn, MDBX_dbi dbi, ByteView key, Work& work,
     std::uint64_t max_value_bytes, CurrentReadPhase kind = CurrentReadPhase::RowLookup) {
     const CurrentPhaseScope phase(work.phase_profile, kind);
-    auto k = val(view(key));
+    auto k = val(key);
     MDBX_val value{};
     const auto code = mdbx_get(txn, dbi, &k, &value);
     if(code == MDBX_NOTFOUND) return std::nullopt;
     checked(code);
-    work.visit(view(key), view(value), max_value_bytes);
+    work.visit(key, view(value), max_value_bytes);
     return view(value);
+}
+std::optional<ByteView> get(MDBX_txn* txn, MDBX_dbi dbi, const ByteBuffer& key, Work& work,
+    std::uint64_t max_value_bytes) {
+    return get(txn, dbi, view(key), work, max_value_bytes);
 }
 void put(MDBX_txn* txn, MDBX_dbi dbi, const ByteBuffer& key, const ByteBuffer& value, bool immutable) {
     auto k = val(view(key)), v = val(view(value));
@@ -497,10 +503,10 @@ struct MdbxConversationDurable::Impl final {
     std::optional<RevisionRow> revision(MDBX_txn* txn, const Profile& profile, const EntryRef& ref,
         const ScopeId& scope, Work& work, const std::optional<ByteView>& fetched = std::nullopt) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
-        const auto key = encode_revision_key({ref.conversation.id, ref.entry, ref.revision});
+        const auto key = revision_key_bytes({ref.conversation.id, ref.entry, ref.revision});
         // A selected cursor value already passed the physical visit budget.
         // It borrows the same active transaction; integrity is still checked below.
-        const auto raw = fetched ? fetched : get(txn, dbis[1], key, work,
+        const auto raw = fetched ? fetched : get(txn, dbis[1], view(key), work,
             profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes, CurrentReadPhase::RevisionGet);
         if(!raw) return std::nullopt;
         work.prepare(sum(sum(raw->size, sum(raw->size, raw->size)), object_reserve(profile.descriptor.codec)));
@@ -516,8 +522,8 @@ struct MdbxConversationDurable::Impl final {
         if(is_original ? row.receipt.has_value() : (!row.receipt ||
             row.receipt->previous_revision.value() != ref.revision.value() - 1)) corrupt();
         static_cast<void>(scope); // Envelope identity is checked only when decode work is permitted.
-        const auto generation_key = encode_generation_key(row.generation);
-        const auto generation_raw = get(txn, dbis[1], generation_key, work, kMaxGenerationValueBytes,
+        const auto generation_key = generation_key_bytes(row.generation);
+        const auto generation_raw = get(txn, dbis[1], view(generation_key), work, kMaxGenerationValueBytes,
             CurrentReadPhase::GenerationLookup);
         if(!generation_raw) corrupt();
         const CurrentPhaseScope generation_phase(work.phase_profile, CurrentReadPhase::GenerationValidation);
@@ -535,7 +541,7 @@ struct MdbxConversationDurable::Impl final {
         const ConversationRef& ref, EntryId entry, Work& work, std::optional<ByteView>* fetched = nullptr,
         MDBX_cursor* reused_cursor = nullptr) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
-        const auto start = encode_revision_key({ref.id, entry, EventRevision{kMax}});
+        const auto start = revision_key_bytes({ref.id, entry, EventRevision{kMax}});
         std::optional<Cursor> owned_cursor;
         if(!reused_cursor) {
             owned_cursor.emplace(txn, dbis[1], work.phase_profile);

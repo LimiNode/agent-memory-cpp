@@ -97,6 +97,8 @@ struct SourceKey final { ConversationId conversation; Digest digest{}; std::uint
 [[nodiscard]] ByteBuffer encode_conversation_key(ConversationId);
 [[nodiscard]] ByteBuffer encode_revision_key(const RevisionKey&);
 [[nodiscard]] ByteBuffer encode_generation_key(std::uint64_t);
+[[nodiscard]] std::array<std::uint8_t, 26> revision_key_bytes(const RevisionKey&);
+[[nodiscard]] std::array<std::uint8_t, 10> generation_key_bytes(std::uint64_t);
 [[nodiscard]] ByteBuffer encode_source_key(const SourceKey&);
 void decode_profile_key(ByteView);
 [[nodiscard]] ConversationId decode_conversation_key(ByteView);

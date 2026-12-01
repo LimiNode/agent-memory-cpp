@@ -535,13 +535,30 @@ ByteBuffer encode_conversation_key(ConversationId id) {
     key_id(id.value()); return encode(10, [id](Writer& out) { out.u8(1); out.u8(1); out.u64(id.value()); });
 }
 ByteBuffer encode_revision_key(const RevisionKey& key) {
+    const auto fixed = revision_key_bytes(key);
+    return {fixed.begin(), fixed.end()};
+}
+std::array<std::uint8_t, 26> revision_key_bytes(const RevisionKey& key) {
     key_id(key.conversation.value()); key_id(key.entry.value()); key_id(key.revision.value());
-    return encode(26, [&key](Writer& out) {
-        out.u8(1); out.u8(1); out.u64(key.conversation.value()); out.u64(key.entry.value()); out.u64(key.revision.value());
-    });
+    std::array<std::uint8_t, 26> result{};
+    result[0] = result[1] = 1;
+    std::size_t offset = 2;
+    for(const auto number : {key.conversation.value(), key.entry.value(), key.revision.value()})
+        for(std::size_t index = 0; index < 8; ++index)
+            result[offset++] = static_cast<std::uint8_t>(number >> (56 - index * 8));
+    return result;
 }
 ByteBuffer encode_generation_key(std::uint64_t generation) {
-    key_id(generation); return encode(10, [generation](Writer& out) { out.u8(1); out.u8(2); out.u64(generation); });
+    const auto fixed = generation_key_bytes(generation);
+    return {fixed.begin(), fixed.end()};
+}
+std::array<std::uint8_t, 10> generation_key_bytes(std::uint64_t generation) {
+    key_id(generation);
+    std::array<std::uint8_t, 10> result{};
+    result[0] = 1; result[1] = 2;
+    for(std::size_t index = 0; index < 8; ++index)
+        result[2 + index] = static_cast<std::uint8_t>(generation >> (56 - index * 8));
+    return result;
 }
 ByteBuffer encode_source_key(const SourceKey& key) {
     key_id(key.conversation.value());
