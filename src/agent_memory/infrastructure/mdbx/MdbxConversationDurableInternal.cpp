@@ -532,19 +532,24 @@ struct MdbxConversationDurable::Impl final {
     }
 
     std::optional<EntryRef> latest(MDBX_txn* txn, const Profile& profile,
-        const ConversationRef& ref, EntryId entry, Work& work, std::optional<ByteView>* fetched = nullptr) const {
+        const ConversationRef& ref, EntryId entry, Work& work, std::optional<ByteView>* fetched = nullptr,
+        MDBX_cursor* reused_cursor = nullptr) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowLookup);
         const auto start = encode_revision_key({ref.id, entry, EventRevision{kMax}});
-        Cursor cursor(txn, dbis[1], work.phase_profile);
+        std::optional<Cursor> owned_cursor;
+        if(!reused_cursor) {
+            owned_cursor.emplace(txn, dbis[1], work.phase_profile);
+            reused_cursor = owned_cursor->handle();
+        }
         auto key = val(view(start));
         MDBX_val raw{};
         const auto code = [&] {
             const CurrentPhaseScope seek_phase(work.phase_profile, CurrentReadPhase::CursorSeek);
-            auto result = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_SET_RANGE);
-            if(result == MDBX_NOTFOUND) result = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_LAST);
+            auto result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_SET_RANGE);
+            if(result == MDBX_NOTFOUND) result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_LAST);
             else if(result == MDBX_SUCCESS && (key.iov_len != start.size() ||
                 std::memcmp(key.iov_base, start.data(), start.size()) != 0))
-                result = mdbx_cursor_get(cursor.handle(), &key, &raw, MDBX_PREV);
+                result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_PREV);
             return result;
         }();
         if(code != MDBX_SUCCESS && code != MDBX_NOTFOUND) checked(code);
@@ -1260,6 +1265,8 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             return envelope;
         };
         try {
+            // Read-only transaction lifetime bounds both cursor and borrowed values.
+            Cursor current_cursor(txn.handle(), dbis[1], work.phase_profile);
             for(std::uint64_t entry = 1; entry < stream->next_entry; ++entry) {
                 WorkPhase row_work(work);
                 const auto retain = [&](std::uint64_t amount) {
@@ -1279,7 +1286,8 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     fold.content_bytes = 0;
                 };
                 std::optional<ByteView> fetched;
-                auto selected = latest(txn.handle(), profile, ref, EntryId{entry}, work, &fetched);
+                auto selected = latest(txn.handle(), profile, ref, EntryId{entry}, work, &fetched,
+                    current_cursor.handle());
                 if(!selected) corrupt();
                 std::optional<RevisionRow> row;
                 for(;;) {
