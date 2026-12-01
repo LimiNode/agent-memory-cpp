@@ -24,6 +24,8 @@ constexpr auto kMax = std::numeric_limits<std::uint64_t>::max();
 constexpr std::size_t kConversationValueOverheadBytes = 4 + 8 + 8 + kValueOverheadBytes;
 constexpr std::size_t kRevisionValueOverheadBytes = 8 + 1 + 8 + 4 + 128 + 4 + kValueOverheadBytes;
 ByteView view(const ByteBuffer& value) { return {value.data(), value.size()}; }
+ByteView view(ByteView value) { return value; }
+std::size_t frame_size(const RevisionRowView& row) { return row.frame.size; }
 template<std::size_t Size>
 ByteView view(const std::array<std::uint8_t, Size>& value) { return {value.data(), value.size()}; }
 ByteView view(const MDBX_val& value) { return {static_cast<const std::uint8_t*>(value.iov_base), value.iov_len}; }
@@ -500,7 +502,9 @@ struct MdbxConversationDurable::Impl final {
         return result;
     }
 
-    std::optional<RevisionRow> revision(MDBX_txn* txn, const Profile& profile, const EntryRef& ref,
+    template<bool Borrowed = false>
+    std::optional<std::conditional_t<Borrowed, RevisionRowView, RevisionRow>> revision(
+        MDBX_txn* txn, const Profile& profile, const EntryRef& ref,
         const ScopeId& scope, Work& work, const std::optional<ByteView>& fetched = std::nullopt) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
         const auto key = revision_key_bytes({ref.conversation.id, ref.entry, ref.revision});
@@ -514,7 +518,8 @@ struct MdbxConversationDurable::Impl final {
             const auto body = unwrap_value(profile, TableKind::Events, view(key), *raw,
                 kMaxPhysicalBytes, work.phase_profile);
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RevisionFraming);
-            return decode_revision_row(body, kMaxPhysicalBytes, work.phase_profile);
+            if constexpr(Borrowed) return decode_revision_row_view(body);
+            else return decode_revision_row(body, kMaxPhysicalBytes, work.phase_profile);
         });
         if(!row.generation || row.generation > profile.generation ||
             ref.revision.value() > profile.quotas.revisions_per_entry) corrupt();
@@ -596,7 +601,8 @@ struct MdbxConversationDurable::Impl final {
         return true;
     }
 
-    ConversationEnvelope decode(const Profile& profile, const RevisionRow& row,
+    template<typename Row>
+    ConversationEnvelope decode(const Profile& profile, const Row& row,
         const EntryRef& ref, const ScopeId& scope) const {
         try {
             auto envelope = deserialize_conversation_envelope(view(row.frame), {profile.descriptor.codec, true});
@@ -1259,13 +1265,13 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         std::map<std::uint64_t, State> states;
         std::map<std::uint64_t, CurrentFold> folds;
         std::uint64_t state_live_bytes = 0;
-        const auto decode_input = [&](const RevisionRow& row, const EntryRef& exact) {
+        const auto decode_input = [&](const RevisionRowView& row, const EntryRef& exact) {
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::FrameDecode);
             if(result.visited_records >= limits.max_visited_records ||
-                row.frame.size() > limits.max_decoded_bytes - result.decoded_bytes) resource_limit();
+                frame_size(row) > limits.max_decoded_bytes - result.decoded_bytes) resource_limit();
             auto envelope = decode(profile, row, exact, access.scope);
             ++result.visited_records;
-            result.decoded_bytes += row.frame.size();
+            result.decoded_bytes += frame_size(row);
             report.frame_decodes = result.visited_records;
             report.decoded_bytes = result.decoded_bytes;
             return envelope;
@@ -1295,9 +1301,9 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 auto selected = latest(txn.handle(), profile, ref, EntryId{entry}, work, &fetched,
                     current_cursor.handle());
                 if(!selected) corrupt();
-                std::optional<RevisionRow> row;
+                std::optional<RevisionRowView> row;
                 for(;;) {
-                    row = revision(txn.handle(), profile, *selected, access.scope, work,
+                    row = revision<true>(txn.handle(), profile, *selected, access.scope, work,
                         std::exchange(fetched, std::nullopt));
                     if(!row) corrupt();
                     if(row->generation <= frontier) break;
@@ -1351,7 +1357,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     fold.view.content = std::move(*content);
                     fold.view.content_ref = *selected;
                     fold.view.is_snapshot_origin = type == 1;
-                    fold.root_bytes = fold.state_bytes = fold.content_bytes = row->frame.size();
+                    fold.root_bytes = fold.state_bytes = fold.content_bytes = frame_size(*row);
                     fold.origin_live_bytes = origin_charge;
                     fold.retained_content_bytes = content_charge;
                     folds.emplace(entry, std::move(fold));
@@ -1380,7 +1386,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                             clear_content(fold);
                         } else {
                             fold.view.state = *selected;
-                            fold.state_bytes = row->frame.size();
+                            fold.state_bytes = frame_size(*row);
                             clear_content(fold);
                             fold.view.status = type == 3 ? ConversationMessageState::Deleted : ConversationMessageState::Live;
                             if(type == 2) {
@@ -1388,11 +1394,11 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                                 retain(charge);
                                 fold.view.content = std::move(*content);
                                 fold.view.content_ref = state.content_ref;
-                                fold.content_bytes = row->frame.size();
+                                fold.content_bytes = frame_size(*row);
                                 fold.retained_content_bytes = charge;
                             } else if(type == 4) {
                                 WorkPhase retained_work(work);
-                                const auto retained = revision(txn.handle(), profile, *state.content_ref, access.scope, work);
+                                const auto retained = revision<true>(txn.handle(), profile, *state.content_ref, access.scope, work);
                                 if(!retained || retained->generation > frontier) corrupt();
                                 auto retained_envelope = decode_input(*retained, *state.content_ref);
                                 auto* retained_payload = std::get_if<ConversationPayload>(&retained_envelope.payload);
@@ -1413,7 +1419,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                                 work.observe(retained_work.retained);
                                 fold.view.content = std::move(*retained_content);
                                 fold.view.content_ref = state.content_ref;
-                                fold.content_bytes = retained->frame.size();
+                                fold.content_bytes = frame_size(*retained);
                                 fold.retained_content_bytes = charge;
                             }
                         }

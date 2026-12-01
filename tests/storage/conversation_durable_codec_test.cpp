@@ -345,12 +345,35 @@ void maximum_fields() {
     rejected([&value] { (void)cd::encode_witness(value, std::numeric_limits<std::size_t>::max()); });
     rejected([] { (void)cd::decode_witness({nullptr, std::numeric_limits<std::size_t>::max()}); });
 }
+void borrowed_revision_rows() {
+    for(const bool correction : {false, true}) for(const auto size : {0U, 2U, 63U, 64U, 65U, 4096U}) {
+        cd::RevisionRow input{7, std::nullopt, am::ByteBuffer(size)};
+        for(std::size_t i = 0; i < size; ++i) input.frame[i] = static_cast<std::uint8_t>(i);
+        if(correction) input.receipt = cd::CorrectionReceipt{am::EventRevision{std::uint64_t{3}}, "source.fix"};
+        const auto wire = cd::encode_revision_row(input);
+        const auto owned = cd::decode_revision_row(view(wire));
+        const auto borrowed = cd::decode_revision_row_view(view(wire));
+        expect(borrowed.generation == owned.generation && borrowed.frame.size == owned.frame.size() &&
+            borrowed.receipt.has_value() == owned.receipt.has_value(), "Borrowed revision metadata parity");
+        expect(borrowed.frame.data == wire.data() + wire.size() - size &&
+            std::equal(owned.frame.begin(), owned.frame.end(), borrowed.frame.data), "Frame is transaction-borrowed");
+        if(correction) expect(borrowed.receipt->previous_revision == owned.receipt->previous_revision &&
+            borrowed.receipt->reason_code == owned.receipt->reason_code, "Borrowed receipt parity");
+        for(std::size_t length = 0; length < wire.size(); ++length)
+            rejected([&] { (void)cd::decode_revision_row_view({wire.data(), length}); });
+        auto trailing = wire; trailing.push_back(0);
+        rejected([&] { (void)cd::decode_revision_row_view(view(trailing)); });
+        rejected([&] { (void)cd::decode_revision_row_view(view(wire), wire.size() - 1); });
+    }
+    rejected([] { (void)cd::decode_revision_row_view({nullptr, 1}); });
+    rejected([] { (void)cd::decode_revision_row_view({nullptr, 0}); });
+}
 } // namespace
 
 int main() {
     try {
         key_literals(); witness_literals_and_presence(); state_witness_literals(); logical_keys(); descriptor_profile_values();
-        rows_and_integrity(); maximum_fields();
+        rows_and_integrity(); maximum_fields(); borrowed_revision_rows();
         std::cout << "durable private keys/value integrity/profile/witness fixtures: PASS\n";
         return 0;
     } catch(const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

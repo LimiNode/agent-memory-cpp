@@ -680,6 +680,22 @@ RevisionRow decode_revision_row(ByteView value, std::size_t maximum, CurrentPhas
         } row.frame = in.buffer(kMaxConversationEntryBytes, phases); return row;
     });
 }
+RevisionRowView decode_revision_row_view(ByteView value, std::size_t maximum) {
+    // Lengths are checked before exposing any view; the only owning field is
+    // the bounded correction reason. No frame-sized allocation is performed.
+    Reader in(value, maximum);
+    RevisionRowView row;
+    row.generation = in.nonzero();
+    if(in.presence()) {
+        const auto revision = EventRevision{in.nonzero()};
+        auto reason = in.text(128);
+        if(!reason_valid(reason)) fail();
+        row.receipt = CorrectionReceipt{revision, std::move(reason)};
+    }
+    row.frame = in.blob(kMaxConversationEntryBytes);
+    in.end();
+    return row;
+}
 ByteBuffer encode_source_row(const SourceRow& value, std::size_t maximum) {
     if(!value.generation || value.ref.revision.value() != 1) fail(CodecCode::InvalidValue);
     return encode(maximum, [&value](Writer& out) {

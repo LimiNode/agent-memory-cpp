@@ -503,6 +503,11 @@ void phase_diagnostics_are_opt_in_and_preserve_pages() {
     same_page(profiled.read_current(access(), conversation()), expected);
     expect(last_work.frame_decodes == 2 && last_work.phase_clock_reads > 2 && !last_work.cache_hit,
         "profiled miss retains full decode work");
+    expect(last_work.physical_rows == 6 && last_work.digest_calls == 4,
+        "Current visits each selected revision and generation once, retaining both digests");
+    expect(last_work.phase_nanoseconds[static_cast<std::size_t>(cd::CurrentReadPhase::RevisionGet)] == 0 &&
+        last_work.phase_nanoseconds[static_cast<std::size_t>(cd::CurrentReadPhase::FrameCopy)] == 0,
+        "Current borrows cursor frames without duplicate gets or intermediate owning frame copies");
     std::uint64_t total = 0;
     for(const auto duration : last_work.phase_nanoseconds) total += duration;
     expect(total > 0 && total <= last_work.transaction_nanoseconds, "diagnostic phases are exclusive");

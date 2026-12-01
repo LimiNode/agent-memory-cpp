@@ -79,6 +79,13 @@ struct RevisionRow final {
     std::optional<CorrectionReceipt> receipt;
     ByteBuffer frame;
 };
+// Private transaction-scoped input. Only the frame borrows; no instance of
+// this type may escape the active MDBX read transaction into a public result.
+struct RevisionRowView final {
+    std::uint64_t generation = 0;
+    std::optional<CorrectionReceipt> receipt;
+    ByteView frame;
+};
 struct SourceRow final {
     ByteBuffer key;
     ByteBuffer witness;
@@ -115,6 +122,7 @@ void decode_profile_key(ByteView);
 [[nodiscard]] ByteBuffer encode_revision_row(const RevisionRow&, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] RevisionRow decode_revision_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes,
     CurrentPhaseProfile* phases = nullptr);
+[[nodiscard]] RevisionRowView decode_revision_row_view(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_source_row(const SourceRow&, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] SourceRow decode_source_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_generation_row(const GenerationRow&);
