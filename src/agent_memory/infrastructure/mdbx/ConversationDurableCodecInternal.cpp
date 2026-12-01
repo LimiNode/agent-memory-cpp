@@ -505,18 +505,19 @@ void check_key(TableKind table, ByteView key) {
     fail(CodecCode::InvalidValue);
 }
 
-Digest value_digest(const Profile& profile, TableKind table, ByteView key, ByteView body) {
-    Sha256Accumulator accumulator;
-    const auto raw = [&accumulator](ByteView part) { accumulator.update(text_view(part)); };
-    const auto number = [&raw](std::uint64_t value, std::size_t width) {
-        std::array<std::uint8_t, 8> wire{};
-        for(std::size_t i = 0; i < width; ++i) wire[width - i - 1] = static_cast<std::uint8_t>(value >> (8 * i));
-        raw({wire.data(), width});
-    };
-    const auto blob = [&raw, &number](ByteView part) { number(part.size, 4); raw(part); };
-    blob(bytes(kSchemaMarker)); blob(bytes(profile.allocation_namespace));
-    raw({profile.incarnation.data(), profile.incarnation.size()});
-    number(static_cast<std::uint8_t>(table), 1); blob(key); number(1, 2); blob(body);
+void hash_number(Sha256Accumulator& accumulator, std::uint64_t value, std::size_t width) {
+    std::array<std::uint8_t, 8> wire{};
+    for(std::size_t i = 0; i < width; ++i) wire[width - i - 1] = static_cast<std::uint8_t>(value >> (8 * i));
+    accumulator.update(text_view({wire.data(), width}));
+}
+void hash_blob(Sha256Accumulator& accumulator, ByteView part) {
+    hash_number(accumulator, part.size, 4);
+    accumulator.update(text_view(part));
+}
+Digest value_digest(const Profile& profile, TableKind table, ByteView key, ByteView body,
+    const Sha256Accumulator* prefix = nullptr) {
+    auto accumulator = prefix ? *prefix : value_digest_prefix(profile, table);
+    hash_blob(accumulator, key); hash_number(accumulator, 1, 2); hash_blob(accumulator, body);
     return accumulator.finish();
 }
 
@@ -529,6 +530,15 @@ ByteView value_body(ByteView value, std::size_t maximum) {
 } // namespace
 
 CodecError::CodecError(CodecCode code) : std::runtime_error("Conversation durable physical codec refusal"), m_code(code) {}
+
+Sha256Accumulator value_digest_prefix(const Profile& profile, TableKind table) {
+    Sha256Accumulator accumulator;
+    hash_blob(accumulator, bytes(kSchemaMarker));
+    hash_blob(accumulator, bytes(profile.allocation_namespace));
+    accumulator.update(text_view({profile.incarnation.data(), profile.incarnation.size()}));
+    hash_number(accumulator, static_cast<std::uint8_t>(table), 1);
+    return accumulator;
+}
 
 ByteBuffer encode_profile_key() { return {1, 0}; }
 ByteBuffer encode_conversation_key(ConversationId id) {
@@ -754,14 +764,14 @@ ByteBuffer wrap_value(const Profile& profile, TableKind table, ByteView key, Byt
     });
 }
 ByteView unwrap_value(const Profile& profile, TableKind table, ByteView key, ByteView value, std::size_t maximum,
-    CurrentPhaseProfile* phases) {
+    CurrentPhaseProfile* phases, const Sha256Accumulator* prefix) {
     const CurrentPhaseScope framing(phases, CurrentReadPhase::PhysicalFraming);
     check_key(table, key);
     const auto body = value_body(value, maximum);
     const CurrentPhaseScope digest_phase(phases, CurrentReadPhase::Digest);
     if(phases) phases->digest(4 + std::char_traits<char>::length(kSchemaMarker) + 4 +
         profile.allocation_namespace.size() + profile.incarnation.size() + 1 + 4 + key.size + 2 + 4 + body.size);
-    const auto expected = value_digest(profile, table, key, body);
+    const auto expected = value_digest(profile, table, key, body, prefix);
     if(!std::equal(expected.begin(), expected.end(), value.data + value.size - expected.size())) fail();
     return body;
 }

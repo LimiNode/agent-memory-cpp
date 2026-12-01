@@ -368,12 +368,35 @@ void borrowed_revision_rows() {
     rejected([] { (void)cd::decode_revision_row_view({nullptr, 1}); });
     rejected([] { (void)cd::decode_revision_row_view({nullptr, 0}); });
 }
+void digest_prefix_parity() {
+    for(const auto length : {0U, 55U, 56U, 63U, 64U, 65U, 127U, 128U, 1024U}) {
+        auto p = profile(); p.allocation_namespace = std::string(1 + length % 128, 'n');
+        for(const auto table : {cd::TableKind::Metadata, cd::TableKind::Events, cd::TableKind::Sources}) {
+            am::ByteBuffer key;
+            if(table == cd::TableKind::Metadata) key = cd::encode_profile_key();
+            else if(table == cd::TableKind::Events) key = cd::encode_generation_key(7);
+            else key = cd::encode_source_key({am::ConversationId{std::uint64_t{1}}, {}, 0});
+            const auto prefix = cd::value_digest_prefix(p, table);
+            am::ByteBuffer body(length);
+            for(std::size_t i = 0; i < length; ++i) body[i] = static_cast<std::uint8_t>(i);
+            const auto encoded = cd::wrap_value(p, table, view(key), view(body));
+            const auto decoded = cd::unwrap_value(p, table, view(key), view(encoded), cd::kMaxPhysicalBytes, nullptr, &prefix);
+            expect(decoded.size == body.size() && std::equal(body.begin(), body.end(), decoded.data),
+                "Copied SHA prefix must preserve physical digest bytes");
+            for(std::size_t i = 0; i < encoded.size(); ++i) {
+                auto broken = encoded; broken[i] ^= 1;
+                rejected([&] { (void)cd::unwrap_value(p, table, view(key), view(broken),
+                    cd::kMaxPhysicalBytes, nullptr, &prefix); });
+            }
+        }
+    }
+}
 } // namespace
 
 int main() {
     try {
         key_literals(); witness_literals_and_presence(); state_witness_literals(); logical_keys(); descriptor_profile_values();
-        rows_and_integrity(); maximum_fields(); borrowed_revision_rows();
+        rows_and_integrity(); maximum_fields(); borrowed_revision_rows(); digest_prefix_parity();
         std::cout << "durable private keys/value integrity/profile/witness fixtures: PASS\n";
         return 0;
     } catch(const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

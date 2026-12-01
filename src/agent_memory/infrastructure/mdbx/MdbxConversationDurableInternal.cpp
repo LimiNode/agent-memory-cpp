@@ -505,7 +505,8 @@ struct MdbxConversationDurable::Impl final {
     template<bool Borrowed = false>
     std::optional<std::conditional_t<Borrowed, RevisionRowView, RevisionRow>> revision(
         MDBX_txn* txn, const Profile& profile, const EntryRef& ref,
-        const ScopeId& scope, Work& work, const std::optional<ByteView>& fetched = std::nullopt) const {
+        const ScopeId& scope, Work& work, const std::optional<ByteView>& fetched = std::nullopt,
+        const Sha256Accumulator* digest_prefix = nullptr) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
         const auto key = revision_key_bytes({ref.conversation.id, ref.entry, ref.revision});
         // A selected cursor value already passed the physical visit budget.
@@ -514,9 +515,9 @@ struct MdbxConversationDurable::Impl final {
             profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes, CurrentReadPhase::RevisionGet);
         if(!raw) return std::nullopt;
         work.prepare(sum(sum(raw->size, sum(raw->size, raw->size)), object_reserve(profile.descriptor.codec)));
-        auto row = stored([&profile, &key, &raw, &work] {
+        auto row = stored([&profile, &key, &raw, &work, digest_prefix] {
             const auto body = unwrap_value(profile, TableKind::Events, view(key), *raw,
-                kMaxPhysicalBytes, work.phase_profile);
+                kMaxPhysicalBytes, work.phase_profile, digest_prefix);
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RevisionFraming);
             if constexpr(Borrowed) return decode_revision_row_view(body);
             else return decode_revision_row(body, kMaxPhysicalBytes, work.phase_profile);
@@ -532,9 +533,9 @@ struct MdbxConversationDurable::Impl final {
             CurrentReadPhase::GenerationLookup);
         if(!generation_raw) corrupt();
         const CurrentPhaseScope generation_phase(work.phase_profile, CurrentReadPhase::GenerationValidation);
-        const auto generation = stored([&profile, &generation_key, &generation_raw, &work] {
+        const auto generation = stored([&profile, &generation_key, &generation_raw, &work, digest_prefix] {
             return decode_generation_row(unwrap_value(profile, TableKind::Events, view(generation_key), *generation_raw,
-                kMaxPhysicalBytes, work.phase_profile));
+                kMaxPhysicalBytes, work.phase_profile, digest_prefix));
         });
         if(generation.kind != (is_original ? GenerationKind::Import : GenerationKind::Correction) ||
             generation.conversation != ref.conversation ||
@@ -1279,6 +1280,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         try {
             // Read-only transaction lifetime bounds both cursor and borrowed values.
             Cursor current_cursor(txn.handle(), dbis[1], work.phase_profile);
+            const auto digest_prefix = value_digest_prefix(profile, TableKind::Events);
             for(std::uint64_t entry = 1; entry < stream->next_entry; ++entry) {
                 WorkPhase row_work(work);
                 const auto retain = [&](std::uint64_t amount) {
@@ -1304,7 +1306,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 std::optional<RevisionRowView> row;
                 for(;;) {
                     row = revision<true>(txn.handle(), profile, *selected, access.scope, work,
-                        std::exchange(fetched, std::nullopt));
+                        std::exchange(fetched, std::nullopt), &digest_prefix);
                     if(!row) corrupt();
                     if(row->generation <= frontier) break;
                     if(selected->revision.value() == 1) { row.reset(); break; }
@@ -1398,7 +1400,8 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                                 fold.retained_content_bytes = charge;
                             } else if(type == 4) {
                                 WorkPhase retained_work(work);
-                                const auto retained = revision<true>(txn.handle(), profile, *state.content_ref, access.scope, work);
+                                const auto retained = revision<true>(txn.handle(), profile, *state.content_ref,
+                                    access.scope, work, std::nullopt, &digest_prefix);
                                 if(!retained || retained->generation > frontier) corrupt();
                                 auto retained_envelope = decode_input(*retained, *state.content_ref);
                                 auto* retained_payload = std::get_if<ConversationPayload>(&retained_envelope.payload);

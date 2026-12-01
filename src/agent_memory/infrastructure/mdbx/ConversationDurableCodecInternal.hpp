@@ -4,6 +4,7 @@
 
 // Private physical grammar. Owner: guides/conversation-durable-physical-contract.md.
 #include <agent_memory/ingestion/ConversationSourceImporter.hpp>
+#include <agent_memory/domain/Sha256.hpp>
 #include "ConversationReadDiagnosticsInternal.hpp"
 
 #include <array>
@@ -129,10 +130,14 @@ void decode_profile_key(ByteView);
 [[nodiscard]] GenerationRow decode_generation_row(ByteView);
 
 // Integrity is checked before returning a view. The returned body borrows input.
+// Prefix is private transaction-local scratch bound to this exact immutable
+// profile namespace/incarnation and table. Never reuse across profiles/tables.
+[[nodiscard]] Sha256Accumulator value_digest_prefix(const Profile&, TableKind);
 [[nodiscard]] ByteBuffer wrap_value(const Profile&, TableKind, ByteView key, ByteView body,
     std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteView unwrap_value(const Profile&, TableKind, ByteView key, ByteView value,
-    std::size_t max_bytes = kMaxPhysicalBytes, CurrentPhaseProfile* phases = nullptr);
+    std::size_t max_bytes = kMaxPhysicalBytes, CurrentPhaseProfile* phases = nullptr,
+    const Sha256Accumulator* prefix = nullptr);
 // Bootstrap only: bounded profile decoding followed by its complete integrity check.
 [[nodiscard]] Profile decode_profile_value(ByteView value);
 
