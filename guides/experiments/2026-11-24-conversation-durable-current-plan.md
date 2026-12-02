@@ -455,6 +455,58 @@ is 5,632,000/4,517,888 bytes for edit8 and 49,369,088/46,465,024 bytes for
 These are observed sampled passes, **not proof against shorter unsampled
 peaks**, and are not latency measurements. Databases remain byte-identical.
 
+### 2026-12-02 sanitizer corrective qualification
+
+Documentation-only main `6f1ec3916c4ff124802a8577fd30ed2a7c7bc566`
+(Memorilla integration) is merged into this candidate without runtime changes.
+The serving HOLD and frozen 100 ms threshold remain unchanged. The separate
+projection experiment does not enter this three-DBI candidate.
+
+The CanonicalFlatStorage timeout was investigated with **three alternating
+old/new SHA pairs**, identical Debug compiler/instrumentation, libmdbx native
+`ENABLE_ASAN=ON` / `ENABLE_UBSAN=ON`, authored fixtures and test object. A
+pre-optimization SHA object from `6dc1d594` was linked ahead of the same static
+library; the optimized arm used that library's SHA object. All six processes
+completed without sanitizer diagnostics. Exact samples and input/binary hashes
+are retained in [`2026-12-02-current-sanitizer.receipt.json`](2026-12-02-current-sanitizer.receipt.json).
+
+| Debug ASan/UBSan phase | Old SHA median | Optimized SHA median |
+| --- | ---: | ---: |
+| Complete original test | 57530.185 ms | 61951.789 ms |
+| Oversized-boundary phase | 56648.2 ms | 61057.2 ms |
+
+This is an observed **7.7% Debug regression**, not a no-regression claim. The
+old arm also reaches/exceeds the 60-second timeout (maximum 60979.297 ms), so
+the timeout cannot be attributed solely to the new SHA. The accepted Release
+gain is separate evidence. Other phases take hundreds/tens of milliseconds.
+No additional scalar optimization is introduced to hide this result.
+
+Four top-level scenarios would still leave the combined oversized phase above
+60 seconds. It is therefore split into **five** independent CTest processes:
+history, concurrency, oversized-create, oversized-edit and corruption. The
+two expensive cases retain their original sizes, legal inner-codec assertion,
+preflight rejection, zero-write checks, immutable history/mapping checks,
+reopen and valid recovery. Each keeps **TIMEOUT 60**. The binary's default
+`all`/`oversized` modes still execute the original combined assertions.
+
+After rebuilding **all** configured sanitizer targets, complete CTest is
+**123/123 PASS, 486.63 s**, against implementation/test commit
+`f2a9379edf2f93fd57208f9ed34ded73bd089558`. The former single test becomes
+five (119 - 1 + 5 = 123). Oversized-create/edit take 39.10/20.91 seconds in
+the complete run. The split MSVC Release target is rebuilt and passes **5/5,
+5.99 s**. The seven Python runner controls pass. Full Release suites and
+installed/relocated consumers are **not rerun in this test-registration-only
+delta**; their earlier exact-head receipts remain historical, not new results.
+
+Raw evidence is retained under
+`.artifacts/2026-12-02-current-projection-screen/`: `flat-sanitizer-compare.log`,
+`flat-split-ctest.log`, `asan-complete-ctest.log`, and `msvc-flat-split.log`.
+The initial unaligned-access failure and the configured 118/119 timeout receipts
+under `.artifacts/2026-12-01-current-optimization-v1/` remain unchanged.
+No alignment suppression or timeout increase was used. This qualification uses
+libmdbx's **native sanitizer-safe unaligned-access path**, not a claim that its
+uninstrumented production fast paths were all exercised by ASan/UBSan.
+
 ### Smallest proposed next experiment, not an adopted storage design
 
 Local improvements retain the full-fold asymptotic cost: the edit8 first page
