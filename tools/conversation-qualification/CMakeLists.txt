@@ -34,6 +34,9 @@ target_compile_features(conversation-current-phase-probe PRIVATE cxx_std_17)
 add_executable(conversation-current-projection ../agent-memory-bench/conversation_durable_current_screen.cpp)
 target_link_libraries(conversation-current-projection PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
 target_compile_features(conversation-current-projection PRIVATE cxx_std_17)
+add_executable(conversation-canonical-fingerprint canonical_fingerprint.cpp)
+target_link_libraries(conversation-canonical-fingerprint PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+target_compile_features(conversation-canonical-fingerprint PRIVATE cxx_std_17)
 target_compile_definitions(conversation-current-projection PRIVATE
     AGENT_MEMORY_QUALIFICATION_PROJECTION=1 AGENT_MEMORY_QUALIFICATION_READ_METRICS=1
     AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE=1)
