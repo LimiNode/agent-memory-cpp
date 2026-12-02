@@ -559,3 +559,66 @@ Corrupt both directly used and unvisited historical rows; disclose differing
 detection coverage. Raw outputs belong under the canonical `.artifacts/` root.
 No release, migration, production activation, P4-5, threshold relaxation or
 adoption of this experimental grammar/DBI follows from prototype authorization.
+
+### Implemented private prototype grammar (qualification pending)
+
+The separate `conversation-current-projection` executable includes the authored
+screen's fixture/oracle helpers through a qualification-only implementation
+fragment. The normal executable and installed API do not gain these commands.
+The experimental backend seam captures/resumes the existing fold; it does not
+define another canonical event model. These records are **not a normative
+storage contract** and the three-DBI production candidate remains unchanged.
+
+One `qualification_current_v1` companion DBI is explicitly reserved via
+`other_profile_peak_dbis=1`. All keys are `U64(kind)|U64(id)|U64(generation)`,
+unsigned big-endian, flags 0. Kinds: 0 preparation marker, 1 complete checkpoint,
+2 occurrence membership, 3 compact root, 4 publication header. Checkpoints are
+retained at generation 1 and every 128/1024 profile commits; corrections publish
+an exact-frontier rebuilt checkpoint. M writes only changed root/membership rows
+at their generation and a publication header every commit. M preparation on a
+copied frozen environment initializes only the latest frontier; earlier missing
+frontiers use the existing bounded full fold. It never substitutes latest state.
+
+Values are `U64(wrapper_version=1)|U64(body_size)|body|SHA256[32]`, bounded to
+64 MiB total. The unkeyed hash binds the experiment/fold version, exact canonical
+schema marker, length-framed allocation namespace, incarnation, length-framed
+key and body size/body. This separate wrapper does not change canonical physical
+values, AMCE, AMXR or witness2. No native structs/pointers are persisted.
+
+The publication/checkpoint header binds experiment/fold/schema versions,
+conversation namespace/id, scope, host-policy binding, interval, frontier and
+next EntryId. Text fields are capped at 4096 bytes; counts at 65536 occurrences.
+A checkpoint adds ordered occurrence and root maps. Occurrence values contain
+root ID, typed family, optional exact content ref and selected revision. Root
+values contain exact origin/state/optional content refs, Live/Deleted/Ambiguous,
+snapshot flag and three canonical-frame byte charges. Refs use numeric
+EntryId/revision within the bound conversation. Optional tags and booleans are
+canonical 0/1; readers reject order, version, framing, length and digest errors.
+
+Synchronous publication uses the same canonical writer transaction. The tool
+refuses stale publication after a writer without this callback. Read-side
+projection/header selection, canonical hydration and strict validation share
+one read transaction. The experimental publication callback is never installed
+as a production extension mechanism. A correction fully rebuilds semantic state;
+M compares rebuilt compact rows and publishes only changed values. Ordinary M
+admission resumes the previous full membership/root maps, folds its suffix and
+publishes changed rows. Loading/copying those maps is deliberately measured;
+this is not yet a root-local, bounded-memory maintenance algorithm.
+
+Strict reuse revalidates the full selected revision/generation prefix. The
+prototype also decodes retained Restore inputs, conservatively including some
+ambiguous-chain cases that the baseline can skip. M strict reads load full
+membership/root state. Projection-based M reads load only the requested root
+page plus one lookahead, validate derived rows and hydrate exact canonical
+origin/state/content. C projection-based reads still load the complete compact
+checkpoint, then process its suffix. Both policies return owning public results.
+
+Executable controls now exist for exact retained content, Restore-to-Restore,
+edit-after-tombstone, siblings, old-origin correction, pinned frontiers,
+rollback/retry, reopen, concurrent admission, stale external publication and
+direct/unvisited canonical, generation, source and derived-row corruption.
+The separate canonical scrub sweeps physical integrity/framing and witness
+decoding; it is not adversarial-writer authentication or full provenance replay.
+Crash controls terminate before commit and immediately after successful commit.
+Formal timing, memory, write amplification and gate outcomes remain **NOT RUN**
+until a source-bound receipt below records actual execution.

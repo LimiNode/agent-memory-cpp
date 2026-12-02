@@ -76,6 +76,9 @@ struct CurrentProjectionExperiment final {
     bool strict_prefix = true;
     bool compact = true;
     bool capture_only = false;
+    // Exact-frontier materialization can supply only the requested root page.
+    // It may not process a suffix or claim strict full-history validation.
+    bool materialized_page = false;
     // A caller-owned transaction is used only by the experimental synchronous
     // publication path. It must remain on this thread for the entire call.
     MDBX_txn* transaction = nullptr;

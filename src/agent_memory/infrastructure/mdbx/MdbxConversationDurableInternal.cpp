@@ -1296,7 +1296,10 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             if(resume->incarnation != profile.incarnation || resume->conversation != ref ||
                 resume->scope != access.scope || resume->policy_binding != access.policy_binding ||
                 resume->frontier > frontier || resume->next_entry > stream->next_entry ||
-                !resume->next_entry || resume->occurrences.size() != resume->next_entry - 1 ||
+                !resume->next_entry) corrupt();
+            if(experiment->materialized_page) {
+                if(experiment->strict_prefix || resume->frontier != frontier || experiment->capture) corrupt();
+            } else if(resume->occurrences.size() != resume->next_entry - 1 ||
                 resume->roots.size() > resume->occurrences.size()) corrupt();
             work.prepare(sum(resume->occurrences.size() * (512 + 3U * ref.allocation_namespace.size()),
                 resume->roots.size() * (sizeof(CurrentFold) + 128 + 4U * ref.allocation_namespace.size())));
@@ -1328,7 +1331,8 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             const auto digest_prefix = value_digest_prefix(profile, TableKind::Events);
             const auto first_entry = resume && !experiment->strict_prefix ? resume->next_entry : 1;
             std::uint64_t next_entry = first_entry;
-            for(std::uint64_t entry = first_entry; entry < stream->next_entry; ++entry) {
+            for(std::uint64_t entry = first_entry;
+                !(experiment && experiment->materialized_page) && entry < stream->next_entry; ++entry) {
                 WorkPhase row_work(work);
                 const auto retain = [&](std::uint64_t amount) {
                     const auto retained = sum(row_work.retained, amount);

@@ -7,12 +7,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
+#include <limits>
 #include <map>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
@@ -641,6 +644,9 @@ void memory(const std::string& path, std::size_t roots, std::size_t page,
     std::cout << "}\n";
 }
 #endif
+#if AGENT_MEMORY_QUALIFICATION_PROJECTION
+#include "../conversation-qualification/current_projection_experiment.ipp"
+#endif
 } // namespace
 void* operator new(std::size_t size) { return allocate(size); }
 void* operator new[](std::size_t size) { return allocate(size); }
@@ -651,6 +657,10 @@ void operator delete[](void* pointer, std::size_t) noexcept { std::free(pointer)
 
 int main(int argc, char** argv) {
     try {
+#if AGENT_MEMORY_QUALIFICATION_PROJECTION
+        if(argc >= 2 && std::string{argv[1]}.rfind("projection-", 0) == 0)
+            return projection_main(argc, argv);
+#endif
         if(argc == 2 && std::string{argv[1]} == "verify-self-test") { verify_comparator_self_test(); return 0; }
         require(argc >= 5, "usage: current-screen build|verify|query|first DB ROOTS REGIME|PAGE [OPTIONS]");
         const std::string mode = argv[1]; const auto roots = static_cast<std::size_t>(std::stoull(argv[3]));
