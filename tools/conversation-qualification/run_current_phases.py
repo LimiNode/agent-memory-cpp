@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--samples", type=int, default=10)
     parser.add_argument("--page", type=int, default=32)
     parser.add_argument("--cache-mib", type=int, default=64)
+    parser.add_argument("--diagnostic", choices=("full", "physical", "decode"), default="full")
     args = parser.parse_args()
     if args.samples < 2 or not 0 <= args.cache_mib <= 64 or not 1 <= args.page <= 65536:
         parser.error("invalid sample count, cache or page")
@@ -38,12 +39,13 @@ def main():
         "database_sha256": database_hash, "verification_sha256": sha256(args.verification),
         "verification_path": str(args.verification), "platform": platform.platform(),
         "samples": args.samples, "page": args.page, "cache_mib": args.cache_mib,
+        "diagnostic": args.diagnostic,
         "cold_os_cache": "NOT RUN", "profile_is_not_serving_gate_timing": True})
     samples = {0: [], 1: []}
     for index in range(args.samples):
         # Alternate order to limit systematic order/thermal bias; each is a new process.
         for enabled in (index % 2, 1 - index % 2):
-            receipt = invoke(args.exe, [args.database, args.cache_mib, enabled, args.page],
+            receipt = invoke(args.exe, [args.database, args.cache_mib, enabled, args.page, 0, args.diagnostic],
                              args.output / f"sample-{index:02d}-profile-{enabled}.json")
             samples[enabled].append(receipt["result"])
     reference = samples[0][0]
@@ -52,6 +54,10 @@ def main():
             for name in ("messages", "generation", "physical_rows", "frame_decodes", "raw_bytes"):
                 if result[name] != reference[name]:
                     raise RuntimeError(f"diagnostic work-count drift: {name}")
+            if result.get("diagnostic") != args.diagnostic:
+                raise RuntimeError("diagnostic mode mismatch")
+            if args.diagnostic != "full" and result["messages"] != 0:
+                raise RuntimeError("lower-work diagnostic unexpectedly constructed output")
     def total(result):
         return result["open_ms"] + result["read_ms"]
     def p95(values):
@@ -60,6 +66,8 @@ def main():
     if after_hash != database_hash:
         raise RuntimeError("phase probe changed the verified database")
     summary = {
+        "diagnostic": args.diagnostic,
+        "conformant_serving": args.diagnostic == "full",
         "percentile_estimator": "sorted[floor(p*(n-1))], zero-based; n=10 p95 is ninth order statistic",
         "unprofiled_fresh_samples_ms": [total(x) for x in samples[0]],
         "profiled_fresh_samples_ms": [total(x) for x in samples[1]],
@@ -75,7 +83,8 @@ def main():
                             for key in samples[1][0]["phase_ns"]},
         "phase_clock_reads_per_profiled_read": samples[1][0]["phase_clock_reads"],
         "work_counts": {key: reference[key] for key in
-                        ("messages", "generation", "physical_rows", "frame_decodes", "raw_bytes")},
+                        ("messages", "generation", "physical_rows", "frame_decodes", "raw_bytes",
+                         "cursor_set_range", "cursor_prev", "cursor_last", "discarded_seek_results")},
         "database_after_sha256": after_hash,
         "phase_durations_exclusive": True, "cold_os_cache": "NOT RUN",
         "profile_is_not_serving_gate_timing": True}

@@ -778,6 +778,8 @@ ConversationWriteResult MdbxConversationDurable::create_conversation(
         m_impl->step(WriteStep::AfterGeneration);
         put(txn.handle(), m_impl->dbis[0], rows[2].first, rows[2].second, false);
         m_impl->step(WriteStep::AfterProfile);
+        if(m_impl->hooks.publish_projection)
+            m_impl->hooks.publish_projection(txn.handle(), profile, ref, false);
         m_impl->step(WriteStep::BeforeCommit);
         txn.commit();
         m_impl->committed();
@@ -923,6 +925,8 @@ ConversationWriteResult MdbxConversationDurable::import_observation(
         m_impl->step(WriteStep::AfterConversation);
         put(txn.handle(), m_impl->dbis[0], rows[4].first, rows[4].second, false);
         m_impl->step(WriteStep::AfterProfile);
+        if(m_impl->hooks.publish_projection)
+            m_impl->hooks.publish_projection(txn.handle(), profile, ref.conversation, false);
         m_impl->step(WriteStep::BeforeCommit);
         txn.commit();
         m_impl->committed();
@@ -1018,6 +1022,8 @@ ConversationWriteResult MdbxConversationDurable::correct(const ConversationStore
         m_impl->step(WriteStep::AfterGeneration);
         put(txn.handle(), m_impl->dbis[0], rows[2].first, rows[2].second, false);
         m_impl->step(WriteStep::AfterProfile);
+        if(m_impl->hooks.publish_projection)
+            m_impl->hooks.publish_projection(txn.handle(), profile, ref.conversation, true);
         m_impl->step(WriteStep::BeforeCommit);
         txn.commit();
         m_impl->committed();
@@ -1201,7 +1207,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         seek_root = state->entry;
     }
     std::unique_lock<std::mutex> cache_lock(current_cache_mutex, std::defer_lock);
-    bool use_cache = options.max_current_cache_bytes != 0;
+    bool use_cache = options.max_current_cache_bytes != 0 && !hooks.projection_experiment;
     if(use_cache) cache_lock.lock();
     const auto requested_seek_root = seek_root;
     bool cache_participated = false;
@@ -1220,9 +1226,14 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             report.cached_live_bytes = current_cache->owned_bytes;
             work.prepare(current_cache->owned_bytes);
         }
-        auto txn = options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        const auto profile = load(txn.handle(), work, false);
-        const auto stream = conversation(txn.handle(), profile, ref, access, work);
+        std::optional<mdbxc::Transaction> owned_transaction;
+        auto* read_transaction = hooks.projection_experiment ? hooks.projection_experiment->transaction : nullptr;
+        if(!read_transaction) {
+            owned_transaction.emplace(options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY));
+            read_transaction = owned_transaction->handle();
+        }
+        const auto profile = load(read_transaction, work, false);
+        const auto stream = conversation(read_transaction, profile, ref, access, work);
         if(!stream) return refused(ConversationReadStatus::NotFound);
         if(!token && !explicit_frontier) frontier = profile.generation;
         if(frontier < stream->created_generation || frontier > profile.generation || seek_root >= stream->next_entry)
@@ -1274,14 +1285,32 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         }
         // Includes bookkeeping and destruction of temporary occurrence maps.
         const CurrentPhaseScope fold_phase(work.phase_profile, CurrentReadPhase::Fold);
-        struct State final {
-            std::uint64_t root = 0;
-            int type = -1;
-            std::optional<EntryRef> content_ref;
-        };
+        using State = CurrentOccurrenceState;
         std::map<std::uint64_t, State> states;
         std::map<std::uint64_t, CurrentFold> folds;
         std::uint64_t state_live_bytes = 0;
+        auto* experiment = hooks.projection_experiment;
+        const bool compact = experiment && experiment->compact;
+        const auto* resume = experiment ? experiment->resume : nullptr;
+        if(resume) {
+            if(resume->incarnation != profile.incarnation || resume->conversation != ref ||
+                resume->scope != access.scope || resume->policy_binding != access.policy_binding ||
+                resume->frontier > frontier || resume->next_entry > stream->next_entry ||
+                !resume->next_entry || resume->occurrences.size() != resume->next_entry - 1 ||
+                resume->roots.size() > resume->occurrences.size()) corrupt();
+            work.prepare(sum(resume->occurrences.size() * (512 + 3U * ref.allocation_namespace.size()),
+                resume->roots.size() * (sizeof(CurrentFold) + 128 + 4U * ref.allocation_namespace.size())));
+            states = resume->occurrences;
+            state_live_bytes = resume->occurrences.size() * (512 + 3U * ref.allocation_namespace.size());
+            for(const auto& item : resume->roots) {
+                CurrentFold fold;
+                fold.view = copy_message_view(item.second.view);
+                fold.root_bytes = item.second.root_bytes;
+                fold.state_bytes = item.second.state_bytes;
+                fold.content_bytes = item.second.content_bytes;
+                folds.emplace(item.first, std::move(fold));
+            }
+        }
         const auto decode_input = [&](const RevisionRowView& row, const EntryRef& exact) {
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::FrameDecode);
             if(result.visited_records >= limits.max_visited_records ||
@@ -1295,9 +1324,11 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         };
         try {
             // Read-only transaction lifetime bounds both cursor and borrowed values.
-            Cursor current_cursor(txn.handle(), dbis[1], work.phase_profile);
+            Cursor current_cursor(read_transaction, dbis[1], work.phase_profile);
             const auto digest_prefix = value_digest_prefix(profile, TableKind::Events);
-            for(std::uint64_t entry = 1; entry < stream->next_entry; ++entry) {
+            const auto first_entry = resume && !experiment->strict_prefix ? resume->next_entry : 1;
+            std::uint64_t next_entry = first_entry;
+            for(std::uint64_t entry = first_entry; entry < stream->next_entry; ++entry) {
                 WorkPhase row_work(work);
                 const auto retain = [&](std::uint64_t amount) {
                     const auto retained = sum(row_work.retained, amount);
@@ -1316,12 +1347,12 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     fold.content_bytes = 0;
                 };
                 std::optional<ByteView> fetched;
-                auto selected = latest<true>(txn.handle(), profile, ref, EntryId{entry}, work, &fetched,
+                auto selected = latest<true>(read_transaction, profile, ref, EntryId{entry}, work, &fetched,
                     current_cursor.handle());
                 if(!selected) corrupt();
                 std::optional<RevisionRowView> row;
                 for(;;) {
-                    row = revision<true>(txn.handle(), profile, *selected, access.scope, work,
+                    row = revision<true>(read_transaction, profile, *selected, access.scope, work,
                         std::exchange(fetched, std::nullopt), &digest_prefix);
                     if(!row) corrupt();
                     if(row->generation <= frontier) break;
@@ -1331,6 +1362,19 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 // Only original admissions allocate EntryIds. Their generation
                 // increases strictly with EntryId, unlike later corrections.
                 if(!row) break;
+                next_entry = entry + 1;
+                if(resume && entry < resume->next_entry) {
+                    const auto previous = states.find(entry);
+                    if(previous == states.end() || previous->second.selected != *selected) corrupt();
+                    if(previous->second.type == 4 && previous->second.content_ref) {
+                        WorkPhase retained_work(work);
+                        const auto retained = revision<true>(read_transaction, profile,
+                            *previous->second.content_ref, access.scope, work, std::nullopt, &digest_prefix);
+                        if(!retained || retained->generation > frontier) corrupt();
+                        static_cast<void>(decode_input(*retained, *previous->second.content_ref));
+                    }
+                    continue;
+                }
                 if(hooks.current_diagnostic == CurrentDiagnosticMode::PhysicalOnly) continue;
                 auto envelope = decode_input(*row, *selected);
                 if(hooks.current_diagnostic == CurrentDiagnosticMode::DecodeOnly) continue;
@@ -1344,6 +1388,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 state_live_bytes = sum(state_live_bytes, state_charge);
                 State state;
                 state.type = type;
+                state.selected = *selected;
                 auto* payload = std::get_if<ConversationPayload>(&envelope.payload);
                 ConversationContent* content = nullptr;
                 const EntryRef* affected = nullptr;
@@ -1366,19 +1411,21 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     // stay in origin metadata after the decoded frame is freed.
                     const auto origin_charge = sum(node_charge,
                         sum(2U * metadata_bytes, metadata_objects(envelope.metadata)));
-                    const auto content_charge = content_live_bytes(*content);
-                    retain(sum(origin_charge, content_charge));
+                    const auto content_charge = compact ? 0 : content_live_bytes(*content);
+                    retain(compact ? node_charge : sum(origin_charge, content_charge));
                     state.root = entry;
                     state.content_ref = *selected;
                     CurrentFold fold;
                     fold.view.origin = *selected;
                     fold.view.state = *selected;
-                    fold.view.origin_metadata = std::move(envelope.metadata);
-                    fold.view.content = std::move(*content);
+                    if(!compact) {
+                        fold.view.origin_metadata = std::move(envelope.metadata);
+                        fold.view.content = std::move(*content);
+                    }
                     fold.view.content_ref = *selected;
                     fold.view.is_snapshot_origin = type == 1;
                     fold.root_bytes = fold.state_bytes = fold.content_bytes = frame_size(*row);
-                    fold.origin_live_bytes = origin_charge;
+                    fold.origin_live_bytes = compact ? node_charge : origin_charge;
                     fold.retained_content_bytes = content_charge;
                     folds.emplace(entry, std::move(fold));
                 } else if(type >= 2 && type <= 4) {
@@ -1410,15 +1457,15 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                             clear_content(fold);
                             fold.view.status = type == 3 ? ConversationMessageState::Deleted : ConversationMessageState::Live;
                             if(type == 2) {
-                                const auto charge = content_live_bytes(*content);
+                                const auto charge = compact ? 0 : content_live_bytes(*content);
                                 retain(charge);
-                                fold.view.content = std::move(*content);
+                                if(!compact) fold.view.content = std::move(*content);
                                 fold.view.content_ref = state.content_ref;
                                 fold.content_bytes = frame_size(*row);
                                 fold.retained_content_bytes = charge;
                             } else if(type == 4) {
                                 WorkPhase retained_work(work);
-                                const auto retained = revision<true>(txn.handle(), profile, *state.content_ref,
+                                const auto retained = revision<true>(read_transaction, profile, *state.content_ref,
                                     access.scope, work, std::nullopt, &digest_prefix);
                                 if(!retained || retained->generation > frontier) corrupt();
                                 auto retained_envelope = decode_input(*retained, *state.content_ref);
@@ -1430,7 +1477,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                                     else if(auto* value = std::get_if<ConversationEdited>(retained_payload)) retained_content = &value->replacement;
                                 }
                                 if(!retained_content) corrupt();
-                                const auto charge = content_live_bytes(*retained_content);
+                                const auto charge = compact ? 0 : content_live_bytes(*retained_content);
                                 retain(charge);
                                 // Transfer decoded ownership into the outer fold;
                                 // preserve its charge when inner scratch ends.
@@ -1438,7 +1485,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                                 if(promoted > options.max_live_bytes) resource_limit();
                                 retained_work.retained = promoted;
                                 work.observe(retained_work.retained);
-                                fold.view.content = std::move(*retained_content);
+                                if(!compact) fold.view.content = std::move(*retained_content);
                                 fold.view.content_ref = state.content_ref;
                                 fold.content_bytes = frame_size(*retained);
                                 fold.retained_content_bytes = charge;
@@ -1447,6 +1494,29 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                     }
                 }
                 states.emplace(entry, std::move(state));
+            }
+            if(experiment && experiment->capture) {
+                auto& captured = *experiment->capture;
+                captured.incarnation = profile.incarnation;
+                captured.conversation = ref;
+                captured.scope = access.scope;
+                captured.policy_binding = access.policy_binding;
+                captured.frontier = frontier;
+                captured.next_entry = next_entry;
+                captured.occurrences = states;
+                captured.roots.clear();
+                for(const auto& item : folds) {
+                    CurrentRootState root;
+                    root.view.origin = item.second.view.origin;
+                    root.view.state = item.second.view.state;
+                    root.view.content_ref = item.second.view.content_ref;
+                    root.view.status = item.second.view.status;
+                    root.view.is_snapshot_origin = item.second.view.is_snapshot_origin;
+                    root.root_bytes = item.second.root_bytes;
+                    root.state_bytes = item.second.state_bytes;
+                    root.content_bytes = item.second.content_bytes;
+                    captured.roots.emplace(item.first, std::move(root));
+                }
             }
         } catch(const CodecError& error) {
             if(error.code() != CodecCode::ResourceLimit) throw;
@@ -1483,6 +1553,41 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 return cached_output(false);
             }
         }
+        if(experiment && experiment->capture_only) return result;
+        const auto hydrate = [&](CurrentFold& fold) {
+            WorkPhase scratch(work);
+            const auto prefix = value_digest_prefix(profile, TableKind::Events);
+            const auto read = [&](const EntryRef& exact, std::size_t expected_bytes) {
+                const auto row = revision<true>(read_transaction, profile, exact, access.scope, work,
+                    std::nullopt, &prefix);
+                if(!row || row->generation > frontier || frame_size(*row) != expected_bytes) corrupt();
+                return decode_input(*row, exact);
+            };
+            auto origin = read(fold.view.origin, fold.root_bytes);
+            fold.view.origin_metadata = std::move(origin.metadata);
+            const auto keep = [&](std::uint64_t charge) {
+                if(!fits(scratch.retained, charge, options.max_live_bytes)) resource_limit();
+                scratch.retained += charge;
+                work.observe(scratch.retained);
+            };
+            keep(sum(2U * fold.root_bytes, metadata_objects(fold.view.origin_metadata)));
+            if(fold.view.state.entry.value() && fold.view.state != fold.view.origin &&
+                (!fold.view.content_ref || fold.view.state != *fold.view.content_ref))
+                static_cast<void>(read(fold.view.state, fold.state_bytes));
+            if(fold.view.content_ref) {
+                auto content = read(*fold.view.content_ref, fold.content_bytes);
+                const auto* payload = std::get_if<ConversationPayload>(&content.payload);
+                if(!payload) corrupt();
+                ConversationContent* body = nullptr;
+                auto* typed = std::get_if<ConversationPayload>(&content.payload);
+                if(auto* value = std::get_if<ConversationMessageCreated>(typed)) body = &value->content;
+                else if(auto* value = std::get_if<ConversationSnapshotObserved>(typed)) body = &value->content;
+                else if(auto* value = std::get_if<ConversationEdited>(typed)) body = &value->replacement;
+                if(!body) corrupt();
+                keep(content_live_bytes(*body));
+                fold.view.content = std::move(*body);
+            }
+        };
         const CurrentPhaseScope output_phase(work.phase_profile, CurrentReadPhase::Output);
         for(auto& item : folds) {
             if(item.first <= seek_root) continue;
@@ -1504,6 +1609,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 }
                 result.messages.reserve(capacity);
             }
+            if(compact) hydrate(fold);
             result.messages.push_back(std::move(fold.view));
             result.output_bytes += static_cast<std::size_t>(charge);
             seek_root = item.first;
