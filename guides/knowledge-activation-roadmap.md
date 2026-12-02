@@ -16,6 +16,11 @@ gate; it does not introduce a competing activation taxonomy.
 
 ## 1. Boundary
 
+The [Memorilla reference](experiments/2026-12-01-memorilla-latent-memory-reference.md)
+records query-conditioned latent hints as a research candidate, not an
+activation implementation. It separates pre-mixing source admission, exact
+evidence opening and false-recall evaluation; local experiments are NOT RUN.
+
 `agent-memory-cpp` owns storage, retrieval, planning contracts, context
 assembly inputs, and deterministic activation primitives. It does not own
 agent orchestration or LLM reasoning.

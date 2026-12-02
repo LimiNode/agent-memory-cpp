@@ -11,6 +11,11 @@ an inference runtime.
 
 ## Boundary and source of truth
 
+The [Memorilla research reference](experiments/2026-12-01-memorilla-latent-memory-reference.md)
+considers model-specific soft-token context as an optional future host-side
+consumer, not an extension of this deterministic text compiler. Its local
+experiments are NOT RUN; inference and access authority remain outside here.
+
 `CanonicalDocumentRevision` remains the only source of block text, stable
 `ContentBlockId` values, parent relations and block revisions. Prompt
 composition may omit blocks or render a bounded template, but it never mutates

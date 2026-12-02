@@ -12,6 +12,11 @@ profile and must not silently change the M0 profile.
 
 ## Compatibility matrix
 
+Query-conditioned latent context is a separate research surface from vector
+compression and ANN. The [Memorilla reference](experiments/2026-12-01-memorilla-latent-memory-reference.md)
+records external results and a NOT RUN hybrid/evidence experiment; it does not
+select a codec, change this contract or introduce a learned production path.
+
 | Concern | Implemented today | Contract already present | Gap / next bounded slice |
 |---|---|---|---|
 | Canonical unit identity | `KnowledgeUnitEnvelope`, scoped `KnowledgeUnitId`, monotonic `revision` | `KnowledgeUnit` identity/history contracts | No generic aspect registry in the public C++ API |
