@@ -1041,11 +1041,14 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     target_link_libraries(agent_memory_mdbx_canonical_flat_storage_test
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
     )
-    add_test(
-        NAME agent_memory_mdbx_canonical_flat_storage_test
-        COMMAND agent_memory_mdbx_canonical_flat_storage_test
-    )
-    set_tests_properties(agent_memory_mdbx_canonical_flat_storage_test PROPERTIES TIMEOUT 60)
+    # Keep every original check and its 60-second process limit. The oversized
+    # create/edit boundaries are independent and each needs its own fresh fixture.
+    foreach(scenario history concurrency oversized-create oversized-edit corruption)
+        string(REPLACE "-" "_" case_name "${scenario}")
+        add_test(NAME agent_memory_mdbx_canonical_flat_storage_${case_name}
+            COMMAND agent_memory_mdbx_canonical_flat_storage_test ${scenario})
+        set_tests_properties(agent_memory_mdbx_canonical_flat_storage_${case_name} PROPERTIES TIMEOUT 60)
+    endforeach()
 
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     add_test(NAME agent_memory_conversation_current_runner_controls
