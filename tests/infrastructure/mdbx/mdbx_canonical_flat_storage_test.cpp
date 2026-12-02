@@ -456,12 +456,25 @@ void key_schema_corruption_and_immutability() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
-        multirevision_differential_and_navigation();
-        concurrent_publication_and_abort();
-        oversized_envelopes_do_not_write_or_publish();
-        key_schema_corruption_and_immutability();
+        const std::string_view selected = argc == 1 ? "all" : argv[1];
+        expect(argc <= 2, "expected at most one scenario name");
+        bool matched = false;
+        const auto run = [&](std::string_view name, auto scenario) {
+            if(selected != "all" && selected != name) return;
+            matched = true;
+            const auto start = std::chrono::steady_clock::now();
+            scenario();
+            std::cout << "scenario=" << name << " elapsed_ms=" <<
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                << std::endl;
+        };
+        run("history", multirevision_differential_and_navigation);
+        run("concurrency", concurrent_publication_and_abort);
+        run("oversized", oversized_envelopes_do_not_write_or_publish);
+        run("corruption", key_schema_corruption_and_immutability);
+        expect(matched, "unknown scenario name");
     } catch(const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     return 0;
 }
