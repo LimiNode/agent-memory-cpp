@@ -29,7 +29,7 @@ struct CurrentReadWork final {
     std::uint64_t digest_calls = 0;
     std::uint64_t cursor_set_range = 0, cursor_prev = 0, cursor_last = 0;
     std::uint64_t discarded_seek_results = 0;
-    // Logical authenticated preimage bytes, including prehashed prefixes.
+    // Logical integrity-bound preimage bytes, including prehashed prefixes.
     // Not a count of actual bytes re-fed to SHA or compressed blocks.
     std::uint64_t digest_bytes = 0;
     bool cache_hit = false;

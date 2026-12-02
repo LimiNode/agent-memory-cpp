@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Isolated projection screen. Creates fresh copies; never mutates the source DB."""
+"""Isolated pilot screen. Creates fresh copies; never mutates the source DB.
+
+One first-page warmup and three pagination sequences are directional only, not
+the owner's ten-warmup / 100-full-pagination qualification protocol. Use the
+separate qualification supplement where the pilot merits further execution.
+"""
 import argparse
 import json
 import platform
@@ -37,6 +42,8 @@ def main():
         "projection_executable_sha256": sha256(args.exe), "baseline_executable_sha256": sha256(args.baseline_exe),
         "platform": platform.platform(), "roots": args.roots, "regime": args.regime,
         "samples": args.samples, "warm_repeats": args.warm_repeats,
+        "first_page_warmups": 1, "full_pagination_sequences": 3,
+        "formal_warm_pagination_protocol_satisfied": False,
         "fresh_process_warm_os_cache": True, "cold_os_cache": "NOT RUN", "experimental_companion_dbis": 1,
         "production_profile_adopted": False, "write_count": args.write_count, "skip_write": args.skip_write})
     invoke(args.baseline_exe, ["verify", args.database, args.roots, args.regime, 32, 1, 64, 0],
@@ -68,6 +75,7 @@ def main():
                                 candidate["directory"] / f"fresh-{sample:02d}-strict{strict}.json")["result"]
                 candidate["samples"][strict].append(result)
     summary = {"percentile_estimator": "sorted[floor(p*(n-1))], zero-based",
+               "formal_warm_pagination_protocol_satisfied": False,
                "cold_os_cache": "NOT RUN", "production_adoption": "HOLD", "candidates": {},
                "baseline_fresh_samples_ms": [x["open_ms"] + x["page"]["p95_ms"] for x in baseline]}
     baseline_warm = invoke(args.baseline_exe,
