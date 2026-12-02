@@ -46,6 +46,7 @@ enum class WriteStep {
     BeforeTransaction, BeforeWrites, AfterRevision, AfterSource, AfterGeneration,
     AfterConversation, AfterProfile, BeforeCommit, BeforeSchemaCommit
 };
+enum class CurrentDiagnosticMode { None, PhysicalOnly, DecodeOnly };
 struct QualificationHooks final {
     bool force_digest_collision = false;
     void (*before_commit_step)(WriteStep) = nullptr;
@@ -57,6 +58,9 @@ struct QualificationHooks final {
     // The borrowed counter record is valid only during this nonthrowing callback.
     void (*after_current_read)(const CurrentReadWork&) noexcept = nullptr;
     bool profile_current_phases = false;
+    // Isolated decision experiment only: these modes intentionally return no
+    // Current messages and are never conformant serving implementations.
+    CurrentDiagnosticMode current_diagnostic = CurrentDiagnosticMode::None;
 };
 
 class MdbxConversationDurable final : public IConversationImportSink, public IConversationHistory {

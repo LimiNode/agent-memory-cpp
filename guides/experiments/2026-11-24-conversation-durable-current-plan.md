@@ -490,3 +490,72 @@ invalidation/rebuild, reads, corruption checks, rollback/reopen and concurrent
 admission separately. A fourth DBI, persisted grammar/profile, migration or
 production adoption requires a separate explicit owner decision. Reducing the
 18,432 decodes is a hypothesis, not proof that this host will meet 100 ms.
+
+## 2026-12-02 isolated projection decision experiment
+
+Owner authorization now permits isolated prototypes, not adoption. Baseline is
+`738f740f4769a85f734be4fcf04273b444fbc8bc`, reconciled with documentation-only
+main `6f1ec3916c4ff124802a8577fd30ed2a7c7bc566`. The accepted three-DBI candidate,
+AMCE/AMXR, witness2 and active storage profile remain unchanged. The experimental
+branch must not be used against a user database. At declaration time all results
+in this section are **NOT RUN**; later receipts must state actual execution.
+
+### Reversible implementation slice and proposed grammar
+
+First add private physical-validation-only and complete-decode-only diagnostics
+to the existing traversal, with no output or semantic-serving claim. Report
+charged rows separately from SET_RANGE/PREV/LAST operations and discarded seek
+results. These counters are not OS page faults or MDBX page reads. Preserve the
+normal full fold as the comparator and use the unchanged oracle before timing.
+
+The next experimental slice may use one explicitly reserved companion DBI named
+`qualification_current_v1` in freshly copied/created qualification environments.
+It is not a fourth DBI adopted into the production manifest. The same canonical
+transaction must publish derived state for admitted occurrences/corrections;
+external writers without the experimental publication path cause stale-state
+refusal or the existing bounded fallback, not implicit trust in generation alone.
+
+Proposed version-one records use ByteBuffer/ByteView, big-endian unsigned numeric
+keys, bounded lengths/counts and unkeyed SHA-256 integrity binding. Identity binds
+the exact canonical profile marker, incarnation, conversation, scope, host-policy
+binding, source frontier and fold algorithm version. No pointer/process identity
+is persisted. Candidate keys distinguish checkpoint generation, root/generation
+and occurrence/root membership; a marker is not a proof of canonical integrity.
+
+C128/C1024 snapshots must retain every admitted occurrence's family/root/exact
+content reference, plus every root's origin/state/content references, status and
+snapshot-origin flag. Visible messages alone cannot resume Restore-to-Restore or
+branch ambiguity. Resume reuses the existing fold, not a second Conversation
+model. Materialization retains compact exact refs, not another message body.
+Historical requests select a qualified earlier version or bounded full fold.
+Corrections conservatively invalidate/rebuild affected derived state; previously
+valid earlier frontiers remain addressable. Root-local correction is a hypothesis
+until immutable targets and retained-content propagation have executable controls.
+
+### Explicitly different integrity candidates
+
+Strict reuse revalidates the selected canonical revision/generation coverage of
+the baseline, including exact retained Restore inputs, while avoiding redundant
+decode/fold where justified. The validation-only diagnostic is lower work, not a
+universal lower bound or a conformant serving alternative.
+
+Projection-based reuse checks synchronous publication, exact identities/version,
+derived framing/digest and directly hydrated canonical inputs on each read. A
+separate scrub must check otherwise unvisited retained history, generation and
+source/witness inputs. Corruption detection for those unvisited rows is deferred:
+this is a different proposed serving contract requiring owner review. An unkeyed
+digest does not authenticate against a writer capable of recomputing it.
+
+### Acceptance and retention
+
+Keep all predeclared thresholds, fixture hashes, dependency pins, estimators,
+maxima and fresh-process/warm-OS-cache definitions above. Measure ordinary
+synchronous admission/correction, construction/rebuild, first read/reopen,
+pagination, retained/live/written bytes and incremental memory separately.
+Correctness controls include pinned frontiers, old-event correction, siblings,
+Tombstone, edit-after-tombstone, Restore-to-Restore, exact retained content,
+rollback/crash/reopen/concurrent admission and stale/corrupt projection refusal.
+Corrupt both directly used and unvisited historical rows; disclose differing
+detection coverage. Raw outputs belong under the canonical `.artifacts/` root.
+No release, migration, production activation, P4-5, threshold relaxation or
+adoption of this experimental grammar/DBI follows from prototype authorization.

@@ -567,11 +567,17 @@ struct MdbxConversationDurable::Impl final {
         MDBX_val raw{};
         const auto code = [&] {
             const CurrentPhaseScope seek_phase(work.phase_profile, CurrentReadPhase::CursorSeek);
+            if(work.report) ++work.report->cursor_set_range;
             auto result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_SET_RANGE);
-            if(result == MDBX_NOTFOUND) result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_LAST);
+            if(result == MDBX_NOTFOUND) {
+                if(work.report) ++work.report->cursor_last;
+                result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_LAST);
+            }
             else if(result == MDBX_SUCCESS && (key.iov_len != start.size() ||
-                std::memcmp(key.iov_base, start.data(), start.size()) != 0))
+                std::memcmp(key.iov_base, start.data(), start.size()) != 0)) {
+                if(work.report) { ++work.report->cursor_prev; ++work.report->discarded_seek_results; }
                 result = mdbx_cursor_get(reused_cursor, &key, &raw, MDBX_PREV);
+            }
             return result;
         }();
         if(code != MDBX_SUCCESS && code != MDBX_NOTFOUND) checked(code);
@@ -1325,7 +1331,9 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 // Only original admissions allocate EntryIds. Their generation
                 // increases strictly with EntryId, unlike later corrections.
                 if(!row) break;
+                if(hooks.current_diagnostic == CurrentDiagnosticMode::PhysicalOnly) continue;
                 auto envelope = decode_input(*row, *selected);
+                if(hooks.current_diagnostic == CurrentDiagnosticMode::DecodeOnly) continue;
                 const auto type = detail::conversation_payload_family(envelope);
                 if(type < 0) corrupt();
                 // Reserve map-node/ref ownership before copies or insertion.
