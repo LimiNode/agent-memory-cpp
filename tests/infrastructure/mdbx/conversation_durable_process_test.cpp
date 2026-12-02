@@ -105,6 +105,14 @@ am::ConversationSourceObservation observation(const Operation& operation) {
     result.llm_role = am::ConversationLlmRole::User;
     result.payload = am::ConversationSourceMessage{am::ConversationSourceMessageKind::Created,
         {std::string("authored process evidence"), {}}};
+    // Reserved IDs select state families without changing the child protocol.
+    const auto family = operation.source_id >= 111 && operation.source_id <= 113 ?
+        operation.source_id - 10 : operation.source_id;
+    const am::EntryRef root{result.conversation, am::EntryId{std::uint64_t{1}},
+        am::EventRevision{std::uint64_t{1}}};
+    if(family == 101) result.payload = am::ConversationEdited{root, {std::string("process edit"), {}}};
+    else if(family == 102) result.payload = am::ConversationTombstoned{root};
+    else if(family == 103) result.payload = am::ConversationRestored{root, root};
     return result;
 }
 am::ConversationWriteResult apply(cd::MdbxConversationDurable& store, const Operation& operation) {
@@ -127,6 +135,26 @@ void same_read(const am::ConversationReadResult& actual, const am::ConversationR
             am::serialize_conversation_envelope(actual.records[index].envelope) ==
                 am::serialize_conversation_envelope(expected.records[index].envelope),
             "Oracle canonical frame or admission generation mismatch");
+    }
+}
+void same_current(const am::ConversationReadResult& actual, const am::ConversationReadResult& expected) {
+    expect(actual.status == expected.status && actual.commit_generation == expected.commit_generation &&
+        actual.messages.size() == expected.messages.size() && actual.visited_records == expected.visited_records &&
+        actual.decoded_bytes == expected.decoded_bytes && actual.output_bytes == expected.output_bytes,
+        "Oracle Current frontier/count/budget mismatch after process boundary");
+    const auto metadata = [](const am::ConversationMetadata& value) {
+        am::ConversationEnvelope envelope;
+        envelope.metadata = value;
+        envelope.payload = am::ConversationPayload{am::ConversationMessageCreated{{std::string("metadata witness"), {}}}};
+        return am::serialize_conversation_envelope(envelope);
+    };
+    for(std::size_t index = 0; index < actual.messages.size(); ++index) {
+        const auto& a = actual.messages[index]; const auto& b = expected.messages[index];
+        expect(a.origin == b.origin && a.state == b.state && a.content_ref == b.content_ref && a.status == b.status &&
+            a.is_snapshot_origin == b.is_snapshot_origin && a.content.has_value() == b.content.has_value() &&
+            metadata(a.origin_metadata) == metadata(b.origin_metadata), "Oracle Current identity/metadata mismatch");
+        if(a.content) expect(a.content->text == b.content->text && a.content->attachments == b.content->attachments,
+            "Oracle Current retained content mismatch after process boundary");
     }
 }
 
@@ -231,11 +259,18 @@ const RawRow& find_row(const Snapshot& state, std::size_t table, const am::ByteB
 std::uint64_t mapping_charge(const am::ConversationSourceObservation& input) {
     const auto external_bytes = am::serialize_external_object_ref_bytes(*input.source.event).size();
     const auto value = [](std::size_t size) { return std::uint64_t{4} + size; };
-    const auto& text = *std::get<am::ConversationSourceMessage>(input.payload).content.text;
+    std::uint64_t payload_bytes = 0;
+    const auto exact_ref_bytes = 24 + value(input.conversation.allocation_namespace.size());
+    if(const auto* message = std::get_if<am::ConversationSourceMessage>(&input.payload))
+        payload_bytes = value(message->content.text->size());
+    else if(const auto* edited = std::get_if<am::ConversationEdited>(&input.payload))
+        payload_bytes = exact_ref_bytes + value(edited->replacement.text->size());
+    else if(std::holds_alternative<am::ConversationTombstoned>(input.payload)) payload_bytes = exact_ref_bytes;
+    else payload_bytes = 2 * exact_ref_bytes;
     const auto observation_bytes = 128 + value(input.conversation.allocation_namespace.size()) +
         value(input.scope.value().size()) + 32 + value(external_bytes) + value(input.source.revision.value().size()) +
         value(input.source.adapter_recipe.size()) + value(input.source.evidence.artifact.value().size()) +
-        value(input.source.evidence.record_locator.size()) + value(input.producer.size()) + value(text.size());
+        value(input.source.evidence.record_locator.size()) + value(input.producer.size()) + payload_bytes;
     const auto logical_key_charge = 32 + external_bytes + input.source.revision.value().size();
     return observation_bytes + logical_key_charge + 32 + input.conversation.allocation_namespace.size();
 }
@@ -335,6 +370,7 @@ void validate_state(const std::shared_ptr<am::MdbxStorageContext>& context, cons
         expect(row.next_entry == item.second, "Persistent allocator mismatch");
         const auto stream = conversation(item.first);
         same_read(store.read_history(access(), stream), oracle.history().read_history(access(), stream));
+        same_current(store.read_current(access(), stream), oracle.history().read_current(access(), stream));
     }
     expect(persisted.generation == plan.size() && persisted.conversation_count == next_entry.size() &&
         persisted.entry_count == entries && persisted.revision_count == entries && persisted.mapping_count == entries &&
@@ -559,8 +595,8 @@ void crash_matrix(const std::string& executable) {
         verify_fresh(executable, environment, "plain", {}, committed);
         ++cases;
     }
-    for(const bool is_create : {true, false}) {
-        const auto candidate = is_create ? create(2) : import(2);
+    for(const auto& candidate : Plan{create(2), import(2), import(101), import(102), import(103)}) {
+        const bool is_create = candidate.is_create;
         std::vector<std::string> boundaries{"before_transaction", "before_writes"};
         if(!is_create) { boundaries.push_back("after_revision"); boundaries.push_back("after_source"); }
         for(const auto* boundary : {"after_generation", "after_conversation", "after_profile", "before_commit",
@@ -581,17 +617,18 @@ void crash_matrix(const std::string& executable) {
     std::cout << "Acknowledged process crash cases: " << cases << '\n';
 }
 
-void race(const std::string& executable, const std::string& scenario, bool reverse) {
+void race(const std::string& executable, const std::string& scenario, bool reverse, unsigned state_id = 0) {
     const auto profile = scenario == "identical" || scenario == "conflict" || scenario == "distinct" ||
         scenario == "conversations" ? std::string("plain") : scenario;
     Environment environment(scenario);
     Plan plan{create(1)};
     if(scenario == "conversations") plan.push_back(create(2));
-    if(profile == "quota" || profile == "rows" || profile == "bytes") plan.push_back(import(1));
+    if(state_id || profile == "quota" || profile == "rows" || profile == "bytes") plan.push_back(import(1));
     prepare(environment, profile, plan);
-    auto first = import(2);
+    auto first = import(state_id ? state_id : 2);
     auto second = scenario == "identical" ? first :
-        (scenario == "conflict" ? import(2, 1, true) : import(3, scenario == "conversations" ? 2 : 1));
+        (scenario == "conflict" ? import(first.source_id, 1, true) :
+            import(state_id ? state_id + 10 : 3, scenario == "conversations" ? 2 : 1));
     if(reverse) std::swap(first, second);
     ipc::ChildProcess left(executable, writer_arguments(environment, profile, first, "before_commit"));
     ipc::ChildProcess right(executable, writer_arguments(environment, profile, second, "contender"));
@@ -634,7 +671,7 @@ void race(const std::string& executable, const std::string& scenario, bool rever
         plan.push_back(item.second);
     }
     verify_fresh(executable, environment, profile, plan);
-    std::cout << "Independent-process race with MDBX_BUSY proof: " << scenario <<
+    std::cout << "Independent-process race with MDBX_BUSY proof: " << scenario << " family=" << state_id <<
         (reverse ? " (reversed operands)" : "") << '\n';
 }
 void initialization_race(const std::string& executable) {
@@ -703,6 +740,10 @@ int main(int argc, char** argv) {
         for(const bool reverse : {false, true}) {
             for(const auto* scenario : {"identical", "conflict", "distinct", "conversations", "collision", "quota",
                 "rows", "bytes"}) race(executable, scenario, reverse);
+            for(const unsigned family : {101U, 102U, 103U}) {
+                for(const auto* scenario : {"identical", "conflict", "distinct"})
+                    race(executable, scenario, reverse, family);
+            }
         }
         initialization_race(executable);
         reader_race(executable);

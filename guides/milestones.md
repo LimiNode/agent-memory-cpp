@@ -112,9 +112,12 @@ the [exact DTO/witness2/read-only delta](conversation-durable-admission-v2-propo
 The owner approved exact delta `aa0bae40`: fresh opt-in witness2 without
 dual-reader/migration and read-only API extraction. P4-4 implementation is
 authorized on fresh experimental environments, not existing-data activation.
-Full Current parity/benchmark and the P4-5
-65,537-admission fixture remain NOT RUN. New P4-4/P4-5 Drafts are not authorized
-for automatic merge.
+The [P4-4 qualification](experiments/2026-11-27-conversation-durable-p4-4.md)
+now records randomized oracle/fault/crash coverage and measured full-fold/cache
+Current results. P4-4 remains HOLD: state-heavy fresh-process latency exceeds
+the frozen gate, and the full declared screen is incomplete. The P4-5
+65,537-admission fixture remains NOT RUN and conditional on that gate. Neither
+Draft is authorized for automatic merge or existing-data activation.
 Its concrete [P4-0 physical contract](conversation-durable-physical-contract.md)
 and optional three-DBI manifest delta have a private P4-1 implementation, not a
 deployed schema or complete installed API; the full profile remains Planned.
