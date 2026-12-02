@@ -674,3 +674,213 @@ decoding; it is not adversarial-writer authentication or full provenance replay.
 Crash controls terminate before commit and immediately after successful commit.
 Formal timing, memory, write amplification and gate outcomes remain **NOT RUN**
 until a source-bound receipt below records actual execution.
+
+### 2026-12-02 actual decision screen: all candidates HOLD
+
+The authorized experiment is executed, but comparative qualification is partial.
+**Neither checkpoint interval nor materialization is ready for adoption. #706
+remains Draft/HOLD.** The sanitizer gap in the three-DBI baseline is closed as
+recorded above; its serving gate is not. No fourth DBI, profile change, weaker
+integrity contract, migration, production activation, release or P4-5 is adopted.
+
+The compact machine-readable results and all retained timing sample arrays are
+in [`2026-12-02-current-projection.receipt.json`](2026-12-02-current-projection.receipt.json).
+Raw logs, input copies, frozen executables and build configurations are retained
+locally at `.artifacts/2026-12-02-current-projection-screen/`, indexed by its
+`manifest.json`. No evidence release is published. Local-only retention is an
+availability limitation; the committed receipt is not a public raw-log archive.
+
+#### Setup and reproducibility
+
+Runtime prototype source is `b19b80ec7cf60d9faf42d54cb9d104a38e3b6757`;
+the matched-device runner is `ac4bc950436afc54cf48157db3ed8329e6461a36`.
+The raw matched-run `--source-commit HEAD` alias is resolved in the retained
+`qualified-matched-e/source-at-launch.json`, recorded before subsequent edits;
+raw receipts are not rewritten. Baseline runtime source remains
+`afdd08f35aedf2802d5315b6dff802e408bf13cf`. The branch incorporates #706
+`adfab8e7f7d038c509e1fd5a41de40f160b95c49`, including the documentation main
+merge and sanitizer test split. Later report/comment changes do not change the
+measured prototype executable. Exact executable hashes are in the receipt.
+
+Host: DESKTOP-R3KPOTS, Windows build 26100, Xeon E5-2696 v3 at 2.30 GHz,
+18 cores/36 threads, 137272254464 bytes physical RAM. MinGW GCC 15.2 Release,
+C++17, `-O3 -DNDEBUG`, Ninja. libmdbx is pinned to
+`fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`, mdbx-containers to
+`b28ce3a969ccde427e699cbb3ece74d35acc08c5`. Frozen 2048/edit8 has 18432
+occurrences, generation 18433, 35651584 file bytes, SHA-256
+`c35223ea03040163f551497f8f570c4b8aac21e0018b737aa658dd08edc10807`.
+
+The initial pilot compared C: input with E: prepared copies. Read conclusions
+below instead use **matched E: copies on the same Samsung SSD 870 EVO 1TB**,
+with identical canonical input bytes and no competing build/test processes.
+C: and E: are separate SSDs. Fresh means a new process/open, with warm OS file
+cache, not a cold-device read. Ten alternating fresh processes per arm include
+open/first-read work. Warm first-page results use 10 warmups and 100 timed reads;
+the qualified M full-pagination result uses 10 warmups and 100 timed sequences.
+Estimator: `sorted[floor(p*(n-1))]`, zero-based (n=10 p95 is the ninth order
+statistic). Maxima are reported, not discarded. Construction is separate.
+
+Reproduce with `run_current_integrity.py`, `run_current_projection.py`,
+`run_projection_controls.py`, `qualify_projection_pagination.py` and
+`audit_projection_writes.py` under `tools/conversation-qualification/`.
+Each accepts explicit executable/input/output paths; use a new output directory.
+The short pilot's one warmup/three pagination sequences are **not** the formal
+warm protocol, despite its historical directory name `formal-edit8`.
+
+#### Remaining integrity cost (diagnostic, not serving)
+
+Ten alternating clocks-off/on fresh-process pairs per mode use cache zero and
+the hash-bound, unchanged oracle-verified input. Phase clocks perturb timing;
+their medians describe work attribution, not an additive latency decomposition.
+
+| Mode | Unprofiled fresh p95 / max ms | Unprofiled read median ms |
+| --- | ---: | ---: |
+| Full decode and fold | 187.8247 / 195.3798 | 172.8440 |
+| Physical validation only | 117.0997 / 118.1817 | 104.1635 |
+| Complete decode without semantic fold | 158.4555 / 165.6493 | 143.4230 |
+
+All modes charge 36866 canonical rows, 9592485 raw bytes, 36864 digest calls
+and 11988201 logical integrity-bound preimage bytes. Each performs 18432
+SET_RANGE, 18432 PREV and 18432 discarded seek results; LAST is zero. Full and
+decode-only decode 18432 frames, physical-only zero. These counters do not
+measure actual disk pages, MDBX page reads or OS page faults (**NOT RUN**).
+
+Physical-only phase medians (ms): digest 62.5015, cursor selection 14.52775,
+generation lookup 25.76335, generation validation 4.34910, physical framing
+4.73335 and revision framing 1.33045. Full decode/fold medians are
+38.55415/25.88445 ms; decode-only decode/loop-fold accounting is
+35.59135/5.76255 ms. This supports investigating less canonical traversal;
+it is **not** a universal lower bound or permission to skip integrity checks.
+
+#### Read results, same device and complete warmup protocol
+
+Policy P below is projection-based integrity, **not the strict contract**.
+Strict revalidates the baseline canonical prefix (and conservatively some extra
+Restore inputs). P defers unvisited history checks to scrub. Timing success
+under P does not establish a same-contract acceleration.
+
+| Candidate / policy | Fresh p95 / max ms | Warm p95 / p99 / max ms |
+| --- | ---: | ---: |
+| C128 strict | 168.4044 / 169.4352 | 119.970 / 122.587 / 126.300 |
+| C128 P | 50.2199 / 50.9166 | 28.0160 / 33.0299 / 34.8710 |
+| C1024 strict | 152.2720 / 154.2303 | 124.615 / 135.200 / 152.985 |
+| C1024 P | 38.2612 / 40.3314 | 24.7881 / 26.2236 / 29.1303 |
+| M strict | 209.8736 / 215.1023 | 184.429 / 189.471 / 190.437 |
+| M P | 11.4849 / 11.9194 | 0.8875 / 0.9039 / 0.9183 |
+
+Contemporary baseline fresh p95/max is 186.4056/191.7015 ms. This does not
+replace the earlier accepted 206.4935 ms historical receipt. No strict arm
+meets 100 ms. C P meets fresh 100 ms but fails warm p95 <=20 ms.
+
+For **100 full paginations after 10 warmups**, the conformant baseline with
+its 64 MiB opt-in cache has p95/p99 4.4355/4.5552 ms. M P has
+50.9159/52.8809 ms, max 53.3826 ms: 0.087114x baseline speed, approximately
+11.5x slower, not the required 2x improvement. Baseline's legacy executable
+emits the aggregate 100-sequence histogram, not individual sequence samples
+or a maximum; those unavailable values are not invented. Candidate arrays and
+all fresh/warm-first-page arrays are retained. C/strict full pagination has
+only three pilot sequences, explicitly not a formal 100-sequence pass.
+
+#### Construction, persistence, synchronous writes and memory
+
+Baseline live pages across its three canonical DBIs are 34686720 bytes. Live
+bytes below count retained DBI pages, not reserved map/file size. Construction
+times are single observations, not distributions.
+
+| Candidate | Construction ms | Derived live bytes | Total live ratio |
+| --- | ---: | ---: | ---: |
+| C128 | 3602.29 | 114727424 | 4.30753x |
+| C1024 | 614.987 | 14952448 | 1.43107x |
+| M | 5307.05 | 6292480 | 1.18141x |
+
+Ten paired synchronous admissions followed by ten origin corrections use
+identically prepared copies and durable sync. These are small, directional
+write distributions, not a broad writer SLA. Ratios below compare process
+written-byte counters for matched batches, not device wear or logical put size.
+
+| Candidate | Admission p95 baseline -> candidate ms | Correction p95 baseline -> candidate ms | Written-byte ratio admission / correction |
+| --- | ---: | ---: | ---: |
+| C128 | 1.3582 -> 1.3484 | 0.9144 -> 206.511 | 1.17428 / 241.73208 |
+| C1024 | 1.3093 -> 1.4821 | 0.9129 -> 203.993 | 1.14336 / 241.66593 |
+| M | 1.3466 -> 131.104 | 0.9297 -> 290.610 | 1.45257 / 1.96141 |
+
+C128 violates the 2x live-byte cap; both C arms violate the 3x correction
+written-byte cap. The ordinary admission batch does not cross a scheduled
+checkpoint boundary; that write-boundary distribution remains **NOT RUN**.
+M localizes persisted changes but loads/copies complete membership/root maps
+on admission and fully rebuilds on correction. Its synchronous CPU latency
+regression greatly exceeds 25%; no owner trade-off has been granted.
+
+Sampled edit8 incremental non-DB query memory is about 12.9 MB for C and
+12632064/475136 bytes for M strict/P. These subtract measured resident database
+pages and pre-query non-DB baseline, not map reservation. Sampling is not proof
+against short unsampled peaks or a pass of the 32768-root 64 MiB gate.
+M P first page charges 130 canonical plus 35 projection rows, 64 frame decodes,
+161883 cumulative requested C++ allocation bytes/735 allocations. C strict
+charges 36994 canonical plus two projection rows; C P charges 132 plus two,
+both 65 decodes at this frontier. Charged work is not physical page I/O.
+
+#### Oracle, atomicity and corruption controls
+
+Each candidate passes 30 small-fixture oracle pages spanning exact retained
+content, Restore-to-Restore, edit-after-tombstone, siblings, old-origin
+correction and pins, plus rollback/retry, reopen, concurrent admissions and
+stale external-writer refusal. Each frozen edit8 candidate passes another
+512 oracle pages across both policies and 25/50/75/100% frontiers, outside
+timing, with zero mismatches. Before-commit child exit 41 reopens at generation
+4/one message; after-commit exit 42 reopens at generation 5/two messages, with
+scrub passing. This is executable crash evidence, not proof for every fault.
+
+All three candidates produce the following explicit coverage difference:
+
+| Corruption | Strict read refuses | P read refuses | Canonical scrub refuses |
+| --- | --- | --- | --- |
+| Directly hydrated event | Yes | Yes | Yes |
+| Unvisited historical event | Yes | No | Yes |
+| Unvisited generation | Yes | No | Yes |
+| Source/witness row | No | No | Yes |
+| Derived row | Yes | Yes | No |
+
+Baseline Current does not sweep source/witness integrity either. Canonical
+scrub checks canonical physical/witness framing; it is not full provenance
+semantic replay. It does not validate the companion DBI. Digests provide
+unkeyed integrity binding, not authentication against a hostile writer able
+to recompute them. Refusal/rebuild on fresh qualification copies is not an
+automatic repair/migration feature for production databases.
+
+Streaming fingerprints of **every key/value in all three canonical DBIs**
+match the source before writes: 55299 rows/19622006 raw bytes, digest
+`8a790de39f23ede7a2945fb5918752fd29217803bc22308feb6b41cec43e086c`.
+After paired admissions/corrections, all candidate and baseline arms match:
+55349 rows/19635586 bytes, digest
+`ea24a82ae6d8949b6be0af3c1bb2c76393382c4209ccbbfeb84209d119fa015f`.
+The frozen input file remains unchanged. This establishes exact canonical-byte
+parity for these operations, not general proof of the experimental publisher.
+
+#### Qualification limits and recommendation
+
+Local MinGW prototype build, private Current regression executable, Python
+syntax checks and experimental tools CTest **2/2** pass (14 comparator and
+seven Python runner controls). Baseline #706 full sanitizer **123/123** and
+exact-head CI **32 SUCCESS/2 SKIPPED**, Packaging **6/6 SUCCESS**, do **not**
+qualify the new experimental seams. Experimental ASan/UBSan, independent
+review, other-toolchain prototype qualification and experimental installed
+consumer reruns remain **NOT RUN**.
+
+Also **NOT RUN**: 32768-root projection work/memory/warm qualification;
+2048 plain and other frozen projection regimes; the complete page1/page128
+matrix; 100 C/strict full paginations; randomized histories; exhaustive
+experimental-format malformed/budget boundary tests; scheduled checkpoint
+ordinary-admission boundary distributions; controlled cold OS cache; actual
+page-I/O metrics; adversarial-writer authentication; full provenance scrub.
+Existing tiny crash/correctness controls and edit8 evidence do not close this
+full comparative matrix. P4-5 stays out of scope.
+
+Recommendation: **retain the optimized full fold/bounded cache as the reference
+and fallback; reject adoption of these prototypes now**. No DBI-manifest delta
+is justified by these results. The prototype grammar above documents what was
+measured, not a proposal approved for persistence. The smallest useful next
+owner review is root-local/lazy membership maintenance plus a retained bounded
+pagination cache, with correction dependency propagation and explicit integrity
+coverage. That is a follow-up proposal, not implementation authorization or
+a claim that the thresholds will be met. No threshold is relaxed.

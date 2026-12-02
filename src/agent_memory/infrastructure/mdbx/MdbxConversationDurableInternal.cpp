@@ -172,7 +172,8 @@ struct CurrentReadReport final {
     const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~CurrentReadReport() {
         // The qualification callback never runs under the cache mutex or an
-        // MDBX transaction. A retry reacquires the mutex before touching cache.
+        // owned MDBX transaction. The isolated experiment's borrowed caller
+        // transaction is the explicit exception. A retry reacquires the mutex.
         if(cache_lock && cache_lock->owns_lock()) cache_lock->unlock();
         if(callback) {
             work.transaction_nanoseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<

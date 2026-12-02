@@ -90,7 +90,9 @@ struct QualificationHooks final {
     // the operation returns. Not a native-commit-internal injection point. It
     // cannot throw or promise rollback; the process harness may terminate here.
     void (*after_commit)() noexcept = nullptr;
-    // Called after Current releases its read transaction, including refused work.
+    // Called after Current releases its owned read transaction, including refused
+    // work. The isolated projection experiment may borrow a caller transaction;
+    // its nonthrowing observer then runs while that caller transaction is active.
     // The borrowed counter record is valid only during this nonthrowing callback.
     void (*after_current_read)(const CurrentReadWork&) noexcept = nullptr;
     bool profile_current_phases = false;
