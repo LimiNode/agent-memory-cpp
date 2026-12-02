@@ -542,3 +542,345 @@ invalidation/rebuild, reads, corruption checks, rollback/reopen and concurrent
 admission separately. A fourth DBI, persisted grammar/profile, migration or
 production adoption requires a separate explicit owner decision. Reducing the
 18,432 decodes is a hypothesis, not proof that this host will meet 100 ms.
+
+## 2026-12-02 isolated projection decision experiment
+
+Owner authorization now permits isolated prototypes, not adoption. Baseline is
+`738f740f4769a85f734be4fcf04273b444fbc8bc`, reconciled with documentation-only
+main `6f1ec3916c4ff124802a8577fd30ed2a7c7bc566`. The accepted three-DBI candidate,
+AMCE/AMXR, witness2 and active storage profile remain unchanged. The experimental
+branch must not be used against a user database. At declaration time all results
+in this section are **NOT RUN**; later receipts must state actual execution.
+
+### Reversible implementation slice and proposed grammar
+
+First add private physical-validation-only and complete-decode-only diagnostics
+to the existing traversal, with no output or semantic-serving claim. Report
+charged rows separately from SET_RANGE/PREV/LAST operations and discarded seek
+results. These counters are not OS page faults or MDBX page reads. Preserve the
+normal full fold as the comparator and use the unchanged oracle before timing.
+
+The next experimental slice may use one explicitly reserved companion DBI named
+`qualification_current_v1` in freshly copied/created qualification environments.
+It is not a fourth DBI adopted into the production manifest. The same canonical
+transaction must publish derived state for admitted occurrences/corrections;
+external writers without the experimental publication path cause stale-state
+refusal or the existing bounded fallback, not implicit trust in generation alone.
+
+Proposed version-one records use ByteBuffer/ByteView, big-endian unsigned numeric
+keys, bounded lengths/counts and unkeyed SHA-256 integrity binding. Identity binds
+the exact canonical profile marker, incarnation, conversation, scope, host-policy
+binding, source frontier and fold algorithm version. No pointer/process identity
+is persisted. Candidate keys distinguish checkpoint generation, root/generation
+and occurrence/root membership; a marker is not a proof of canonical integrity.
+
+C128/C1024 snapshots must retain every admitted occurrence's family/root/exact
+content reference, plus every root's origin/state/content references, status and
+snapshot-origin flag. Visible messages alone cannot resume Restore-to-Restore or
+branch ambiguity. Resume reuses the existing fold, not a second Conversation
+model. Materialization retains compact exact refs, not another message body.
+Historical requests select a qualified earlier version or bounded full fold.
+Corrections conservatively invalidate/rebuild affected derived state; previously
+valid earlier frontiers remain addressable. Root-local correction is a hypothesis
+until immutable targets and retained-content propagation have executable controls.
+
+### Explicitly different integrity candidates
+
+Strict reuse revalidates the selected canonical revision/generation coverage of
+the baseline, including exact retained Restore inputs, while avoiding redundant
+decode/fold where justified. The validation-only diagnostic is lower work, not a
+universal lower bound or a conformant serving alternative.
+
+Projection-based reuse checks synchronous publication, exact identities/version,
+derived framing/digest and directly hydrated canonical inputs on each read. A
+separate scrub must check otherwise unvisited retained history, generation and
+source/witness inputs. Corruption detection for those unvisited rows is deferred:
+this is a different proposed serving contract requiring owner review. An unkeyed
+digest does not authenticate against a writer capable of recomputing it.
+
+### Acceptance and retention
+
+Keep all predeclared thresholds, fixture hashes, dependency pins, estimators,
+maxima and fresh-process/warm-OS-cache definitions above. Measure ordinary
+synchronous admission/correction, construction/rebuild, first read/reopen,
+pagination, retained/live/written bytes and incremental memory separately.
+Correctness controls include pinned frontiers, old-event correction, siblings,
+Tombstone, edit-after-tombstone, Restore-to-Restore, exact retained content,
+rollback/crash/reopen/concurrent admission and stale/corrupt projection refusal.
+Corrupt both directly used and unvisited historical rows; disclose differing
+detection coverage. Raw outputs belong under the canonical `.artifacts/` root.
+No release, migration, production activation, P4-5, threshold relaxation or
+adoption of this experimental grammar/DBI follows from prototype authorization.
+
+### Implemented private prototype grammar (qualification pending)
+
+The separate `conversation-current-projection` executable includes the authored
+screen's fixture/oracle helpers through a qualification-only implementation
+fragment. The normal executable and installed API do not gain these commands.
+The experimental backend seam captures/resumes the existing fold; it does not
+define another canonical event model. These records are **not a normative
+storage contract** and the three-DBI production candidate remains unchanged.
+
+One `qualification_current_v1` companion DBI is explicitly reserved via
+`other_profile_peak_dbis=1`. All keys are `U64(kind)|U64(id)|U64(generation)`,
+unsigned big-endian, flags 0. Kinds: 0 preparation marker, 1 complete checkpoint,
+2 occurrence membership, 3 compact root, 4 publication header. Checkpoints are
+retained at generation 1 and every 128/1024 profile commits; corrections publish
+an exact-frontier rebuilt checkpoint. M writes only changed root/membership rows
+at their generation and a publication header every commit. M preparation on a
+copied frozen environment initializes only the latest frontier; earlier missing
+frontiers use the existing bounded full fold. It never substitutes latest state.
+
+Values are `U64(wrapper_version=1)|U64(body_size)|body|SHA256[32]`, bounded to
+64 MiB total. The unkeyed hash binds the experiment/fold version, exact canonical
+schema marker, length-framed allocation namespace, incarnation, length-framed
+key and body size/body. This separate wrapper does not change canonical physical
+values, AMCE, AMXR or witness2. No native structs/pointers are persisted.
+
+The publication/checkpoint header binds experiment/fold/schema versions,
+conversation namespace/id, scope, host-policy binding, interval, frontier and
+next EntryId. Text fields are capped at 4096 bytes; counts at 65536 occurrences.
+A checkpoint adds ordered occurrence and root maps. Occurrence values contain
+root ID, typed family, optional exact content ref and selected revision. Root
+values contain exact origin/state/optional content refs, Live/Deleted/Ambiguous,
+snapshot flag and three canonical-frame byte charges. Refs use numeric
+EntryId/revision within the bound conversation. Optional tags and booleans are
+canonical 0/1; readers reject order, version, framing, length and digest errors.
+
+Synchronous publication uses the same canonical writer transaction. The tool
+refuses stale publication after a writer without this callback. Read-side
+projection/header selection, canonical hydration and strict validation share
+one read transaction. The experimental publication callback is never installed
+as a production extension mechanism. A correction fully rebuilds semantic state;
+M compares rebuilt compact rows and publishes only changed values. Ordinary M
+admission resumes the previous full membership/root maps, folds its suffix and
+publishes changed rows. Loading/copying those maps is deliberately measured;
+this is not yet a root-local, bounded-memory maintenance algorithm.
+
+Strict reuse revalidates the full selected revision/generation prefix. The
+prototype also decodes retained Restore inputs, conservatively including some
+ambiguous-chain cases that the baseline can skip. M strict reads load full
+membership/root state. Projection-based M reads load only the requested root
+page plus one lookahead, validate derived rows and hydrate exact canonical
+origin/state/content. C projection-based reads still load the complete compact
+checkpoint, then process its suffix. Both policies return owning public results.
+
+Executable controls now exist for exact retained content, Restore-to-Restore,
+edit-after-tombstone, siblings, old-origin correction, pinned frontiers,
+rollback/retry, reopen, concurrent admission, stale external publication and
+direct/unvisited canonical, generation, source and derived-row corruption.
+The separate canonical scrub sweeps physical integrity/framing and witness
+decoding; it is not adversarial-writer authentication or full provenance replay.
+Crash controls terminate before commit and immediately after successful commit.
+Formal timing, memory, write amplification and gate outcomes remain **NOT RUN**
+until a source-bound receipt below records actual execution.
+
+### 2026-12-02 actual decision screen: all candidates HOLD
+
+The authorized experiment is executed, but comparative qualification is partial.
+**Neither checkpoint interval nor materialization is ready for adoption. #706
+remains Draft/HOLD.** The sanitizer gap in the three-DBI baseline is closed as
+recorded above; its serving gate is not. No fourth DBI, profile change, weaker
+integrity contract, migration, production activation, release or P4-5 is adopted.
+
+The compact machine-readable results and all retained timing sample arrays are
+in [`2026-12-02-current-projection.receipt.json`](2026-12-02-current-projection.receipt.json).
+Raw logs, input copies, frozen executables and build configurations are retained
+locally at `.artifacts/2026-12-02-current-projection-screen/`, indexed by its
+`manifest.json`. No evidence release is published. Local-only retention is an
+availability limitation; the committed receipt is not a public raw-log archive.
+
+#### Setup and reproducibility
+
+Runtime prototype source is `b19b80ec7cf60d9faf42d54cb9d104a38e3b6757`;
+the matched-device runner is `ac4bc950436afc54cf48157db3ed8329e6461a36`.
+The raw matched-run `--source-commit HEAD` alias is resolved in the retained
+`qualified-matched-e/source-at-launch.json`, recorded before subsequent edits;
+raw receipts are not rewritten. Baseline runtime source remains
+`afdd08f35aedf2802d5315b6dff802e408bf13cf`. The branch incorporates #706
+`adfab8e7f7d038c509e1fd5a41de40f160b95c49`, including the documentation main
+merge and sanitizer test split. Later report/comment changes do not change the
+measured prototype executable. Exact executable hashes are in the receipt.
+
+Host: DESKTOP-R3KPOTS, Windows build 26100, Xeon E5-2696 v3 at 2.30 GHz,
+18 cores/36 threads, 137272254464 bytes physical RAM. MinGW GCC 15.2 Release,
+C++17, `-O3 -DNDEBUG`, Ninja. libmdbx is pinned to
+`fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`, mdbx-containers to
+`b28ce3a969ccde427e699cbb3ece74d35acc08c5`. Frozen 2048/edit8 has 18432
+occurrences, generation 18433, 35651584 file bytes, SHA-256
+`c35223ea03040163f551497f8f570c4b8aac21e0018b737aa658dd08edc10807`.
+
+The initial pilot compared C: input with E: prepared copies. Read conclusions
+below instead use **matched E: copies on the same Samsung SSD 870 EVO 1TB**,
+with identical canonical input bytes and no competing build/test processes.
+C: and E: are separate SSDs. Fresh means a new process/open, with warm OS file
+cache, not a cold-device read. Ten alternating fresh processes per arm include
+open/first-read work. Warm first-page results use 10 warmups and 100 timed reads;
+the qualified M full-pagination result uses 10 warmups and 100 timed sequences.
+Estimator: `sorted[floor(p*(n-1))]`, zero-based (n=10 p95 is the ninth order
+statistic). Maxima are reported, not discarded. Construction is separate.
+
+Reproduce with `run_current_integrity.py`, `run_current_projection.py`,
+`run_projection_controls.py`, `qualify_projection_pagination.py` and
+`audit_projection_writes.py` under `tools/conversation-qualification/`.
+Each accepts explicit executable/input/output paths; use a new output directory.
+The short pilot's one warmup/three pagination sequences are **not** the formal
+warm protocol, despite its historical directory name `formal-edit8`.
+
+#### Remaining integrity cost (diagnostic, not serving)
+
+Ten alternating clocks-off/on fresh-process pairs per mode use cache zero and
+the hash-bound, unchanged oracle-verified input. Phase clocks perturb timing;
+their medians describe work attribution, not an additive latency decomposition.
+
+| Mode | Unprofiled fresh p95 / max ms | Unprofiled read median ms |
+| --- | ---: | ---: |
+| Full decode and fold | 187.8247 / 195.3798 | 172.8440 |
+| Physical validation only | 117.0997 / 118.1817 | 104.1635 |
+| Complete decode without semantic fold | 158.4555 / 165.6493 | 143.4230 |
+
+All modes charge 36866 canonical rows, 9592485 raw bytes, 36864 digest calls
+and 11988201 logical integrity-bound preimage bytes. Each performs 18432
+SET_RANGE, 18432 PREV and 18432 discarded seek results; LAST is zero. Full and
+decode-only decode 18432 frames, physical-only zero. These counters do not
+measure actual disk pages, MDBX page reads or OS page faults (**NOT RUN**).
+
+Physical-only phase medians (ms): digest 62.5015, cursor selection 14.52775,
+generation lookup 25.76335, generation validation 4.34910, physical framing
+4.73335 and revision framing 1.33045. Full decode/fold medians are
+38.55415/25.88445 ms; decode-only decode/loop-fold accounting is
+35.59135/5.76255 ms. This supports investigating less canonical traversal;
+it is **not** a universal lower bound or permission to skip integrity checks.
+
+#### Read results, same device and complete warmup protocol
+
+Policy P below is projection-based integrity, **not the strict contract**.
+Strict revalidates the baseline canonical prefix (and conservatively some extra
+Restore inputs). P defers unvisited history checks to scrub. Timing success
+under P does not establish a same-contract acceleration.
+
+| Candidate / policy | Fresh p95 / max ms | Warm p95 / p99 / max ms |
+| --- | ---: | ---: |
+| C128 strict | 168.4044 / 169.4352 | 119.970 / 122.587 / 126.300 |
+| C128 P | 50.2199 / 50.9166 | 28.0160 / 33.0299 / 34.8710 |
+| C1024 strict | 152.2720 / 154.2303 | 124.615 / 135.200 / 152.985 |
+| C1024 P | 38.2612 / 40.3314 | 24.7881 / 26.2236 / 29.1303 |
+| M strict | 209.8736 / 215.1023 | 184.429 / 189.471 / 190.437 |
+| M P | 11.4849 / 11.9194 | 0.8875 / 0.9039 / 0.9183 |
+
+Contemporary baseline fresh p95/max is 186.4056/191.7015 ms. This does not
+replace the earlier accepted 206.4935 ms historical receipt. No strict arm
+meets 100 ms. C P meets fresh 100 ms but fails warm p95 <=20 ms.
+
+For **100 full paginations after 10 warmups**, the conformant baseline with
+its 64 MiB opt-in cache has p95/p99 4.4355/4.5552 ms. M P has
+50.9159/52.8809 ms, max 53.3826 ms: 0.087114x baseline speed, approximately
+11.5x slower, not the required 2x improvement. Baseline's legacy executable
+emits the aggregate 100-sequence histogram, not individual sequence samples
+or a maximum; those unavailable values are not invented. Candidate arrays and
+all fresh/warm-first-page arrays are retained. C/strict full pagination has
+only three pilot sequences, explicitly not a formal 100-sequence pass.
+
+#### Construction, persistence, synchronous writes and memory
+
+Baseline live pages across its three canonical DBIs are 34686720 bytes. Live
+bytes below count retained DBI pages, not reserved map/file size. Construction
+times are single observations, not distributions.
+
+| Candidate | Construction ms | Derived live bytes | Total live ratio |
+| --- | ---: | ---: | ---: |
+| C128 | 3602.29 | 114727424 | 4.30753x |
+| C1024 | 614.987 | 14952448 | 1.43107x |
+| M | 5307.05 | 6292480 | 1.18141x |
+
+Ten paired synchronous admissions followed by ten origin corrections use
+identically prepared copies and durable sync. These are small, directional
+write distributions, not a broad writer SLA. Ratios below compare process
+written-byte counters for matched batches, not device wear or logical put size.
+
+| Candidate | Admission p95 baseline -> candidate ms | Correction p95 baseline -> candidate ms | Written-byte ratio admission / correction |
+| --- | ---: | ---: | ---: |
+| C128 | 1.3582 -> 1.3484 | 0.9144 -> 206.511 | 1.17428 / 241.73208 |
+| C1024 | 1.3093 -> 1.4821 | 0.9129 -> 203.993 | 1.14336 / 241.66593 |
+| M | 1.3466 -> 131.104 | 0.9297 -> 290.610 | 1.45257 / 1.96141 |
+
+C128 violates the 2x live-byte cap; both C arms violate the 3x correction
+written-byte cap. The ordinary admission batch does not cross a scheduled
+checkpoint boundary; that write-boundary distribution remains **NOT RUN**.
+M localizes persisted changes but loads/copies complete membership/root maps
+on admission and fully rebuilds on correction. Its synchronous CPU latency
+regression greatly exceeds 25%; no owner trade-off has been granted.
+
+Sampled edit8 incremental non-DB query memory is about 12.9 MB for C and
+12632064/475136 bytes for M strict/P. These subtract measured resident database
+pages and pre-query non-DB baseline, not map reservation. Sampling is not proof
+against short unsampled peaks or a pass of the 32768-root 64 MiB gate.
+M P first page charges 130 canonical plus 35 projection rows, 64 frame decodes,
+161883 cumulative requested C++ allocation bytes/735 allocations. C strict
+charges 36994 canonical plus two projection rows; C P charges 132 plus two,
+both 65 decodes at this frontier. Charged work is not physical page I/O.
+
+#### Oracle, atomicity and corruption controls
+
+Each candidate passes 30 small-fixture oracle pages spanning exact retained
+content, Restore-to-Restore, edit-after-tombstone, siblings, old-origin
+correction and pins, plus rollback/retry, reopen, concurrent admissions and
+stale external-writer refusal. Each frozen edit8 candidate passes another
+512 oracle pages across both policies and 25/50/75/100% frontiers, outside
+timing, with zero mismatches. Before-commit child exit 41 reopens at generation
+4/one message; after-commit exit 42 reopens at generation 5/two messages, with
+scrub passing. This is executable crash evidence, not proof for every fault.
+
+All three candidates produce the following explicit coverage difference:
+
+| Corruption | Strict read refuses | P read refuses | Canonical scrub refuses |
+| --- | --- | --- | --- |
+| Directly hydrated event | Yes | Yes | Yes |
+| Unvisited historical event | Yes | No | Yes |
+| Unvisited generation | Yes | No | Yes |
+| Source/witness row | No | No | Yes |
+| Derived row | Yes | Yes | No |
+
+Baseline Current does not sweep source/witness integrity either. Canonical
+scrub checks canonical physical/witness framing; it is not full provenance
+semantic replay. It does not validate the companion DBI. Digests provide
+unkeyed integrity binding, not authentication against a hostile writer able
+to recompute them. Refusal/rebuild on fresh qualification copies is not an
+automatic repair/migration feature for production databases.
+
+Streaming fingerprints of **every key/value in all three canonical DBIs**
+match the source before writes: 55299 rows/19622006 raw bytes, digest
+`8a790de39f23ede7a2945fb5918752fd29217803bc22308feb6b41cec43e086c`.
+After paired admissions/corrections, all candidate and baseline arms match:
+55349 rows/19635586 bytes, digest
+`ea24a82ae6d8949b6be0af3c1bb2c76393382c4209ccbbfeb84209d119fa015f`.
+The frozen input file remains unchanged. This establishes exact canonical-byte
+parity for these operations, not general proof of the experimental publisher.
+
+#### Qualification limits and recommendation
+
+Local MinGW prototype build, private Current regression executable, Python
+syntax checks and experimental tools CTest **2/2** pass (14 comparator and
+seven Python runner controls). Baseline #706 full sanitizer **123/123** and
+exact-head CI **32 SUCCESS/2 SKIPPED**, Packaging **6/6 SUCCESS**, do **not**
+qualify the new experimental seams. Experimental ASan/UBSan, independent
+review, other-toolchain prototype qualification and experimental installed
+consumer reruns remain **NOT RUN**.
+
+Also **NOT RUN**: 32768-root projection work/memory/warm qualification;
+2048 plain and other frozen projection regimes; the complete page1/page128
+matrix; 100 C/strict full paginations; randomized histories; exhaustive
+experimental-format malformed/budget boundary tests; scheduled checkpoint
+ordinary-admission boundary distributions; controlled cold OS cache; actual
+page-I/O metrics; adversarial-writer authentication; full provenance scrub.
+Existing tiny crash/correctness controls and edit8 evidence do not close this
+full comparative matrix. P4-5 stays out of scope.
+
+Recommendation: **retain the optimized full fold/bounded cache as the reference
+and fallback; reject adoption of these prototypes now**. No DBI-manifest delta
+is justified by these results. The prototype grammar above documents what was
+measured, not a proposal approved for persistence. The smallest useful next
+owner review is root-local/lazy membership maintenance plus a retained bounded
+pagination cache, with correction dependency propagation and explicit integrity
+coverage. That is a follow-up proposal, not implementation authorization or
+a claim that the thresholds will be met. No threshold is relaxed.

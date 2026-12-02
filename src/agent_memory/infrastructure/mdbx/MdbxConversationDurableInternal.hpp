@@ -8,8 +8,10 @@
 #include "MdbxStorageContext.hpp"
 
 #include <array>
+#include <map>
 
 #if AGENT_MEMORY_HAS_MDBX
+struct MDBX_txn;
 namespace agent_memory::detail::conversation_durable {
 
 struct MapPolicy final {
@@ -46,6 +48,41 @@ enum class WriteStep {
     BeforeTransaction, BeforeWrites, AfterRevision, AfterSource, AfterGeneration,
     AfterConversation, AfterProfile, BeforeCommit, BeforeSchemaCommit
 };
+enum class CurrentDiagnosticMode { None, PhysicalOnly, DecodeOnly };
+// Non-installed experiment DTOs, not an adopted persistence/API contract.
+// See the 2026-12-02 isolated decision section of the existing Current note.
+struct CurrentOccurrenceState final {
+    std::uint64_t root = 0;
+    int type = -1;
+    std::optional<EntryRef> content_ref;
+    EntryRef selected;
+};
+struct CurrentRootState final {
+    ConversationMessageView view; // Compact snapshots leave metadata/content empty.
+    std::size_t root_bytes = 0, state_bytes = 0, content_bytes = 0;
+};
+struct CurrentCheckpointState final {
+    Incarnation incarnation{};
+    ConversationRef conversation;
+    ScopeId scope;
+    std::string policy_binding;
+    std::uint64_t frontier = 0, next_entry = 1;
+    std::map<std::uint64_t, CurrentOccurrenceState> occurrences;
+    std::map<std::uint64_t, CurrentRootState> roots;
+};
+struct CurrentProjectionExperiment final {
+    const CurrentCheckpointState* resume = nullptr;
+    CurrentCheckpointState* capture = nullptr;
+    bool strict_prefix = true;
+    bool compact = true;
+    bool capture_only = false;
+    // Exact-frontier materialization can supply only the requested root page.
+    // It may not process a suffix or claim strict full-history validation.
+    bool materialized_page = false;
+    // A caller-owned transaction is used only by the experimental synchronous
+    // publication path. It must remain on this thread for the entire call.
+    MDBX_txn* transaction = nullptr;
+};
 struct QualificationHooks final {
     bool force_digest_collision = false;
     void (*before_commit_step)(WriteStep) = nullptr;
@@ -53,10 +90,18 @@ struct QualificationHooks final {
     // the operation returns. Not a native-commit-internal injection point. It
     // cannot throw or promise rollback; the process harness may terminate here.
     void (*after_commit)() noexcept = nullptr;
-    // Called after Current releases its read transaction, including refused work.
+    // Called after Current releases its owned read transaction, including refused
+    // work. The isolated projection experiment may borrow a caller transaction;
+    // its nonthrowing observer then runs while that caller transaction is active.
     // The borrowed counter record is valid only during this nonthrowing callback.
     void (*after_current_read)(const CurrentReadWork&) noexcept = nullptr;
     bool profile_current_phases = false;
+    // Isolated decision experiment only: these modes intentionally return no
+    // Current messages and are never conformant serving implementations.
+    CurrentDiagnosticMode current_diagnostic = CurrentDiagnosticMode::None;
+    CurrentProjectionExperiment* projection_experiment = nullptr;
+    // Explicit isolated qualification seam, never a production host callback.
+    void (*publish_projection)(MDBX_txn*, const Profile&, const ConversationRef&, bool correction) = nullptr;
 };
 
 class MdbxConversationDurable final : public IConversationImportSink, public IConversationHistory {

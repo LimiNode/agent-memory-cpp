@@ -25,6 +25,10 @@ void observe(const cd::CurrentReadWork& work) noexcept {
     g_work.transaction_nanoseconds += work.transaction_nanoseconds;
     g_work.digest_calls += work.digest_calls;
     g_work.digest_bytes += work.digest_bytes;
+    g_work.cursor_set_range += work.cursor_set_range;
+    g_work.cursor_prev += work.cursor_prev;
+    g_work.cursor_last += work.cursor_last;
+    g_work.discarded_seek_results += work.discarded_seek_results;
     for(std::size_t index = 0; index < work.phase_nanoseconds.size(); ++index)
         g_work.phase_nanoseconds[index] += work.phase_nanoseconds[index];
 }
@@ -38,11 +42,13 @@ void require(bool condition, const char* message) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc >= 5 && argc <= 6, "usage: current-phase-probe DB CACHE_MIB PROFILE_0_OR_1 PAGE [FRONTIER]");
+        require(argc >= 5 && argc <= 7, "usage: current-phase-probe DB CACHE_MIB PROFILE_0_OR_1 PAGE [FRONTIER] [full|physical|decode]");
         const auto cache_mib = std::stoull(argv[2]);
         const auto profile = std::stoul(argv[3]);
         const auto page = std::stoull(argv[4]);
-        const auto frontier = argc == 6 ? std::stoull(argv[5]) : 0;
+        const auto frontier = argc >= 6 ? std::stoull(argv[5]) : 0;
+        const std::string mode = argc == 7 ? argv[6] : "full";
+        require(mode == "full" || mode == "physical" || mode == "decode", "invalid diagnostic mode");
         require(cache_mib <= 64 && profile <= 1 && page > 0 && page <= 65536, "invalid probe settings");
         const am::ConversationRef conversation{"current-screen", am::ConversationId{std::uint64_t{1}}};
         const am::ConversationStoreAccess access{am::ScopeId{"screen"}, "screen-host-policy"};
@@ -62,6 +68,8 @@ int main(int argc, char** argv) {
         cd::QualificationHooks hooks;
         hooks.after_current_read = observe;
         hooks.profile_current_phases = profile != 0;
+        hooks.current_diagnostic = mode == "physical" ? cd::CurrentDiagnosticMode::PhysicalOnly :
+            mode == "decode" ? cd::CurrentDiagnosticMode::DecodeOnly : cd::CurrentDiagnosticMode::None;
         cd::MdbxConversationDurable durable(std::move(options), hooks);
         const auto open_ms = milliseconds(open_start);
         am::ConversationReadLimits limits;
@@ -82,6 +90,9 @@ int main(int argc, char** argv) {
             "digest", "physical_framing", "revision_framing", "frame_copy", "generation_validation"};
         static_assert(std::size(names) == static_cast<std::size_t>(cd::CurrentReadPhase::Count));
         std::cout << "{\"mode\":\"phase-probe\",\"profile_enabled\":" << profile << ",\"open_ms\":" << open_ms
+            << ",\"diagnostic\":\"" << mode << "\",\"cursor_set_range\":" << g_work.cursor_set_range
+            << ",\"cursor_prev\":" << g_work.cursor_prev << ",\"cursor_last\":" << g_work.cursor_last
+            << ",\"discarded_seek_results\":" << g_work.discarded_seek_results
             << ",\"read_ms\":" << read_ms << ",\"messages\":" << result.messages.size()
             << ",\"generation\":" << result.commit_generation << ",\"physical_rows\":" << g_work.physical_rows
             << ",\"frame_decodes\":" << g_work.frame_decodes << ",\"raw_bytes\":" << g_work.raw_bytes
