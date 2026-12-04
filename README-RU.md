@@ -141,3 +141,8 @@ ctest --test-dir build --build-config Release \
 ## Лицензия
 
 [MIT](LICENSE).
+
+
+## LimiNode Lab
+
+[Сайт лаборатории](https://liminode.github.io/ru/) · [Страница проекта](https://liminode.github.io/ru/projects/agent-memory-cpp/) · [Поддержать лабораторию](https://liminode.github.io/ru/support/)
