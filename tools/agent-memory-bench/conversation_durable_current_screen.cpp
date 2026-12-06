@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -16,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
@@ -562,7 +564,12 @@ void query(const std::string& path, std::size_t roots, std::size_t page, std::si
     std::cout << "\"raw_metrics_available\":false,\"physical_rows\":null,\"raw_bytes\":null,\"peak_logical_live_bytes\":null,";
 #endif
     latency("page", pages_ms); std::cout << ','; latency("sequence", sequences_ms); std::cout << ',';
-    latency("transaction", transaction_ms); std::cout << "}\n";
+    latency("transaction", transaction_ms); std::cout << ",\"sequence_samples_ms\":[";
+    for(std::size_t i = 0; i < sequences_ms.size(); ++i) {
+        if(i) std::cout << ',';
+        std::cout << sequences_ms[i];
+    }
+    std::cout << "]}\n";
 }
 
 #if defined(_WIN32) && AGENT_MEMORY_QUALIFICATION_READ_METRICS && AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE
@@ -645,6 +652,8 @@ void memory(const std::string& path, std::size_t roots, std::size_t page,
 }
 #endif
 #if AGENT_MEMORY_QUALIFICATION_PROJECTION
+// Experimental root-local decision screen is included transitively by the
+// projection qualification fragment; it is never part of the installed API.
 #include "../conversation-qualification/current_projection_experiment.ipp"
 #endif
 } // namespace

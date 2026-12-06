@@ -20,12 +20,12 @@ struct Writer final {
         require(value.size() <= 4096, "projection identity exceeds cap");
         number(value.size()); data.insert(data.end(), value.begin(), value.end());
     }
-    void ref(const am::EntryRef& value) {
-        require(value.conversation == conversation() || !value.entry.value(), "foreign projection ref");
+    void ref(const am::EntryRef& value, const am::ConversationRef& owner = conversation()) {
+        require(value.conversation == owner || !value.entry.value(), "foreign projection ref");
         number(value.entry.value()); number(value.revision.value());
     }
-    void optional_ref(const std::optional<am::EntryRef>& value) {
-        number(value ? 1 : 0); if(value) ref(*value);
+    void optional_ref(const std::optional<am::EntryRef>& value, const am::ConversationRef& owner = conversation()) {
+        number(value ? 1 : 0); if(value) ref(*value, owner);
     }
 };
 struct Reader final {
@@ -44,14 +44,14 @@ struct Reader final {
         std::string result(reinterpret_cast<const char*>(data.data + at), static_cast<std::size_t>(size));
         at += static_cast<std::size_t>(size); return result;
     }
-    am::EntryRef ref() {
+    am::EntryRef ref(const am::ConversationRef& owner = conversation()) {
         const auto entry = number(), revision = number();
         require(entry <= kMaxEntries && (entry || !revision), "invalid projection entry ref");
-        return entry ? am::EntryRef{conversation(), am::EntryId{entry}, am::EventRevision{revision}} : am::EntryRef{};
+        return entry ? am::EntryRef{owner, am::EntryId{entry}, am::EventRevision{revision}} : am::EntryRef{};
     }
-    std::optional<am::EntryRef> optional_ref() {
+    std::optional<am::EntryRef> optional_ref(const am::ConversationRef& owner = conversation()) {
         const auto present = number(); require(present <= 1, "invalid optional tag");
-        return present ? std::optional<am::EntryRef>{ref()} : std::nullopt;
+        return present ? std::optional<am::EntryRef>{ref(owner)} : std::nullopt;
     }
     void end() const { require(at == data.size, "trailing projection bytes"); }
 };
@@ -103,14 +103,15 @@ cd::CurrentOccurrenceState decode_occurrence(Reader& in) {
     result.type = static_cast<int>(type); result.content_ref = in.optional_ref(); result.selected = in.ref();
     return result;
 }
-Buffer encode_root(const cd::CurrentRootState& root) {
-    Writer out; out.ref(root.view.origin); out.ref(root.view.state); out.optional_ref(root.view.content_ref);
+Buffer encode_root(const cd::CurrentRootState& root, const am::ConversationRef& owner = conversation()) {
+    Writer out; out.ref(root.view.origin, owner); out.ref(root.view.state, owner);
+    out.optional_ref(root.view.content_ref, owner);
     out.number(static_cast<unsigned>(root.view.status)); out.number(root.view.is_snapshot_origin ? 1 : 0);
     out.number(root.root_bytes); out.number(root.state_bytes); out.number(root.content_bytes); return std::move(out.data);
 }
-cd::CurrentRootState decode_root(Reader& in) {
-    cd::CurrentRootState result; result.view.origin = in.ref(); result.view.state = in.ref();
-    result.view.content_ref = in.optional_ref(); const auto status = in.number(), snapshot = in.number();
+cd::CurrentRootState decode_root(Reader& in, const am::ConversationRef& owner = conversation()) {
+    cd::CurrentRootState result; result.view.origin = in.ref(owner); result.view.state = in.ref(owner);
+    result.view.content_ref = in.optional_ref(owner); const auto status = in.number(), snapshot = in.number();
     require(status <= 2 && snapshot <= 1 && result.view.origin.entry.value(), "invalid materialized root");
     result.view.status = static_cast<am::ConversationMessageState>(status); result.view.is_snapshot_origin = snapshot != 0;
     result.root_bytes = in.number(); result.state_bytes = in.number(); result.content_bytes = in.number();
@@ -388,23 +389,65 @@ public:
     }
 };
 Projection* Projection::publisher = nullptr;
-void prepare(const std::string& path, unsigned interval) {
+void prepare(const std::string& path, unsigned interval, bool report = true) {
     Projection store(path, interval, true); const auto start = Clock::now(); const auto writes = written_bytes();
     auto txn = store.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     const auto profile = store.profile(txn.handle());
     require(!store.get(txn.handle(), profile, key(0, 0, 0)), "refuse to overwrite existing experiment");
     store.put(txn.handle(), profile, key(0, 0, 0), Buffer{'Q', 'C', 1});
     if(interval) {
-        auto state = store.capture(txn.handle(), 1); store.save(txn.handle(), profile, state);
-        for(std::uint64_t generation = interval; generation <= profile.generation; generation += interval) {
-            state = store.capture(txn.handle(), generation, &state); store.save(txn.handle(), profile, state);
+        // The legacy fixture has one stream. Validate the dense ledger before
+        // reusing a suffix: an older EntryId can change at any Correction frontier.
+        constexpr std::uint64_t max_ledger_rows = 262144;
+        require(profile.conversation_count == 1 && profile.generation &&
+            profile.generation <= max_ledger_rows && profile.generation - 1 == profile.revision_count,
+            "legacy checkpoint preparation requires one bounded conversation ledger");
+        MDBX_dbi events{};
+        checked(mdbx_dbi_open(txn.handle(), "agent_memory_conversation_events_v1", MDBX_DB_DEFAULTS, &events));
+        const auto prefix = cd::value_digest_prefix(profile, cd::TableKind::Events);
+        Snapshot state;
+        std::uint64_t next_entry = 1;
+        for(std::uint64_t generation = 1; generation <= profile.generation; ++generation) {
+            const auto encoded = cd::generation_key_bytes(generation);
+            const am::ByteView ledger_key{encoded.data(), encoded.size()};
+            auto input = raw(ledger_key);
+            MDBX_val value{};
+            checked(mdbx_get(txn.handle(), events, &input, &value));
+            const am::ByteView ledger_value{static_cast<const std::uint8_t*>(value.iov_base), value.iov_len};
+            const auto row = cd::decode_generation_row(cd::unwrap_value(profile, cd::TableKind::Events,
+                ledger_key, ledger_value, cd::kMaxGenerationValueBytes, nullptr, &prefix));
+            require(row.conversation == conversation() &&
+                ((generation == 1) == (row.kind == cd::GenerationKind::Create)), "invalid checkpoint ledger stream");
+            const bool is_correction = row.kind == cd::GenerationKind::Correction;
+            if(row.kind == cd::GenerationKind::Import) {
+                require(row.entry && row.entry->first.value() == next_entry && row.entry->second.value() == 1,
+                    "invalid checkpoint ledger admission");
+                ++next_entry;
+            } else if(is_correction) {
+                require(row.entry && row.entry->first.value() < next_entry && row.entry->second.value() > 1,
+                    "invalid checkpoint ledger correction");
+            }
+            if(generation != 1 && !is_correction && generation % interval != 0) continue;
+
+            // Persist each Correction frontier itself, not just the next scheduled
+            // anchor, so a pin between them cannot reuse the pre-correction state.
+            state = store.capture(txn.handle(), generation, generation == 1 || is_correction ? nullptr : &state);
+            require(state.next_entry == next_entry, "checkpoint disagrees with ledger admission count");
+            if(is_correction) {
+                const auto occurrence = state.occurrences.find(row.entry->first.value());
+                require(occurrence != state.occurrences.end() && occurrence->second.selected.revision == row.entry->second,
+                    "checkpoint disagrees with ledger correction revision");
+            }
+            store.save(txn.handle(), profile, state);
         }
+        require(next_entry == profile.entry_count + 1, "checkpoint ledger count disagrees with profile");
         // A final publication marker is not an extra checkpoint at the endpoint.
-        Writer out; state.frontier = profile.generation; state.next_entry = profile.entry_count + 1;
+        Writer out; state.frontier = profile.generation; state.next_entry = next_entry;
         encode_header(out, state, interval);
         store.put(txn.handle(), profile, key(4, 0, profile.generation), out.data);
     } else store.save(txn.handle(), profile, store.capture(txn.handle(), profile.generation));
     MDBX_stat stat{}; checked(mdbx_dbi_stat(txn.handle(), store.dbi, &stat, sizeof(stat))); txn.commit();
+    if(!report) return;
     const auto elapsed = elapsed_ms(start);
     std::cout << "{\"mode\":\"projection-prepare\",\"interval\":" << interval << ",\"generation\":" << profile.generation
         << ",\"build_ms\":" << elapsed << ",\"put_rows\":" << store.metrics.put_rows
@@ -692,9 +735,14 @@ void corruption_controls(const std::string& path, unsigned interval) {
     std::cout << "],\"passed\":true}\n";
 }
 } // namespace projection_experiment
+#include "current_checkpoint_controls.ipp"
+#include "current_root_local_experiment.ipp"
+
 int projection_main(int argc, char** argv) {
     require(argc >= 4, "projection-prepare|query|verify DB INTERVAL [OPTIONS]");
     const std::string mode = argv[1]; const auto interval = std::stoul(argv[3]);
+    if(interval == root_local_experiment::kMode)
+        return root_local_experiment::dispatch(argc, argv);
     require(interval == 0 || interval == 128 || interval == 1024, "invalid interval");
     if(mode == "projection-status") { require(argc == 4, "status arguments"); projection_experiment::status(argv[2], interval); }
     else if(mode == "projection-crash") {
@@ -714,6 +762,10 @@ int projection_main(int argc, char** argv) {
 #endif
     else if(mode == "projection-corruption") { require(argc == 4, "corruption arguments"); projection_experiment::corruption_controls(argv[2], interval); }
     else if(mode == "projection-controls") { require(argc == 4, "controls arguments"); projection_experiment::controls(argv[2], interval); }
+    else if(mode == "projection-checkpoint-prepare-controls") {
+        require(argc == 4, "checkpoint-prepare-controls arguments");
+        projection_experiment::checkpoint_prepare_controls(argv[2], interval);
+    }
     else if(mode == "projection-prepare") { require(argc == 4, "prepare arguments"); projection_experiment::prepare(argv[2], interval); }
     else if(mode == "projection-query") {
         require(argc == 7 && std::stoul(argv[4]) <= 1 && std::stoul(argv[5]) > 0 && std::stoul(argv[6]) <= 1, "query STRICT REPEATS PAGINATE");

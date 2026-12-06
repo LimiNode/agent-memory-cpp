@@ -9,6 +9,7 @@
 
 #include <array>
 #include <map>
+#include <vector>
 
 #if AGENT_MEMORY_HAS_MDBX
 struct MDBX_txn;
@@ -79,6 +80,10 @@ struct CurrentProjectionExperiment final {
     // Exact-frontier materialization can supply only the requested root page.
     // It may not process a suffix or claim strict full-history validation.
     bool materialized_page = false;
+    // Exact, ordered candidate chain IDs from the qualification index. The
+    // caller checks completeness; only this chain is folded using canonical
+    // revisions. No ordinary Current call takes this path.
+    const std::vector<std::uint64_t>* chain_entries = nullptr;
     // A caller-owned transaction is used only by the experimental synchronous
     // publication path. It must remain on this thread for the entire call.
     MDBX_txn* transaction = nullptr;
