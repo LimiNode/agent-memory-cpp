@@ -37,13 +37,17 @@ and does not claim that the historical semantic gap is closed.
 
 Follow-up on the inherited corruption harness supersedes that last statement:
 the existing experimental `alter_control_index()` seam was reused, without a
-public mutator, to rewrite a validly wrapped historical root row so that it
-points at a later same-root revision. The pinned historical read refused the
-fixture (`historical_future_refused=true`), while latest-only scrub correctly
-did not claim historical-row coverage (`projection_scrub_refused=false` for
-this case). The complete root-local corruption control set passed in the
-MinGW Release projection executable. This proves the generation guard's
-necessary temporal check, not semantic equivalence with a canonical fold.
+public mutator, to rewrite a validly wrapped historical root row. The fixture
+now uses a Correction of the same EntryId, preserves membership and `tail`,
+keeps the canonical row generation at or below the query frontier, and rewrites
+the publication directory at that frontier to select the older root row. The
+pinned historical read refused the fixture (`historical_future_refused=true`)
+only after the row passed the old identity/frontier preconditions. Latest-only
+scrub correctly did not claim historical-row coverage
+(`projection_scrub_refused=false` for this case). The complete root-local
+corruption control set passed in the MinGW Release projection executable. This
+isolates the generation-binding condition, but remains a necessary temporal
+check rather than proof of semantic equivalence with a canonical fold.
 
 A single targeted plain-root scale run at 32,768 roots also completed. The
 unchanged quota was respected (`32,768` admissions, generation `32,769`),
