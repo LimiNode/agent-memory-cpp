@@ -6,10 +6,11 @@ three-DBI profile, public API and serving thresholds remain untouched.
 
 The exact generation predicate now used by the experimental hydration path is:
 
-[
-0 < 	ext{canonical row generation} le
-	ext{selected root publication generation} le 	ext{requested frontier}.
-]
+$$
+0 < \text{canonical row generation}
+\le \text{selected root publication generation}
+\le \text{requested frontier}.
+$$
 
 It is a necessary binding check for origin/state/content rows. It is not a
 semantic proof that a trusted projection selected the same state as a
