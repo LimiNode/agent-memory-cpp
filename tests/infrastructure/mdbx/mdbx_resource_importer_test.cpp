@@ -17,6 +17,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -31,6 +32,18 @@ namespace {
 
 void expect(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
+}
+
+template <typename Operation>
+void diagnostic_stage(const char* name, Operation&& operation) {
+    std::cerr << "[mdbx_resource_importer_test] BEGIN " << name << '\n' << std::flush;
+    try {
+        operation();
+        std::cerr << "[mdbx_resource_importer_test] END " << name << '\n' << std::flush;
+    } catch(...) {
+        std::cerr << "[mdbx_resource_importer_test] EXCEPTION " << name << '\n' << std::flush;
+        throw;
+    }
 }
 
 void expect_digest(const agent_memory::ResourceBodyDigest& digest) {
@@ -1341,12 +1354,12 @@ int main(int argc, char** argv) {
         );
         return 0;
     }
-    run_diagnostics_negative_checks();
-    run_fencing_schema_negative_checks();
-    run_offline_fencing_migration_checks();
-    run_inner_guard_negative_checks();
-    run_lexical_catalog_guard_race_check();
-    run_manifest_aware_original_publication_check();
+    diagnostic_stage("diagnostics-negative", [] { run_diagnostics_negative_checks(); });
+    diagnostic_stage("fencing-schema-negative", [] { run_fencing_schema_negative_checks(); });
+    diagnostic_stage("offline-fencing-migration", [] { run_offline_fencing_migration_checks(); });
+    diagnostic_stage("inner-guard-negative", [] { run_inner_guard_negative_checks(); });
+    diagnostic_stage("lexical-catalog-guard-race", [] { run_lexical_catalog_guard_race_check(); });
+    diagnostic_stage("manifest-aware-original", [] { run_manifest_aware_original_publication_check(); });
     using namespace agent_memory;
     const auto path = test_path("contract");
     std::error_code error;
@@ -2088,6 +2101,7 @@ int main(int argc, char** argv) {
         bool paused_after_raw = false;
         bool resume_stale = false;
         bool stale_rejected = false;
+        std::exception_ptr stale_exception;
         MdbxResourceImporterOptions stale_options;
         stale_options.context = context;
         stale_options.publication_profile =
@@ -2109,7 +2123,18 @@ int main(int argc, char** argv) {
                     "https://example.test/raw-takeover",
                     std::string(2'500, 'z')
                 ));
-            } catch(const std::runtime_error&) { stale_rejected = true; }
+            } catch(const std::runtime_error&) {
+                stale_rejected = true;
+            } catch(...) {
+                stale_exception = std::current_exception();
+                stale_rejected = true;
+                {
+                    std::lock_guard<std::mutex> lock(coordination_mutex);
+                    paused_after_raw = true;
+                    resume_stale = true;
+                }
+                coordination.notify_all();
+            }
         });
         {
             std::unique_lock<std::mutex> lock(coordination_mutex);
@@ -2128,6 +2153,7 @@ int main(int argc, char** argv) {
         }
         coordination.notify_all();
         stale_thread.join();
+        if(stale_exception) std::rethrow_exception(stale_exception);
         expect(stale_rejected,
                "stale writer was not fenced during raw publication");
         expect(recovered && recovered->records.size() == 5,
@@ -2393,6 +2419,7 @@ int main(int argc, char** argv) {
         bool paused_before_lexical = false;
         bool resume_stale_writer = false;
         bool stale_writer_fenced = false;
+        std::exception_ptr stale_writer_exception;
 
         MdbxResourceImporterOptions stale_options;
         stale_options.context = context;
@@ -2414,6 +2441,15 @@ int main(int argc, char** argv) {
                 ));
             } catch(const std::runtime_error&) {
                 stale_writer_fenced = true;
+            } catch(...) {
+                stale_writer_exception = std::current_exception();
+                stale_writer_fenced = true;
+                {
+                    std::lock_guard<std::mutex> lock(coordination_mutex);
+                    paused_before_lexical = true;
+                    resume_stale_writer = true;
+                }
+                coordination.notify_all();
             }
         });
 
@@ -2443,6 +2479,7 @@ int main(int argc, char** argv) {
         }
         coordination.notify_all();
         stale_thread.join();
+        if(stale_writer_exception) std::rethrow_exception(stale_writer_exception);
         expect(stale_writer_fenced,
                "stale executor was not rejected at lexical publication");
         MdbxCanonicalContentStore canonical(MdbxCanonicalContentStoreOptions{
