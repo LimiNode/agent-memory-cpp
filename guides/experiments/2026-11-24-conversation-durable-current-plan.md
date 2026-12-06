@@ -884,3 +884,240 @@ owner review is root-local/lazy membership maintenance plus a retained bounded
 pagination cache, with correction dependency propagation and explicit integrity
 coverage. That is a follow-up proposal, not implementation authorization or
 a claim that the thresholds will be met. No threshold is relaxed.
+
+## 2026-12-06 root-local maintenance and bounded reuse
+
+This follow-up is stacked on #708
+`02d169a31a0bfdd86abfdefbd4615b37bb8465b4` (itself based on #706
+`adfab8e7f7d038c509e1fd5a41de40f160b95c49`). It is a standalone qualification
+tool on fresh copies; no adoption or change to the canonical three DBIs,
+AMCE/AMXR, witness, installed API, or production profile is implied.
+
+### Hypothesis and implementation
+
+#708 localized physical puts but loaded and compared conversation-wide maps
+for every writer. This follow-up tests whether **visiting only the affected
+chain** recovers useful write performance, and whether a bounded cache
+preserves the first-read gain without losing warm complete pagination.
+Create folds one occurrence; Edit/Tombstone/Restore and Correction fold only
+the selected chain from canonical revisions. Reusing the existing fold
+preserves sibling ambiguity, edit-after-tombstone and exact
+Restore-to-Restore references. Immutable structural targets under Correction
+make membership stable. The prototype refolds the whole affected chain for
+admissions as well as Corrections; per-admission delta processing and a
+worst-case long-chain constant-time claim are out of scope.
+
+The experimental companion is `qualification_current_root_local_v1`, one
+reserved DBI. Unsigned big-endian keys are
+`U64(kind)|U64(conversation)|U64(index)|U64(version)`; values reuse the #708
+length-framed version-one integrity wrapper documented above. Key length and
+the marker distinguish the experiment from #708. These are byte encodings,
+not native layouts.
+
+| Kind | Exact key arguments after kind | Body |
+| --- | --- | --- |
+| 0 marker | 0, 0, 0 | Grammar/fold ID, fixed scope/policy, earliest materialized frontier |
+| 1 publication | 0, 0, generation | Exact frontier, profile conversation/entry counts, bounded ordered conversation slots |
+| 2 directory node | conversation, heap index, node generation | 16 ordered pairs of exact child generation and committed subtree root count |
+| 3 root version | conversation, root EntryId, state generation | Chain tail/count and compact root state (exact canonical origin/state/content refs, visibility and byte charges) |
+| 4 membership/chain | conversation, EntryId, 0 | Root EntryId (zero for a non-message occurrence), previous chain EntryId, admission generation |
+
+Slot fields are conversation ID, creation generation, **local** next EntryId,
+root count and exact directory root version. The bounded four-slot publication
+uses the profile-global generation as its address, never as a conversation-local
+counter. At most four 16-way radix nodes over `EntryId - 1` change per root
+write. Child addresses are exact; a missing latest row never falls back to
+an older physical version. Ordering is inherent in radix positions. Subtree
+counts must agree at each visited node, and leaf counts must be one. A pinned
+version after preparation uses its own exact publication, not the latest one.
+Before the explicit preparation floor, reads use bounded canonical
+reconstruction. Retention and space limits are experimental; no online
+garbage collector, migration or repair process is supplied.
+
+### Verified projection is a different serving contract
+
+Canonical writes and derived publication use the same MDBX write transaction.
+Exact replay, conflict and NoChange do not republish. Missing publication at
+the current profile generation refuses (including a writer that did not
+participate in publication); it must not be masked by a cache hit or by using
+an earlier generation. Read-side publication/path checks and hydration use one
+read transaction. New preparation requires a fresh isolated fixture and proofs
+against the canonical oracle. It is not a way to repair a user database.
+
+A fresh verified page traverses the committed directory in order, validates
+exact touched nodes, their child counts, the page plus lookahead, and referenced
+root/membership rows. Direct canonical hydration checks the exact origin,
+state and content frames, their physical integrity and generation ledger.
+Thus missing visited rows and cross-root direct references are refusals, not
+empty pages. Untouched subtrees, unused chain links, hidden historical
+canonical revisions and source witnesses are **not** swept by a fresh page.
+Strict experimental reads compare the verified page to a full canonical
+reconstruction in the same transaction. Their canonical coverage is not the
+same as an all-tables scrub either.
+
+The prototype has one fixed trusted host scope and policy (`screen`,
+`screen-host-policy`); the marker must match those before reuse. Cache
+identity is instance-local and includes profile incarnation, canonical
+namespace (fixed by the profile), conversation, exact frontier, directory
+version, exclusive seek and page size. Scope, host policy and representation
+are fixed and validated by the instance/marker, not caller-configurable.
+The LRU keeps owning results under the charged byte cap and 128 pages; no
+borrowed MDBX data survive a transaction. Latest reads miss on any new profile
+generation (including an unrelated conversation); pinned cache entries can
+still hit at their old generation. This conservative policy is not automatic
+cross-frontier reuse.
+
+A cache hit rechecks the marker and exact publications but does not re-read
+the paths, derived rows or directly hydrated canonical frames. Later damage
+at the same generation can be invisible to that hit, even when a fresh
+verified read refuses. A host that needs fresh detection must bypass this
+cache. This is measured in the controls, not silently equated with fresh or
+strict integrity. The unkeyed wrapper binds bytes to the profile/key; it does
+not authenticate an arbitrary malicious writer or prove all persisted records
+are still available.
+
+The separate projection scrub at the latest generation traverses published
+roots, walks each chain and independently refolds canonical history to check
+exact states, membership and counts. It is distinct from canonical physical
+scrub (the #708 metadata/events/sources wrapper/framing and witness sweep),
+which does not validate the companion DBI. Neither replaces full provenance
+replay, all-pinned-frontier scrub or threat-model review. A detected
+inconsistency requires refusal and rebuilding the derivation from validated
+canonical state on a new qualified copy. No weak integrity contract is
+authorized for production.
+
+### Legacy preparation correction
+
+The #708 implementation resumed a checkpoint by EntryId even when an already
+persisted Correction had changed an earlier entry. Preparation now sweeps the
+bounded dense canonical generation ledger and emits a full-fold anchor at each
+Correction, in addition to the scheduled anchors. Suffix reuse is valid only
+across Correction-free intervals. Merely rebuilding at the next periodic
+anchor would leave intermediate pins wrong. The controls prepare a history
+containing two Corrections, compare eight frontiers under both policies for
+each interval, and check exact retained Restore content. This is a correctness
+fix to the legacy experiment, not a new performance case for checkpoints.
+
+### Frozen 2048/edit8/page32 decision screen
+
+The measured prototype and rebuilt comparator are from
+`632333676039af0f8a1e0a5139ebcf19ca5f6f52`. The latter runs the unchanged
+canonical serving mode and now emits individual sequence samples. This is
+a new paired baseline, not a substitution for the historical #706 result.
+Same DESKTOP-R3KPOTS, MinGW GCC 15.2 C++17 Release, same E: Samsung 870 EVO SSD,
+exact frozen edit8 SHA-256 `c35223ea03040163f551497f8f570c4b8aac21e0018b737aa658dd08edc10807`,
+and pinned libmdbx `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f` /
+mdbx-containers `b28ce3a969ccde427e699cbb3ece74d35acc08c5`.
+`tools/conversation-qualification/qualify_root_local.py` records all samples,
+binary/fixture hash, process commands and maxima. The committed
+[`2026-12-06-current-root-local.receipt.json`](2026-12-06-current-root-local.receipt.json)
+retains timing distributions, individual samples and exact source/binary
+identities. Raw invocations and counters remain local, indexed below
+`.artifacts/2026-12-06-root-local-screen/`; no evidence release. Copied inputs are on the
+same volume; frozen input and prepared read copies are unchanged. Timings
+were not run concurrently with builds, sanitizers or other agent benchmarks.
+
+Fresh p95 is open plus the read(s) in each of ten alternating processes on
+warm OS file cache, not controlled cold SSD latency. Warm first-page and
+formal warm full pagination use ten warmups and 100 timed sequences.
+The uncached canonical **warm full** arm is only a one-warmup/three-sequence
+pilot. The gate comparator for >=2x uses the **existing cached conformant
+fold**, not the much slower uncached pilot. Percentile estimator is
+`sorted[floor(p*(n-1))]` (zero based). Values below in milliseconds.
+
+| Arm | Fresh first p95 / max | Fresh first full p95 / max | Warm first p95 / p99 | Warm full p95 / max |
+| --- | ---: | ---: | ---: | ---: |
+| Canonical fold + cache | 225.979 / 238.332 | 220.710 / 286.617 | 0.076 / 0.087 | 4.7713 / 6.3631 |
+| Canonical fold, uncached | 223.974 / 231.893 | 11261.679 / 11278.634 | 195.687 / 261.002 | 11038 / 11090.4 (pilot) |
+| Root-local verified, uncached | 18.823 / 57.781 | 102.599 / 163.170 | 1.101 / 2.096 | 65.4752 / 69.8133 |
+| Root-local verified + cache | 14.486 / 81.242 | 97.139 / 100.778 | 0.055 / 0.061 | 1.5134 / 1.7495 |
+| Root-local + strict canonical comparison | 196.714 / 197.122 | NOT RUN | 165.213 / 175.202 | NOT RUN |
+
+Verified with reuse passes the measured edit8 read gates under its own
+contract: **3.15x** faster warm full pagination than the cached fold,
+including the rechecked publication. Without reuse it loses to the same
+baseline. Strict first page fails the unchanged **100 ms** gate. The fresh
+first-full is separately observed, not a new acceptance threshold. Primed
+cached full pagination retains 38350960 charged bytes and hits 6976 pages
+in 110 sequences (one population sequence). That is not incremental observed
+RSS or evidence for the 32768-root memory cap. First verified page observed
+130 canonical and 107 derived rows, 64 frame decodes and 21445 decoded bytes;
+these are charged work, not physical I/O.
+
+Preparation took 3683.5 ms once. Canonical live pages are 34686720 bytes,
+derived 4075264 bytes, total **1.1175x** canonical. All three canonical DBI
+fingerprints agree after preparation and after all nine paired writer batches.
+Each writer shape uses three matched batches of ten admissions and ten
+origin Corrections per arm, durable sync and separately timed affected-root
+page reads. This is a local distribution, not a broad writer SLA.
+
+| Writer shape | Admission p95 canonical -> root-local | Correction p95 canonical -> root-local | Process written bytes ratio admission / correction | Post-admission / post-Correction read p95, root-local |
+| --- | ---: | ---: | ---: | ---: |
+| Create; correct fixed existing root | 1.6142 -> 7.1104 | 1.0305 -> 4.9328 | 2.245 / 2.530 | 0.1796 / 1.2653 |
+| Edit/Correct different roots | 2.8432 -> 7.8365 | 0.9715 -> 5.5808 | 2.077 / 2.596 | 1.3403 / 1.3906 |
+| Edit/Correct one growing chain | 2.0191 -> 7.4358 | 1.2073 -> 5.8964 | 2.080 / 2.570 | 1.5365 / 1.2679 |
+
+Post-write reads are from the committed frontier at the affected root, not
+uncorrelated pages. The cached canonical arm rebuilt at each new frontier,
+with p95 177.8–178.9 ms after admission and 158.8–162.0 ms after Correction.
+Root-local locality is executable evidence: each operation touched exactly
+one root. New roots visit one occurrence; different-root changes visit ten;
+the long-chain admissions visit 10–19 and Corrections 19. Maximum publisher
+canonical work was 43 charged rows, max derived work 33 read rows, with
+7 derived puts on admission and 6 on Correction. The largest observed
+per-operation cumulative C++ allocation request was 37919 bytes. These
+per-operation work fields are distinct from full canonical mutation writes
+and process-written bytes; they do not measure storage-device wear.
+
+Root-local removes the full-map CPU work seen in #708. The old 131.10 /
+290.61 ms p95 comparison is historical (different small batches), not a
+paired speedup claim. All write cases meet <=3x process-written bytes, but
+p95 latency remains **2.76–5.74x** canonical, failing the +25% gate. A possible
+contribution from copy-on-write and durable sync is not isolated by the
+present timers. No owner trade-off is assumed.
+
+The MinGW Release standalone control binary at
+`24616943578b62f5ae9bc78dd193e661b6b2a8a9` passes 208 oracle pages across
+two conversations, 13 corruption/staleness cases, both 16-page legacy
+checkpoint controls and before/after-commit crash/reopen (generations 53/54,
+original source witness atomic). CTest 2/2 and the private canonical Current
+regression executable pass. The side-by-side edit8 performance oracle ran
+outside timing and checked 512 pages; latest verified pages were also
+retrieved twice to exercise owning reuse.
+
+Fresh projection and strict both reject a missing published root, missing
+latest version despite a valid predecessor, missing directory node, and
+the exercised rewrapped enumeration and cross-root-reference errors. An old
+unaffected pin still reads its exact version. Hidden historical canonical
+row damage is detected by strict reconstruction and scrub, not by a fresh
+projection page. Missing hidden membership is detected by scrub and an
+affected write, which rolls back with unchanged canonical counters. Warm
+cache can defer at-same-generation descendant/canonical damage, but does
+not mask missing/bad publication or a new uncoordinated canonical writer.
+
+### Decision and remaining work
+
+**HOLD**: the verified alternative is promising for read-heavy use but not
+qualified for adoption. Stop at this 2048/edit8 screen rather than spending
+the large-history matrix on a candidate with a failed hard gate. This keeps
+the 32768-root memory/decoded-byte/repeated-work gates, other frozen
+regimes, strict full pagination, controlled cold OS cache, production
+write/retention limits and long-tail chain sizes **NOT RUN**. Root-local
+records are not periodic checkpoints, so scheduled checkpoint-boundary
+write latency is not applicable to this candidate; no rerun of that
+separate legacy latency case is claimed.
+
+Owner decision proposal, not authorization:
+
+1. Review functional **internal** durable-store acceptance separately under
+   canonical integrity, with explicit lack of a <100 ms serving claim. Keep
+   the existing three DBIs and optimized fold/cache; require a distinct
+   review/merge decision and disclose the bounded-work latency envelope.
+2. Keep any **optimized serving profile** opt-in and experimental until the
+   owner chooses the fresh/cached integrity boundary and a candidate meets
+   the same read/write/space gates. If further work is authorized, first
+   isolate directory update and durable-sync cost, then repeat matched write
+   batches before extending scale qualification.
+
+Neither option is adopted here. No merge of #706/#708, release, migration,
+production activation or P4-5.

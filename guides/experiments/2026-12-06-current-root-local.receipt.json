@@ -1,0 +1,812 @@
+{
+  "receipt_version": 1,
+  "date": "2026-12-06",
+  "decision": "HOLD; projected serving is not the strict contract; synchronous write p95 fails",
+  "base_708": "02d169a31a0bfdd86abfdefbd4615b37bb8465b4",
+  "baseline_706": "adfab8e7f7d038c509e1fd5a41de40f160b95c49",
+  "measurement": {
+    "baseline_commit": "632333676039af0f8a1e0a5139ebcf19ca5f6f52",
+    "baseline_executable_sha256": "cc66678299c7285e8fca496dbb9180515c4ff75aa1718f8a3b5c74a59043f1d6",
+    "cache_mib": 64,
+    "controlled_cold_os_cache": "NOT RUN",
+    "counter_note": "Projection query raw work may include warmups; distributions exclude them.",
+    "estimator": "sorted[floor(p*(n-1))], zero-based",
+    "fingerprint_executable_sha256": "30f6326ed5dd47bbc1312b08e86bb0b431a7d14194bc7686e7c7e4ddd63137fd",
+    "fixture_sha256": "c35223ea03040163f551497f8f570c4b8aac21e0018b737aa658dd08edc10807",
+    "fresh_process_samples": 10,
+    "fresh_process_warm_os_cache": true,
+    "host": "DESKTOP-R3KPOTS",
+    "page_size": 32,
+    "platform": "Windows-10-10.0.26100-SP0",
+    "production_adoption": false,
+    "projection_executable_sha256": "54ed11db6ba2d871c06235a52724dc7b0940f7f47ad0ac91814c3cf7adb46bca",
+    "reads_only": false,
+    "regime": "edit8",
+    "roots": 2048,
+    "source_commit": "632333676039af0f8a1e0a5139ebcf19ca5f6f52",
+    "timed_database_copies": [
+      "E:\\_repoz\\agent-memory-cpp\\.artifacts\\2026-12-06-root-local-screen\\matched-e\\fold.mdbx",
+      "E:\\_repoz\\agent-memory-cpp\\.artifacts\\2026-12-06-root-local-screen\\matched-e\\root-local.mdbx"
+    ],
+    "uncached_baseline_warm_sequences": 3,
+    "warm_sequences": 100,
+    "warmups": 10,
+    "write_batches": 3,
+    "write_count_per_operation_and_batch": 10,
+    "writes_only": false
+  },
+  "artifacts": {
+    "availability": "Local only; no release or external archive",
+    "root": ".artifacts/2026-12-06-root-local-screen",
+    "raw_summary_sha256": "741de6eff75dc0407f4f89ab6159fb5d777a28f9870aae4242da702e112383d2",
+    "raw_read_summary_sha256": "8e6b440ec76363cbb9a90002c79766b239812ed3f536259ad3ebe1ce029ccb73",
+    "raw_writer_observations": "matched-e/write-*.json"
+  },
+  "canonical_fixture_and_read_copies_unchanged": true,
+  "prepared_db_sha256": "654fa289401728e8b7a935953a5ec33d517e524d0434aa83f7ed2414505c5f33",
+  "canonical_live_page_bytes": 34686720,
+  "derived_live_page_bytes": 4075264,
+  "total_live_ratio": 1.1174877301745452,
+  "preparation": {
+    "build_ms": 3683.5,
+    "derived_live_page_bytes": 4075264,
+    "generation": 18433,
+    "interval": 2,
+    "mode": "projection-prepare",
+    "peak_rss_bytes": 56623104,
+    "process_write_bytes": 4076256,
+    "put_logical_bytes": 5062955,
+    "put_rows": 28674
+  },
+  "read": {
+    "fold-cached": {
+      "fresh_open_plus_complete_pagination": {
+        "count": 10,
+        "max_ms": 286.6166,
+        "median_ms": 214.7782,
+        "p95_ms": 220.7097,
+        "p99_ms": 220.7097,
+        "samples_ms": [214.29659999999998,220.7097,215.2598,213.7599,215.5274,286.6166,213.4727,209.9687,218.7745,213.783]
+      },
+      "fresh_open_plus_first_page": {
+        "count": 10,
+        "max_ms": 238.33210000000003,
+        "median_ms": 209.46975,
+        "p95_ms": 225.97899999999998,
+        "p99_ms": 225.97899999999998,
+        "samples_ms": [205.6372,215.83769999999998,209.8971,209.04240000000001,207.885,225.97899999999998,238.33210000000003,204.2317,215.9007,207.07240000000002]
+      },
+      "integrity": "conformant full fold with existing bounded cache",
+      "warm_complete_pagination": {
+        "count": 100,
+        "formal_100_sequence_protocol": true,
+        "max_ms": 6.3631,
+        "median_ms": 4.3759,
+        "observed_cache_capacity_bytes": 67108864,
+        "observed_cache_hits": 6400,
+        "p95_ms": 4.7713,
+        "p99_ms": 5.0448,
+        "requested_cache_capacity_bytes": 67108864,
+        "samples_ms": [4.28,4.4976,4.476,4.4739,4.1516,4.2997,4.5206,4.5157,4.3978,4.593,4.4895,4.3312,4.5017,4.6555,4.5448,4.3233,4.5909,4.4695,4.3525,4.6181,4.5532,4.5231,4.1662,4.4514,4.2888,4.3155,4.3781,4.247,4.2592,4.2406,4.471,4.4653,4.3765,4.3513,4.3383,4.3091,4.3595,4.4962,4.2651,4.3173,4.2897,4.4223,4.2597,4.3987,4.4014,4.4753,4.3749,4.4042,4.5059,4.2508,4.1183,4.4554,4.2324,4.3871,4.297,4.3753,4.2092,4.1784,4.5639,4.1201,4.2862,4.1856,4.2393,4.3244,4.277,4.3983,4.3555,4.3009,4.2085,4.6225,4.4883,4.4204,4.2716,4.5451,4.3367,4.3132,4.4973,4.3247,4.3108,4.4657,4.3569,4.2529,4.3622,4.3949,4.1891,4.4903,4.6071,4.2239,4.2926,4.6492,4.4575,4.4837,4.2916,6.3631,5.0448,4.8842,5.0219,4.7713,4.7781,4.303],
+        "warmups": 10
+      },
+      "warm_first_page": {
+        "count": 100,
+        "max_ms": 0.0943,
+        "median_ms": 0.064,
+        "observed_cache_capacity_bytes": 67108864,
+        "observed_cache_hits": 100,
+        "p95_ms": 0.076,
+        "p99_ms": 0.0866,
+        "requested_cache_capacity_bytes": 67108864,
+        "samples_ms": [0.0644,0.0644,0.075,0.0943,0.0621,0.0596,0.0586,0.0741,0.0623,0.0638,0.0637,0.0648,0.0644,0.064,0.0639,0.0628,0.0641,0.0635,0.0633,0.0644,0.0642,0.0866,0.0665,0.0666,0.0661,0.0653,0.0654,0.0649,0.0654,0.0654,0.0649,0.0652,0.067,0.0655,0.0663,0.0658,0.0655,0.0656,0.076,0.0636,0.0635,0.0634,0.0627,0.063,0.0634,0.0636,0.0638,0.0637,0.0638,0.0639,0.0638,0.0723,0.0661,0.064,0.0636,0.064,0.0641,0.0634,0.0638,0.0637,0.064,0.064,0.064,0.0632,0.0651,0.0651,0.0646,0.0639,0.0638,0.0637,0.0638,0.0645,0.0632,0.0638,0.0642,0.0639,0.0638,0.0636,0.0639,0.0765,0.0738,0.0602,0.07,0.0757,0.074,0.0605,0.0744,0.0764,0.0634,0.0634,0.0638,0.0642,0.0633,0.0641,0.0766,0.0749,0.0748,0.0613,0.062,0.0621]
+      }
+    },
+    "fold-uncached": {
+      "fresh_open_plus_complete_pagination": {
+        "count": 10,
+        "max_ms": 11278.633600000001,
+        "median_ms": 11154.2872,
+        "p95_ms": 11261.6793,
+        "p99_ms": 11261.6793,
+        "samples_ms": [11022.3272,11107.7169,11278.633600000001,11160.479000000001,11261.6793,11195.0813,11148.0954,11123.0977,10997.0169,11206.933200000001]
+      },
+      "fresh_open_plus_first_page": {
+        "count": 10,
+        "max_ms": 231.893,
+        "median_ms": 212.38285,
+        "p95_ms": 223.9744,
+        "p99_ms": 223.9744,
+        "samples_ms": [231.893,202.2198,212.01340000000002,217.90019999999998,215.7451,211.9847,212.7404,212.0253,209.34019999999998,223.9744]
+      },
+      "integrity": "conformant full fold without reuse",
+      "warm_complete_pagination": {
+        "count": 3,
+        "formal_100_sequence_protocol": false,
+        "max_ms": 11090.4,
+        "median_ms": 11038,
+        "observed_cache_capacity_bytes": 0,
+        "observed_cache_hits": 0,
+        "p95_ms": 11038,
+        "p99_ms": 11038,
+        "requested_cache_capacity_bytes": 0,
+        "samples_ms": [11090.4,11038,10910.7],
+        "warmups": 1
+      },
+      "warm_first_page": {
+        "count": 100,
+        "max_ms": 373.867,
+        "median_ms": 172.46,
+        "observed_cache_capacity_bytes": 0,
+        "observed_cache_hits": 0,
+        "p95_ms": 195.687,
+        "p99_ms": 261.002,
+        "requested_cache_capacity_bytes": 0,
+        "samples_ms": [172.974,173.548,172.724,169.158,169.687,172.048,172.983,173.431,168.716,170.947,166.511,169.797,179.07,169.403,170.782,167.331,172.69,168.827,173.547,169.633,180.254,171.094,176.056,176.918,171.228,195.687,167.726,171.421,170.668,179.37,175.262,168.211,172.501,167.55,167.036,168.72,164.767,168.32,167.2,167.662,167.505,170.565,171.975,170.754,171.477,171.366,175.989,171.52,173.742,173.551,175.12,170.174,171.781,173.073,172.007,172.554,168.759,170.365,171.268,168.761,170.741,198.432,186.416,174.685,173.99,181.514,172.129,173.039,168.081,175.324,178.872,174.95,170.323,171.354,177.63,174.122,173.068,170.897,169.559,175.791,172.781,179.412,172.726,172.471,169.45,171.638,172.683,178.863,182.984,169.157,172.449,197.14,373.867,261.002,222.583,187.642,177.236,185.236,175.508,184.835]
+      }
+    },
+    "root-cached": {
+      "fresh_open_plus_complete_pagination": {
+        "count": 10,
+        "max_ms": 100.7781,
+        "median_ms": 90.093,
+        "p95_ms": 97.1389,
+        "p99_ms": 97.1389,
+        "samples_ms": [89.26389999999999,97.1389,87.3813,89.4666,92.28269999999999,93.754,100.7781,86.2389,88.5704,90.71940000000001]
+      },
+      "fresh_open_plus_first_page": {
+        "count": 10,
+        "max_ms": 81.242,
+        "median_ms": 12.45515,
+        "p95_ms": 14.4857,
+        "p99_ms": 14.4857,
+        "samples_ms": [12.9767,12.059,13.7231,12.008999999999999,12.5587,81.242,12.351600000000001,12.1827,12.284600000000001,14.4857]
+      },
+      "integrity": "projection-based alternative with bounded reuse",
+      "warm_complete_pagination": {
+        "count": 100,
+        "formal_100_sequence_protocol": true,
+        "max_ms": 1.7495,
+        "median_ms": 1.4099,
+        "observed_cache_capacity_bytes": 67108864,
+        "observed_cache_hits": 6976,
+        "p95_ms": 1.5134,
+        "p99_ms": 1.6082,
+        "requested_cache_capacity_bytes": 67108864,
+        "samples_ms": [1.4252,1.3907,1.384,1.4157,1.3713,1.3897,1.409,1.3959,1.3367,1.3827,1.495,1.4161,1.3809,1.3746,1.375,1.3655,1.3742,1.4377,1.3865,1.4155,1.3913,1.4806,1.3578,1.3811,1.4046,1.4373,1.4195,1.3924,1.3631,1.5044,1.4761,1.4026,1.4871,1.3773,1.4534,1.3689,1.3576,1.367,1.3846,1.4023,1.3674,1.3683,1.599,1.7495,1.5006,1.4239,1.4707,1.4024,1.3915,1.4223,1.4183,1.4664,1.4018,1.4802,1.4025,1.5115,1.5657,1.4707,1.4247,1.4385,1.4221,1.4392,1.5134,1.4108,1.4954,1.3579,1.4335,1.3696,1.419,1.3556,1.4467,1.4215,1.3603,1.3637,1.4947,1.4348,1.4053,1.4038,1.4544,1.3857,1.3993,1.4382,1.2219,1.4355,1.4122,1.2782,1.498,1.4014,1.4502,1.562,1.3587,1.2744,1.2482,1.3156,1.2215,1.4362,1.414,1.6082,1.4598,1.4312],
+        "warmups": 10
+      },
+      "warm_first_page": {
+        "count": 100,
+        "max_ms": 0.0617,
+        "median_ms": 0.04845,
+        "observed_cache_capacity_bytes": 67108864,
+        "observed_cache_hits": 109,
+        "p95_ms": 0.0547,
+        "p99_ms": 0.0613,
+        "requested_cache_capacity_bytes": 67108864,
+        "samples_ms": [0.0579,0.0484,0.0482,0.0489,0.0481,0.0491,0.0487,0.0485,0.0482,0.0487,0.0601,0.0511,0.0487,0.0494,0.0485,0.0485,0.0491,0.0497,0.0483,0.0539,0.0494,0.0486,0.0484,0.0547,0.0522,0.0479,0.0481,0.0484,0.0476,0.0519,0.0497,0.0479,0.0477,0.0484,0.0485,0.0488,0.048,0.0491,0.0473,0.048,0.0479,0.0482,0.048,0.053,0.0481,0.0482,0.0486,0.0483,0.0476,0.0476,0.0475,0.0578,0.0496,0.0498,0.0479,0.0513,0.048,0.0481,0.0519,0.0481,0.0483,0.0478,0.0488,0.0477,0.0476,0.048,0.0477,0.0471,0.0485,0.0485,0.0521,0.049,0.0528,0.0474,0.0479,0.0481,0.0485,0.0485,0.0484,0.0478,0.0513,0.048,0.0485,0.0483,0.0482,0.048,0.0477,0.0512,0.0484,0.0479,0.0475,0.0482,0.0617,0.0613,0.05,0.0498,0.0499,0.0502,0.0498,0.0489]
+      }
+    },
+    "root-strict": {
+      "fresh_open_plus_complete_pagination": "NOT RUN: strict first-page screen only",
+      "fresh_open_plus_first_page": {
+        "count": 10,
+        "max_ms": 197.1216,
+        "median_ms": 193.1173,
+        "p95_ms": 196.7139,
+        "p99_ms": 196.7139,
+        "samples_ms": [192.2143,191.43949999999998,191.7491,194.1181,196.7139,197.1216,190.7629,193.04070000000002,194.0114,193.19389999999999]
+      },
+      "integrity": "strict canonical scan",
+      "warm_complete_pagination": "NOT RUN: strict first-page screen only",
+      "warm_first_page": {
+        "count": 100,
+        "max_ms": 183.763,
+        "median_ms": 157.1935,
+        "observed_cache_capacity_bytes": 0,
+        "observed_cache_hits": 0,
+        "p95_ms": 165.213,
+        "p99_ms": 175.202,
+        "requested_cache_capacity_bytes": 0,
+        "samples_ms": [156.596,156.448,157.49,154.873,157.4,161.028,157.623,155.043,156.804,157.528,155.564,155.25,157.264,155.272,155.448,155.143,154.755,156.027,160.775,160.522,158.859,158.652,155.125,183.763,157.536,159.008,158.563,156.959,163.804,162.425,157.123,159.037,162.277,158.73,173.47,169.8,161.347,156.057,156.55,157.359,158.15,158.707,158.133,162.126,159.133,161.748,175.202,165.213,158.879,154.863,157.794,159.595,163.816,157.379,158.385,162.51,156.651,156.608,156.035,155.448,159.156,158.131,158.718,156.99,156.168,156.552,164.56,174.779,155.304,155.797,156.921,159.264,158.339,158.968,156.332,155.755,156.208,157.57,156.607,157.83,156.524,155.338,155.951,157.629,156.71,158.02,152.413,150.536,155.378,154.756,156.84,153.456,150.403,149.832,155.177,156.237,151.816,153.205,154.832,156.31]
+      }
+    },
+    "root-uncached": {
+      "fresh_open_plus_complete_pagination": {
+        "count": 10,
+        "max_ms": 163.1697,
+        "median_ms": 92.40105,
+        "p95_ms": 102.59949999999999,
+        "p99_ms": 102.59949999999999,
+        "samples_ms": [101.057,102.59949999999999,89.1979,91.1911,96.73530000000001,163.1697,92.87429999999999,91.9278,88.9766,89.9044]
+      },
+      "fresh_open_plus_first_page": {
+        "count": 10,
+        "max_ms": 57.7806,
+        "median_ms": 12.2853,
+        "p95_ms": 18.823,
+        "p99_ms": 18.823,
+        "samples_ms": [16.011400000000002,12.1272,11.8985,11.973799999999999,18.714699999999997,57.7806,12.2108,18.823,12.3598,11.7947]
+      },
+      "integrity": "projection-based alternative, no cache",
+      "warm_complete_pagination": {
+        "count": 100,
+        "formal_100_sequence_protocol": true,
+        "max_ms": 69.8133,
+        "median_ms": 60.9891,
+        "observed_cache_capacity_bytes": 0,
+        "observed_cache_hits": 0,
+        "p95_ms": 65.4752,
+        "p99_ms": 68.5454,
+        "requested_cache_capacity_bytes": 0,
+        "samples_ms": [64.8188,63.9603,65.6258,63.6704,67.9861,69.8133,65.4752,61.1813,61.477,64.2936,61.283,61.8269,60.8388,61.9102,62.0686,62.6899,61.5909,61.0515,61.6746,61.4021,61.3771,61.0861,60.8463,61.686,60.3657,61.9281,62.2474,59.0265,61.1768,60.8453,60.1487,68.5454,60.913,61.7734,61.0281,60.4093,59.4937,60.624,60.777,59.9672,59.4311,59.7947,59.1376,60.1001,59.6609,61.5159,60.5701,60.9448,60.521,60.1036,60.6369,61.7612,60.4376,62.0649,60.7049,60.347,60.7836,63.5805,61.3277,62.1942,60.6776,59.8254,60.2529,59.7432,61.3304,57.527,59.0927,58.8839,59.7129,61.0138,61.5004,64.5325,62.5529,59.9093,60.3756,61.2326,60.1587,59.9584,61.034,66.0706,61.8065,62.7569,63.1661,59.4718,60.0331,60.8431,60.5574,60.3775,61.3609,61.0291,60.6415,61.9277,60.9644,63.4113,61.134,60.218,60.6985,60.3812,60.1036,60.1586],
+        "warmups": 10
+      },
+      "warm_first_page": {
+        "count": 100,
+        "max_ms": 2.1396,
+        "median_ms": 1.00895,
+        "observed_cache_capacity_bytes": 0,
+        "observed_cache_hits": 0,
+        "p95_ms": 1.1009,
+        "p99_ms": 2.0955,
+        "requested_cache_capacity_bytes": 0,
+        "samples_ms": [0.9877,1.0066,1.0089,1.0297,1.0429,1.0791,1.0776,1.0222,1.019,1.0381,1.0876,1.0126,0.9724,1.0095,0.9992,1.0177,0.9744,0.9897,1.0253,1.0251,1.0112,1.0879,1.0416,1.0328,1.0329,1.0322,0.979,0.9916,0.9775,0.9919,0.9896,0.996,0.9866,1.012,0.984,1.7927,2.0955,2.1396,1.0326,1.0419,1.0235,1.0151,1.0354,0.9893,1.0198,0.9858,0.995,0.9808,1.0663,1.0417,1.0122,1.0479,1.0464,1.0093,0.9957,1.1142,1.0124,0.998,0.9871,1.0191,1.007,1.0359,0.9838,0.991,1.0164,0.9978,0.9837,1.0019,1.009,1.0196,0.9857,1.0424,1.0114,1.0359,1.0472,1.0637,1.0057,1.0413,0.9709,1.1009,0.969,1.0003,1.0016,0.9643,0.9489,0.9815,0.9648,0.9755,0.9607,0.9507,0.98,0.9925,0.9521,0.9961,1.1339,0.9961,0.9404,0.9578,0.9445,0.9496]
+      }
+    }
+  },
+  "write": {
+    "create": {
+      "baseline": {
+        "admission": {
+          "count": 30,
+          "max_ms": 1.8154,
+          "median_ms": 1.23075,
+          "p95_ms": 1.6142,
+          "p99_ms": 1.7334,
+          "samples_ms": [1.6142,1.1006,1.215,1.2281,1.1038,1.3578,1.1713,1.2334,1.1172,1.5421,1.3621,1.4798,1.3417,1.8154,1.1295,1.2652,1.127,1.3248,1.0951,1.1762,1.7334,1.3245,1.4875,1.1418,1.0946,1.4219,1.0769,1.1951,1.1724,1.2812]
+        },
+        "admission_process_write_bytes": 273216,
+        "correction": {
+          "count": 30,
+          "max_ms": 2.129,
+          "median_ms": 0.88025,
+          "p95_ms": 1.0305,
+          "p99_ms": 1.3044,
+          "samples_ms": [0.8525,0.9057,0.9577,1.0056,2.129,0.8123,0.8034,1.3044,0.8746,1.0067,0.7478,0.8536,0.8558,0.9022,0.8594,0.8462,0.853,1.0305,0.8886,0.9762,0.844,0.9354,0.7887,0.8859,0.7918,0.8565,0.9929,1.0085,0.7947,0.9019]
+        },
+        "correction_process_write_bytes": 174144,
+        "post_admission_read": {
+          "count": 30,
+          "max_ms": 185.925,
+          "median_ms": 156.949,
+          "p95_ms": 177.766,
+          "p99_ms": 181.422,
+          "samples_ms": [169.299,154.264,153.371,152.219,156.324,152.821,149.7,146.834,148.215,152.348,185.925,165.606,159.739,157.856,155.575,157.574,160.947,161.753,154.272,158.171,181.422,177.766,176.723,167.758,159.501,154.785,153.686,159.479,153.429,153.813]
+        },
+        "post_correction_read": {
+          "count": 30,
+          "max_ms": 170.594,
+          "median_ms": 157.7015,
+          "p95_ms": 161.977,
+          "p99_ms": 164.358,
+          "samples_ms": [170.594,161.977,158.098,153.321,153.527,164.358,152.985,154.285,151.584,151.933,159.457,158.053,160.418,158.256,157.883,160.267,155.141,155.084,157.414,158.501,157.52,157.921,154.115,158.373,158.156,152.886,161.84,151.497,152.918,150.236]
+        }
+      },
+      "canonical_bytes_identical": true,
+      "canonical_fingerprints": [
+        {
+          "0": {
+            "canonical_live_page_bytes": 34711040,
+            "canonical_raw_bytes": 19637596,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "30fea7095acd2459ad5cec5a39aaa72a21989a694398626a4efaa944faec525d"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34711040,
+            "canonical_raw_bytes": 19637596,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "30fea7095acd2459ad5cec5a39aaa72a21989a694398626a4efaa944faec525d"
+          }
+        },
+        {
+          "0": {
+            "canonical_live_page_bytes": 34711040,
+            "canonical_raw_bytes": 19637596,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "30fea7095acd2459ad5cec5a39aaa72a21989a694398626a4efaa944faec525d"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34711040,
+            "canonical_raw_bytes": 19637596,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "30fea7095acd2459ad5cec5a39aaa72a21989a694398626a4efaa944faec525d"
+          }
+        },
+        {
+          "0": {
+            "canonical_live_page_bytes": 34711040,
+            "canonical_raw_bytes": 19637596,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "30fea7095acd2459ad5cec5a39aaa72a21989a694398626a4efaa944faec525d"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34711040,
+            "canonical_raw_bytes": 19637596,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "30fea7095acd2459ad5cec5a39aaa72a21989a694398626a4efaa944faec525d"
+          }
+        }
+      ],
+      "comparison": {
+        "admission": {
+          "candidate_over_baseline_p95": 4.4049064552100115,
+          "candidate_over_baseline_written_bytes": 2.2452565003513705,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        },
+        "correction": {
+          "candidate_over_baseline_p95": 4.786802523047065,
+          "candidate_over_baseline_written_bytes": 2.5303197353914,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        }
+      },
+      "raw_per_operation_work": "See write-*.json for publisher/root/chain work counters.",
+      "root_local": {
+        "admission": {
+          "count": 30,
+          "max_ms": 8.0267,
+          "median_ms": 5.0446,
+          "p95_ms": 7.1104,
+          "p99_ms": 7.1336,
+          "samples_ms": [2.7248,2.0281,8.0267,4.4336,5.9685,5.8084,4.537,5.7444,4.9487,6.3532,2.8828,2.1371,2.4841,3.423,5.6459,5.6216,5.1405,4.7397,5.6899,7.1104,2.7724,2.0576,2.198,3.4528,5.5854,6.0688,4.6687,6.083,5.1657,7.1336]
+        },
+        "admission_process_write_bytes": 613440,
+        "correction": {
+          "count": 30,
+          "max_ms": 5.1103,
+          "median_ms": 4.509,
+          "p95_ms": 4.9328,
+          "p99_ms": 5.0408,
+          "samples_ms": [2.0673,2.8137,4.5006,4.6298,4.8097,3.9516,4.3429,4.2462,4.5174,4.6808,1.7905,2.8977,4.5965,4.9328,4.1785,3.9786,3.7309,4.6013,4.2784,5.0408,1.7897,3.6041,4.7131,4.8761,4.8109,4.5741,3.8662,4.7691,5.1103,4.6234]
+        },
+        "correction_process_write_bytes": 440640,
+        "post_admission_read": {
+          "count": 30,
+          "max_ms": 0.2043,
+          "median_ms": 0.1409,
+          "p95_ms": 0.1796,
+          "p99_ms": 0.1889,
+          "samples_ms": [0.1889,0.1486,0.1314,0.1343,0.1519,0.1527,0.1317,0.1375,0.1438,0.1304,0.1796,0.1534,0.1698,0.1537,0.1283,0.1348,0.1486,0.1348,0.1582,0.1385,0.2043,0.1623,0.1365,0.1425,0.1529,0.1311,0.129,0.1261,0.1393,0.1273]
+        },
+        "post_correction_read": {
+          "count": 30,
+          "max_ms": 1.5064,
+          "median_ms": 1.1168,
+          "p95_ms": 1.2653,
+          "p99_ms": 1.3999,
+          "samples_ms": [1.5064,1.0848,1.1652,1.1077,1.103,1.0984,1.0812,1.1097,1.1722,1.0964,1.3999,1.1118,1.2091,1.1588,0.9824,1.1929,1.1329,1.1292,1.1218,1.0408,1.2653,1.2385,1.1723,1.0222,1.0373,1.0392,1.2135,0.9967,1.1668,0.9574]
+        }
+      }
+    },
+    "different-roots": {
+      "baseline": {
+        "admission": {
+          "count": 30,
+          "max_ms": 32.0236,
+          "median_ms": 1.33605,
+          "p95_ms": 2.8432,
+          "p99_ms": 7.5026,
+          "samples_ms": [2.0787,1.5199,1.2437,1.2854,1.2978,1.3804,1.2977,1.2473,1.2648,1.4514,1.9048,1.1724,1.3472,1.2078,1.2188,1.3249,1.5085,1.298,1.3192,7.5026,2.8432,1.2009,1.3961,32.0236,1.1449,1.4209,1.4398,1.2927,1.3979,1.5236]
+        },
+        "admission_process_write_bytes": 280896,
+        "correction": {
+          "count": 30,
+          "max_ms": 1.0935,
+          "median_ms": 0.86545,
+          "p95_ms": 0.9715,
+          "p99_ms": 1.0035,
+          "samples_ms": [0.8198,0.9515,0.8198,0.845,0.8947,0.8057,0.8925,0.8764,0.8173,1.0035,0.9715,0.9083,0.79,0.8953,0.8023,0.8397,0.8673,0.9654,0.8823,0.9197,0.8208,0.8403,0.7378,0.865,1.0935,0.917,0.8218,0.7207,0.8002,0.8659]
+        },
+        "correction_process_write_bytes": 171840,
+        "post_admission_read": {
+          "count": 30,
+          "max_ms": 188.307,
+          "median_ms": 156.047,
+          "p95_ms": 178.904,
+          "p99_ms": 184.677,
+          "samples_ms": [172.439,150.202,149.341,155.392,155.002,153.214,156.266,150.163,151.267,154.505,178.904,157.547,157.27,167.936,156.239,163.818,162.763,184.677,167.509,162.015,188.307,155.855,155.639,156.966,148.903,152.153,153.506,148.046,154.447,162.326]
+        },
+        "post_correction_read": {
+          "count": 30,
+          "max_ms": 162.499,
+          "median_ms": 154.60750000000002,
+          "p95_ms": 158.805,
+          "p99_ms": 160.02,
+          "samples_ms": [149.939,147.272,150.424,151.836,154.478,152.495,151.131,144.564,150.458,147.471,157.862,155.2,151.567,153.114,152.153,156.042,157.747,158.408,157.261,156.013,150.298,156.373,158.805,160.02,157.451,153.517,154.851,155.763,154.737,162.499]
+        }
+      },
+      "canonical_bytes_identical": true,
+      "canonical_fingerprints": [
+        {
+          "0": {
+            "canonical_live_page_bytes": 34712832,
+            "canonical_raw_bytes": 19638408,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "7a268ac01cefb00ea36a4b587b1b24dc73f26382c3ab59973ee131fd0900c75e"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34712832,
+            "canonical_raw_bytes": 19638408,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "7a268ac01cefb00ea36a4b587b1b24dc73f26382c3ab59973ee131fd0900c75e"
+          }
+        },
+        {
+          "0": {
+            "canonical_live_page_bytes": 34712832,
+            "canonical_raw_bytes": 19638408,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "7a268ac01cefb00ea36a4b587b1b24dc73f26382c3ab59973ee131fd0900c75e"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34712832,
+            "canonical_raw_bytes": 19638408,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "7a268ac01cefb00ea36a4b587b1b24dc73f26382c3ab59973ee131fd0900c75e"
+          }
+        },
+        {
+          "0": {
+            "canonical_live_page_bytes": 34712832,
+            "canonical_raw_bytes": 19638408,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "7a268ac01cefb00ea36a4b587b1b24dc73f26382c3ab59973ee131fd0900c75e"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34712832,
+            "canonical_raw_bytes": 19638408,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "7a268ac01cefb00ea36a4b587b1b24dc73f26382c3ab59973ee131fd0900c75e"
+          }
+        }
+      ],
+      "comparison": {
+        "admission": {
+          "candidate_over_baseline_p95": 2.756225379853686,
+          "candidate_over_baseline_written_bytes": 2.0772385509227616,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        },
+        "correction": {
+          "candidate_over_baseline_p95": 5.744518785383428,
+          "candidate_over_baseline_written_bytes": 2.595530726256983,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        }
+      },
+      "raw_per_operation_work": "See write-*.json for publisher/root/chain work counters.",
+      "root_local": {
+        "admission": {
+          "count": 30,
+          "max_ms": 9.3742,
+          "median_ms": 5.14895,
+          "p95_ms": 7.8365,
+          "p99_ms": 7.9708,
+          "samples_ms": [3.0939,2.113,2.3026,4.2297,5.1782,7.9708,5.7598,6.1977,5.3823,7.7524,3.0772,2.16,2.3277,4.1888,4.5787,5.7949,5.1653,6.6161,5.8515,7.8365,3.7401,2.6213,2.4024,4.8891,5.1326,6.6827,5.7033,5.6578,5.0919,9.3742]
+        },
+        "admission_process_write_bytes": 583488,
+        "correction": {
+          "count": 30,
+          "max_ms": 6.0548,
+          "median_ms": 4.34345,
+          "p95_ms": 5.5808,
+          "p99_ms": 5.7135,
+          "samples_ms": [1.7745,4.7211,4.0112,4.1511,5.7135,6.0548,3.9169,4.6271,4.234,4.2221,1.5171,4.9245,3.68,4.0954,4.3062,5.5359,4.5214,4.9356,4.4897,4.7934,1.6005,4.764,3.5468,3.8691,4.4352,5.5808,4.3587,4.3282,4.0267,5.274]
+        },
+        "correction_process_write_bytes": 446016,
+        "post_admission_read": {
+          "count": 30,
+          "max_ms": 1.4937,
+          "median_ms": 1.14535,
+          "p95_ms": 1.3403,
+          "p99_ms": 1.3903,
+          "samples_ms": [1.3903,1.1571,1.1178,1.2249,1.1193,1.1053,1.1995,1.0877,1.1237,1.0402,1.3403,1.15,1.1759,1.1707,1.1101,1.1201,1.1407,1.1346,1.0661,1.0341,1.4937,1.2796,1.2967,1.1349,1.1145,1.1606,1.0754,1.2099,1.2061,1.1777]
+        },
+        "post_correction_read": {
+          "count": 30,
+          "max_ms": 1.4973,
+          "median_ms": 1.08795,
+          "p95_ms": 1.3906,
+          "p99_ms": 1.439,
+          "samples_ms": [1.1625,1.0713,1.0737,1.1242,1.1353,1.0933,1.0825,1.0262,1.1768,1.0469,1.1546,1.1233,1.0909,1.085,1.1504,1.4973,1.439,0.995,1.196,1.1358,1.0701,1.3906,1.0449,1.1232,1.0739,1.0182,1.0631,0.9501,1.0648,1.0348]
+        }
+      }
+    },
+    "long-chain": {
+      "baseline": {
+        "admission": {
+          "count": 30,
+          "max_ms": 2.1384,
+          "median_ms": 1.3369499999999999,
+          "p95_ms": 2.0191,
+          "p99_ms": 2.1346,
+          "samples_ms": [2.1384,1.3863,1.2499,1.4389,1.2441,1.313,1.2365,1.3695,1.4365,1.7328,1.9102,1.3847,1.2741,1.4701,1.3326,1.3099,1.2899,1.3697,2.0191,1.329,2.1346,1.3051,1.3421,1.2676,1.3216,1.2976,1.3225,1.3627,1.3413,1.2916]
+        },
+        "admission_process_write_bytes": 280896,
+        "correction": {
+          "count": 30,
+          "max_ms": 17.4625,
+          "median_ms": 0.8613,
+          "p95_ms": 1.2073,
+          "p99_ms": 10.9925,
+          "samples_ms": [1.0873,17.4625,0.8182,0.7945,0.8376,0.9999,0.8828,0.9052,0.7791,0.8917,0.8192,0.8747,0.863,0.8943,0.8424,0.7872,10.9925,0.8872,0.7564,0.9868,0.8,0.7896,0.775,0.8586,1.2073,1.1784,0.8596,0.8591,0.7995,0.9715]
+        },
+        "correction_process_write_bytes": 174144,
+        "post_admission_read": {
+          "count": 30,
+          "max_ms": 190.43,
+          "median_ms": 157.221,
+          "p95_ms": 178.419,
+          "p99_ms": 183.259,
+          "samples_ms": [190.43,152.085,160.238,157.107,158.826,158.406,153.517,155.074,154.779,160.134,183.259,148.942,156.83,151.53,157.335,161.956,157.853,165.948,157.079,162.144,178.419,160.129,159.607,154.318,151.658,172.165,155.014,156.443,155.028,151.572]
+        },
+        "post_correction_read": {
+          "count": 30,
+          "max_ms": 164.065,
+          "median_ms": 152.3865,
+          "p95_ms": 160.815,
+          "p99_ms": 162.659,
+          "samples_ms": [160.182,148.603,150.1,152.848,152.577,149.958,150.312,146.372,149.953,147.816,160.815,155.744,159.107,162.659,155.693,160.419,159.815,164.065,158.953,157.043,151.448,146.05,150.635,158.922,153.146,152.196,151.201,150.314,150.559,150.413]
+        }
+      },
+      "canonical_bytes_identical": true,
+      "canonical_fingerprints": [
+        {
+          "0": {
+            "canonical_live_page_bytes": 34713600,
+            "canonical_raw_bytes": 19638406,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "4c9d14805a84ca05045995cb57d877533b864dfa3a7c9704db23f65fcfbfbf51"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34713600,
+            "canonical_raw_bytes": 19638406,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "4c9d14805a84ca05045995cb57d877533b864dfa3a7c9704db23f65fcfbfbf51"
+          }
+        },
+        {
+          "0": {
+            "canonical_live_page_bytes": 34713600,
+            "canonical_raw_bytes": 19638406,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "4c9d14805a84ca05045995cb57d877533b864dfa3a7c9704db23f65fcfbfbf51"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34713600,
+            "canonical_raw_bytes": 19638406,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "4c9d14805a84ca05045995cb57d877533b864dfa3a7c9704db23f65fcfbfbf51"
+          }
+        },
+        {
+          "0": {
+            "canonical_live_page_bytes": 34713600,
+            "canonical_raw_bytes": 19638406,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "4c9d14805a84ca05045995cb57d877533b864dfa3a7c9704db23f65fcfbfbf51"
+          },
+          "1": {
+            "canonical_live_page_bytes": 34713600,
+            "canonical_raw_bytes": 19638406,
+            "canonical_rows": 55349,
+            "fingerprint_sha256": "4c9d14805a84ca05045995cb57d877533b864dfa3a7c9704db23f65fcfbfbf51"
+          }
+        }
+      ],
+      "comparison": {
+        "admission": {
+          "candidate_over_baseline_p95": 3.682729929176366,
+          "candidate_over_baseline_written_bytes": 2.079972658920027,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        },
+        "correction": {
+          "candidate_over_baseline_p95": 4.88395593473039,
+          "candidate_over_baseline_written_bytes": 2.570011025358324,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        }
+      },
+      "raw_per_operation_work": "See write-*.json for publisher/root/chain work counters.",
+      "root_local": {
+        "admission": {
+          "count": 30,
+          "max_ms": 8.0613,
+          "median_ms": 5.0031,
+          "p95_ms": 7.4358,
+          "p99_ms": 7.9809,
+          "samples_ms": [3.3104,2.4375,2.2028,4.1369,5.3247,6.873,5.4289,6.6362,5.6451,7.1377,3.1306,2.6045,2.4136,4.349,4.9595,6.4708,5.0467,6.0092,4.7707,7.9809,2.9942,2.1238,2.2157,4.0038,4.7227,6.677,5.3213,8.0613,5.6414,7.4358]
+        },
+        "admission_process_write_bytes": 584256,
+        "correction": {
+          "count": 30,
+          "max_ms": 6.2618,
+          "median_ms": 4.624750000000001,
+          "p95_ms": 5.8964,
+          "p99_ms": 5.9671,
+          "samples_ms": [1.7378,5.4344,3.7574,4.288,4.0265,5.8964,5.793,4.7378,3.9637,5.9671,1.9619,4.7725,4.2315,5.8338,3.8306,6.2618,4.839,4.9664,4.4364,5.1249,1.7738,4.831,3.5912,4.1635,3.8293,5.8125,4.7747,4.5117,3.9491,5.1445]
+        },
+        "correction_process_write_bytes": 447552,
+        "post_admission_read": {
+          "count": 30,
+          "max_ms": 1.7018,
+          "median_ms": 1.0982500000000002,
+          "p95_ms": 1.5365,
+          "p99_ms": 1.5863,
+          "samples_ms": [1.5863,1.1902,1.0733,1.2952,1.0004,0.9224,1.0731,1.106,0.9324,1.0056,1.5365,1.2129,1.1338,1.0338,1.0719,1.1351,1.0533,1.032,0.9214,0.9632,1.7018,1.0905,1.1555,1.1281,1.1263,1.1516,1.1345,1.0652,1.0583,1.2325]
+        },
+        "post_correction_read": {
+          "count": 30,
+          "max_ms": 1.2845,
+          "median_ms": 1.12055,
+          "p95_ms": 1.2679,
+          "p99_ms": 1.2766,
+          "samples_ms": [1.1473,1.1398,1.134,1.0163,1.1259,1.0417,1.2766,1.1175,1.0221,1.2845,1.1403,1.0355,0.9587,1.2679,1.1546,0.9352,1.2191,0.9994,0.9402,1.2426,1.0012,1.031,1.1252,1.2368,1.0463,0.998,1.1773,1.108,1.0333,1.1236]
+        }
+      }
+    }
+  },
+  "max_publisher_work": [
+    {
+      "shape": "create",
+      "kind": "admission",
+      "affected": [1],
+      "chain": [1],
+      "readRowsMax": 7,
+      "derivedRowsMax": 6,
+      "puts": [7],
+      "allocMax": 17237
+    },
+    {
+      "shape": "create",
+      "kind": "correction",
+      "affected": [1],
+      "chain": [9],
+      "readRowsMax": 22,
+      "derivedRowsMax": 23,
+      "puts": [6],
+      "allocMax": 22471
+    },
+    {
+      "shape": "different-roots",
+      "kind": "admission",
+      "affected": [1],
+      "chain": [10],
+      "readRowsMax": 25,
+      "derivedRowsMax": 23,
+      "puts": [7],
+      "allocMax": 28695
+    },
+    {
+      "shape": "different-roots",
+      "kind": "correction",
+      "affected": [1],
+      "chain": [10],
+      "readRowsMax": 24,
+      "derivedRowsMax": 24,
+      "puts": [6],
+      "allocMax": 23061
+    },
+    {
+      "shape": "long-chain",
+      "kind": "admission",
+      "affected": [1],
+      "chain": [10,11,12,13,14,15,16,17,18,19],
+      "readRowsMax": 43,
+      "derivedRowsMax": 32,
+      "puts": [7],
+      "allocMax": 37919
+    },
+    {
+      "shape": "long-chain",
+      "kind": "correction",
+      "affected": [1],
+      "chain": [19],
+      "readRowsMax": 42,
+      "derivedRowsMax": 33,
+      "puts": [6],
+      "allocMax": 28391
+    }
+  ],
+  "screen_gates": {
+    "production_acceptance": "HOLD: projection-based integrity is not adopted; see remaining qualification.",
+    "read": {
+      "root-cached": {
+        "fresh_first_page_p95_le_100_ms": true,
+        "uncached_warm_comparison_is_pilot": true,
+        "warm_first_page_cache_hits_observed": true,
+        "warm_first_page_p95_le_20_ms": true,
+        "warm_first_page_p99_le_50_ms": true,
+        "warm_full_speedup_at_least_2x_vs_cached_fold": true,
+        "warm_full_speedup_vs_cached_fold": 3.1527025241178803,
+        "warm_full_speedup_vs_uncached_fold": 7293.511299061715
+      },
+      "root-strict": {
+        "fresh_first_page_p95_le_100_ms": false,
+        "warm_first_page_p95_le_20_ms": false,
+        "warm_first_page_p99_le_50_ms": false
+      },
+      "root-uncached": {
+        "fresh_first_page_p95_le_100_ms": true,
+        "uncached_warm_comparison_is_pilot": true,
+        "warm_first_page_p95_le_20_ms": true,
+        "warm_first_page_p99_le_50_ms": true,
+        "warm_full_speedup_at_least_2x_vs_cached_fold": false,
+        "warm_full_speedup_vs_cached_fold": 0.07287186598895459,
+        "warm_full_speedup_vs_uncached_fold": 168.5829138360784
+      }
+    },
+    "synchronous_write": {
+      "create": {
+        "admission": {
+          "candidate_over_baseline_p95": 4.4049064552100115,
+          "candidate_over_baseline_written_bytes": 2.2452565003513705,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        },
+        "correction": {
+          "candidate_over_baseline_p95": 4.786802523047065,
+          "candidate_over_baseline_written_bytes": 2.5303197353914,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        }
+      },
+      "different-roots": {
+        "admission": {
+          "candidate_over_baseline_p95": 2.756225379853686,
+          "candidate_over_baseline_written_bytes": 2.0772385509227616,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        },
+        "correction": {
+          "candidate_over_baseline_p95": 5.744518785383428,
+          "candidate_over_baseline_written_bytes": 2.595530726256983,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        }
+      },
+      "long-chain": {
+        "admission": {
+          "candidate_over_baseline_p95": 3.682729929176366,
+          "candidate_over_baseline_written_bytes": 2.079972658920027,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        },
+        "correction": {
+          "candidate_over_baseline_p95": 4.88395593473039,
+          "candidate_over_baseline_written_bytes": 2.570011025358324,
+          "within_25_percent_p95_regression": false,
+          "within_3x_written_bytes": true
+        }
+      }
+    },
+    "total_live_bytes_le_2x": true
+  },
+  "oracle_frozen_pages": 512,
+  "not_run": [
+    "32768-root memory/work/read",
+    "other frozen regimes",
+    "strict full pagination",
+    "uncached conformant full warm formal 100-sequence protocol (three-sequence pilot only)",
+    "controlled cold OS cache",
+    "production retention limits and long-tail chains",
+    "all-frontiers scrub",
+    "full provenance replay"
+  ],
+  "owner_proposal": "Separate functional internal-store review under canonical integrity from optimized serving acceptance; neither is authorized by this experiment.",
+  "production_adopted": false
+}
