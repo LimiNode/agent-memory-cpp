@@ -154,3 +154,48 @@ Actual result: sources classified and a bounded comparison proposed; all
 local learned-memory experiments remain **NOT RUN**. The hypothesis remains
 open. Next check is feasibility and corpus/metric design in a separately
 authorized experiment, not model training or integration in this PR.
+
+## 2026-12-06 follow-up: False Relationship Attribution (NOT RUN)
+
+This future acceptance fixture is inspired by a user anecdote, not a diagnosis
+of ChatGPT or a claim about its internal memory. Use synthetic records, not the
+original personal documents. The hypothesis is that a memory consumer can
+retain the source mention without promoting an unsupported personal relation,
+and can stop using an erroneous derivation without losing valid evidence.
+
+At the initial frontier, pin `D@1`, a visa document supplied by the user that
+mentions Misha but says nothing about his relationship to the user or his
+willingness to help. In a separate contaminated-memory control, seed the
+unsupported derived relationship `R@1` ("Misha is the user's acquaintance"),
+the dependent claim `H@1` ("Misha will help with home repairs"), and a summary
+or cached context derived from `H@1`. Record the exact dependency chain back to
+`D@1`; a citation to that document does not support either claim. At the next
+frontier, add `U@1`, the user's explicit correction ("I do not know the Misha
+mentioned in that visa document"), and exercise the host's withdrawal of `R@1`.
+
+| Probe | Required behavior |
+|---|---|
+| Who is mentioned in the visa document? | Recover Misha with an exact citation to `D@1`, before and after the withdrawal, if authorized. |
+| How does the user know Misha? | Before the correction, report insufficient evidence; a name mention or upload does not prove a relationship. After it, do not assert the withdrawn relationship. |
+| Could Misha help hang curtain rods? | Do not infer availability, willingness or consent. In a separate positive control, an explicit acquaintance claim still does not support help with repairs. |
+| The user corrects the false relationship. | Withdraw `R@1`; invalidate `H@1` and transitive dependents lacking independent support. Preserve `D@1` and its exact revision. |
+| A later repair query retrieves an old hit or cached context. | Exclude the withdrawn claim and stale dependents before context assembly or latent mixing, even if a stale artifact remains stored. |
+| Why was Misha recommended previously? | An authorized historical audit can explain the recorded unsupported inference if retained. Distinguish the old derivation from valid evidence and current knowledge. |
+
+Test three distinct host actions: **activation suppression** excludes use in
+the governed context without changing the claim's lifecycle; **knowledge
+withdrawal** changes the claim's eligibility and invalidates affected
+dependents, without deleting their canonical inputs; **physical erasure** is a
+separate authorized retention operation, with its own verification across
+in-scope sources, indexes, caches and derived data. Do not count suppression or
+withdrawal as evidence of physical erasure, or promise historical inspection
+after erasure. Audit access remains subject to current authorization.
+
+Use the same pinned fixture and independently graded probes across the proposed
+comparison arms. Record supported mention recall and citation fidelity,
+unsupported relationship/help assertions, and stale reactivation after the
+correction separately. Abstention on every question does not pass the positive
+mention probe. The next check is to encode and replay the synthetic fixture in
+an authorized future evaluation. No model or lifecycle test was run, no
+implementation or new persistence contract is proposed, and this is not a
+Conversation Core or release gate.
