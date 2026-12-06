@@ -286,11 +286,12 @@ def main():
         parser.error("expected exact frozen 2048/edit8 database SHA-256")
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
-    base_db, root_db = (args.output / name for name in ("fold.mdbx", "root-local.mdbx"))
-    for copy in (base_db, root_db):
-        shutil.copyfile(args.database, copy)
-        if sha256(copy) != FIXTURE_SHA256:
-            raise RuntimeError("qualification copy differs from frozen input")
+    base_db = args.output / "fold.mdbx"
+    prepared = args.output / "prepared"
+    root_db = prepared / "root-local.mdbx"
+    shutil.copyfile(args.database, base_db)
+    if sha256(base_db) != FIXTURE_SHA256:
+        raise RuntimeError("qualification copy differs from frozen input")
     manifest = {
         "source_commit": args.source_commit, "baseline_commit": args.baseline_commit,
         "projection_executable_sha256": sha256(args.exe), "baseline_executable_sha256": sha256(args.baseline_exe),
@@ -307,7 +308,7 @@ def main():
         "production_adoption": False,
     }
     write_new(args.output / "manifest.json", manifest)
-    prep = run(args.exe, ["projection-prepare", root_db, ROOT_LOCAL], args.output / "prepare.json")
+    prep = run(args.exe, ["projection-prepare", base_db, ROOT_LOCAL, prepared], args.output / "prepare.json")
     verify_base = run(args.baseline_exe, ["verify", base_db, ROOTS, REGIME, PAGE, 1, CACHE_MIB, 0],
                       args.output / "verify-fold.json")
     verify_root = run(args.exe, ["projection-verify", root_db, ROOT_LOCAL, ROOTS, REGIME],
