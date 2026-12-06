@@ -1293,6 +1293,10 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         auto* experiment = hooks.projection_experiment;
         const bool compact = experiment && experiment->compact;
         const auto* resume = experiment ? experiment->resume : nullptr;
+        const auto* chain = experiment ? experiment->chain_entries : nullptr;
+        if(chain && (resume || !experiment->capture_only || !experiment->capture ||
+            !std::is_sorted(chain->begin(), chain->end()) ||
+            std::adjacent_find(chain->begin(), chain->end()) != chain->end())) corrupt();
         if(resume) {
             if(resume->incarnation != profile.incarnation || resume->conversation != ref ||
                 resume->scope != access.scope || resume->policy_binding != access.policy_binding ||
@@ -1332,8 +1336,12 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             const auto digest_prefix = value_digest_prefix(profile, TableKind::Events);
             const auto first_entry = resume && !experiment->strict_prefix ? resume->next_entry : 1;
             std::uint64_t next_entry = first_entry;
-            for(std::uint64_t entry = first_entry;
-                !(experiment && experiment->materialized_page) && entry < stream->next_entry; ++entry) {
+            std::size_t chain_index = 0;
+            for(std::uint64_t entry = chain && !chain->empty() ? chain->front() : first_entry;
+                !(experiment && experiment->materialized_page) &&
+                (chain ? chain_index < chain->size() : entry < stream->next_entry);
+                entry = chain ? (++chain_index < chain->size() ? (*chain)[chain_index] : 0) : entry + 1) {
+                if(!entry || entry >= stream->next_entry) corrupt();
                 WorkPhase row_work(work);
                 const auto retain = [&](std::uint64_t amount) {
                     const auto retained = sum(row_work.retained, amount);
@@ -1366,7 +1374,10 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 }
                 // Only original admissions allocate EntryIds. Their generation
                 // increases strictly with EntryId, unlike later corrections.
-                if(!row) break;
+                if(!row) {
+                    if(chain) corrupt();
+                    break;
+                }
                 next_entry = entry + 1;
                 if(resume && entry < resume->next_entry) {
                     const auto previous = states.find(entry);
@@ -1507,7 +1518,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 captured.scope = access.scope;
                 captured.policy_binding = access.policy_binding;
                 captured.frontier = frontier;
-                captured.next_entry = next_entry;
+                captured.next_entry = chain ? stream->next_entry : next_entry;
                 captured.occurrences = states;
                 captured.roots.clear();
                 for(const auto& item : folds) {
