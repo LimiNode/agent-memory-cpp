@@ -150,3 +150,8 @@ A hosted memory platform, universal database abstraction, distributed transactio
 ## License
 
 [MIT](LICENSE).
+
+
+## LimiNode Lab
+
+[Lab website](https://liminode.github.io/) · [Project page](https://liminode.github.io/projects/agent-memory-cpp/) · [Support the lab](https://liminode.github.io/support/)
