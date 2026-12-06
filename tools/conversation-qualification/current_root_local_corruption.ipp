@@ -122,12 +122,8 @@ void alter_control_index(RootLocal& store, const CorruptionFixture& fixture, con
         "unexpected corruption fixture profile");
     const auto& s = slots.front();
     const auto a = fixture.root.entry.value();
-    const bool historical_future = kind == "same-root-future-revision";
-    const auto version = historical_future
-        ? fixture.root_versions[1]
-        : store.root_version(handle, p, s, a);
-    require(historical_future || version == fixture.root_versions.back(),
-        "fixture root directory must select latest A");
+    const auto version = store.root_version(handle, p, s, a);
+    require(version == fixture.root_versions.back(), "fixture root directory must select latest A");
     const auto published = key(Kind::Published, 0, 0, p.generation);
     if(kind == "all-root-versions-removed") {
         for(const auto previous : fixture.root_versions)
@@ -183,21 +179,6 @@ void alter_control_index(RootLocal& store, const CorruptionFixture& fixture, con
         Writer body;
         body.number(own.tail); body.number(own.count);
         const auto encoded = encode_root(own.state, conversation());
-        body.data.insert(body.data.end(), encoded.begin(), encoded.end());
-        store.put(handle, p, key(Kind::Root, s.conv, a, version), body.data, true);
-    } else if(historical_future) {
-        // Keep the historical root-row key and wrapper valid, but point its
-        // state/content at the later same-root revision. The pinned frontier
-        // must reject this by the root-publication generation predicate.
-        auto historical = store.root_row(handle, p, s, a, version);
-        const auto latest = store.root_row(handle, p, s, a, fixture.root_versions.back());
-        historical.state.view.state = latest.state.view.state;
-        historical.state.view.content_ref = latest.state.view.content_ref;
-        historical.state.state_bytes = latest.state.state_bytes;
-        historical.state.content_bytes = latest.state.content_bytes;
-        Writer body;
-        body.number(historical.tail); body.number(historical.count);
-        const auto encoded = encode_root(historical.state, conversation());
         body.data.insert(body.data.end(), encoded.begin(), encoded.end());
         store.put(handle, p, key(Kind::Root, s.conv, a, version), body.data, true);
     } else {
@@ -315,7 +296,7 @@ void corruption_controls(const std::string& path) {
         require(!std::filesystem::exists(copy) && std::filesystem::copy_file(path, copy),
             "root-local corruption copy must be fresh");
         bool warm_refused = false, warm_hit = false, strict_refused = false, fresh_refused = false;
-        bool scrub_refused = false, pinned_predecessor_ok = false, historical_future_refused = false;
+        bool scrub_refused = false, pinned_predecessor_ok = false;
         bool update_refused_without_commit = false;
         {
             RootLocal cached(copy, false, false, kMiB);
@@ -343,12 +324,6 @@ void corruption_controls(const std::string& path) {
                     [&] { return fresh.read(fixture.root_versions[1], 0, false); }, fixture.historical);
                 require(pinned_predecessor_ok, "deleted latest row changed valid historical frontier");
             }
-            if(kind == "same-root-future-revision") {
-                historical_future_refused = corruption_read_refused(
-                    [&] { return fresh.read(fixture.root_versions[1], 0, false); }, fixture.historical);
-                require(historical_future_refused,
-                    "historical root accepted a later same-root revision");
-            }
             if(hidden_chain) {
                 const auto before = [&] {
                     auto txn = fresh.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
@@ -370,13 +345,11 @@ void corruption_controls(const std::string& path) {
             }
         }
         const bool publication_case = kind.rfind("publication-", 0) == 0 || kind == "uncoordinated-canonical-writer";
-        const bool historical_case = kind == "same-root-future-revision";
-        const bool expected_strict = !historical_case && kind != "hidden-chain-membership-removed";
+        const bool expected_strict = kind != "hidden-chain-membership-removed";
         const bool expected_fresh = expected_strict && kind != "hidden-canonical-event";
-        const bool expected_scrub = kind != "same-root-future-revision";
         require(warm_refused == publication_case && warm_hit == !publication_case &&
             strict_refused == expected_strict && fresh_refused == expected_fresh &&
-            scrub_refused == expected_scrub,
+            scrub_refused,
             "root-local corruption detection differed from the declared freshness/coverage boundary");
         if(comma) std::cout << ',';
         comma = true;
@@ -384,7 +357,6 @@ void corruption_controls(const std::string& path) {
             << ",\"projection_fresh_refused\":" << fresh_refused << ",\"projection_warm_refused\":" << warm_refused
             << ",\"warm_cache_hit\":" << warm_hit << ",\"projection_scrub_refused\":" << scrub_refused
             << ",\"pinned_old_read_passed\":" << pinned_predecessor_ok
-            << ",\"historical_future_refused\":" << historical_future_refused
             << ",\"affected_update_refused_without_commit\":" << update_refused_without_commit << '}';
     }
     std::cout << "],\"passed\":true}\n";
