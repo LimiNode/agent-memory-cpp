@@ -44,3 +44,15 @@ did not claim historical-row coverage (`projection_scrub_refused=false` for
 this case). The complete root-local corruption control set passed in the
 MinGW Release projection executable. This proves the generation guard's
 necessary temporal check, not semantic equivalence with a canonical fold.
+
+A single targeted plain-root scale run at 32,768 roots also completed. The
+unchanged quota was respected (`32,768` admissions, generation `32,769`),
+preparation published `196,610` derived rows, and verification completed with
+`verified=true` across 5,120 pages. The optimized latest scrub visited
+`100,491` derived rows (`13,841,659` bytes), below the `262,144` row budget;
+the verify stage took 916,635 ms. Build/prepare peak-RSS counters were
+218,652,672 and 177,881,088 bytes respectively; verify peak RSS was not
+instrumented. The receipt is retained under
+`.artifacts/2026-12-06-root-local-guards/scale-32768/`. This is a bounded
+correctness/work result only: historical/orphan/provenance coverage and all
+serving timing gates remain open, and no production adoption follows.
