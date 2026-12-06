@@ -1,6 +1,6 @@
 # P4-4 typed admission, witness2 and read-only API delta
 
-- Status: **EXACT CONTRACT OWNER-APPROVED; IMPLEMENTATION NOT QUALIFIED**.
+- Status: **EXACT CONTRACT OWNER-APPROVED; PUBLIC DURABLE API NOT QUALIFIED**.
 - Date: 2026-11-26. Owner: conversation storage/ingestion.
 - Base: `main@8a092d515f99ed34e50ffbc7642cd2fb80e4ef8d`, tree
   `ffe987701da42600079c36d54b69537d75532c6c`.
@@ -12,6 +12,10 @@
   implementation on fresh experimental environments. This documentation changes
   no executable API or persisted bytes. Existing-data activation, migration,
   release and automatic merge of new implementation Drafts remain unauthorized.
+
+Internal functional qualification evidence is tracked in Draft #715 and its
+dependent qualification-harness correction #717. Those candidates do not
+authorize public durable exposure, release or production activation.
 
 Owners remain [source import](conversation-source-import.md),
 [reference semantics](conversation-reference-store.md),
@@ -211,7 +215,30 @@ retain their operations. Update forward declarations, friendship, sink signature
 umbrellas/header probes and installed/relocated consumers; promise no stable ABI
 or deprecated parallel API solely for this intermediate contract.
 
-## 5. Usage and acceptance gate
+## 5. Host-facing boundary: REUSE / EXTEND / NEW
+
+The host-facing proposal reuses the existing domain and read/write seams. It
+does not add a second conversation model or expose the MDBX implementation.
+
+| Concern | Decision | Contract boundary |
+| --- | --- | --- |
+| Create/open a store | EXTEND later | Add an owning factory/options layer only after the internal candidate has a separate public-API review; this proposal does not invent a factory name or promise a durable backend. |
+| Admission/import | REUSE | `IConversationImportSink::create_conversation()` and `import_observation()` remain the atomic observation boundary; one call is one transaction. |
+| Exact/history/current reads | REUSE | `IConversationHistory::read_exact()`, `read_history()` and `read_current()` return owning bounded results and reauthorize `ConversationStoreAccess` on every call. |
+| Correction | REUSE | `IConversationStore::correct()` and the sink correction seam retain CAS, exact targets and representation-correction semantics. |
+| Read-only access | REUSE | `IConversationImportSink::history()` returns a borrowed `const IConversationHistory&`; no mutable cast or artificial `append()` implementation. |
+| Ownership/shutdown | EXTEND later | The host owns the concrete store/sink and destroys it only after borrowed history references and continuations are released; no backend transaction or borrowed MDBX view crosses the boundary. |
+| Configuration/quotas | REUSE + EXTEND later | Existing bounded options and refusal statuses remain authoritative; public construction must expose the selected limits without silently widening them. |
+| Concurrency | REUSE | The concrete implementation documents its serialization/reader guarantees; callers do not assume a continuation is a lock or an authorization token. |
+| Error model | REUSE | Existing `ConversationWriteStatus`, `ConversationReadStatus` and bounded refusal semantics are preserved; no exception-only public protocol is introduced. |
+
+The only NEW item permitted by this proposal is the acceptance review itself:
+a host-facing factory, lifetime wrapper or public durable backend must be a
+separate implementation decision with installed-consumer, ownership,
+concurrency and shutdown tests. No private MDBX header becomes public merely
+because the internal qualification executable passes.
+
+## 6. Usage and acceptance gate
 
 Given fully host-prepared observations with distinct source occurrence keys,
 retained evidence and matching access/conversation, a host function returning
