@@ -797,6 +797,24 @@
     "total_live_bytes_le_2x": true
   },
   "oracle_frozen_pages": 512,
+  "oracle_frozen_accounting": {
+    "canonical_fallback_preparation_pins": 384,
+    "latest_projection_and_strict_comparisons": 128,
+    "additional_cached_latest_rereads": 64,
+    "outer_profile_lookup_not_in_inner_canonical_rows_per_root_local_page": 1
+  },
+  "standalone_qualification": {
+    "compiled_source": "24616943578b62f5ae9bc78dd193e661b6b2a8a9",
+    "sanitizer_runner_commit": "5da22a9757870861e494998702980baa2620425f",
+    "scope": "208 semantic oracle pages across two conversations, 13 corruption/staleness cases, 16 legacy oracle pages per checkpoint interval, both crash/reopen cases, CTest 2/2 and private Current regression; not full library CTest",
+    "mingw_release_binary_sha256": "126e9297e2c3bae33ed2d61960a986de2fe1bdcc83cb6bf308597dfffadaf000",
+    "msvc_release_binary_sha256": "ba9b4323a71637b583f1fd2e4c054eaaa917c072011682ee48db3679683fa0a9",
+    "native_release_controls_summary_sha256": "28ab45b7bbaa53aad92c3d9dbab2753cba76748e1b6d53c79167f4ef7ca77ad9",
+    "gnu_asan_ubsan_debug_binary_sha256": "bd14a06e94650f497766f08717de68fc86b647ff74f386ed0978a994048d91a2",
+    "gnu_sanitizer_controls_summary_sha256": "233f429fdd742342cb4435ce665ebaf44c2a4ee460fa92ea451e5c8d53551d42",
+    "independent_source_review": "https://github.com/LimiNode/agent-memory-cpp/pull/711#issuecomment-7453076056",
+    "result": "PASS for executed controls; independent findings and serving/scale gates remain HOLD"
+  },
   "not_run": [
     "32768-root memory/work/read",
     "other frozen regimes",

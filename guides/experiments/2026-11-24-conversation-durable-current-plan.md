@@ -1042,7 +1042,8 @@ cached full pagination retains 38350960 charged bytes and hits 6976 pages
 in 110 sequences (one population sequence). That is not incremental observed
 RSS or evidence for the 32768-root memory cap. First verified page observed
 130 canonical and 107 derived rows, 64 frame decodes and 21445 decoded bytes;
-these are charged work, not physical I/O.
+the inner observer's 130 canonical rows exclude one outer profile lookup.
+These are charged work, not physical I/O.
 
 Preparation took 3683.5 ms once. Canonical live pages are 34686720 bytes,
 derived 4075264 bytes, total **1.1175x** canonical. All three canonical DBI
@@ -1082,8 +1083,22 @@ two conversations, 13 corruption/staleness cases, both 16-page legacy
 checkpoint controls and before/after-commit crash/reopen (generations 53/54,
 original source witness atomic). CTest 2/2 and the private canonical Current
 regression executable pass. The side-by-side edit8 performance oracle ran
-outside timing and checked 512 pages; latest verified pages were also
-retrieved twice to exercise owning reuse.
+outside timing and checked 512 pages: 384 historical pages took canonical
+fallback before the preparation floor and 128 checked latest projection or
+strict output. Another 64 latest rereads exercised owning reuse. Historical
+materialized pins are covered by the two-conversation semantic controls.
+
+The same standalone control matrix passes on native MSVC 19.44 Release
+and WSL GNU 15.2 Debug with ASan/UBSan on C/C++/linker and libmdbx
+`ENABLE_ASAN=ON` / `ENABLE_UBSAN=ON`. Both CTest cases and the private
+canonical Current regression pass in each configuration. No sanitizer
+findings were reported for these controls; no claim is made about a full
+library sanitizer suite or the uninstrumented MDBX fast path. The earlier
+Debug runner attempt got the expected exit 41 but refused ordinary native
+MDBX startup logs; the new runner accepts only identified log prefixes and
+preserves stderr, still requiring the exact crash exits and reopen checks.
+See the machine-readable receipt and local manifest for exact binary
+hashes. The full edit8 timing matrix was not repeated under sanitizers/MSVC.
 
 Fresh projection and strict both reject a missing published root, missing
 latest version despite a valid predecessor, missing directory node, and
@@ -1094,6 +1109,19 @@ projection page. Missing hidden membership is detected by scrub and an
 affected write, which rolls back with unchanged canonical counters. Warm
 cache can defer at-same-generation descendant/canonical damage, but does
 not mask missing/bad publication or a new uncoordinated canonical writer.
+
+Independent static review of `71b01096` is recorded in
+[#711](https://github.com/LimiNode/agent-memory-cpp/pull/711#issuecomment-7453076056).
+Open findings: the current latest-only reachable scrub omits the experiment
+marker and needs at least 327680 derived row visits for 32768 plain roots,
+already over its 262144-row cap. It does not cover historical/unreachable
+rows. A well-framed same-root reference is not checked against the selected
+root version's generation, only the requested frontier. Add that check and
+an explicit historical control before adoption. The 128-page LRU cannot
+retain a repeated complete scan of more than 128 pages. The runner operates
+only on fresh copies, but the standalone prepare command can create the
+companion before final verification; do not run it on a user database.
+These are source findings, not measurements on large fixtures.
 
 ### Decision and remaining work
 
