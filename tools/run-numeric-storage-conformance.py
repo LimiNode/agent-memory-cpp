@@ -10,8 +10,10 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,35 @@ import tempfile
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def git_environment(source: Path) -> dict[str, str]:
+    """Resolve a worktree .git marker for native and WSL execution."""
+    environment = os.environ.copy()
+    marker = source / ".git"
+    if not marker.is_file():
+        return environment
+    line = marker.read_text(encoding="utf-8").strip()
+    prefix = "gitdir:"
+    if not line.lower().startswith(prefix):
+        return environment
+    raw = line[len(prefix):].strip().replace("\\", "/")
+    if re.match(r"^[A-Za-z]:/", raw) and os.name != "nt":
+        raw = "/mnt/" + raw[0].lower() + raw[2:]
+    git_dir = Path(raw)
+    if not git_dir.is_absolute():
+        git_dir = (marker.parent / git_dir).resolve()
+    environment["GIT_DIR"] = str(git_dir)
+    environment["GIT_WORK_TREE"] = str(source)
+    return environment
+
+
+def git_output(source: Path, *arguments: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(source), *arguments],
+        text=True,
+        env=git_environment(source),
+    ).strip()
 
 
 def require_failure_diagnostic(stderr: str, expected: str) -> None:
@@ -51,9 +82,9 @@ def main() -> int:
         "old_schema_reference_commit": "3e21501be41c165a900bd203c494784d3d5bbcba",
         "old_schema": "canonical_flat_storage.v1",
         "new_schema": "canonical_flat_storage.v2.be64x2.envelope_sha256",
-        "source_commit": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip(),
-        "dependencies_tree": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD:external"], text=True).strip(),
-        "source_dirty": bool(subprocess.check_output(["git", "-C", str(source), "status", "--porcelain"], text=True).strip()),
+        "source_commit": git_output(source, "rev-parse", "HEAD"),
+        "dependencies_tree": git_output(source, "rev-parse", "HEAD:external"),
+        "source_dirty": bool(git_output(source, "status", "--porcelain")),
         "platform": platform.platform(), "byte_order": sys.byteorder,
         "executable_sha256": digest(executable),
         "fixture_source_sha256": digest(source / "tests/infrastructure/mdbx/numeric_storage_conformance.cpp"),
