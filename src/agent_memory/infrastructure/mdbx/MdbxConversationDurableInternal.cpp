@@ -1573,10 +1573,19 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         const auto hydrate = [&](CurrentFold& fold) {
             WorkPhase scratch(work);
             const auto prefix = value_digest_prefix(profile, TableKind::Events);
+            auto root_generation = frontier;
+            if(experiment->root_reference_generations) {
+                if(!experiment->materialized_page) corrupt();
+                const auto& versions = *experiment->root_reference_generations;
+                const auto found = versions.find(fold.view.origin.entry.value());
+                if(found == versions.end()) corrupt();
+                root_generation = found->second;
+            }
             const auto read = [&](const EntryRef& exact, std::size_t expected_bytes) {
                 const auto row = revision<true>(read_transaction, profile, exact, access.scope, work,
                     std::nullopt, &prefix);
-                if(!row || row->generation > frontier || frame_size(*row) != expected_bytes) corrupt();
+                if(!row || !current_root_reference_visible(row->generation, root_generation, frontier) ||
+                    frame_size(*row) != expected_bytes) corrupt();
                 return decode_input(*row, exact);
             };
             auto origin = read(fold.view.origin, fold.root_bytes);

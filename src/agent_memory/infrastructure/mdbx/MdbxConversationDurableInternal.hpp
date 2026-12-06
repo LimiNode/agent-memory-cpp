@@ -80,6 +80,9 @@ struct CurrentProjectionExperiment final {
     // Exact-frontier materialization can supply only the requested root page.
     // It may not process a suffix or claim strict full-history validation.
     bool materialized_page = false;
+    // Qualification-only exact publication versions of the requested roots.
+    // Not encoded in the canonical store or in existing checkpoint grammar.
+    const std::map<std::uint64_t, std::uint64_t>* root_reference_generations = nullptr;
     // Exact, ordered candidate chain IDs from the qualification index. The
     // caller checks completeness; only this chain is folded using canonical
     // revisions. No ordinary Current call takes this path.
@@ -88,6 +91,10 @@ struct CurrentProjectionExperiment final {
     // publication path. It must remain on this thread for the entire call.
     MDBX_txn* transaction = nullptr;
 };
+[[nodiscard]] constexpr bool current_root_reference_visible(
+    std::uint64_t row_generation, std::uint64_t root_generation, std::uint64_t frontier) noexcept {
+    return row_generation != 0 && row_generation <= root_generation && root_generation <= frontier;
+}
 struct QualificationHooks final {
     bool force_digest_collision = false;
     void (*before_commit_step)(WriteStep) = nullptr;

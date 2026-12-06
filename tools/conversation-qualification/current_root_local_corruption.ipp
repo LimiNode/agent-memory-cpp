@@ -6,6 +6,14 @@ struct CorruptionFixture final {
     am::ConversationReadResult current, historical;
 };
 
+struct FutureRevisionFixture final {
+    am::EntryRef root, corrected, other, independent;
+    std::uint64_t selected_root_generation = 0;
+    std::uint64_t historical_frontier = 0;
+    std::uint64_t query_frontier = 0;
+    am::ConversationReadResult current, historical;
+};
+
 CorruptionFixture make_corruption_fixture(const std::string& path) {
     RootLocal store(path, true, true);
     require(store.sink->create_conversation(access(), conversation()).status ==
@@ -37,6 +45,52 @@ CorruptionFixture make_corruption_fixture(const std::string& path) {
     require_current_page_equal(store.read(0, 0, false), result.current, "healthy root-local fixture differs");
     require_current_page_equal(store.read(result.root_versions[1], 0, false), result.historical,
         "healthy pinned root-local fixture differs");
+    store.scrub_projection();
+    return result;
+}
+
+FutureRevisionFixture make_future_revision_fixture(const std::string& path) {
+    RootLocal store(path, true, true);
+    require(store.sink->create_conversation(access(), conversation()).status ==
+        am::ConversationWriteStatus::Applied, "future-revision fixture create");
+    FutureRevisionFixture result;
+    const auto write = [&](const am::ConversationSourceObservation& input, am::EntryRef& ref) {
+        const auto written = store.sink->import_observation(access(), input);
+        require(written.status == am::ConversationWriteStatus::Applied && written.ref.has_value(),
+            "future-revision fixture import");
+        ref = *written.ref;
+        return written.commit_generation;
+    };
+    result.selected_root_generation = write(observation(1, "origin A"), result.root);
+    result.historical_frontier = write(observation(2, "origin B"), result.other);
+
+    auto exact = store.sink->read_exact(access(), result.root);
+    require(exact.status == am::ConversationReadStatus::Complete && exact.records.size() == 1,
+        "future-revision fixture exact origin");
+    auto corrected = std::move(exact.records.front().envelope);
+    corrected.metadata.ref.revision = am::EventRevision{result.root.revision.value() + 1};
+    auto& payload = std::get<am::ConversationPayload>(corrected.payload);
+    require(std::holds_alternative<am::ConversationMessageCreated>(payload),
+        "future-revision fixture origin family");
+    std::get<am::ConversationMessageCreated>(payload).content.text = "corrected A";
+    const auto correction = store.sink->correct(access(), corrected, result.root.revision,
+        "future-root-generation");
+    require(correction.status == am::ConversationWriteStatus::Applied && correction.ref.has_value(),
+        "future-revision fixture correction");
+    result.corrected = *correction.ref;
+    result.query_frontier = correction.commit_generation;
+    write(observation(3, "independent C"), result.independent);
+
+    result.current = store.canonical_read();
+    result.historical = store.canonical_read(result.historical_frontier);
+    require(result.current.messages.size() == 3 && result.historical.messages.size() == 2 &&
+        result.current.messages.front().state == result.corrected &&
+        result.historical.messages.front().state == result.root,
+        "future-revision fixture needs retained same-entry revisions");
+    require_current_page_equal(store.read(0, 0, false), result.current,
+        "healthy future-revision current differs");
+    require_current_page_equal(store.read(result.historical_frontier, 0, false), result.historical,
+        "healthy future-revision historical differs");
     store.scrub_projection();
     return result;
 }
@@ -134,6 +188,48 @@ void alter_control_index(RootLocal& store, const CorruptionFixture& fixture, con
     txn.commit();
 }
 
+void alter_future_revision_index(RootLocal& store, const FutureRevisionFixture& fixture) {
+    auto txn = store.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    auto* handle = txn.handle();
+    const auto p = store.profile(handle);
+    const auto slots = store.publication(handle, p, fixture.query_frontier);
+    require(slots.size() == 1 && slots.front().conv == conversation().id.value() &&
+        p.generation > fixture.query_frontier, "future-revision publication profile");
+    const auto& s = slots.front();
+    const auto root = fixture.root.entry.value();
+    Pointer pointer{s.directory, s.roots};
+    std::uint64_t heap = 1;
+    for(unsigned level = 0; level < 4; ++level) {
+        const auto digit = ((root - 1) >> (12 - 4 * level)) & 15;
+        auto children = store.node(handle, p, s.conv, heap, pointer);
+        if(level == 3) {
+            require(children[digit].version == fixture.query_frontier && children[digit].roots == 1,
+                "future-revision leaf does not select query publication");
+            children[digit].version = fixture.selected_root_generation;
+            Writer body;
+            for(const auto& child : children) { body.number(child.version); body.number(child.roots); }
+            store.put(handle, p, key(Kind::Directory, s.conv, heap, s.directory), body.data, true);
+        } else {
+            pointer = children[digit];
+            heap = 16 * heap + digit;
+        }
+    }
+    auto historical = store.root_row(handle, p, s, root, fixture.selected_root_generation);
+    require(historical.state.view.state == fixture.root && historical.tail == root,
+        "future-revision historical root precondition");
+    const auto corrected = store.root_row(handle, p, s, root, fixture.query_frontier);
+    historical.state.view.state = corrected.state.view.state;
+    historical.state.view.content_ref = corrected.state.view.content_ref;
+    historical.state.state_bytes = corrected.state.state_bytes;
+    historical.state.content_bytes = corrected.state.content_bytes;
+    Writer body;
+    body.number(historical.tail); body.number(historical.count);
+    const auto encoded = encode_root(historical.state, conversation());
+    body.data.insert(body.data.end(), encoded.begin(), encoded.end());
+    store.put(handle, p, key(Kind::Root, s.conv, root, fixture.selected_root_generation), body.data, true);
+    txn.commit();
+}
+
 template <typename Operation>
 bool corruption_refused(const Operation& operation) {
     try { operation(); }
@@ -162,12 +258,46 @@ void corruption_controls(const std::string& path) {
     for(const std::string kind : {"all-root-versions-removed", "latest-root-version-removed", "directory-node-removed",
         "incomplete-enumeration", "publication-removed", "publication-frontier", "publication-counts",
         "selected-membership-removed", "hidden-chain-membership-removed", "cross-root-state",
-        "direct-canonical-event", "hidden-canonical-event", "uncoordinated-canonical-writer"}) {
+        "same-root-future-revision", "direct-canonical-event", "hidden-canonical-event", "uncoordinated-canonical-writer"}) {
+        if(kind == "same-root-future-revision") {
+            const auto future_source = path + ".same-root-source.mdbx";
+            const auto copy = path + ".same-root-future-revision.mdbx";
+            require(!std::filesystem::exists(future_source), "future-revision source must be fresh");
+            const auto future = make_future_revision_fixture(future_source);
+            require(!std::filesystem::exists(copy) && std::filesystem::copy_file(future_source, copy),
+                "future-revision corruption copy must be fresh");
+            bool historical_future_refused = false;
+            bool scrub_refused = false;
+            {
+                RootLocal cached(copy, false, false, kMiB);
+                require_current_page_equal(cached.read(0, 0, false), future.current,
+                    "future-revision cache priming differs");
+                alter_future_revision_index(cached, future);
+            }
+            {
+                RootLocal fresh(copy, false, false);
+                require_current_page_equal(fresh.read(0, 0, false), future.current,
+                    "future-revision latest read changed");
+                historical_future_refused = corruption_read_refused(
+                    [&] { return fresh.read(future.query_frontier, 0, false); }, future.historical);
+                require(historical_future_refused,
+                    "historical root accepted a later same-entry revision");
+                scrub_refused = corruption_refused([&] { fresh.scrub_projection(); });
+            }
+            require(!scrub_refused,
+                "latest-only scrub unexpectedly claimed historical-row coverage");
+            if(comma) std::cout << ',';
+            comma = true;
+            std::cout << "{\"kind\":\"same-root-future-revision\",\"historical_future_refused\":"
+                << historical_future_refused << ",\"projection_scrub_refused\":" << scrub_refused << '}';
+            continue;
+        }
         const auto copy = path + "." + kind + ".mdbx";
         require(!std::filesystem::exists(copy) && std::filesystem::copy_file(path, copy),
             "root-local corruption copy must be fresh");
         bool warm_refused = false, warm_hit = false, strict_refused = false, fresh_refused = false;
-        bool scrub_refused = false, pinned_predecessor_ok = false, update_refused_without_commit = false;
+        bool scrub_refused = false, pinned_predecessor_ok = false;
+        bool update_refused_without_commit = false;
         {
             RootLocal cached(copy, false, false, kMiB);
             require_current_page_equal(cached.read(0, 0, false), fixture.current, "cache priming differs");
@@ -218,7 +348,8 @@ void corruption_controls(const std::string& path) {
         const bool expected_strict = kind != "hidden-chain-membership-removed";
         const bool expected_fresh = expected_strict && kind != "hidden-canonical-event";
         require(warm_refused == publication_case && warm_hit == !publication_case &&
-            strict_refused == expected_strict && fresh_refused == expected_fresh && scrub_refused,
+            strict_refused == expected_strict && fresh_refused == expected_fresh &&
+            scrub_refused,
             "root-local corruption detection differed from the declared freshness/coverage boundary");
         if(comma) std::cout << ',';
         comma = true;

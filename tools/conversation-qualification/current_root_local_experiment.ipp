@@ -370,8 +370,15 @@ public:
         Snapshot state;
         state.incarnation = p.incarnation; state.conversation = conv; state.scope = access().scope;
         state.policy_binding = access().policy_binding; state.frontier = frontier; state.next_entry = s.next;
-        enumerate(txn.handle(), p, s, 1, {s.directory, s.roots}, 0, 0, seek, page + 1, state.roots);
+        std::map<std::uint64_t, std::uint64_t> versions;
+        auto remaining = page + 1;
+        enumerate(txn.handle(), p, s, 1, {s.directory, s.roots}, 0, 0, seek, remaining,
+            [&](std::uint64_t id, std::uint64_t version, RootRow root) {
+                state.roots.emplace(id, std::move(root.state));
+                versions.emplace(id, version);
+            });
         experiment.resume = &state; experiment.materialized_page = true; experiment.strict_prefix = false;
+        experiment.root_reference_generations = &versions;
         auto result = invoke_fold(conv, frontier, seek, page, experiment);
         if(strict) {
             cd::CurrentProjectionExperiment reference;
@@ -389,34 +396,40 @@ public:
         metrics = {};
         auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto p = profile(txn.handle());
+        static_cast<void>(floor(txn.handle(), p));
         const auto slots = publication(txn.handle(), p, p.generation);
         const auto it = std::find_if(slots.begin(), slots.end(), [&](const Slot& s) { return s.conv == conv.id.value(); });
         require(it != slots.end(), "root-local scrub conversation absent");
         const auto& s = *it;
         const auto canonical = capture(txn.handle(), conv, p.generation);
-        std::map<std::uint64_t, cd::CurrentRootState> roots;
-        enumerate(txn.handle(), p, s, 1, {s.directory, s.roots}, 0, 0, 0, kMaxEntries + 1, roots);
-        require(roots.size() == s.roots && roots.size() == canonical.roots.size() && s.next == canonical.next_entry,
+        require(s.roots == canonical.roots.size() && s.next == canonical.next_entry,
             "root-local scrub enumeration mismatch");
-        std::map<std::uint64_t, std::uint64_t> tails;
+        // Check each membership link in canonical EntryId order, recording
+        // the exact expected tail and length. No second walk of the chains.
+        std::map<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>> chains;
         for(const auto& occurrence : canonical.occurrences) {
             const auto link = member(txn.handle(), p, s, occurrence.first, p.generation);
             require(link.root == occurrence.second.root &&
                 link.admitted == admission_generation(txn.handle(), p, conv, occurrence.first),
                 "root-local scrub canonical membership mismatch");
             if(link.root) {
-                auto& tail = tails[link.root]; require(tail == link.previous, "root-local scrub chain order mismatch");
-                tail = occurrence.first;
+                auto& expected = chains[link.root];
+                require(expected.first == link.previous, "root-local scrub chain order mismatch");
+                expected.first = occurrence.first;
+                ++expected.second;
             }
         }
-        for(const auto& item : roots) {
-            const auto root = root_row(txn.handle(), p, s, item.first, root_version(txn.handle(), p, s, item.first));
-            const auto members = chain(txn.handle(), p, s, item.first, root, p.generation);
-            require(root.tail == tails.at(item.first) && std::all_of(members.begin(), members.end(),
-                [&](auto entry) { return canonical.occurrences.at(entry).root == item.first; }) &&
-                encode_root(item.second, conv) == encode_root(canonical.roots.at(item.first), conv),
-                "root-local scrub canonical root mismatch");
-        }
+        std::size_t remaining = kMaxEntries + 1;
+        enumerate(txn.handle(), p, s, 1, {s.directory, s.roots}, 0, 0, 0, remaining,
+            [&](std::uint64_t id, std::uint64_t, const RootRow& root) {
+                const auto expected = chains.find(id);
+                const auto folded = canonical.roots.find(id);
+                require(expected != chains.end() && folded != canonical.roots.end() &&
+                    root.tail == expected->second.first && root.count == expected->second.second &&
+                    encode_root(root.state, conv) == encode_root(folded->second, conv),
+                    "root-local scrub canonical root mismatch");
+            });
+        require(kMaxEntries + 1 - remaining == s.roots, "root-local scrub enumeration incomplete");
     }
     std::uint64_t live_pages() {
         auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
@@ -472,20 +485,22 @@ private:
         return cd::decode_revision_row_view(canonical_body(txn, p, events, cd::TableKind::Events,
             cd::encode_revision_key({conv.id, am::EntryId{entry}, am::EventRevision{std::uint64_t{1}}}))).generation;
     }
+    template<typename Visitor>
     void enumerate(MDBX_txn* txn, const cd::Profile& p, const Slot& s, std::uint64_t heap,
-        Pointer pointer, unsigned level, std::uint64_t base, std::uint64_t seek, std::size_t limit,
-        std::map<std::uint64_t, cd::CurrentRootState>& out) {
-        if(!pointer.version || out.size() == limit) return;
+        Pointer pointer, unsigned level, std::uint64_t base, std::uint64_t seek, std::size_t& remaining,
+        const Visitor& visit) {
+        if(!pointer.version || !remaining) return;
         const auto children = node(txn, p, s.conv, heap, pointer);
         const auto range = std::uint64_t{1} << (12 - 4 * level);
-        for(unsigned i = 0; i < children.size() && out.size() < limit; ++i) {
+        for(unsigned i = 0; i < children.size() && remaining; ++i) {
             const auto begin = base + i * range;
             if(!children[i].version || begin + range <= seek) continue;
             if(level == 3) {
                 const auto root = begin + 1;
                 require(root < s.next && children[i].roots == 1, "invalid root-local leaf pointer");
-                out.emplace(root, root_row(txn, p, s, root, children[i].version).state);
-            } else enumerate(txn, p, s, 16 * heap + i, children[i], level + 1, begin, seek, limit, out);
+                visit(root, children[i].version, root_row(txn, p, s, root, children[i].version));
+                --remaining;
+            } else enumerate(txn, p, s, 16 * heap + i, children[i], level + 1, begin, seek, remaining, visit);
         }
     }
     static void publish_callback(MDBX_txn* txn, const cd::Profile& p, const am::ConversationRef& conv, bool correction) {
@@ -578,9 +593,19 @@ RootLocal* RootLocal::s_writer = nullptr;
 #include "current_root_local_corruption.ipp"
 #include "current_root_local_semantics.ipp"
 
-void prepare(const std::string& path) {
-    require(std::filesystem::is_regular_file(path), "root-local prepare requires an explicit canonical fixture copy");
-    RootLocal store(path, true);
+void prepare(const std::filesystem::path& source, const std::filesystem::path& output) {
+    require(std::filesystem::is_regular_file(std::filesystem::symlink_status(source)),
+        "root-local prepare requires a regular closed canonical fixture");
+    const auto source_bytes = std::filesystem::file_size(source);
+    require(source_bytes && source_bytes <= 256 * kMiB, "root-local source is outside the fixture file budget");
+    const auto parent = std::filesystem::absolute(output).parent_path();
+    require(std::filesystem::space(parent).available >= 256 * kMiB, "insufficient fixture volume space");
+    // The source is not opened by MDBX. Work only inside a newly created
+    // output directory; an existing file/directory is never a write target.
+    require(std::filesystem::create_directory(output), "root-local prepare requires a new output directory");
+    const auto copy = output / "root-local.mdbx";
+    require(std::filesystem::copy_file(source, copy), "root-local fixture copy failed");
+    RootLocal store(copy.string(), true);
     const auto start = Clock::now();
     const auto writes = written_bytes();
     auto txn = store.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
@@ -676,13 +701,40 @@ void verify(const std::string& path, std::size_t roots, const std::string& regim
     }
     store.scrub_projection();
     std::cout << "{\"mode\":\"projection-verify\",\"verified\":true,\"outside_timing\":true,\"pages_checked\":"
-        << pages << ",\"roots\":" << roots << ",\"regime\":\"" << regime << "\"}\n";
+        << pages << ",\"roots\":" << roots << ",\"regime\":\"" << regime
+        << "\",\"latest_scrub_derived_rows\":" << store.metrics.rows
+        << ",\"latest_scrub_derived_bytes\":" << store.metrics.bytes << "}\n";
+}
+
+void reference_controls(const std::string& path) {
+    require(!std::filesystem::exists(path), "reference control requires a fresh synthetic fixture");
+    // The end-to-end same-root rewrapped-row fixture remains NOT RUN until
+    // the private seam exposes a safe transaction-scoped row mutator. This
+    // unit control proves the exact generation guard independently.
+    require(cd::current_root_reference_visible(2, 4, 6), "retained historical revision rejected");
+    require(cd::current_root_reference_visible(4, 4, 6), "same-generation revision rejected");
+    require(!cd::current_root_reference_visible(5, 4, 6), "revision postdates materialized state");
+    require(!cd::current_root_reference_visible(4, 7, 6), "materialized state postdates query pin");
+    require(!cd::current_root_reference_visible(0, 4, 6), "zero revision generation accepted");
+    std::cout << "{\"mode\":\"projection-reference-controls\",\"generation_guard_unit\":true,"
+        "\"same_root_rewrapped_end_to_end\":\"NOT RUN\",\"passed\":true}\n";
 }
 
 int dispatch(int argc, char** argv) {
     require(argc >= 4, "root-local projection command requires PATH and interval 2");
     const std::string mode = argv[1], path = argv[2];
-    if(mode == "projection-prepare") { require(argc == 4, "root-local prepare arguments"); prepare(path); }
+    if(mode == "projection-prepare") {
+        require(argc == 5, "root-local prepare SOURCE 2 NEW_OUTPUT_DIR");
+        prepare(path, argv[4]);
+    } else if(mode == "projection-reference-controls") {
+        require(argc == 4, "root-local reference control arguments");
+        require(cd::current_root_reference_visible(2, 4, 6), "retained historical revision rejected");
+        require(cd::current_root_reference_visible(4, 4, 6), "same-generation revision rejected");
+        require(!cd::current_root_reference_visible(5, 4, 6), "revision postdates materialized state");
+        require(!cd::current_root_reference_visible(4, 7, 6), "materialized state postdates query pin");
+        require(!cd::current_root_reference_visible(0, 4, 6), "zero revision generation accepted");
+        reference_controls(path);
+    }
     else if(mode == "projection-query") {
         require(argc == 7 || argc == 8, "root-local query arguments");
         const auto cache = argc == 8 ? std::stoull(argv[7]) : 0;

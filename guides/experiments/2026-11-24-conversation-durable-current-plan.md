@@ -1149,3 +1149,54 @@ Owner decision proposal, not authorization:
 
 Neither option is adopted here. No merge of #706/#708, release, migration,
 production activation or P4-5.
+
+## 2026-12-06 narrow root-local guard follow-up
+
+Separate experiment over #711 `7b447a1436c7a3335a3c9f6f941c74b6d69d4bb4`;
+the measured #711 state, data and thresholds are unchanged. No serving
+adoption, no baseline/profile/AMCE/AMXR/witness change. No large-history
+qualification or performance rerun is inferred.
+
+- Carry the exact selected root version into the common **experimental**
+  hydration call, then enforce `0 < revision_generation <= root_generation
+  <= requested_frontier` for every hydrated origin, state and content row.
+  The existing physical digest, scope and generation-ledger checks remain
+  in place; no additional revision read is necessary. A synthetic
+  generation-bound control distinguishes a historical valid reference,
+  exact equality, a reference after the root version, a state after the
+  pin and zero. Canonical pins through Correction and exact Restore remain
+  covered by the existing authored reopen controls.
+- The generation upper bound is not a proof of correct selection. A
+  well-formed earlier state may be unchanged or stale. Fresh verified
+  projection relies on the trusted publisher; strict comparison or a
+  semantic scrub can compare it against the canonical fold. Do not equate
+  a successful fresh projected page with authentication against a writer
+  that can recompute digests. No on-disk rewrite reproduction is included
+  in this follow-up.
+- Latest reachable scrub validates the marker, checks each membership in
+  canonical order and derives expected tail and length in one pass.
+  The directory visitor compares each root on its first visit; no second
+  directory lookup or per-root repeat of the chain walk. For 32768
+  contiguous plain roots, the derived-row accounting is about 100491
+  (three per root, radix nodes and bootstrap), analytically below the
+  262144 cap. This is **not** a large-fixture run; canonical capture and
+  expected chain metadata are still bounded-size maps, not a fully
+  paginatable audit over retained history.
+- Root-local preparation now takes a **closed source fixture and a new
+  output directory**, reads the source only to copy it, then opens only
+  the isolated copy. The old in-place preparation form is refused. A
+  failed preparation may leave an unusable copy in the new directory;
+  it does not repair or modify the source. Published-state reads still
+  require the marker and matching publication.
+
+| Audit coverage | Boundary in the guard slice |
+| --- | --- |
+| Marker/profile, latest reachable projection | Checked; verifies expected root count, contents, tails and membership against bounded canonical fold |
+| Historical reachable, orphan rows | Not swept by latest scrub; separate pinned/full audit still needed |
+| Canonical physical | Separate wrapper/ledger and canonical sweep; not superseded by projection scrub |
+| Provenance semantics and arbitrary writer | Not qualified |
+
+Page cache remains 128 pages and 64 MiB retained charge, not a combined
+RSS bound. Four radix levels cover 65536 entry addresses, not functional
+admissions above that or future P4-5. A scan-resistant cache, pageable
+full scrub or wider tree would be a separate proposal. **HOLD.**
