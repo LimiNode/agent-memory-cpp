@@ -24,9 +24,32 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def running_under_wsl(environment=None) -> bool:
+    if os.name == "nt":
+        return False
+    environment = os.environ if environment is None else environment
+    if environment.get("WSL_INTEROP") or environment.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
+    except OSError:
+        return False
+
+
+def translate_gitdir(raw: str, *, wsl=None) -> str:
+    raw = raw.strip().replace("\\", "/")
+    if wsl is None:
+        wsl = running_under_wsl()
+    if wsl and re.match(r"^[A-Za-z]:/", raw):
+        return "/mnt/" + raw[0].lower() + raw[2:]
+    return raw
+
+
 def git_environment(source: Path) -> dict[str, str]:
     """Resolve a worktree .git marker for native and WSL execution."""
     environment = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+        environment.pop(key, None)
     marker = source / ".git"
     if not marker.is_file():
         return environment
@@ -34,9 +57,7 @@ def git_environment(source: Path) -> dict[str, str]:
     prefix = "gitdir:"
     if not line.lower().startswith(prefix):
         return environment
-    raw = line[len(prefix):].strip().replace("\\", "/")
-    if re.match(r"^[A-Za-z]:/", raw) and os.name != "nt":
-        raw = "/mnt/" + raw[0].lower() + raw[2:]
+    raw = translate_gitdir(line[len(prefix):])
     git_dir = Path(raw)
     if not git_dir.is_absolute():
         git_dir = (marker.parent / git_dir).resolve()
