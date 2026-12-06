@@ -10,6 +10,15 @@ from pathlib import Path
 from run_current_screen import invoke, sha256, write_new
 
 
+def expected_exit_stderr(stderr):
+    # Native MDBX Debug emits open/readahead diagnostics even for a healthy
+    # fixture. Do not discard them or accept sanitizer output for an expected
+    # _Exit: a caller could have configured a sanitizer to keep running.
+    return all(re.fullmatch(
+        r"(?:meta_troika_dump|dxb_setup|dxb_set_readahead):[0-9]+ [^\r\n]+", line
+    ) for line in stderr.splitlines())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
@@ -48,7 +57,7 @@ def main():
             "argv": command, "returncode": crashed.returncode, "expected": code,
             "stdout": crashed.stdout, "stderr": crashed.stderr,
         })
-        if crashed.returncode != code or crashed.stderr:
+        if crashed.returncode != code or not expected_exit_stderr(crashed.stderr):
             raise RuntimeError(f"unexpected crash exit: {mode}")
         crashes[mode] = run("projection-crash-reopen", database, 2, semantics["final_generation"], mode, suffix=mode)
     write_new(target / "summary.json", {
