@@ -40,6 +40,11 @@ have been approved. A16 now includes BM25 score/statistic and aggregate-counter
 disclosure as well as identifiers, text and diagnostics. No new product test
 or implementation is implied by these specification edits.
 
+The [2026-12-06 research work order](product-lexical-path-proposal.md#canonical-owner-decisions)
+accepts bounded metadata and access/disclosure semantics for experiments, not
+production authority. The native MDBX witness and BM25 reconstruction variants
+are separate research changes; this PR remains documentation only.
+
 ## R6 disposition (2026-11-21)
 
 All four PRs remain Draft; no merge or restack was performed. The exact-head

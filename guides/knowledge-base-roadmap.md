@@ -647,9 +647,9 @@ frontier, so quality and latency effects remain measurable.
 
 ### 7.1.4. Product Lexical metadata authority proposal (M)
 
-Status: **Proposed / canonical-owner approval pending** (2026-11-30), not
-implemented filtering. This refines the existing eligibility contract for the
-[Product Lexical Path](product-lexical-path-proposal.md#canonical-owner-decisions);
+Status: **Bounded semantics accepted for research** (2026-12-06); concrete key
+bindings still require canonical-owner approval. This refines eligibility for
+the [Product Lexical Path](product-lexical-path-proposal.md#canonical-owner-decisions);
 it does not activate the M2 planner or the separate
 [typed-metadata proposal](adr/2026-11-typed-metadata-compatibility.md).
 
@@ -662,15 +662,15 @@ canonical owner records all of the following in the profile specification:
 - the record identity and revision or change predicate, including changes that
   do not increment `KnowledgeUnitEnvelope::revision`;
 - the exact string representation and absence semantics;
-- the existing reader and same-frontier publication binding used by F below.
+- the existing reader and same-frontier publication binding required by F.
 
 This is a capability declaration, not a new runtime registry or metadata map.
 The audited bounded profile has **no approved key bindings**: its supported-key
 set remains empty and every nonempty `metadata_filters` query is rejected as
 `UnsupportedQuery` before candidate work. Empty predicates add no metadata
 constraint, but confer no access rights. Adding a supported key requires an
-explicit owner decision and the positive/negative A07/A08 controls; merely
-approving this fail-closed profile does not close the authority-binding gap.
+explicit owner decision and the positive/negative A07/A08 controls. The first
+profile does not require such a binding; it does not claim filtered retrieval.
 
 | Observation for a predicate | Proposed behavior |
 | --- | --- |

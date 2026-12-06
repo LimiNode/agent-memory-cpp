@@ -506,7 +506,7 @@ snapshot is a consistency boundary, not a new storage API.
 
 ### 6.3.1 Product Lexical query frontier proposal (F)
 
-Status: **Proposed / canonical-storage-owner approval pending** (2026-11-30).
+Status: **Experimental protocol / production approval pending** (2026-12-06).
 This chooses a bounded capture/verify/revalidate protocol for the
 [Product Lexical Path](product-lexical-path-proposal.md), not a new transaction
 manager, durable schema or implementation. Its single-context requirement
@@ -555,11 +555,20 @@ Budget/cancellation consumes one total envelope and never triggers hidden retry.
 The **complete change witness is an explicit blocker**, not a new counter
 introduced here. Lexical publication sequence alone does not cover arbitrary
 canonical or policy writes; one resource generation does not cover the corpus.
-The owner must identify the existing producers/versions that cover every change
-above and prove their publication coherence before enabling this protocol.
+The owner must establish witness coverage of every relevant change and prove
+the producers' publication coherence before enabling this protocol.
 Until then this route is unavailable. A coherent MDBX snapshot cannot repair
 incomplete independently committed publication, and metadata consistency does
 not guarantee continued CAS availability.
+
+The first experiment compares native MDBX read-snapshot identifiers as a
+conservative witness within one retained environment. Match environment
+identity as well as the identifier; do not make a cross-reopen identity claim
+from the number alone. An unrelated commit may cause a conservative rejection.
+Equal IDs cannot establish that publication was coherent at T0, or cover
+changes in an external authority or CAS. Compare against selected-hit-only
+revalidation as a negative control and evaluate scoped/composed versions only
+where actual write paths establish coverage. This is not a new DBI or counter.
 
 Reuse existing optional-MDBX transaction readers and decoding/admission logic.
 The operation, not an arbitrary domain caller, owns T0/T1 and their thread-bound

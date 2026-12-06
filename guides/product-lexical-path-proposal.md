@@ -6,6 +6,11 @@ Specification follow-up (2026-11-30): synchronized with
 `main@ee086a359dd0c1ed97b73843c2b5fa21e385e618`; the relevant lexical,
 snapshot-admission and Markdown hydration source files are unchanged between
 these baselines. This is not a new product qualification or owner approval.
+Research work order (2026-12-06): synchronized with
+`main@459244a44775453c73842c03fbe57db192a02b84`. The updated
+`mdbx-containers` pin is covered by the separate
+[downstream qualification](experiments/2026-11-27-mdbx-335-336-downstream-qualification.md);
+neither that receipt nor this synchronization validates a query-frontier witness.
 This promotes the local next-slice plan into tracked review material. It adds
 no production API, test-double authority, persisted fields or defaults.
 
@@ -52,7 +57,8 @@ those additional persistent-observation checks.
 Query + approved immutable host policy context + total work budget
   -> validate supported predicates; pin one agreed query read frontier
   -> establish strict scope/access/metadata eligibility at that frontier
-  -> persistent BM25 over that eligible universe, bounded ranked window
+  -> persistent BM25: eligible candidates, unchanged scope-local statistics
+  -> retain a bounded ranked window, not final K
   -> canonical unit/projection/manifest + full persistent-observation checks
   -> exact source opening + access/revision/provenance revalidation
   -> verified bytes; canonical-ID deduplication; deterministic final K
@@ -86,25 +92,29 @@ retain the foundation's scope-local active-snapshot N/DF/length statistics.
 Recomputing them for each filtered subset would be a separate scoring decision.
 The access owner must also approve disclosure of resulting scores/aggregates;
 scope-local statistics are not, by themselves, permission to expose them.
+Omitting raw values does not establish noninterference through rank order,
+execution time or observable completion categories.
 
 ## Canonical-owner decisions
 
-All three decisions remain **OPEN for owner approval**. The concrete proposed
-profiles now live in their existing specifications below, not a competing
-contract in this document. None is implemented by this documentation change.
+The research work order accepts bounded M semantics, A admission principles and
+the default A16 disclosure restriction as constraints for experiments. F's
+T0/verify/T1 structure is an experimental design, not an accepted mechanism.
+The profiles live in their existing specifications below. Actual authority and
+production decisions remain open; none is implemented by this change.
 
 | Decision / specification owner | Proposed bounded choice | Remaining approval / evidence source |
 | --- | --- | --- |
 | [M — metadata authority](knowledge-base-roadmap.md#714-product-lexical-metadata-authority-proposal-m) | Exact-string AND capability contract; no approved keys means every nonempty filter is `UnsupportedQuery`; absent field is distinct from failed authority | Per-key canonical record, exact string representation and revision/change predicate remain OPEN; no invented aliases or metadata store |
 | [A — application access](policies-roadmap.md#121-product-lexical-access-decision-proposal-a) | Affirmative allow before candidate creation; final revocation revalidation; changed/unverifiable evidence aborts the route; ordinary scores/work counters omitted without explicit disclosure permission | Host-issued context and concrete authoritative policy reader/version remain OPEN; scope is not ACL |
-| [F — query frontier](storage-backend-integration-roadmap.md#631-product-lexical-query-frontier-proposal-f) | One coherent T0 capture, close transaction for bounded CAS verification, one T1 validation of the whole-query change witness before release | Existing publication/version producers covering the complete lexical/canonical/M/A/source universe remain OPEN; lexical sequence alone is insufficient |
+| [F — query frontier](storage-backend-integration-roadmap.md#631-product-lexical-query-frontier-proposal-f) | One coherent T0 capture, close for bounded CAS verification, one T1 validation before release; test the native MDBX read-snapshot ID as a conservative same-environment witness | Complete coverage, environment identity, external authority and publication coherence remain OPEN; lexical sequence alone is insufficient |
 
-Approving M's unsupported-filter profile does not approve any metadata key or
-close filtered retrieval. Approving the A/F protocol does not manufacture the
-missing authority bindings or complete change witness. Implementation remains
-blocked until those sources and the completion/output representation are named
-and reviewed. No owner approval, formal GitHub `APPROVED`, production activation
-or Phase 1 closure is inferred from acceptance of the initial research stage.
+The first profile needs no additional metadata binding: it explicitly rejects
+nonempty metadata filters. A's principles deliver no policy authority by
+themselves, and F's design delivers no complete change witness. Production
+implementation remains blocked until applicable authorities, witness coverage
+and safe completion/output representation are named and reviewed. No formal
+GitHub `APPROVED`, activation or Phase 1 closure is inferred.
 
 ## Minimal proposed API delta, not approved signatures
 
@@ -201,7 +211,8 @@ independently enumerated eligible-set/numeric oracle plus negative mutations.
 
 1. Review M/A/F and this matrix; record approved semantics in their existing
    owners. Keep this PR Draft until independently reviewed; do not merge without
-   a separate decision. Do not interrupt AMCE/Conversation #690.
+   a separate decision. Frontier and BM25 experiments proceed in separate
+   Draft PRs and do not change Conversation Core work.
 2. Only after approval, implement the minimal opt-in composition and actual
    A01–A18 checks. Preserve legacy entry points/defaults and installed C++17
    compatibility; no speculative production authority while decisions are open.

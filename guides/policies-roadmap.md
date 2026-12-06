@@ -75,12 +75,15 @@ policy-aware retrieval entry point is introduced only together with
 
 ### 1.2.1. Product Lexical access decision proposal (A)
 
-Status: **Proposed / access-owner approval pending** (2026-11-30). This is a
+Status: **Admission and default disclosure principles accepted for research**
+(2026-12-06); production authority and representation remain open. This is a
 bounded profile of the planned `AccessPolicy` / `RetrievalAccessContext`, not
 implemented ACLs, a new identity model or permission to infer an allow from a
 `ScopeId`. Existing compatibility entry points are unchanged.
 
-The host must supply authenticated, immutable principal/grant/scope context
+The application owns the authorization decision; the library consumes and
+validates its evidence, not a user/ACL management subsystem. The host must
+supply authenticated, immutable principal/grant/scope context
 and explicit policy/evidence identity and version bound to F's query frontier.
 The owner must identify the authoritative decision source, its version/change
 predicate and the reader that observes it at that frontier. A fingerprint or
@@ -121,7 +124,8 @@ access. Proposed default for this profile:
 
 Scope-local BM25 statistics include ineligible units, so a score can disclose
 more than the returned text. This rule does not change scorer statistics or
-promise timing/rank noninterference. The current result/trace DTOs cannot be
+establish noninterference through timing, rank or observable completion
+categories. The current result/trace DTOs cannot be
 made omission-capable by substituting zero for a hidden score/counter; selecting
 an approved host-facing representation is an implementation gate, not a new
 DTO in this docs slice.
@@ -129,8 +133,8 @@ DTO in this docs slice.
 Future [A09–A11/A16 controls](product-lexical-path-proposal.md#fail-closed-acceptance-matrix)
 must check both omitted and explicitly permitted score/counter fields, all
 ordinary hit/trace/error channels, denied-leader fallback, missing evidence and
-policy changes. Neither these cases nor the disclosure policy are approved or
-implemented merely because this proposal is recorded here.
+policy changes. These cases are not executed, and the production disclosure
+representation is neither approved nor implemented by this document.
 
 ## 1.1. EncryptionPolicy (planned)
 
