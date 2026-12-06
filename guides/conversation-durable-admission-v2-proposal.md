@@ -202,10 +202,19 @@ definitions stay in compiled storage code, and the private durable helper-only
 format, access rule, budget, lifetime or owning-result semantics change.
 
 The sink owns the reader for its lifetime and returns a borrowed const ref;
-reads/continuations reauthorize each call, own results and retain no MDBX txn/view.
+reads/continuations validate scope, policy binding and continuation consistency
+on each call, own results and retain no MDBX txn/view. `ConversationStoreAccess`
+is trusted host input, not an authentication token or ACL engine; the host
+obtains current permissions before calling the library.
 No cast/mutable escape or artificial `append()` implementation is introduced.
 Durable exposure stays internal until all three reads, especially Current, are
 real and qualified; no fake empty/Complete/NotFound/Unsupported read result.
+
+Continuations are owning, instance-bound values. They contain no MDBX
+transaction, connection or borrowed view, so destroying one after its
+originating store is closed is safe. Using that token with a new store instance
+is rejected as invalid/foreign; a continuation never grants access and never
+bypasses a fresh access or policy-binding check.
 
 This intentionally changes pre-release source/ABI surface: explicit bindings of
 `sink.history()` to `const IConversationStore&`, exhaustive variant visitors and
@@ -224,7 +233,7 @@ does not add a second conversation model or expose the MDBX implementation.
 | --- | --- | --- |
 | Create/open a store | EXTEND later | Add an owning factory/options layer only after the internal candidate has a separate public-API review; this proposal does not invent a factory name or promise a durable backend. |
 | Admission/import | REUSE | `IConversationImportSink::create_conversation()` and `import_observation()` remain the atomic observation boundary; one call is one transaction. |
-| Exact/history/current reads | REUSE | `IConversationHistory::read_exact()`, `read_history()` and `read_current()` return owning bounded results and reauthorize `ConversationStoreAccess` on every call. |
+| Exact/history/current reads | REUSE | `IConversationHistory::read_exact()`, `read_history()` and `read_current()` return owning bounded results and validate scope, binding and continuation consistency on every call. |
 | Correction | REUSE | `IConversationStore::correct()` and the sink correction seam retain CAS, exact targets and representation-correction semantics. |
 | Read-only access | REUSE | `IConversationImportSink::history()` returns a borrowed `const IConversationHistory&`; no mutable cast or artificial `append()` implementation. |
 | Ownership/shutdown | EXTEND later | The host owns the concrete store/sink and destroys it only after borrowed history references and continuations are released; no backend transaction or borrowed MDBX view crosses the boundary. |
@@ -287,3 +296,51 @@ admission and bounded Current in P4-4, then run
 the unchanged [Current screen](experiments/2026-11-24-conversation-durable-current-plan.md).
 Only after its semantic gate proceed to separate P4-5 scale/full qualification.
 No automatic merge, migration, release or new DBI is authorized by this draft.
+
+## 7. Concrete C++17 public-factory sketch
+
+The following is a proposal, not an existing declaration. It keeps the
+qualification backend private and returns the already-defined boundary through
+an owning pointer:
+
+```cpp
+enum class ConversationOpenMode { create, open, attach };
+
+struct MdbxConversationOpenOptions final {
+    std::filesystem::path environment_path;
+    ConversationOpenMode mode = ConversationOpenMode::open;
+    std::string allocation_namespace;
+    ConversationStoreOptions store_limits;
+    ConversationImportOptions import_limits;
+    std::uint64_t map_upper_bytes = 256U * 1024U * 1024U;
+    std::uint64_t map_growth_bytes = 4U * 1024U * 1024U;
+    bool cache_enabled = false;
+};
+
+// Proposed name and factory; not implemented or installed by this PR.
+[[nodiscard]] std::unique_ptr<IConversationImportSink>
+open_mdbx_conversation_import_sink(const MdbxConversationOpenOptions& options);
+```
+
+`create` may initialize a fresh environment only; `open` requires a valid
+existing marker/profile and never migrates; `attach` accepts an explicitly
+host-owned shared storage context and never closes that context. A future
+implementation must define whether invalid profile, unsupported schema,
+resource exhaustion and uncertain commit outcome are returned as statuses or
+translated to documented exception types; it must not silently widen quotas or
+turn `BudgetExhausted` into an unchecked Current result.
+
+The factory acceptance matrix must include:
+
+- create/open/attach with witness2-only profile and three canonical DBIs;
+- shared-context ownership, shutdown ordering and no connection use after close;
+- read/write concurrency and commit-outcome uncertainty;
+- default-disabled cache, map geometry and durable quotas;
+- an installed C++17 consumer that includes only public headers;
+- a package scan proving no MDBX implementation header leaks into domain/core;
+- `BudgetExhausted` returning no unverified Current state and never substituting
+  History implicitly.
+
+This sketch deliberately does not define an ACL framework, a raw append path,
+`read_history_at()` as a public operation, or a concrete PIMPL layout. Those
+are separate reviewed decisions.
