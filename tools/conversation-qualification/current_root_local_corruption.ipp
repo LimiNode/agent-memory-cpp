@@ -162,7 +162,7 @@ void corruption_controls(const std::string& path) {
     for(const std::string kind : {"all-root-versions-removed", "latest-root-version-removed", "directory-node-removed",
         "incomplete-enumeration", "publication-removed", "publication-frontier", "publication-counts",
         "selected-membership-removed", "hidden-chain-membership-removed", "cross-root-state",
-        "direct-canonical-event", "hidden-canonical-event"}) {
+        "direct-canonical-event", "hidden-canonical-event", "uncoordinated-canonical-writer"}) {
         const auto copy = path + "." + kind + ".mdbx";
         require(!std::filesystem::exists(copy) && std::filesystem::copy_file(path, copy),
             "root-local corruption copy must be fresh");
@@ -172,7 +172,13 @@ void corruption_controls(const std::string& path) {
             RootLocal cached(copy, false, false, kMiB);
             require_current_page_equal(cached.read(0, 0, false), fixture.current, "cache priming differs");
             require(!cached.cache_hit && cached.cache_bytes, "first corruption-control read must prime cache");
-            alter_control_index(cached, fixture, kind);
+            if(kind == "uncoordinated-canonical-writer") {
+                require(cached.sink->import_observation(access(), observation(100, "unpublished generation")).status ==
+                    am::ConversationWriteStatus::Applied, "uncoordinated writer did not commit");
+                require(corruption_refused([&] {
+                    static_cast<void>(cached.read(fixture.current.commit_generation, 0, false));
+                }), "retained pin hid an uncoordinated writer");
+            } else alter_control_index(cached, fixture, kind);
             warm_refused = corruption_read_refused([&] { return cached.read(0, 0, false); }, fixture.current);
             warm_hit = cached.cache_hit;
             strict_refused = corruption_read_refused([&] { return cached.read(0, 0, true); }, fixture.current);
@@ -208,7 +214,7 @@ void corruption_controls(const std::string& path) {
                 update_refused_without_commit = true;
             }
         }
-        const bool publication_case = kind.rfind("publication-", 0) == 0;
+        const bool publication_case = kind.rfind("publication-", 0) == 0 || kind == "uncoordinated-canonical-writer";
         const bool expected_strict = kind != "hidden-chain-membership-removed";
         const bool expected_fresh = expected_strict && kind != "hidden-canonical-event";
         require(warm_refused == publication_case && warm_hit == !publication_case &&
