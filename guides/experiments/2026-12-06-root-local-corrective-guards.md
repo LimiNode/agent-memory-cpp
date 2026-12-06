@@ -29,7 +29,18 @@ so a failed preparation cannot mutate the source database. This is an
 isolated research boundary, not a repair or migration mechanism.
 
 The generation predicate unit control, comparator CTest 2/2 and canonical
-Current regression pass under MinGW Release. The end-to-end same-root
-rewrapped-row mutation control is explicitly **NOT RUN** because the private
-qualification seam does not expose a safe row mutator. Therefore this slice
-remains HOLD and does not claim that the historical semantic gap is closed.
+Current regression pass under MinGW Release. At the original PR head, the
+end-to-end same-root rewrapped-row mutation control was explicitly **NOT RUN**
+because the available seam had not yet been identified. The follow-up below
+reuses the existing experimental corruption harness; this slice remains HOLD
+and does not claim that the historical semantic gap is closed.
+
+Follow-up on the inherited corruption harness supersedes that last statement:
+the existing experimental `alter_control_index()` seam was reused, without a
+public mutator, to rewrite a validly wrapped historical root row so that it
+points at a later same-root revision. The pinned historical read refused the
+fixture (`historical_future_refused=true`), while latest-only scrub correctly
+did not claim historical-row coverage (`projection_scrub_refused=false` for
+this case). The complete root-local corruption control set passed in the
+MinGW Release projection executable. This proves the generation guard's
+necessary temporal check, not semantic equivalence with a canonical fold.
