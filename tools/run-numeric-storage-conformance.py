@@ -57,7 +57,17 @@ def git_environment(source: Path) -> dict[str, str]:
     prefix = "gitdir:"
     if not line.lower().startswith(prefix):
         return environment
-    raw = translate_gitdir(line[len(prefix):])
+    wsl = running_under_wsl()
+    raw_source = line[len(prefix):]
+    raw = translate_gitdir(raw_source, wsl=wsl)
+    # A Windows drive marker on a non-Windows, non-WSL host must remain an
+    # invalid absolute marker. Do not reinterpret it as source/C:/... and bind
+    # Git metadata to an unrelated local directory.
+    windows_marker = bool(re.match(r"^[A-Za-z]:/", raw_source.strip().replace("\\", "/")))
+    if windows_marker and not wsl and os.name != "nt":
+        environment["GIT_DIR"] = raw
+        environment["GIT_WORK_TREE"] = str(source)
+        return environment
     git_dir = Path(raw)
     if not git_dir.is_absolute():
         git_dir = (marker.parent / git_dir).resolve()
