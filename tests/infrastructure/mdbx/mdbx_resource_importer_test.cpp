@@ -46,6 +46,30 @@ void diagnostic_stage(const char* name, Operation&& operation) {
     }
 }
 
+class DiagnosticThreadJoin final {
+public:
+    DiagnosticThreadJoin(std::thread& worker, std::function<void()> release)
+        : m_worker(worker), m_release(std::move(release)) {}
+    DiagnosticThreadJoin(const DiagnosticThreadJoin&) = delete;
+    DiagnosticThreadJoin& operator=(const DiagnosticThreadJoin&) = delete;
+    void finish() noexcept {
+        if(!m_worker.joinable()) return;
+        try { m_release(); } catch(...) {}
+        try { m_worker.join(); } catch(...) {}
+    }
+    ~DiagnosticThreadJoin() noexcept {
+        finish();
+    }
+private:
+    std::thread& m_worker;
+    std::function<void()> m_release;
+};
+
+bool is_expected_fencing_failure(std::string_view message) {
+    return message == "resource import executor was fenced out" ||
+        message.find("publication fence rejected") != std::string_view::npos;
+}
+
 void expect_digest(const agent_memory::ResourceBodyDigest& digest) {
     constexpr std::array<std::uint8_t, 32> kAbcSha256{{
         0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
@@ -1320,6 +1344,107 @@ void run_manifest_aware_original_publication_check() {
            "manifest-aware projection database could not be removed");
 }
 
+void run_exception_safe_coordination_negative_checks() {
+    struct Scenario final {
+        const char* name;
+        bool worker_before_barrier;
+        bool worker_after_barrier;
+        bool coordinator_throws;
+    };
+    const std::array<Scenario, 4> scenarios{{
+        {"worker-before-barrier", true, false, false},
+        {"worker-after-barrier", false, true, false},
+        {"coordinator-after-start", false, false, true},
+        {"coordinator-during-recovery", false, true, true}
+    }};
+
+    for(const auto& scenario : scenarios) {
+        std::mutex mutex;
+        std::condition_variable condition;
+        bool started = false;
+        bool reached_barrier = false;
+        bool release = false;
+        bool done = false;
+        bool failed = false;
+        std::exception_ptr worker_exception;
+        bool coordinator_exception = false;
+
+        try {
+            std::thread worker([&] {
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    started = true;
+                    condition.notify_all();
+                }
+                try {
+                    if(scenario.worker_before_barrier) {
+                        throw std::runtime_error("synthetic worker-before-barrier");
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        reached_barrier = true;
+                        condition.notify_all();
+                    }
+                    std::unique_lock<std::mutex> lock(mutex);
+                    condition.wait(lock, [&] { return release || done; });
+                    lock.unlock();
+                    if(scenario.worker_after_barrier) {
+                        throw std::runtime_error("synthetic worker-after-barrier");
+                    }
+                } catch(...) {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    failed = true;
+                    worker_exception = std::current_exception();
+                    done = true;
+                    condition.notify_all();
+                    return;
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                done = true;
+                condition.notify_all();
+            });
+            DiagnosticThreadJoin guard(worker, [&] {
+                std::lock_guard<std::mutex> lock(mutex);
+                release = true;
+                condition.notify_all();
+            });
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                condition.wait(lock, [&] { return reached_barrier || done; });
+                expect(started, "synthetic worker did not start");
+            }
+            if(scenario.coordinator_throws) {
+                throw std::runtime_error(scenario.name);
+            }
+            guard.finish();
+        } catch(const std::runtime_error&) {
+            coordinator_exception = true;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            expect(done, "synthetic worker did not terminate");
+            if(scenario.worker_before_barrier || scenario.worker_after_barrier) {
+                expect(failed, "synthetic worker failure was not captured");
+                expect(static_cast<bool>(worker_exception),
+                       "synthetic worker exception was not retained");
+            } else {
+                expect(!failed, "synthetic worker unexpectedly failed");
+            }
+            expect(coordinator_exception == scenario.coordinator_throws,
+                   "synthetic coordinator exception outcome changed");
+            if(scenario.worker_before_barrier) {
+                expect(!reached_barrier,
+                       "worker-before-barrier control falsely reached barrier");
+            }
+            if(scenario.worker_after_barrier) {
+                expect(reached_barrier,
+                       "worker-after-barrier control missed the barrier");
+            }
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     if(argc == 2 && std::string_view{argv[1]} == "--benchmark") {
         run_benchmark();
@@ -1360,6 +1485,9 @@ int main(int argc, char** argv) {
     diagnostic_stage("inner-guard-negative", [] { run_inner_guard_negative_checks(); });
     diagnostic_stage("lexical-catalog-guard-race", [] { run_lexical_catalog_guard_race_check(); });
     diagnostic_stage("manifest-aware-original", [] { run_manifest_aware_original_publication_check(); });
+    diagnostic_stage("exception-safe-coordination-negative", [] {
+        run_exception_safe_coordination_negative_checks();
+    });
     using namespace agent_memory;
     const auto path = test_path("contract");
     std::error_code error;
@@ -2101,7 +2229,11 @@ int main(int argc, char** argv) {
         bool paused_after_raw = false;
         bool resume_stale = false;
         bool stale_rejected = false;
-        std::exception_ptr stale_exception;
+        bool worker_started = false;
+        bool worker_done = false;
+        bool worker_failed = false;
+        bool worker_failed_after_barrier = false;
+        std::exception_ptr worker_exception;
         MdbxResourceImporterOptions stale_options;
         stale_options.context = context;
         stale_options.publication_profile =
@@ -2113,32 +2245,67 @@ int main(int argc, char** argv) {
             if(paused_after_raw) return;
             paused_after_raw = true;
             coordination.notify_all();
-            coordination.wait(lock, [&] { return resume_stale; });
+            coordination.wait(lock, [&] { return resume_stale || worker_done; });
         };
         MdbxResourceImporter stale{std::move(stale_options)};
         std::thread stale_thread([&] {
+            {
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_started = true;
+                coordination.notify_all();
+            }
             try {
                 (void)stale.import(original(
                     "resource:raw-takeover",
                     "https://example.test/raw-takeover",
                     std::string(2'500, 'z')
                 ));
-            } catch(const std::runtime_error&) {
-                stale_rejected = true;
-            } catch(...) {
-                stale_exception = std::current_exception();
-                stale_rejected = true;
-                {
-                    std::lock_guard<std::mutex> lock(coordination_mutex);
-                    paused_after_raw = true;
-                    resume_stale = true;
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_done = true;
+                coordination.notify_all();
+            } catch(const std::runtime_error& error_value) {
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_done = true;
+                const bool expected = paused_after_raw &&
+                    is_expected_fencing_failure(error_value.what());
+                if(expected) {
+                    stale_rejected = true;
+                } else {
+                    worker_failed = true;
+                    worker_failed_after_barrier = paused_after_raw;
+                    worker_exception = std::current_exception();
                 }
+                coordination.notify_all();
+            } catch(...) {
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_done = true;
+                worker_failed = true;
+                worker_failed_after_barrier = paused_after_raw;
+                worker_exception = std::current_exception();
                 coordination.notify_all();
             }
         });
+        DiagnosticThreadJoin stale_join(stale_thread, [&] {
+            std::lock_guard<std::mutex> lock(coordination_mutex);
+            resume_stale = true;
+            coordination.notify_all();
+        });
         {
             std::unique_lock<std::mutex> lock(coordination_mutex);
-            coordination.wait(lock, [&] { return paused_after_raw; });
+            coordination.wait(lock, [&] { return paused_after_raw || worker_done; });
+            expect(worker_started, "stale writer worker did not start");
+            expect(paused_after_raw || worker_done,
+                   "stale writer worker did not reach a terminal state");
+        }
+        {
+            std::lock_guard<std::mutex> lock(coordination_mutex);
+            if(worker_exception) std::rethrow_exception(worker_exception);
+            expect(!worker_failed,
+                   worker_failed_after_barrier
+                       ? "stale writer failed after the expected barrier"
+                       : "stale writer failed before the expected barrier");
+            expect(paused_after_raw,
+                   "stale writer completed before reaching the expected barrier");
         }
         MdbxResourceImporterOptions successor_options;
         successor_options.context = context;
@@ -2152,10 +2319,14 @@ int main(int argc, char** argv) {
             resume_stale = true;
         }
         coordination.notify_all();
-        stale_thread.join();
-        if(stale_exception) std::rethrow_exception(stale_exception);
-        expect(stale_rejected,
-               "stale writer was not fenced during raw publication");
+        stale_join.finish();
+        {
+            std::lock_guard<std::mutex> lock(coordination_mutex);
+            if(worker_exception) std::rethrow_exception(worker_exception);
+            expect(stale_rejected,
+                   "stale writer was not fenced during raw publication");
+            expect(worker_done, "stale writer did not report completion");
+        }
         expect(recovered && recovered->records.size() == 5,
                "raw takeover did not recover a complete manifest");
     }
@@ -2419,7 +2590,11 @@ int main(int argc, char** argv) {
         bool paused_before_lexical = false;
         bool resume_stale_writer = false;
         bool stale_writer_fenced = false;
-        std::exception_ptr stale_writer_exception;
+        bool worker_started = false;
+        bool worker_done = false;
+        bool worker_failed = false;
+        bool worker_failed_after_barrier = false;
+        std::exception_ptr worker_exception;
 
         MdbxResourceImporterOptions stale_options;
         stale_options.context = context;
@@ -2429,33 +2604,68 @@ int main(int argc, char** argv) {
             std::unique_lock<std::mutex> lock(coordination_mutex);
             paused_before_lexical = true;
             coordination.notify_all();
-            coordination.wait(lock, [&] { return resume_stale_writer; });
+            coordination.wait(lock, [&] { return resume_stale_writer || worker_done; });
         };
         MdbxResourceImporter stale{std::move(stale_options)};
         std::thread stale_thread([&] {
+            {
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_started = true;
+                coordination.notify_all();
+            }
             try {
                 (void)stale.import(original(
                     "resource:fenced",
                     "https://example.test/fenced-p",
                     "obsoletealpha"
                 ));
-            } catch(const std::runtime_error&) {
-                stale_writer_fenced = true;
-            } catch(...) {
-                stale_writer_exception = std::current_exception();
-                stale_writer_fenced = true;
-                {
-                    std::lock_guard<std::mutex> lock(coordination_mutex);
-                    paused_before_lexical = true;
-                    resume_stale_writer = true;
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_done = true;
+                coordination.notify_all();
+            } catch(const std::runtime_error& error_value) {
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_done = true;
+                const bool expected = paused_before_lexical &&
+                    is_expected_fencing_failure(error_value.what());
+                if(expected) {
+                    stale_writer_fenced = true;
+                } else {
+                    worker_failed = true;
+                    worker_failed_after_barrier = paused_before_lexical;
+                    worker_exception = std::current_exception();
                 }
                 coordination.notify_all();
+            } catch(...) {
+                std::lock_guard<std::mutex> lock(coordination_mutex);
+                worker_done = true;
+                worker_failed = true;
+                worker_failed_after_barrier = paused_before_lexical;
+                worker_exception = std::current_exception();
+                coordination.notify_all();
             }
+        });
+        DiagnosticThreadJoin stale_join(stale_thread, [&] {
+            std::lock_guard<std::mutex> lock(coordination_mutex);
+            resume_stale_writer = true;
+            coordination.notify_all();
         });
 
         {
             std::unique_lock<std::mutex> lock(coordination_mutex);
-            coordination.wait(lock, [&] { return paused_before_lexical; });
+            coordination.wait(lock, [&] { return paused_before_lexical || worker_done; });
+            expect(worker_started, "stale lexical worker did not start");
+            expect(paused_before_lexical || worker_done,
+                   "stale lexical worker did not reach a terminal state");
+        }
+        {
+            std::lock_guard<std::mutex> lock(coordination_mutex);
+            if(worker_exception) std::rethrow_exception(worker_exception);
+            expect(!worker_failed,
+                   worker_failed_after_barrier
+                       ? "stale lexical worker failed after the expected barrier"
+                       : "stale lexical worker failed before the expected barrier");
+            expect(paused_before_lexical,
+                   "stale lexical worker completed before reaching the expected barrier");
         }
 
         MdbxResourceImporterOptions successor_options;
@@ -2478,10 +2688,14 @@ int main(int argc, char** argv) {
             resume_stale_writer = true;
         }
         coordination.notify_all();
-        stale_thread.join();
-        if(stale_writer_exception) std::rethrow_exception(stale_writer_exception);
-        expect(stale_writer_fenced,
-               "stale executor was not rejected at lexical publication");
+        stale_join.finish();
+        {
+            std::lock_guard<std::mutex> lock(coordination_mutex);
+            if(worker_exception) std::rethrow_exception(worker_exception);
+            expect(stale_writer_fenced,
+                   "stale executor was not rejected at lexical publication");
+            expect(worker_done, "stale lexical worker did not report completion");
+        }
         MdbxCanonicalContentStore canonical(MdbxCanonicalContentStoreOptions{
             {}, "agent_memory", false, kDefaultMdbxMaxDbs, context
         });
