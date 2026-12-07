@@ -48,7 +48,7 @@ def translate_gitdir(raw: str, *, wsl=None) -> str:
 def git_environment(source: Path) -> dict[str, str]:
     """Resolve a worktree .git marker for native and WSL execution."""
     environment = os.environ.copy()
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
         environment.pop(key, None)
     marker = source / ".git"
     if not marker.is_file():
@@ -65,9 +65,7 @@ def git_environment(source: Path) -> dict[str, str]:
     # Git metadata to an unrelated local directory.
     windows_marker = bool(re.match(r"^[A-Za-z]:/", raw_source.strip().replace("\\", "/")))
     if windows_marker and not wsl and os.name != "nt":
-        environment["GIT_DIR"] = raw
-        environment["GIT_WORK_TREE"] = str(source)
-        return environment
+        raise ValueError("Windows worktree marker is unsupported on this host")
     git_dir = Path(raw)
     if not git_dir.is_absolute():
         git_dir = (marker.parent / git_dir).resolve()
