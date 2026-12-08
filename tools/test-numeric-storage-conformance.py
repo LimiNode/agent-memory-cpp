@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -87,9 +88,41 @@ class GitMetadataResolution(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
             (source / ".git").write_text("gitdir: Z:/does/not/exist\n", encoding="utf-8")
-            environment = DRIVER.git_environment(source)
-            expected = "/mnt/z/does/not/exist" if DRIVER.running_under_wsl() else "Z:/does/not/exist"
-            self.assertEqual(environment["GIT_DIR"].replace("\\", "/"), expected)
+            if DRIVER.running_under_wsl() or os.name == "nt":
+                environment = DRIVER.git_environment(source)
+                expected = "/mnt/z/does/not/exist" if DRIVER.running_under_wsl() else "Z:/does/not/exist"
+                self.assertEqual(environment["GIT_DIR"].replace("\\", "/"), expected)
+            else:
+                with self.assertRaises(ValueError):
+                    DRIVER.git_environment(source)
+
+    def test_real_linked_worktree_uses_its_own_metadata_and_clears_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            linked = Path(directory) / "linked"
+            root.mkdir()
+            def git(*args, cwd=root, env=None):
+                return subprocess.check_output(
+                    ["git", *args], cwd=cwd, env=env, text=True).strip()
+            git("init", "--quiet")
+            git("config", "user.email", "qualification@example.test")
+            git("config", "user.name", "qualification")
+            (root / "marker.txt").write_text("linked-worktree\n", encoding="utf-8")
+            git("add", "marker.txt")
+            git("commit", "--quiet", "-m", "fixture")
+            expected_head = git("rev-parse", "HEAD")
+            git("worktree", "add", "--quiet", str(linked))
+            with mock.patch.dict(os.environ, {
+                "GIT_DIR": str(root / ".git"),
+                "GIT_WORK_TREE": str(root),
+                "GIT_INDEX_FILE": str(root / "wrong-index"),
+            }, clear=False):
+                environment = DRIVER.git_environment(linked)
+                self.assertNotEqual(environment.get("GIT_WORK_TREE"), str(root))
+                self.assertNotIn("GIT_INDEX_FILE", environment)
+                actual_head = DRIVER.git_output(linked, "rev-parse", "HEAD")
+            self.assertEqual(actual_head, expected_head)
+            self.assertEqual(DRIVER.git_output(linked, "status", "--porcelain"), "")
 
 
 if __name__ == "__main__":
