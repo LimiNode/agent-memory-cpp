@@ -297,38 +297,95 @@ the unchanged [Current screen](experiments/2026-11-24-conversation-durable-curre
 Only after its semantic gate proceed to separate P4-5 scale/full qualification.
 No automatic merge, migration, release or new DBI is authorized by this draft.
 
-## 7. Concrete C++17 public-factory sketch
+## 7. Corrected C++17 public-factory sketch
 
-The following is a proposal, not an existing declaration. It keeps the
-qualification backend private and returns the already-defined boundary through
-an owning pointer:
+The following is still a proposal, not an existing declaration. It keeps the
+qualification backend private and makes two independent choices explicit:
+
+1. how the host obtains an MDBX environment (`MdbxStorageContext::open()` for
+   an owned environment or `MdbxStorageContext::attach()` for a host-owned
+   connection); and
+2. whether the conversation profile is created or opened inside that
+   environment.
+
+There is deliberately no `attach` value in the profile mode enum: attaching an
+environment and creating a profile is a valid combination. The factory accepts
+the existing shared context and never closes it; context construction remains
+the responsibility of the existing `MdbxStorageContext` API.
 
 ```cpp
-enum class ConversationOpenMode { create, open, attach };
+enum class ConversationProfileOpenMode { create, open };
 
-struct MdbxConversationOpenOptions final {
-    std::filesystem::path environment_path;
-    ConversationOpenMode mode = ConversationOpenMode::open;
-    std::string allocation_namespace;
-    ConversationStoreOptions store_limits;
-    ConversationImportOptions import_limits;
-    std::uint64_t map_upper_bytes = 256U * 1024U * 1024U;
-    std::uint64_t map_growth_bytes = 4U * 1024U * 1024U;
-    bool cache_enabled = false;
+struct ConversationDurableQuotas final {
+    std::uint64_t conversations;
+    std::uint64_t entries;
+    std::uint64_t revisions_per_entry;
+    std::uint64_t canonical_bytes;
+    std::uint64_t mapping_rows;
+    std::uint64_t mapping_bytes;
 };
 
-// Proposed name and factory; not implemented or installed by this PR.
+struct ConversationDurableProfileOptions final {
+    ConversationProfileOpenMode mode = ConversationProfileOpenMode::open;
+    std::string allocation_namespace;
+    std::string table_prefix = "agent_memory";
+    ConversationCodecLimits codec_limits;
+    ConversationDurableQuotas quotas;
+    std::uint64_t map_upper_bytes;
+    std::uint64_t map_growth_bytes;
+    std::uint64_t other_profile_peak_dbis;
+    std::uint64_t max_live_bytes;
+    std::uint64_t max_read_raw_bytes;
+    std::uint64_t max_read_rows;
+    std::uint64_t max_current_cache_bytes = 0;
+    bool allow_initialize = false;
+};
+
+// Proposed names; neither factory is implemented or installed by this PR.
 [[nodiscard]] std::unique_ptr<IConversationImportSink>
-open_mdbx_conversation_import_sink(const MdbxConversationOpenOptions& options);
+create_mdbx_conversation_import_sink(
+    std::shared_ptr<MdbxStorageContext> context,
+    const ConversationDurableProfileOptions& profile);
+
+[[nodiscard]] std::unique_ptr<IConversationImportSink>
+open_mdbx_conversation_import_sink(
+    std::shared_ptr<MdbxStorageContext> context,
+    const ConversationDurableProfileOptions& profile);
 ```
 
-`create` may initialize a fresh environment only; `open` requires a valid
-existing marker/profile and never migrates; `attach` accepts an explicitly
-host-owned shared storage context and never closes that context. A future
-implementation must define whether invalid profile, unsupported schema,
-resource exhaustion and uncertain commit outcome are returned as statuses or
-translated to documented exception types; it must not silently widen quotas or
-turn `BudgetExhausted` into an unchecked Current result.
+`MdbxStorageContext::open(path, relative_to_exe, max_dbs)` is the existing
+owned-environment path. `MdbxStorageContext::attach(shared_ptr<Connection>)`
+is the existing attached/shared path. Both return the same context type; the
+profile factory does not infer ownership from a path and does not shut down an
+attached connection. The `create` factory requires a verified empty profile
+namespace (or an explicitly compatible existing profile when the internal
+`allow_initialize` rule permits it); the `open` factory never initializes,
+stamps, migrates, rehashes or deletes a profile. A future implementation must
+define whether invalid profile, unsupported schema, resource exhaustion and
+uncertain commit outcome are returned as statuses or documented exception
+types; it must not silently widen quotas or turn `BudgetExhausted` into an
+unchecked Current result.
+
+The public option mapping is intentionally one-to-one; it does not embed
+`ConversationStoreOptions` inside `ConversationImportOptions`, repeat
+`allocation_namespace`, or use a boolean in place of a bounded cache limit:
+
+| Public field | Durable owner and nature | Create/open rule |
+| --- | --- | --- |
+| `allocation_namespace`, `table_prefix` | Profile identity; persisted | Exact match on open; mismatch refuses the profile |
+| `codec_limits` / persisted descriptor | Immutable wire/object bounds; persisted | Exact descriptor compatibility is required |
+| six `quotas` fields | Persisted admission policy | Create requires explicit values; open uses stored values and rejects incompatible writes |
+| `map_upper_bytes`, `map_growth_bytes` | MDBX environment geometry | Owned create/open applies host geometry; attach never changes it |
+| `other_profile_peak_dbis` | Host-declared environment DBI reserve; runtime | Revalidate against the shared environment; never persisted as profile identity |
+| `max_live_bytes`, `max_read_raw_bytes`, `max_read_rows` | Bounded operation/read budgets; runtime | A stricter local value is allowed; zero means no work, not unlimited |
+| `max_current_cache_bytes` | Bounded Current cache budget; runtime | `0` disables the cache; no `cache_enabled` shorthand |
+| `allow_initialize` | Construction permission; runtime only | Never upgrades, migrates or rewrites an existing profile |
+
+The six quota names above correspond to `DurableOptions::Quotas`; map geometry
+belongs to the environment, while descriptor and quotas belong to the profile.
+The factory must use the existing `DurableOptions` conversion and the existing
+storage-context ownership paths rather than introduce a second universal
+`StorageContext` or a second set of limits.
 
 The factory acceptance matrix must include:
 
