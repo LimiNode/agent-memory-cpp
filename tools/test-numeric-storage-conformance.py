@@ -81,14 +81,22 @@ class GitMetadataResolution(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Generic POSIX path semantics")
     def test_foreign_drive_marker_is_rejected_before_starting_git(self):
-        with tempfile.TemporaryDirectory() as directory:
+        # WSL's Windows-mounted temp directory might not permit a literal
+        # colon; use the POSIX temp filesystem for the generic POSIX control.
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
             source = Path(directory)
-            (source / ".git").write_text("gitdir: Z:/does/not/exist\n", encoding="utf-8")
-            with mock.patch.object(DRIVER, "running_under_wsl", return_value=False), \
-                    mock.patch.object(DRIVER.subprocess, "check_output") as git:
-                with self.assertRaisesRegex(ValueError, "Windows worktree marker is unsupported"):
-                    DRIVER.git_output(source, "rev-parse", "HEAD")
-                git.assert_not_called()
+            marker = "Z:/repo/.git"
+            (source / ".git").write_text(f"gitdir: {marker}\n", encoding="utf-8")
+            for exists in (False, True):
+                with self.subTest(relative_directory_exists=exists):
+                    if exists:
+                        (source / marker).mkdir(parents=True)
+                    self.assertEqual((source / marker).is_dir(), exists)
+                    with mock.patch.object(DRIVER, "running_under_wsl", return_value=False), \
+                            mock.patch.object(DRIVER.subprocess, "check_output") as git:
+                        with self.assertRaisesRegex(ValueError, "Windows worktree marker is unsupported"):
+                            DRIVER.git_output(source, "rev-parse", "HEAD")
+                        git.assert_not_called()
 
     def test_real_linked_worktree_uses_its_own_metadata_and_clears_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
