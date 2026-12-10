@@ -21,6 +21,10 @@ class Transaction;
 
 namespace agent_memory {
 
+namespace mdbx_detail {
+struct TypedArtifactJoinReadAccess;
+}
+
 struct MdbxResourceArtifactBindingStoreOptions final {
     std::string path;
     std::string table_prefix = "agent_memory";
@@ -65,6 +69,7 @@ public:
     ) const;
 
 private:
+    friend struct mdbx_detail::TypedArtifactJoinReadAccess;
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };

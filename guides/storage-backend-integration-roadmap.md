@@ -504,6 +504,23 @@ Long-lived snapshots, caller-created backend transactions and a `shared_ptr` to
 a connection as a substitute for snapshot consistency are out of scope. A
 snapshot is a consistency boundary, not a new storage API.
 
+#### Bounded artifact metadata reads
+
+The internal typed resource/artifact join and catalog readers take the same
+active local read-only transaction. Both validate mapped value length before
+copying a field or decoding a record. The catalog charges the lookup keys and
+accepted values for its schema marker, binding, artifact, revision index and
+receipt against a single byte limit. The returned charge is serialized input
+work, not heap usage; the coordinator can charge it against its operation
+budget. Refusals carry no decoded record.
+
+Missing metadata, malformed wire/identities, an incompatible layout,
+budget exhaustion and unavailable storage are separate outcomes. A found
+catalog entry can have an unfinished receipt. The readers neither prove CAS
+presence or integrity nor recover writer intents or acquire a publication
+lock. Existing schema, writes, recovery, retention and CAS behavior stay
+unchanged.
+
 ### 6.4 Cross-backend operation
 
 There is no implicit ACID transaction across:
