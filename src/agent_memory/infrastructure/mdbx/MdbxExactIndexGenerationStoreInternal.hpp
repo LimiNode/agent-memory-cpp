@@ -6,6 +6,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 #include <cstddef>
+#include <stdexcept>
 
 namespace mdbxc {
 class Transaction;
@@ -20,20 +21,32 @@ struct MdbxExactDotCapture final {
     std::string generation_id;
     std::string source_frontier;
     std::size_t retained_count = 0;
+    std::size_t generation_payload_bytes = 0;
     std::vector<ExactIndexHit> canonically_admitted;
+};
+
+class MdbxExactDotReadBudgetExceeded final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
 };
 
 struct MdbxExactDotReadAccess final {
     // Caller owns the active same-thread, same-environment read transaction.
     // This reads the selected generation and its canonical bindings in T0.
     // No new transaction, authority callback, CAS read or result limit.
+    // The literal byte budget covers values for the selector, descriptor,
+    // progress, completion and retained rows, before copying or decoding.
+    // It does not cover canonical reads, keys or memory overhead.
+    // Over-budget data throws MdbxExactDotReadBudgetExceeded. Malformed
+    // in-budget values and lifecycle failures remain IndexGenerationError.
     // Authority, declared-universe coverage and release validation belong to
     // the coordinator; canonical admission alone proves none of them.
     [[nodiscard]] static MdbxExactDotCapture capture(
         const MdbxExactIndexGenerationStore& store,
         const mdbxc::Transaction& transaction,
         const ExactIndexSpaceDescriptor& expected,
-        const std::vector<float>& query);
+        const std::vector<float>& query,
+        std::size_t max_generation_payload_bytes);
 };
 
 } // namespace agent_memory

@@ -3,6 +3,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include "exact_generation_fixture.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <future>
@@ -37,8 +38,77 @@ template<class F> void write_while_pinned(mdbxc::Transaction& read, F&& write) {
     }
     done.get();
 }
+std::string generation_key(const std::string& generation, char kind, std::uint64_t ordinal = 0) {
+    std::string out; frame(out, "test"); frame(out, generation); out.push_back(kind);
+    for(unsigned i = 0; i < 8; ++i) out.push_back(static_cast<char>((ordinal >> (8U * i)) & 255U));
+    return out;
+}
 std::string row_key(const std::string& generation) {
-    std::string out; frame(out, "test"); frame(out, generation); out.push_back('r'); out.append(8, '\0'); return out;
+    return generation_key(generation, 'r');
+}
+constexpr std::size_t test_generation_budget = 64U * 1024U;
+MdbxExactDotCapture capture(
+    const MdbxExactIndexGenerationStore& store, const mdbxc::Transaction& txn,
+    const ExactIndexSpaceDescriptor& d, const std::vector<float>& query) {
+    return MdbxExactDotReadAccess::capture(store, txn, d, query, test_generation_budget);
+}
+template<class F> void rejects_generation_budget(F&& fn) {
+    ++controls;
+    try { fn(); } catch(const MdbxExactDotReadBudgetExceeded&) { return; }
+    throw std::runtime_error("exact capture accepted an exhausted generation byte budget");
+}
+
+void check_generation_budget(const std::shared_ptr<MdbxStorageContext>& context,
+    const MdbxExactIndexGenerationStore& store, const ExactIndexSpaceDescriptor& d, KnowledgeUnitId winner) {
+    mdbxc::KeyValueTable<std::string, std::string> rows(context->connection(), "agent_memory_exact_index_generations");
+    const std::array keys{generation_key("", 'a'), generation_key("first", 'd'), generation_key("first", 'p'),
+                          generation_key("first", 'r'), generation_key("first", 'r', 1), generation_key("first", 'c')};
+    std::array<std::string, keys.size()> original;
+    std::size_t bytes = 0;
+    for(std::size_t i = 0; i < keys.size(); ++i) {
+        original[i] = rows.find(keys[i]).value();
+        bytes += original[i].size();
+    }
+    const auto read = [&](std::size_t cap) {
+        auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        return MdbxExactDotReadAccess::capture(store, t0, d, {1, 0}, cap);
+    };
+    const auto exact = read(bytes);
+    expect(exact.generation_id == "first" && exact.generation_payload_bytes == bytes && exact.retained_count == 2 &&
+           exact.canonically_admitted.size() == 2 && exact.canonically_admitted.front().unit.id == winner,
+           "capture did not accept and charge the exact aggregate value size");
+    rejects_generation_budget([&] { (void)read(0); });
+    rejects_generation_budget([&] { (void)read(bytes - 1); });
+    {
+        // A refusal leaves the same caller-owned snapshot available for retry.
+        auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto id = mdbx_txn_id(t0.handle());
+        rejects_generation_budget([&] { (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0}, bytes - 1); });
+        const auto retried = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0}, bytes);
+        expect(mdbx_txn_id(t0.handle()) == id && retried.generation_payload_bytes == bytes,
+               "budget refusal consumed or changed the caller's snapshot");
+    }
+
+    // Exceeds the caller's exact cap and every V1 per-value bound in this fixture.
+    const std::string malformed(96U * 1024U, 'x');
+    expect(malformed.size() > bytes, "oversized generation mutation is not oversized");
+    for(std::size_t i = 0; i < keys.size(); ++i) {
+        rows.insert_or_assign(keys[i], malformed);
+        rejects_generation_budget([&] { (void)read(bytes); });
+        rejects(IndexGenerationFailure::Corrupt, [&] { (void)read(bytes + malformed.size()); });
+        rows.insert_or_assign(keys[i], original[i]);
+    }
+    rows.insert_or_assign(keys[2], std::string(1, 'x'));
+    rejects(IndexGenerationFailure::Corrupt, [&] { (void)read(bytes); });
+    auto excess_count = original[2];
+    expect(excess_count.size() == 16, "persisted progress fixture has the wrong counter width");
+    std::fill_n(excess_count.begin(), 8, '\0');
+    excess_count[0] = 1;
+    excess_count[1] = 4;  // 1025 retained rows in V1 little-endian framing.
+    rows.insert_or_assign(keys[2], std::move(excess_count));
+    rejects(IndexGenerationFailure::Corrupt, [&] { (void)read(bytes); });
+    rows.insert_or_assign(keys[2], original[2]);
+    expect(read(bytes).generation_payload_bytes == bytes, "budget controls changed restored generation accounting");
 }
 } // namespace
 
@@ -61,7 +131,7 @@ int main() try {
         {
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
             rejects(IndexGenerationFailure::NotFound, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+                (void)capture(store, t0, d, {1, 0});
             });
         }
         rejects(IndexGenerationFailure::InvalidInput, [&] { store.begin("oversized", d, 1025); });
@@ -129,7 +199,7 @@ int main() try {
             expired_snapshot = separate_store.pin(d);
             auto foreign_txn = separate_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
             rejects(IndexGenerationFailure::InvalidInput, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, foreign_txn, d, {1, 0});
+                (void)capture(store, foreign_txn, d, {1, 0});
             });
         }
         auto replacement_context = MdbxStorageContext::open((path / "separate.mdbx").string());
@@ -250,7 +320,7 @@ int main() try {
             store.complete("new-leader");
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
             write_while_pinned(t0, [&] { store.activate("new-leader", d); });
-            const auto prior = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            const auto prior = capture(store, t0, d, {1, 0});
             expect(prior.generation_id == "identical" && prior.source_frontier == pinned->source_frontier() &&
                    prior.retained_count == 2 && prior.canonically_admitted.size() == 2,
                    "capture did not use the caller's selected generation and retain all hits");
@@ -258,11 +328,11 @@ int main() try {
                    "captured prior generation returned the new leader");
             t0.commit();
             rejects(IndexGenerationFailure::InvalidInput, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+                (void)capture(store, t0, d, {1, 0});
             });
             t0.begin();
-            const auto current = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
-            const auto ties = MdbxExactDotReadAccess::capture(store, t0, d, {0, 0});
+            const auto current = capture(store, t0, d, {1, 0});
+            const auto ties = capture(store, t0, d, {0, 0});
             expect(current.generation_id == "new-leader" && current.canonically_admitted.size() == 2 &&
                    current.canonically_admitted[0].unit.id == b && current.canonically_admitted[0].score == 10,
                    "renewed capture did not see new committed leader");
@@ -273,28 +343,28 @@ int main() try {
             auto wrong = d;
             wrong.model_id += "-wrong";
             rejects(IndexGenerationFailure::Incompatible, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, wrong, {1, 0});
+                (void)capture(store, t0, wrong, {1, 0});
             });
             wrong = d; wrong.recipe_id += "-wrong";
             rejects(IndexGenerationFailure::Incompatible, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, wrong, {1, 0});
+                (void)capture(store, t0, wrong, {1, 0});
             });
             wrong = d; wrong.scope_id = ScopeId{"other"};
             rejects(IndexGenerationFailure::Incompatible, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, wrong, {1, 0});
+                (void)capture(store, t0, wrong, {1, 0});
             });
             rejects(IndexGenerationFailure::Incompatible, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1});
+                (void)capture(store, t0, d, {1});
             });
             rejects(IndexGenerationFailure::InvalidInput, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, d, {std::numeric_limits<float>::infinity(), 0});
+                (void)capture(store, t0, d, {std::numeric_limits<float>::infinity(), 0});
             });
             t0.commit();
             expect(prior.canonically_admitted[0].unit.id == a && prior.canonically_admitted[0].unit.revision == 1,
                    "capture is not owning after renewal and release");
             auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
             rejects(IndexGenerationFailure::InvalidInput, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, write, d, {1, 0});
+                (void)capture(store, write, d, {1, 0});
             });
             write.rollback();
             store.activate("identical", d);
@@ -312,7 +382,7 @@ int main() try {
         {
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
             rejects(IndexGenerationFailure::Incompatible, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, alternative, {1, 0});
+                (void)capture(store, t0, alternative, {1, 0});
             });
         }
         expect(pinned->generation_id() == "first" && store.query(*pinned, d.scope_id, {1, 0}, 1, allow).front().unit.id == a,
@@ -325,6 +395,7 @@ int main() try {
         auto context = MdbxStorageContext::open(db.string());
         MdbxExactIndexGenerationStore store(context, "test");
         auto first = store.pin(d); expect(first.generation_id() == "first", "reopen lost active generation");
+        check_generation_budget(context, store, d, a);
         store.begin("retained-rebuild", d, first.size());
         store.append("retained-rebuild", first.retained_inputs()); store.complete("retained-rebuild");
         store.activate("retained-rebuild", d);
@@ -357,7 +428,7 @@ int main() try {
         {
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
             rejects(IndexGenerationFailure::Corrupt, [&] {
-                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+                (void)capture(store, t0, d, {1, 0});
             });
         }
         rows.insert_or_assign(row_key("first"), *original);
@@ -370,13 +441,13 @@ int main() try {
             write_while_pinned(t0, [&] {
                 expect(manifests.erase_manifest(ResourceId{"resource:a"}), "pinned-control source deletion failed");
             });
-            const auto prior = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            const auto prior = capture(store, t0, d, {1, 0});
             expect(prior.generation_id == "first" && prior.canonically_admitted.size() == 2 &&
                    prior.canonically_admitted[0].unit.id == a && prior.canonically_admitted[0].unit.revision == 1,
                    "reopened capture did not use the caller snapshot for canonical admission");
             t0.commit();
             t0.begin();
-            const auto current = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            const auto current = capture(store, t0, d, {1, 0});
             expect(current.generation_id == "first" && current.retained_count == 2 &&
                    current.canonically_admitted.size() == 1 && current.canonically_admitted[0].unit.id == b,
                    "renewed capture returned a stale source or confused retention with admission");
@@ -388,7 +459,7 @@ int main() try {
         for(const auto& hit : after_update) expect(hit.unit.id != a, "A@1 survived A@2 publication");
         {
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-            const auto admitted = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            const auto admitted = capture(store, t0, d, {1, 0});
             expect(admitted.retained_count == 2 && admitted.canonically_admitted.size() == 1 &&
                    admitted.canonically_admitted.front().unit.id == b,
                    "capture kept replaced source or treated retention as current admission");

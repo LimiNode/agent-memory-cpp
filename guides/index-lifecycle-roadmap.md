@@ -265,6 +265,14 @@ CAS, and applies no early top-K. Retention and admission describe only the
 selected generation: declared semantic population, coverage, authorization,
 verified bytes and final release validation remain separate obligations.
 
+Exact-dot T0 capture also takes a literal generation-payload budget. It
+charges the mapped selector, descriptor, progress counter, retained rows and
+completion record in the caller's snapshot, before copying or decoding each
+value. An exhausted budget is a refusal, not an empty or corrupt generation;
+in-budget values still pass the v1 length, identity and checksum checks. The
+reported charge counts values only, not keys, heap overhead or canonical
+reads. This does not change the persisted layout, legacy pin/query or limits.
+
 Current-to-current reopen/interruption evidence is separate from the historical
 OLD-to-NEW replay above. It cannot prove old-layout migration, model quality,
 production R4 activation, a stable p99, or capacity. Metadata/access/shared
