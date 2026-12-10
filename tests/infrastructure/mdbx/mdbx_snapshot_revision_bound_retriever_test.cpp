@@ -4,6 +4,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxResourceImporter.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxSnapshotRevisionBoundRetriever.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxStorageErrors.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <agent_memory/retrieval/OriginalProjection.hpp>
@@ -339,6 +340,20 @@ void test_persistent_snapshot(
     const auto deprecated = admit_with_limits(candidate, read, early_limits);
     expect(deprecated.freshness == RevisionBoundFreshness::Stale && deprecated.text.empty() && !deprecated.source,
            "inactive unit did not refuse before reading projection and manifest");
+    read.commit();
+
+    unit_rows.insert_or_assign(unit_key, std::string(limits.unit_payload_bytes + 1, 'x'));
+    read.begin();
+    bool budget_first = false;
+    try { static_cast<void>(admit(candidate, read)); }
+    catch(const ProjectionAwareLexicalRetrievalBudgetExceeded&) { budget_first = true; }
+    expect(budget_first, "over-budget malformed unit was decoded before its size was checked");
+    auto wide = limits;
+    ++wide.unit_payload_bytes;
+    bool corrupt = false;
+    try { static_cast<void>(admit_with_limits(candidate, read, wide)); }
+    catch(const MdbxPersistedMetadataError&) { corrupt = true; }
+    expect(corrupt, "malformed unit within budget did not report corrupt storage");
     read.commit();
     unit_rows.insert_or_assign(unit_key, unit_payload);
 }

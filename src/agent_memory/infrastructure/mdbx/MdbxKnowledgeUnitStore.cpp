@@ -1075,7 +1075,7 @@ namespace agent_memory {
             auto* env = m_context->connection()->env_handle();
             const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
             if(!env || flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
-               (flags & MDBX_TXN_RDONLY) == 0 || mdbx_txn_env(handle) != env) {
+               (flags & MDBX_TXN_RDONLY) == 0 || mdbx_txn_env(handle) != env || mdbx_txn_id(handle) == 0) {
                 throw std::invalid_argument("unit read requires the local active MDBX read transaction");
             }
             if(id.empty()) return std::nullopt;
@@ -1093,7 +1093,13 @@ namespace agent_memory {
                 throw std::length_error("knowledge-unit payload exceeds its byte budget");
             const auto bytes = value.iov_len == 0 ? std::string_view{} :
                 std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
-            auto envelope = decode_point_envelope(bytes);
+            auto envelope = [&] {
+                try {
+                    return decode_point_envelope(bytes);
+                } catch(const std::runtime_error& error) {
+                    throw MdbxPersistedMetadataError(error.what());
+                }
+            }();
             if(envelope.id != id)
                 throw MdbxPersistedMetadataError("knowledge-unit key and envelope identity mismatch");
             return envelope;
