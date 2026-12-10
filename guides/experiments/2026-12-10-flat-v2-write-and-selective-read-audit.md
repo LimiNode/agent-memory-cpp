@@ -3,8 +3,9 @@
 Date: 2026-12-10. Source audit at
 `main@07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5`. **GO** for write
 instrumentation and a bounded read prototype; **HOLD** for a production
-reader, a physically selective flat-v2 read, or a layout decision. No code,
-schema, defaults, builds, or fresh measurements in this audit.
+reader, a physically selective flat-v2 read, or a layout decision. The
+initial audit was source-only. The [write-phase pilot](#follow-up-write-phase-pilot)
+below adds measurements without changing production code, layout, or defaults.
 
 ## What the actual mutation does
 
@@ -115,3 +116,87 @@ MDBX view could remove the copy, not the full validation scan. This experiment
 cannot upgrade the lexical-only frontier to a product `Exact` result.
 Reading only requested seg-v2 partitions has a different off-query fault
 boundary and remains on hold until that boundary is explicitly reviewed.
+
+## Follow-up: write-phase pilot
+
+**Result:** full replay was the largest measured phase of replacement in
+all four pilot cells. Identical upsert and missing erase still paid that
+cost without doing a put or commit. This supports investigating replay
+elimination first; it does not select a storage layout or justify changing
+durability settings.
+
+The [source-bound runner](../../tools/flat-v2-write-phases/run.py) compared
+the unchanged writer against a [generated instrumented copy](../../tools/flat-v2-write-phases/generate.py)
+at `72bae6c040ba6507588316b9a1d39b0c0b2ba476` (Windows, MinGW GCC 15.2.0,
+Ninja Release, C++17, pinned MDBX dependencies). Both arms started from
+copies of the same prepared scope database. Arm order was counterbalanced
+across corpora. Each cell has 12 repetitions of replacement, identical
+upsert, insertion into the populated scope, erase, missing erase, post-put
+rollback, and stale expected revision. The fixed vocabulary is shared across
+units; the growing vocabulary gives each unit distinct terms. The insertion
+uses the same transient unit across repeats, so the first insert introduces
+its terms and subsequent ones reuse the retained dictionary entries.
+
+Replacement medians, milliseconds (wall for each arm; phases from the
+instrumented arm):
+
+| Units / vocabulary | Control wall | Profile wall | Replay | Decode | Serialize | Commit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 / fixed | 3.501 | 3.566 | 2.102 | 0.179 | 0.167 | 0.555 |
+| 128 / growing | 6.587 | 6.357 | 3.543 | 1.063 | 0.298 | 0.648 |
+| 512 / fixed | 12.422 | 12.344 | 8.605 | 0.669 | 0.609 | 0.924 |
+| 512 / growing | 24.594 | 25.473 | 14.972 | 4.373 | 1.123 | 1.450 |
+
+In the 512-growing cell, median fetch/copy was 0.089 ms, put was 0.047 ms
+and uncontended writer-open was 0.013 ms. Writer-open measures the wrapper
+and MDBX begin together; a separate 30 ms held-writer control observed
+34.804 ms in that bracket. Decode includes the decoder's admission checks;
+the post-decode state and input validations are distinct phases. Brackets
+do not overlap within an operation, but omit unbracketed work (including
+cleanup). Do not sum medians or use the wall-time difference between arms
+as a calibrated instrumentation overhead.
+
+The 512-growing replacement consumed and committed a median 202,818
+logical bytes with 5,133 dictionary entries (512-fixed: 85,096 bytes and
+13 entries). Its identical upsert and missing erase took 22.373 and
+22.228 ms of profiled wall time, respectively, and committed zero logical
+bytes. Post-put rollback serialized 202,818 bytes but committed zero.
+For 512-growing, 793 overflow pages at 256 bytes per page, 16 MiB file
+length, and trial deltas of 331 CoW pages and 909 MDBX write operations
+are separate observations; none measures physical bytes or write
+amplification. The profile process peaked at 14,872,576 bytes of resident
+memory, not heap usage attributed to a particular phase.
+
+**Controls:** all 336 pairs (672 operation observations) matched on
+persisted payload SHA-256, sequence, and logical input/committed bytes.
+Eight fresh-process reopens verified final payload/sequence, active unit
+state, independent DF/CF/posting counts, and absence of the erased unit.
+Historical token IDs were checked across erase/reinsert. The standalone
+CTest `flat_v2_write_phase_controls` passed (1/1). This checks transaction
+rollback and reopen, not crash or power-loss durability.
+
+**Bounds:** one synthetic writer with warm/prefetched payloads (a raw read
+before each timed operation); 12 repeated samples per operation and arm,
+not independent requests or a p99 bound. Fixed versus growing changes
+both the payload size and term/posting topology. Seed preparation is
+untimed, and the 2,048-unit scale and seg-v2 comparison proposed above
+remain unmeasured by this pilot. No production import, access-control or
+product retrieval guarantees were tested. The selective-read prototype
+remains separate from these write observations.
+
+**Reproduction:** build from the clean measured commit in an isolated
+worktree with the pinned MDBX submodules populated and MinGW on `PATH`.
+Choose a fresh output directory with an existing parent outside the
+worktree. The runner checks source/binary identity and a 14 GiB reserve
+plus 500 MiB output budget before running.
+
+```powershell
+cmake -S tools/flat-v2-write-phases -B ../flat-v2-write-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build ../flat-v2-write-build --target flat-v2-write-phases --parallel 2
+ctest --test-dir ../flat-v2-write-build --output-on-failure
+python tools/flat-v2-write-phases/run.py --binary ../flat-v2-write-build/bin/flat-v2-write-phases.exe --output ../flat-v2-write-phases-run
+```
+
+The [result receipt](2026-12-10-flat-v2-write-phases.result.json) binds the
+measured source and local archive. Its raw `receipt.json` lists the per-cell
+phase and page observations, raw TSVs, logs, fixtures and build inputs.
