@@ -117,29 +117,32 @@ frontier are not semantic time, an event clock, or an external ID.
 | Runtime origin, observation order, traces and causal edges | Reuse `RuntimeOriginKey`, `RuntimeSequence`, `RuntimeTraceRef`, `CausalContextComponent` as observation/provenance semantics. Record order is independent; do not substitute `EntryId`, `KnowledgeUnitId` or cross-stream causal order. |
 | Storage stream, committed batch, checkpoint | New scoped stream/member/commit identity only. Checkpoint is an owner-defined typed ref/anchor to immutable evidence, not a kind of stream sequence or a neutral resume permit. |
 
-The proposed C++17 operation shapes below are an interface sketch, **not an
-installed header or frozen ABI**; the R1 implementation owns final names and
-bounded defaults. Its fixture must exercise the interface end to end.
+The proposed C++17 operation shapes below are aligned with the R1 reference
+candidate, **not an installed release contract or frozen ABI**. R1 owns the
+exact declarations and defaults; its fixture exercises the interface end to
+end. Its `RecordStreamId` and `RecordBatchId` carry scope and owner-assigned
+name; callers using refs outside an instance retain the logical-store binding
+separately. Scope is trusted host input, not a stand-alone grant.
 
 ```cpp
-struct RecordProfile { std::string id; std::uint64_t revision; };
+struct RecordPayloadProfile { std::string name; std::uint64_t revision; };
 struct QualifiedRecordDigest {
-    RecordProfile profile;
+    RecordPayloadProfile profile;
     RecordDigestAlgorithm algorithm; // sha-256 revision 1 in the first profile
     std::array<std::uint8_t, 32> bytes;
 };
 struct RecordEnvelope {
     RecordRef ref;
-    RecordProfile profile;
-    QualifiedRecordDigest digest;
-    ByteBuffer payload;
+    QualifiedRecordDigest content_digest;
+    ByteBuffer canonical_payload;
     std::optional<QualifiedRecordDigest> predecessor;
 };
-struct ExpectedRecordHead {
+struct RecordStreamHead {
     RecordStreamId stream;
     std::uint64_t next_sequence;
     std::optional<QualifiedRecordDigest> last_digest;
 };
+using ExpectedRecordHead = RecordStreamHead;
 struct RecordBatch {
     RecordBatchId id;
     std::vector<ExpectedRecordHead> expected_heads;
@@ -149,10 +152,14 @@ class IDurableRecordStore {
 public:
     virtual ~IDurableRecordStore() = default;
     virtual RecordHeadResult head(const RecordStreamId&) const = 0;
-    virtual RecordWriteResult append_batch(const RecordBatch&) = 0;
-    virtual RecordCommitResult lookup_commit(const RecordBatchId&) const = 0;
-    virtual RecordReadResult read_exact(const RecordRef&) const = 0;
-    virtual RecordRangeResult read_range(const RecordRangeRequest&) const = 0;
+    virtual RecordMutationStatus append_batch(const RecordBatch&) = 0;
+    virtual RecordCommitResult lookup_commit(
+        const RecordBatchId&, const RecordReadLimits&, const RecordFrontier*) const = 0;
+    virtual ExactRecordResult read_exact(
+        const RecordRef&, const RecordReadLimits&, const RecordFrontier*) const = 0;
+    virtual RecordFrontier capture_frontier() const = 0;
+    virtual RecordRangeResult read_range(const RecordStreamId&, std::uint64_t first_sequence,
+        const RecordFrontier&, const RecordReadLimits&) const = 0;
 };
 ```
 
@@ -165,6 +172,8 @@ public:
   evidence. First positions have no predecessor. Equal content across distinct
   immutable positions is allowed. Check framing, digest/profile equality, digest
   bytes and predecessor; owner-semantic validation stays outside the store.
+  R1 has one canonical profile field on the qualified digest; the D1 adapter
+  must validate equality of the two D1-side profile fields before conversion.
 - A batch has nonempty appends and unique expected heads; every appending stream
   has one expected head, and all additional heads are guard-only operands. Check
   all heads in the same commit snapshot, then each proposed sequence/predecessor
@@ -180,8 +189,9 @@ public:
   confirmed absent, unavailable, and corruption/limit refusal; missing data
   from an unavailable backend is not absence. The owner checks found evidence
   against its retained request. A BatchId or ordered refs alone cannot prove
-  proposed payload/guard equality; R3 needs a qualified original proposal
-  fingerprint or equivalent exact evidence, and fails closed if unavailable.
+  proposed payload/guard equality: compare original expected heads and resolve
+  original refs to compare exact envelopes, or verify a qualified original
+  proposal fingerprint. R3 fails closed if equivalent evidence is unavailable.
 - Exact read reports `Found`, `Empty`, `Unavailable` or `Corrupt`, with
   argument/resource/compatibility refusal kept distinct from corruption.
   Return an owning record and original membership only on `Found`. Recognizing
@@ -198,13 +208,40 @@ public:
   imply end-of-range or emit unverified rows. Prepare success results before
   commit where possible; distinguish allocation exceptions from logical CAS.
 
-Example: bind the host scope once, read `workflow`, `attempt` and `authority`
-heads, then propose `RecordBatch{operation_batch, {workflow_head, attempt_head,
-authority_head}, {workflow_transition, provider_attempt}}`. `authority` is
-checked without append. A stale authority head produces `Conflict` and neither
-record becomes visible. On lost acknowledgement inspect the verified commit
-receipt and exact members after recovery, not a new unconditional append.
-Neither operation dispatches or authorizes a provider attempt.
+Example using the proposed R1 header. The caller has read the three heads and
+has authority to submit this request; `authority` is a guard-only operand.
+
+```cpp
+#include <agent_memory/storage/DurableRecordStore.hpp>
+#include <utility>
+
+agent_memory::RecordMutationStatus stage_attempt(
+    agent_memory::IDurableRecordStore& store, const agent_memory::RecordBatchId& id,
+    const agent_memory::RecordStreamHead& workflow,
+    const agent_memory::RecordStreamHead& attempts,
+    const agent_memory::RecordStreamHead& authority,
+    const agent_memory::RecordPayloadProfile& workflow_profile,
+    const agent_memory::RecordPayloadProfile& attempt_profile,
+    agent_memory::ByteBuffer transition, agent_memory::ByteBuffer attempt) {
+    using namespace agent_memory;
+    const auto record = [](const RecordStreamHead& head,
+                           const RecordPayloadProfile& profile, ByteBuffer bytes) {
+        auto digest = digest_record_payload(profile, {bytes.data(), bytes.size()});
+        return RecordEnvelope{{head.stream, head.next_sequence}, std::move(digest),
+            std::move(bytes), head.last_digest};
+    };
+    return store.append_batch({id, {workflow, attempts, authority},
+        {record(workflow, workflow_profile, std::move(transition)),
+         record(attempts, attempt_profile, std::move(attempt))}});
+}
+```
+
+A stale authority head produces `Conflict` and neither record becomes visible.
+To inspect history, capture one frontier, call `read_range(stream, 1, pin,
+limits)` and reuse the same pin and returned `next_sequence` on the next
+page. On lost acknowledgement inspect the verified commit receipt and exact
+members after recovery. None of these operations dispatches or authorizes
+a provider attempt.
 
 ## D1 compatibility matrix and acceptance
 
