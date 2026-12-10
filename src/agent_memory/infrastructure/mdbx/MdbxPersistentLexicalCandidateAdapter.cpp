@@ -18,15 +18,7 @@ struct AccumulatedCandidate final {
     float score = 0.0F;
 };
 
-bool same_projection_version(
-    const ProjectionVersionRef& left,
-    const ProjectionVersionRef& right
-) {
-    return left.unit_revision_at_build == right.unit_revision_at_build &&
-           left.projection_revision == right.projection_revision &&
-           left.derivation_generation == right.derivation_generation &&
-           left.derivation_fingerprint == right.derivation_fingerprint;
-}
+using mdbx_detail::same_projection_version;
 
 bool same_candidate_observation(
     const PersistentLexicalCandidate& left,
