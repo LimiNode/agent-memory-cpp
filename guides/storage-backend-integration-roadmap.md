@@ -580,6 +580,26 @@ unselected new leader, ABA, foreign-context evidence, missing source bytes,
 reopen and cancellation, as specified by A03–A18 in the linked matrix. These
 are future gates, not executed or approved by this documentation change.
 
+#### Bounded canonical scope/kind census
+
+The MDBX KnowledgeUnit store exposes a backend-coordinator census over its
+transactionally maintained scope/kind index. The coordinator lends one active
+local read-only transaction. The census seeks the requested prefix and returns
+owning envelopes in index order, including non-active entries. The caller
+owns eligibility, projection, manifest, and source checks in the same snapshot.
+
+Only prefix exhaustion establishes a complete census. Traversal stops at the
+first row beyond the row cap without decoding it, or when charging index and
+envelope key/value bytes would exceed the byte cap. A refusal returns no
+envelopes. The limits bound physical record work and serialized inputs, not
+process RSS. An empty complete census is distinct from a capped nonempty one.
+The packed legacy layout refuses without reading its payload or migrating
+it; the existing readers and writers keep their compatibility behavior.
+
+This seam validates identities of visited index entries. It does not repair
+or certify coverage after out-of-protocol writes that bypass the index, and
+does not attest lexical, CAS, or host-authority completeness.
+
 ### 6.4 Cross-backend operation
 
 There is no implicit ACID transaction across:
