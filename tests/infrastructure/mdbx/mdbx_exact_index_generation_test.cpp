@@ -80,8 +80,7 @@ void check_generation_budget(const std::shared_ptr<MdbxStorageContext>& context,
     rejects_generation_budget([&] { (void)read(0); });
     rejects_generation_budget([&] { (void)read(bytes - 1); });
     {
-        // The budget is applied in the caller's snapshot, never by reopening
-        // or reading the latest generation after a subsequent commit.
+        // A refusal leaves the same caller-owned snapshot available for retry.
         auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto id = mdbx_txn_id(t0.handle());
         rejects_generation_budget([&] { (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0}, bytes - 1); });
@@ -100,6 +99,13 @@ void check_generation_budget(const std::shared_ptr<MdbxStorageContext>& context,
         rows.insert_or_assign(keys[i], original[i]);
     }
     rows.insert_or_assign(keys[2], std::string(1, 'x'));
+    rejects(IndexGenerationFailure::Corrupt, [&] { (void)read(bytes); });
+    auto excess_count = original[2];
+    expect(excess_count.size() == 16, "persisted progress fixture has the wrong counter width");
+    std::fill_n(excess_count.begin(), 8, '\0');
+    excess_count[0] = 1;
+    excess_count[1] = 4;  // 1025 retained rows in V1 little-endian framing.
+    rows.insert_or_assign(keys[2], std::move(excess_count));
     rejects(IndexGenerationFailure::Corrupt, [&] { (void)read(bytes); });
     rows.insert_or_assign(keys[2], original[2]);
     expect(read(bytes).generation_payload_bytes == bytes, "budget controls changed restored generation accounting");
