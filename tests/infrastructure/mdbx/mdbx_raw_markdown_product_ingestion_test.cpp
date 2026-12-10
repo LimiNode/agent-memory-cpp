@@ -86,8 +86,10 @@ void check_operation_read(
     StandardTokenizer tokenizer;
     std::vector<std::string> indexed_terms;
     for(const auto& token : tokenizer.tokenize(original.body).tokens) indexed_terms.push_back(token.text);
-    lexical.upsert({scope, id, ProjectionKind::Original, revision.resource_id,
-                    revision.generation, unit.revision, original.version, std::move(indexed_terms)});
+    const FlatLexicalUnitInput publication{scope, id, ProjectionKind::Original, revision.resource_id,
+        revision.generation, unit.revision, original.version, std::move(indexed_terms)};
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput> expected_publication{{id, publication}};
+    lexical.upsert(publication);
     auto hydration = preflight_store_options<MdbxAuthoritativeArticleHydrationOptions>(context);
     hydration.raw_cas_root = cas;
     hydration.expected_manifest_schema_id =
@@ -107,6 +109,18 @@ void check_operation_read(
     const auto point = ProjectionReadAccess::find_original(projections, scope, id, unit.revision,
                                                           read, 16384);
     expect(point && point->body == expected_bytes, "same-T0 point read did not return Original");
+    const auto matching = PersistentLexicalReadAccess::capture_matching_publication(
+        lexical, read, expected_publication, 16384);
+    expect(matching && matching->index.find_unit_stats(id),
+           "reference capture did not accept the independently rebuilt publication");
+    bool budget_refused = false;
+    try {
+        static_cast<void>(PersistentLexicalReadAccess::capture_matching_publication(
+            lexical, read, expected_publication, 0));
+    } catch(const ProjectionAwareLexicalRetrievalBudgetExceeded&) {
+        budget_refused = true;
+    }
+    expect(budget_refused, "zero lexical payload budget must refuse before replay");
     const auto manifest = ResourceManifestReadAccess::find_bounded(
         manifests, revision.resource_id, read, 16384, 16);
     expect(manifest && manifest->revision.generation == revision.generation &&
@@ -143,6 +157,28 @@ void check_operation_read(
     final_read.commit();
 
     expect(lexical.erase(id), "publication gap control did not remove the persisted lexical row");
+    auto wrong_tokens = publication;
+    wrong_tokens.normalized_tokens.front() = wrong_tokens.normalized_tokens.back();
+    expect(wrong_tokens.normalized_tokens != publication.normalized_tokens,
+           "control must change term frequencies without changing membership or length");
+    lexical.upsert(wrong_tokens);
+    auto wrong_token_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto wrong_token_window = PersistentLexicalReadAccess::capture(lexical, wrong_token_read);
+    expect(wrong_token_window.index.find_unit_stats(id) &&
+               !PersistentLexicalReadAccess::capture_matching_publication(
+                   lexical, wrong_token_read, expected_publication, 16384),
+           "correct membership and length cannot qualify a wrong term frequency");
+    wrong_token_read.commit();
+    expect(lexical.erase(id), "version control did not clear the lexical row");
+    auto wrong_version = publication;
+    ++wrong_version.projection_version.projection_revision;
+    lexical.upsert(wrong_version);
+    auto wrong_version_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    expect(!PersistentLexicalReadAccess::capture_matching_publication(
+               lexical, wrong_version_read, expected_publication, 16384),
+           "same unit ID and tokens cannot qualify a different Original version");
+    wrong_version_read.commit();
+    expect(lexical.erase(id), "publication gap control did not clear the version mutant");
     auto gap_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     const auto gap_t0 = mdbx_txn_id(gap_read.handle());
     const auto still_canonical = units.census_in_transaction(scope, KnowledgeUnitKind::Chunk, gap_read, {2, 16384});
@@ -173,6 +209,8 @@ void check_operation_read(
     const auto lexical_view = PersistentLexicalReadAccess::capture(lexical, both_gap);
     const auto authoritative = units.primary_census_in_transaction(
         scope, KnowledgeUnitKind::Chunk, both_gap, {16, 16384});
+    const auto missing_publication = PersistentLexicalReadAccess::capture_matching_publication(
+        lexical, both_gap, expected_publication, 16384);
     both_gap.commit();
     auto both_final = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     expect(both_t0 != 0 && both_t0 == mdbx_txn_id(both_final.handle()) &&
@@ -180,7 +218,7 @@ void check_operation_read(
                lexical_view.index.size() == 0 &&
                authoritative.status == MdbxCanonicalCensusStatus::Complete &&
                authoritative.units.size() == 1 && authoritative.units.front().id == id &&
-               !lexical_view.index.find_unit_stats(id),
+               !lexical_view.index.find_unit_stats(id) && !missing_publication,
            "matching empty derived sets cannot prove coverage of the primary Chunk");
     both_final.commit();
     by_kind.insert_or_assign(membership.first, membership.second);
