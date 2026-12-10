@@ -27,6 +27,29 @@ namespace agent_memory {
 
     /// Maximum number of knowledge-unit requests in one durable batch.
     inline constexpr std::size_t kMdbxKnowledgeUnitMaxBatchSize = 128;
+    inline constexpr std::size_t kMdbxCanonicalCensusMaxRows = 4096;
+    inline constexpr std::size_t kMdbxCanonicalCensusMaxBytes = 1024U * 1024U;
+
+    struct MdbxCanonicalCensusLimits final {
+        std::size_t max_rows = kMdbxCanonicalCensusMaxRows;
+        std::size_t max_bytes = kMdbxCanonicalCensusMaxBytes;
+    };
+
+    enum class MdbxCanonicalCensusStatus {
+        Complete,
+        BudgetExceeded,
+        UnsupportedLayout
+    };
+
+    struct MdbxCanonicalCensus final {
+        MdbxCanonicalCensusStatus status = MdbxCanonicalCensusStatus::UnsupportedLayout;
+        /// Owned envelopes, including non-active entries. Empty on refusal.
+        std::vector<KnowledgeUnitEnvelope> units;
+        /// In-range index rows inspected; includes the row proving truncation.
+        std::size_t index_rows_examined = 0;
+        /// Charged index/envelope key and value bytes; excludes fixed metadata.
+        std::size_t bytes_examined = 0;
+    };
 
     /// \brief Configuration for the durable M0 knowledge-unit store.
     struct MdbxKnowledgeUnitStoreOptions final {
@@ -131,6 +154,24 @@ namespace agent_memory {
             const mdbxc::Transaction& transaction,
             std::size_t max_payload_bytes = std::numeric_limits<std::size_t>::max(),
             std::size_t* observed_payload_bytes = nullptr
+        ) const;
+
+        /// \brief Reads a bounded scope/kind census for the backend coordinator.
+        ///
+        /// Uses one caller-owned active read-only transaction in this context.
+        /// Complete requires exhausting the prefix; a row beyond max_rows is
+        /// observed without decoding it. Limits apply before copying values or
+        /// decoding envelopes; zero is a literal limit. Legacy packed index rows
+        /// refuse as UnsupportedLayout without migration or full materialization.
+        /// No returned envelope borrows storage or implies current eligibility.
+        /// \throws std::invalid_argument for an invalid scope, kind, budget or
+        /// transaction (foreign, inactive or writable).
+        /// \throws MdbxPersistedMetadataError for inconsistent persisted rows.
+        [[nodiscard]] MdbxCanonicalCensus census_in_transaction(
+            const ScopeId& scope_id,
+            KnowledgeUnitKind kind,
+            const mdbxc::Transaction& transaction,
+            MdbxCanonicalCensusLimits limits = {}
         ) const;
 
         [[nodiscard]] std::optional<KnowledgeUnitId> find_by_content_key(
