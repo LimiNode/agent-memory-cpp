@@ -85,6 +85,10 @@ R2 package and the pinned ADELIA. The comparative fixture:
   proposal (no append, provider, or tool on the recovery path). It also injects
   a returned uncertain outcome and verifies its adapter refuses to re-append.
 
+Separately, on the unmodified ADELIA checkout and the same compiler,
+`adelia.d1_durable_protocol` and `adelia.fixed_workflow_recovery` passed (2/2).
+Those tests used upstream backends, not this adapter.
+
 **Not qualified:** runtime/provider effect recovery, full upstream conformance
 suite over the adapter, ADELIA sessions with a pluggable store, general D1
 inputs, Linux/MSVC/sanitizers, power loss, production or release. At this pin,

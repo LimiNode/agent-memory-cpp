@@ -35,11 +35,15 @@ std::uint8_t hex_digit(char value) {
     return static_cast<std::uint8_t>(value <= '9' ? value - '0' : value - 'a' + 10);
 }
 
+void check_profile(const adelia::CanonicalDigestProfile& profile) {
+    check_name(profile.canonical_profile_id);
+    if (profile.algorithm_id != "sha-256" || profile.algorithm_revision != 1)
+        throw Refusal{FailureCode::schema_mismatch, "unsupported D1 digest algorithm"};
+}
+
 am::QualifiedRecordDigest to_neutral(const QualifiedDigest& value) {
     if (!value.valid()) throw Refusal{FailureCode::invalid_argument, "invalid D1 digest"};
-    check_name(value.profile.canonical_profile_id);
-    if (value.profile.algorithm_id != "sha-256" || value.profile.algorithm_revision != 1)
-        throw Refusal{FailureCode::schema_mismatch, "unsupported D1 digest algorithm"};
+    check_profile(value.profile);
     am::QualifiedRecordDigest result{{value.profile.canonical_profile_id, value.profile.canonical_profile_revision},
         am::RecordDigestAlgorithm::Sha256V1, {}};
     for (std::size_t i = 0; i < result.bytes.size(); ++i)
@@ -73,27 +77,30 @@ am::RecordBatch to_neutral(const d1::DurableBatch& source, const am::ScopeId& sc
     if (source.appends.size() > kMaxMembers || source.expected_heads.size() > kMaxMembers)
         throw Refusal{FailureCode::budget_exceeded, "D1 batch member count exceeds adapter profile"};
     check_name(source.batch_id.value());
-    if (!source.structurally_valid()) throw Refusal{FailureCode::invalid_argument, "invalid D1 batch"};
+    // Bound comparison inputs before D1's general structural checks (including duplicate guards).
+    for (const auto& guard : source.expected_heads) check_name(guard.stream_id.value());
     std::size_t payload_bytes = 0;
     for (const auto& member : source.appends) {
+        check_name(member.stream_id.value());
+        check_profile(member.canonical_profile);
+        check_profile(member.qualified_content_digest.profile);
         if (member.canonical_payload.size() > kMaxMemberBytes ||
             member.canonical_payload.size() > kMaxBatchPayloadBytes - payload_bytes)
             throw Refusal{FailureCode::budget_exceeded, "D1 payload exceeds adapter profile"};
         payload_bytes += member.canonical_payload.size();
     }
+    if (!source.structurally_valid()) throw Refusal{FailureCode::invalid_argument, "invalid D1 batch"};
 
     am::RecordBatch converted{{scope, source.batch_id.value()}, {}, {}};
     converted.expected_heads.reserve(source.expected_heads.size());
     converted.appends.reserve(source.appends.size());
     for (const auto& guard : source.expected_heads) {
-        check_name(guard.stream_id.value());
         if ((guard.next_sequence == 1) == guard.last_digest.has_value())
             throw Refusal{FailureCode::invalid_argument, "inconsistent D1 guard head"};
         converted.expected_heads.push_back(
             {{scope, guard.stream_id.value()}, guard.next_sequence, to_neutral(guard.last_digest)});
     }
     for (const auto& member : source.appends) {
-        check_name(member.stream_id.value());
         if (member.stream_sequence == std::numeric_limits<adelia::Sequence>::max())
             throw Refusal{FailureCode::sequence_exhausted, "last D1 sequence is reserved by the adapter profile"};
         auto digest = to_neutral(member.qualified_content_digest);
