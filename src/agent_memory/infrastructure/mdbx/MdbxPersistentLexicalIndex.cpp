@@ -543,22 +543,6 @@ mdbx_detail::SelectedPersistentLexicalView materialize_selected(
     return view;
 }
 
-MDBX_txn* require_lexical_read_transaction(
-    const MdbxStorageContext& context,
-    const mdbxc::Transaction& transaction
-) {
-    auto* handle = transaction.handle();
-    if(!handle || mdbx_txn_env(handle) != context.connection()->env_handle()) {
-        throw std::invalid_argument("lexical read transaction is inactive or belongs to another environment");
-    }
-    const auto flags = mdbx_txn_flags(handle);
-    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
-       (flags & MDBX_TXN_RDONLY) == 0) {
-        throw std::invalid_argument("lexical capture requires an active read-only transaction");
-    }
-    return handle;
-}
-
 } // namespace
 
 class MdbxPersistentLexicalIndex::Impl final {
@@ -903,13 +887,29 @@ MdbxPersistentLexicalIndexSnapshot MdbxPersistentLexicalIndex::read_snapshot() c
         std::move(view.index), std::move(view.frontier), std::move(transaction_owner)};
 }
 
+void mdbx_detail::require_persistent_read_transaction(
+    const MdbxStorageContext& context,
+    const mdbxc::Transaction& transaction
+) {
+    auto* handle = transaction.handle();
+    auto* env = context.connection()->env_handle();
+    if(!env || !handle || mdbx_txn_env(handle) != env) {
+        throw std::invalid_argument("lexical read transaction is inactive or belongs to another environment");
+    }
+    const auto flags = mdbx_txn_flags(handle);
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
+       (flags & MDBX_TXN_RDONLY) == 0 || mdbx_txn_id(handle) == 0) {
+        throw std::invalid_argument("lexical read requires an active read-only transaction");
+    }
+}
+
 mdbx_detail::OwnedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess::capture(
     const MdbxPersistentLexicalIndex& source,
     const mdbxc::Transaction& transaction
 ) {
     auto& impl = *source.m_impl;
-    auto* handle = require_lexical_read_transaction(*impl.context, transaction);
-    return impl.materialize(impl.read_state_bounded(handle));
+    require_persistent_read_transaction(*impl.context, transaction);
+    return impl.materialize(impl.read_state_bounded(transaction.handle()));
 }
 
 mdbx_detail::SelectedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess::capture_selected(
@@ -918,9 +918,9 @@ mdbx_detail::SelectedPersistentLexicalView mdbx_detail::PersistentLexicalReadAcc
     const std::vector<Token>& query_terms
 ) {
     auto& impl = *source.m_impl;
-    auto* handle = require_lexical_read_transaction(*impl.context, transaction);
+    require_persistent_read_transaction(*impl.context, transaction);
     std::size_t payload_bytes = 0;
-    const auto state = impl.read_state_bounded(handle, &payload_bytes);
+    const auto state = impl.read_state_bounded(transaction.handle(), &payload_bytes);
     auto view = materialize_selected(state, query_terms, payload_bytes);
     const auto fault = std::exchange(impl.statistics_fault, FlatLexicalStatisticsFaultPoint::None);
     if(fault == FlatLexicalStatisticsFaultPoint::None) return view;
