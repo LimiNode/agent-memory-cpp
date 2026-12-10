@@ -116,7 +116,7 @@ The [P4-4 qualification](experiments/2026-11-27-conversation-durable-p4-4.md)
 now records randomized oracle/fault/crash coverage and measured full-fold/cache
 Current results. The
 [2026-12-10 acceptance boundary](conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary)
-records #715 as the Functional Internal Canonical Durable Store candidate,
+records #715 as the Functional Internal Canonical Durable Store integration,
 including the opt-in 65,537-admission bounded read/reopen/replay fixture.
 Optimized Current Serving remains HOLD: state-heavy fresh-process latency
 exceeds the unchanged gate and the full screen is incomplete. This does not

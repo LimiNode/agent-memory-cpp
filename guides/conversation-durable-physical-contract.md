@@ -1,7 +1,7 @@
 # Conversation Phase 4: approved MDBX physical contract (P4-0)
 
-- Status: **P4-1/P4-2/P4-3 INTERNAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
-  #715 is the witness2 functional integration candidate. Optimized serving is
+- Status: **PRIVATE WITNESS2 FUNCTIONAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
+  #715 integrated the internal canonical store at `69bab513`. Optimized serving is
   HOLD; no published durable API or deployed-schema freeze.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
 - Base: integrated Phase 2/3 tree `00cbb85105cb57a5a455dbb0e380238edef74cfa`,

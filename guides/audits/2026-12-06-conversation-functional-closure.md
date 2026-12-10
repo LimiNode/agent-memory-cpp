@@ -1,11 +1,11 @@
 # Conversation Core: proposed functional closure boundary
 
-This is the historical 2026-12-06 proposal and evidence record. The
+The [integration receipt](#2026-12-11-internal-integration-receipt) below records
+the current disposition, **internal functional integration only**. The
 [2026-12-10 Phase 4 owner decision](../conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary)
-now governs the separate functional, serving, API and deployment/release
-acceptance paths; the evidence below does not accept a later tree.
+governs the separate functional, serving, API and deployment/release paths.
 
-Status: **HOLD for owner decision.** This qualification candidate starts at
+The historical 2026-12-06 qualification candidate started at
 #706 `adfab8e7f7d038c509e1fd5a41de40f160b95c49` and merges current main
 `07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5` ordinarily. The merge
 `8ad1b0d3e798a1cc1cfe3b230ed558b6b4b2b985` changes only README and Memorilla
@@ -13,7 +13,25 @@ documentation relative to #706; runtime, tests, package definitions and
 dependency pins are unchanged. #708 and #711 are not ancestors and their
 companion DBIs, publishers and serving mechanisms are not included.
 
-## What this proposal does and does not change
+## 2026-12-11 internal integration receipt
+
+| Item | Exact identity / disposition |
+| --- | --- |
+| Source candidate | `eb25c2a9295cc8405ca7f802931b429eeeb82e89` from #715, including the #717 ordinary merge |
+| Main merge | `69bab5134cee6bb33e4804403f695f31dfd52d38`, parents `07b2039e` and `eb25c2a9` |
+| Reviewed and integrated tree | Both `c93bd61cfdc369341cfb34c923918b0b634f3037` |
+| Source checks | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48643604392): 32 passed, two skipped. [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48643604600): all six passed after the macOS retry. Independent final review passed. |
+| Post-main checks | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48667370490) and [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48667370508) started for the exact main merge; their results are separate from the source checks. |
+
+#706 and #717 are ancestors; #708, #711, #716 and #719 are not included.
+Source-bound local qualification carries only for unchanged inputs;
+relative to `ee024d4e`, all differences are six Markdown files and two Python
+qualification files. No fresh sanitizer run is implied. The functional merge
+does not pass the Optimized Current gates, close formal P4-5, publish the
+durable API, authorize existing-data activation, migration or release, or
+resolve [#691](https://github.com/LimiNode/agent-memory-cpp/issues/691).
+
+## Historical proposal and evidence
 
 Owners: [Phase 4 plan](../conversation-durable-store-phase4-plan.md#ordered-slices-and-concrete-acceptance-fixtures),
 [physical contract](../conversation-durable-physical-contract.md),
