@@ -8,6 +8,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceManifestReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include <mdbx_containers/common.hpp>
 
@@ -105,6 +106,12 @@ void check_operation_read(
     const auto point = ProjectionReadAccess::find_original(projections, scope, id, unit.revision,
                                                           read, 16384);
     expect(point && point->body == expected_bytes, "same-T0 point read did not return Original");
+    const auto manifest = ResourceManifestReadAccess::find_bounded(
+        manifests, revision.resource_id, read, 16384, 16);
+    expect(manifest && manifest->revision.generation == revision.generation &&
+               manifest->revision.body_digest &&
+               manifest->revision.body_digest->bytes == revision.body_digest.bytes,
+           "same-T0 manifest did not bind the exact resource revision");
     const auto window = score_selected_persistent_lexical_window(
         lexical, read, RetrievalQuery{"authoritative", std::nullopt, 1, {}}, tokenizer, rank);
     expect(window.completeness == PersistentLexicalCandidateCompleteness::Complete &&
@@ -132,6 +139,22 @@ void check_operation_read(
                verified.bytes == expected_bytes,
            "stable composition did not retain the exact typed source evidence");
     final_read.commit();
+
+    expect(lexical.erase(id), "publication gap control did not remove the persisted lexical row");
+    auto gap_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto gap_t0 = mdbx_txn_id(gap_read.handle());
+    const auto still_canonical = units.census_in_transaction(scope, KnowledgeUnitKind::Chunk, gap_read, {2, 16384});
+    const auto missing_lexical = score_selected_persistent_lexical_window(
+        lexical, gap_read, RetrievalQuery{"authoritative", std::nullopt, 1, {}}, tokenizer, rank);
+    gap_read.commit();
+    auto gap_final = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    expect(gap_t0 == mdbx_txn_id(gap_final.handle()) &&
+               still_canonical.status == MdbxCanonicalCensusStatus::Complete &&
+               still_canonical.units.size() == 1 && still_canonical.units.front().id == id &&
+               missing_lexical.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+               missing_lexical.candidates.empty(),
+           "control must distinguish a complete lexical window from a complete canonical query");
+    gap_final.commit();
 }
 
 } // namespace
