@@ -8,6 +8,7 @@
 
 #include <map>
 #include <optional>
+#include <string_view>
 
 namespace mdbxc {
 class Transaction;
@@ -111,19 +112,31 @@ void require_persistent_read_transaction(
     const PersistentLexicalCandidateOptions& options,
     SelectiveLexicalReadWork* work = nullptr);
 
+struct PersistentLexicalAdmissionLimits final {
+    std::size_t unit_payload_bytes = 0;
+    std::size_t projection_payload_bytes = 0;
+    std::size_t manifest_payload_bytes = 0;
+    std::size_t manifest_records = 0;
+};
+
 // Revalidates one full persistent observation in the supplied operation
-// snapshot. Stores must name the same canonical namespace and environment.
-// Neither admission nor the owning result proves coverage, authority or CAS
-// bytes. The coordinator retains the original full version observation.
+// snapshot. All stores must match the configured canonical DBI prefix and
+// context. The caller must select the lexical index from that same profile.
+// Limits are literal per candidate, before materialization; exceeding one
+// throws ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale. The caller
+// retains the original full version observation and owns the query budget.
+// Neither admission nor its output proves coverage, authority or CAS bytes.
 [[nodiscard]] RevisionBoundRetrievalResult admit_persistent_lexical_candidate_in_transaction(
     const PersistentLexicalCandidate& candidate,
     const ScopeId& scope,
     const MdbxStorageContext& context,
+    std::string_view table_prefix,
     const MdbxKnowledgeUnitStore& units,
     const MdbxProjectionStore& projections,
     const MdbxResourceManifestStorage& manifests,
     const mdbxc::Transaction& transaction,
-    const ProjectionAwareLexicalRetrieverOptions& options);
+    const ProjectionAwareLexicalRetrieverOptions& options,
+    PersistentLexicalAdmissionLimits limits);
 
 } // namespace mdbx_detail
 } // namespace agent_memory

@@ -2,14 +2,16 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxKnowledgeUnitReadInternal.hpp"
 #include "MdbxKnowledgeUnitStore.hpp"
 #include "MdbxPersistentLexicalReadInternal.hpp"
+#include "MdbxProjectionReadInternal.hpp"
 #include "MdbxProjectionStore.hpp"
+#include "MdbxResourceManifestReadInternal.hpp"
 #include "MdbxResourceManifestStorage.hpp"
 
 #include <mdbx_containers/KeyValueTable.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -48,6 +50,26 @@ RevisionBoundRetrievalResult stale(
     return result;
 }
 
+RevisionBoundRetrievalResult canonical_summary(
+    const KnowledgeUnitEnvelope& unit, const SourceRefSummary& source, float score
+) {
+    const auto& revision = *source.resource_revision;
+    RevisionBoundRetrievalResult result;
+    result.knowledge_unit_id = unit.id;
+    result.scope_id = unit.scope_id;
+    result.projection_kind = ProjectionKind::Original;
+    result.unit_revision = unit.revision;
+    result.root_resource_id = revision.resource_id;
+    result.root_generation = revision.generation;
+    result.root_digest = revision.body_digest;
+    result.source = source;
+    result.score = score;
+    result.text = unit.primary_text;
+    result.freshness = RevisionBoundFreshness::Current;
+    result.materialization = RevisionBoundMaterialization::SummaryOnly;
+    return result;
+}
+
 RevisionBoundRetrievalResult admit_in_transaction(
     const ProjectionAwareLexicalCandidate& candidate,
     const ScopeId& scope,
@@ -55,8 +77,7 @@ RevisionBoundRetrievalResult admit_in_transaction(
     const MdbxProjectionStore& projections,
     const MdbxResourceManifestStorage& manifests,
     const mdbxc::Transaction& transaction,
-    const ProjectionAwareLexicalRetrieverOptions& options,
-    const PersistentLexicalCandidate* persistent = nullptr
+    const ProjectionAwareLexicalRetrieverOptions& options
 ) {
     if(!is_valid_revision_bound_candidate_identity(candidate)) {
         return unavailable(scope, candidate.score);
@@ -64,7 +85,6 @@ RevisionBoundRetrievalResult admit_in_transaction(
     const auto unit = units.find_in_transaction(candidate.knowledge_unit_id,
                                                 transaction);
     if(!unit || unit->scope_id != scope ||
-       (persistent && unit->id != candidate.knowledge_unit_id) ||
        unit->lifecycle_state != KnowledgeUnitLifecycleState::Active) {
         return stale(scope, candidate.score, candidate.knowledge_unit_id,
                      candidate.unit_revision);
@@ -74,24 +94,12 @@ RevisionBoundRetrievalResult admit_in_transaction(
                      unit->revision);
     }
     const OriginalProjectionListReader read_projections =
-        [&projections, &transaction, persistent](
+        [&projections, &transaction](
             const ScopeId& scope_id,
             const KnowledgeUnitId& unit_id,
             ProjectionKind kind
         ) {
-            auto observed = projections.list_in_transaction(
-                scope_id, unit_id, transaction, kind);
-            if(persistent) {
-                // Feed only the exact persisted observation to the shared
-                // canonical Original validator. This does not bypass its
-                // version, body or manifest publication checks.
-                observed.erase(std::remove_if(observed.begin(), observed.end(),
-                    [persistent](const SearchProjection& projection) {
-                        return !mdbx_detail::same_projection_version(
-                            projection.version, persistent->projection_version);
-                    }), observed.end());
-            }
-            return observed;
+            return projections.list_in_transaction(scope_id, unit_id, transaction, kind);
         };
     const OriginalManifestReader read_manifest =
         [&manifests, &transaction](const ResourceId& resource_id) {
@@ -106,9 +114,6 @@ RevisionBoundRetrievalResult admit_in_transaction(
        !is_valid_source_ref_summary(unit->sources.front()) ||
        unit->sources.front().reference_mode != SourceReferenceMode::RevisionBoundQuote ||
        !unit->sources.front().resource_revision) {
-        if(persistent) {
-            return stale(scope, candidate.score, unit->id, unit->revision);
-        }
         auto result = unavailable(scope, candidate.score);
         result.knowledge_unit_id = unit->id;
         result.unit_revision = unit->revision;
@@ -119,10 +124,6 @@ RevisionBoundRetrievalResult admit_in_transaction(
 
     const auto& source = unit->sources.front();
     const auto& source_revision = *source.resource_revision;
-    if(persistent && (persistent->resource_id != source_revision.resource_id ||
-                      persistent->resource_generation != source_revision.generation)) {
-        return stale(scope, candidate.score, unit->id, unit->revision);
-    }
     const auto manifest = manifests.find_manifest_in_transaction(
         source.resource_id, transaction);
     if(!manifest || !is_active_resource_manifest(*manifest) ||
@@ -138,20 +139,7 @@ RevisionBoundRetrievalResult admit_in_transaction(
         return result;
     }
 
-    RevisionBoundRetrievalResult result;
-    result.knowledge_unit_id = unit->id;
-    result.scope_id = unit->scope_id;
-    result.projection_kind = ProjectionKind::Original;
-    result.unit_revision = unit->revision;
-    result.root_resource_id = manifest->revision.resource_id;
-    result.root_generation = manifest->revision.generation;
-    result.root_digest = manifest->revision.body_digest;
-    result.source = source;
-    result.score = candidate.score;
-    result.text = unit->primary_text;
-    result.freshness = RevisionBoundFreshness::Current;
-    result.materialization = RevisionBoundMaterialization::SummaryOnly;
-    return result;
+    return canonical_summary(*unit, source, candidate.score);
 }
 
 } // namespace
@@ -160,26 +148,68 @@ RevisionBoundRetrievalResult mdbx_detail::admit_persistent_lexical_candidate_in_
     const PersistentLexicalCandidate& candidate,
     const ScopeId& scope,
     const MdbxStorageContext& context,
+    std::string_view table_prefix,
     const MdbxKnowledgeUnitStore& units,
     const MdbxProjectionStore& projections,
     const MdbxResourceManifestStorage& manifests,
     const mdbxc::Transaction& transaction,
-    const ProjectionAwareLexicalRetrieverOptions& options
+    const ProjectionAwareLexicalRetrieverOptions& options,
+    PersistentLexicalAdmissionLimits limits
 ) {
     require_persistent_read_transaction(context, transaction);
-    if(scope.empty() || !is_valid_revision_bound_candidate_identity(candidate.identity) ||
-       !std::isfinite(candidate.identity.score)) {
+    if(table_prefix.empty() || !KnowledgeUnitReadAccess::matches_namespace(units, context, table_prefix) ||
+       !ProjectionReadAccess::matches_namespace(projections, context, table_prefix) ||
+       !ResourceManifestReadAccess::matches_namespace(manifests, context, table_prefix)) {
+        throw std::invalid_argument("persistent admission requires stores in the declared canonical namespace");
+    }
+    const auto& identity = candidate.identity;
+    if(scope.empty() || !is_valid_revision_bound_candidate_identity(identity) || !std::isfinite(identity.score)) {
         return unavailable(scope, 0.0F);
     }
     if(candidate.scope_id != scope || candidate.resource_id.empty() ||
        candidate.resource_generation == 0 ||
        !is_valid_projection_version(candidate.projection_version) ||
-       candidate.projection_version.unit_revision_at_build != candidate.identity.unit_revision) {
-        return stale(scope, candidate.identity.score, candidate.identity.knowledge_unit_id,
-                     candidate.identity.unit_revision);
+       candidate.projection_version.unit_revision_at_build != identity.unit_revision) {
+        return stale(scope, identity.score, identity.knowledge_unit_id, identity.unit_revision);
     }
-    return admit_in_transaction(candidate.identity, scope, units, projections, manifests,
-                                transaction, options, &candidate);
+
+    try {
+        const auto unit = KnowledgeUnitReadAccess::find_bounded(
+            units, identity.knowledge_unit_id, transaction, limits.unit_payload_bytes);
+        if(!unit || unit->scope_id != scope || unit->lifecycle_state != KnowledgeUnitLifecycleState::Active) {
+            return stale(scope, identity.score, identity.knowledge_unit_id, identity.unit_revision);
+        }
+        const auto not_current = [&] { return stale(scope, identity.score, unit->id, unit->revision); };
+        if(unit->revision != identity.unit_revision || unit->sources.size() != 1) return not_current();
+        const auto& source = unit->sources.front();
+        if(!is_valid_source_ref_summary(source) || source.reference_mode != SourceReferenceMode::RevisionBoundQuote ||
+           !source.resource_revision || source.resource_id != candidate.resource_id ||
+           source.resource_revision->generation != candidate.resource_generation) {
+            return not_current();
+        }
+
+        const OriginalProjectionListReader read_projection = [&](const ScopeId& id_scope, const KnowledgeUnitId& id,
+                                                                  ProjectionKind) {
+            auto projection = ProjectionReadAccess::find_original(
+                projections, id_scope, id, candidate.projection_version.projection_revision,
+                transaction, limits.projection_payload_bytes);
+            std::vector<SearchProjection> match;
+            if(projection && same_projection_version(projection->version, candidate.projection_version)) {
+                match.push_back(std::move(*projection));
+            }
+            return match;
+        };
+        const OriginalManifestReader read_manifest = [&](const ResourceId& resource) {
+            return ResourceManifestReadAccess::find_bounded(
+                manifests, resource, transaction, limits.manifest_payload_bytes, limits.manifest_records);
+        };
+        if(!has_current_original_projection_with_readers(*unit, read_projection, read_manifest, options)) {
+            return not_current();
+        }
+        return canonical_summary(*unit, source, identity.score);
+    } catch(const std::length_error& error) {
+        throw ProjectionAwareLexicalRetrievalBudgetExceeded(error.what());
+    }
 }
 
 MdbxSnapshotRevisionBoundRetriever::MdbxSnapshotRevisionBoundRetriever(

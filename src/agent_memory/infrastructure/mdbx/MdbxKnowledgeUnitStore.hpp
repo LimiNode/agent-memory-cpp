@@ -25,6 +25,10 @@ class Transaction;
 
 namespace agent_memory {
 
+    namespace mdbx_detail {
+        struct KnowledgeUnitReadAccess;
+    }
+
     /// Maximum number of knowledge-unit requests in one durable batch.
     inline constexpr std::size_t kMdbxKnowledgeUnitMaxBatchSize = 128;
     inline constexpr std::size_t kMdbxCanonicalCensusMaxRows = 4096;
@@ -198,6 +202,7 @@ namespace agent_memory {
     private:
         class Impl;
         std::unique_ptr<Impl> m_impl;
+        friend struct mdbx_detail::KnowledgeUnitReadAccess;
     };
 
 } // namespace agent_memory
