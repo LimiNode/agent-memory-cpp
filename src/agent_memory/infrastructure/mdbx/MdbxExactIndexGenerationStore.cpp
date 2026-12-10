@@ -1,4 +1,4 @@
-#include "MdbxExactIndexGenerationStore.hpp"
+#include "MdbxExactIndexGenerationStoreInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 #include "MdbxKnowledgeUnitStore.hpp"
@@ -156,6 +156,12 @@ std::string binding_for(const KnowledgeUnitEnvelope& unit, const SearchProjectio
     field(out, digest(projection.body));
     return out;
 }
+
+void sort_hits(std::vector<ExactIndexHit>& hits) {
+    std::sort(hits.begin(), hits.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
+        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
+    });
+}
 } // namespace
 
 struct ExactIndexGenerationData final {
@@ -286,6 +292,34 @@ public:
             fail(Failure::Corrupt, "generation completion checksum mismatch");
         return data;
     }
+
+    std::shared_ptr<ExactIndexGenerationData> load_selected(
+        const std::string& encoded_descriptor, const mdbxc::Transaction& txn) const {
+        const auto selected = table.find(key("", 'a'), txn);
+        if(!selected) fail(Failure::NotFound, "no active exact generation");
+        auto data = load(*selected, txn, false, true);
+        if(encode_descriptor(data->descriptor) != encoded_descriptor)
+            fail(Failure::Incompatible, "selected descriptor mismatch");
+        return data;
+    }
+
+    std::vector<ExactIndexHit> score_current(
+        const ExactIndexGenerationData& data, const std::vector<float>& vector,
+        const mdbxc::Transaction& txn,
+        const std::function<bool(const KnowledgeUnitEnvelope&)>* authorize) const {
+        std::vector<ExactIndexHit> result;
+        for(const auto& row : data.rows) {
+            auto evidence = current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
+            if(!evidence || evidence->second != row.binding || (authorize && !(*authorize)(evidence->first))) continue;
+            double score = 0;
+            for(std::size_t i = 0; i < vector.size(); ++i) {
+                const double a = vector[i], b = row.input.values[i];
+                score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
+            }
+            result.push_back(ExactIndexHit{std::move(evidence->first), score});
+        }
+        return result;
+    }
 };
 
 IndexGenerationError::IndexGenerationError(IndexGenerationFailure code, const std::string& message)
@@ -372,10 +406,7 @@ void MdbxExactIndexGenerationStore::activate(const std::string& generation, cons
 ExactIndexGenerationSnapshot MdbxExactIndexGenerationStore::pin(const ExactIndexSpaceDescriptor& expected) const {
     const auto encoded = encode_descriptor(expected);
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    const auto selected = m_impl->table.find(m_impl->key("", 'a'), txn);
-    if(!selected) fail(Failure::NotFound, "no active exact generation");
-    const auto data = m_impl->load(*selected, txn, false, true);
-    if(encode_descriptor(data->descriptor) != encoded) fail(Failure::Incompatible, "selected descriptor mismatch");
+    const auto data = m_impl->load_selected(encoded, txn);
     txn.commit(); return ExactIndexGenerationSnapshot{data};
 }
 std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndexGenerationSnapshot& snapshot,
@@ -390,25 +421,33 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
     if(scope != data.descriptor.scope_id) fail(Failure::Incompatible, "query scope mismatch");
     validate_vector(vector, data.descriptor);
     if(limit == 0) return {};
-    std::vector<ExactIndexHit> result;
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    for(const auto& row : data.rows) {
-        auto current = m_impl->current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
-        if(!current || current->second != row.binding || !authorize(current->first)) continue;
-        double score = 0;
-        for(std::size_t i = 0; i < vector.size(); ++i) {
-            const double a = vector[i], b = row.input.values[i];
-            score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
-        }
-        result.push_back(ExactIndexHit{std::move(current->first), score});
-    }
+    auto result = m_impl->score_current(data, vector, txn, &authorize);
     txn.commit();
-    std::sort(result.begin(), result.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
-        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
-    });
+    sort_hits(result);
     if(result.size() > limit) result.resize(limit);
     return result;
 }
+
+MdbxExactDotCapture MdbxExactDotReadAccess::capture(
+    const MdbxExactIndexGenerationStore& store, const mdbxc::Transaction& txn,
+    const ExactIndexSpaceDescriptor& expected, const std::vector<float>& vector) {
+    const auto& impl = *store.m_impl;
+    const auto handle = txn.handle();
+    const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0 ||
+       mdbx_txn_env(handle) != impl.context->connection()->env_handle() || mdbx_txn_id(handle) == 0) {
+        fail(Failure::InvalidInput, "capture requires an active read-only transaction from the exact index environment");
+    }
+    if(expected.metric != "dot") fail(Failure::Incompatible, "capture requires the exact dot descriptor");
+    const auto encoded = encode_descriptor(expected);
+    validate_vector(vector, expected);
+    const auto data = impl.load_selected(encoded, txn);
+    auto hits = impl.score_current(*data, vector, txn, nullptr);
+    sort_hits(hits);
+    return {data->generation, data->frontier, data->rows.size(), std::move(hits)};
+}
+
 void MdbxExactIndexGenerationStore::set_before_activation_commit_hook_for_testing(std::function<void()> hook) {
     m_impl->before_commit = std::move(hook);
 }
