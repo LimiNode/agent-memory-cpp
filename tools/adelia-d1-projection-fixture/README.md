@@ -14,15 +14,26 @@ workflow/attempt/workflow batch with a guard-only authority head. Independent
 consumer processes recover the closed log, read the exact selected positions
 and check complete original membership before publishing any projection.
 
-The fixed selection binds one synthetic origin namespace and supplies
-owner-retained original expected heads and member positions. D1 public exact
-reads can verify the positions and the original ordered membership, but **do
-not return the original guard list** or enumerate complete committed batches.
-The guards here are deterministic fixture inputs, not information discovered
-or verified independently by the exporter. A real mode-A producer needs an
-authoritative export/outbox containing those operands (or qualifying another
-publication representation). The fixture does not parse the D1 file wire
-format to fill this gap.
+The host provides a **trusted retained original proposal** separately from
+the caller's selection. Here it is reconstructed from fixed fixture inputs,
+not retrieved from a durable sidecar. Before first admission, the fixture
+compares the complete ordered guard list with that original and compares
+D1-confirmed members with its exact positions, digests and bytes. A negative
+control omits only the guard-only authority head before the destination has
+the batch; the original membership remains valid, but publication is refused.
+D1 public exact reads **do not return the original guard list**. The fixture
+does not claim that member evidence authenticates guards or parse private
+D1 file bytes to fill the gap.
+
+Proposed upstream seam for discussion: a bounded committed-batch lookup by
+exact `DurableBatchId`, with an indivisible bounded ordered list of original
+expected heads (including guard-only heads) and a bounded ordered member
+page/continuation bound to that same receipt. Refuse when either evidence
+budget or verified recovery state is insufficient; report a missing commit
+only when the source has verified absence. Do not return an empty guard list
+for an unknown or unreadable receipt. D1 retains ownership of recovery and
+proposal encoding. This seam is not available in the pinned upstream and
+does not block a future R3/B adapter.
 
 ## Run from the repository root
 

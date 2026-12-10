@@ -65,8 +65,7 @@ d1::DurableBatch transition() {
 }
 
 struct SelectedBatch final {
-    // The host retains guards and member positions from the proposal. D1 exact
-    // reads recover the member order/count, not the original CAS guard list.
+    // A caller's selection is not evidence that these guards were committed.
     d1::DurableBatchId id;
     std::vector<d1::ExpectedStreamHead> guards;
     std::vector<d1::ReadRequest> members;
@@ -127,12 +126,30 @@ bool same_committed_batch(const am::IDurableRecordStore& store,
     return true;
 }
 
+bool matches_retained_proposal(
+    const SelectedBatch& selection, const d1::DurableBatch& retained_original
+) {
+    if (selection.id != retained_original.batch_id || selection.members.empty() ||
+        selection.members.size() > max_members || selection.guards.size() > max_members ||
+        selection.members.size() != retained_original.appends.size() ||
+        selection.guards.size() != retained_original.expected_heads.size()) return false;
+    for (std::size_t i = 0; i < selection.guards.size(); ++i) {
+        const auto& supplied = selection.guards[i];
+        const auto& retained = retained_original.expected_heads[i];
+        if (supplied.stream_id != retained.stream_id || supplied.next_sequence != retained.next_sequence ||
+            !(digest(supplied.last_digest) == digest(retained.last_digest))) return false;
+    }
+    return true;
+}
+
 std::optional<am::RecordBatch> collect(const d1::LocalFileDurableStore& store,
-                                      const SelectedBatch& selection) {
-    if (selection.members.empty() || selection.members.size() > max_members ||
-        selection.guards.size() > max_members) return std::nullopt;
-    am::RecordBatch batch{{scope, selection.id.value()}, {}, {}};
-    for (const auto& guard : selection.guards)
+                                      const SelectedBatch& selection,
+                                      const d1::DurableBatch& retained_original) {
+    // A fixture-owned original proposal models a trusted producer sidecar.
+    // D1 exact reads alone do not authenticate the guard list.
+    if (!matches_retained_proposal(selection, retained_original)) return std::nullopt;
+    am::RecordBatch batch{{scope, retained_original.batch_id.value()}, {}, {}};
+    for (const auto& guard : retained_original.expected_heads)
         batch.expected_heads.push_back(
             {{scope, guard.stream_id.value()}, guard.next_sequence, digest(guard.last_digest)});
     std::size_t charged = 0;
@@ -143,10 +160,16 @@ std::optional<am::RecordBatch> collect(const d1::LocalFileDurableStore& store,
             !read.value().record || !read.value().batch_membership) return std::nullopt;
         const auto& item = *read.value().record;
         const auto& membership = *read.value().batch_membership;
+        const auto& retained_item = retained_original.appends[i];
         if (membership.batch_id != selection.id || membership.record_index != i ||
             membership.record_count != selection.members.size() || !item.structurally_valid() ||
             item.stream_id != requested.stream_id || item.stream_sequence != requested.stream_sequence ||
-            item.canonical_payload.size() > max_payload_bytes - charged) return std::nullopt;
+            item.canonical_payload.size() > max_payload_bytes - charged ||
+            item.stream_id != retained_item.stream_id || item.stream_sequence != retained_item.stream_sequence ||
+            item.canonical_payload != retained_item.canonical_payload ||
+            !(digest(item.qualified_content_digest) == digest(retained_item.qualified_content_digest)) ||
+            !(digest(item.storage_predecessor) == digest(retained_item.storage_predecessor)))
+            return std::nullopt;
         charged += item.canonical_payload.size();
         const auto* begin = reinterpret_cast<const std::uint8_t*>(item.canonical_payload.data());
         batch.appends.push_back({{{scope, item.stream_id.value()}, item.stream_sequence},
@@ -159,8 +182,8 @@ std::optional<am::RecordBatch> collect(const d1::LocalFileDurableStore& store,
 enum class Projection { Published, AlreadyPublished, Refused };
 
 Projection project(const d1::LocalFileDurableStore& source, const SelectedBatch& selection,
-                   am::IDurableRecordStore& target) {
-    const auto found = collect(source, selection);
+                   const d1::DurableBatch& retained_original, am::IDurableRecordStore& target) {
+    const auto found = collect(source, selection, retained_original);
     if (!found) return Projection::Refused;
     const auto existing = target.lookup_commit(found->id);
     if (existing.status == am::RecordReadStatus::Found) {
@@ -191,9 +214,11 @@ void produce(const std::filesystem::path& path) {
 void verify_projection(const std::filesystem::path& path) {
     d1::LocalFileDurableStore source{path, {4096, 65536, false}};
     am::InMemoryDurableRecordStore target{{scope}};
-    const auto first = select(seed());
-    const auto second = select(transition());
-    require(project(source, first, target) == Projection::Refused,
+    const auto retained_first = seed();
+    const auto retained_second = transition();
+    const auto first = select(retained_first);
+    const auto second = select(retained_second);
+    require(project(source, first, retained_first, target) == Projection::Refused,
             "unavailable D1 projected an authoritative empty observation");
     require(target.lookup_commit({scope, seed_id.value()}).status == am::RecordReadStatus::NotFound,
             "unavailable source changed the target");
@@ -203,33 +228,44 @@ void verify_projection(const std::filesystem::path& path) {
             report.tail == d1::LocalFileTailDisposition::Clean &&
             report.committed_batches == 2 && report.committed_records == 4,
             "D1 recovery did not confirm the entire fixture");
-    require(project(source, first, target) == Projection::Published, "authority seed was not projected");
+    require(project(source, first, retained_first, target) == Projection::Published,
+            "authority seed was not projected");
 
     auto incomplete = second;
     incomplete.members.pop_back();
-    require(project(source, incomplete, target) == Projection::Refused,
+    require(project(source, incomplete, retained_second, target) == Projection::Refused,
             "an incomplete membership was accepted");
     auto missing = second;
     missing.members.back().stream_sequence = 3;
-    require(project(source, missing, target) == Projection::Refused, "an absent D1 member was accepted");
+    require(project(source, missing, retained_second, target) == Projection::Refused,
+            "an absent D1 member was accepted");
+    require(static_cast<bool>(collect(source, second, retained_second)),
+            "omitted-guard control did not begin with valid D1 membership");
+    auto omitted_guard = second;
+    require(omitted_guard.guards.back().stream_id == authority, "fixture lacks its authority head");
+    omitted_guard.guards.pop_back();
+    require(project(source, omitted_guard, retained_second, target) == Projection::Refused,
+            "valid membership alone was used to admit an incomplete original guard list");
     auto changed_guard = second;
     changed_guard.guards.back().next_sequence = 1;
     changed_guard.guards.back().last_digest.reset();
-    require(project(source, changed_guard, target) == Projection::Refused,
+    require(project(source, changed_guard, retained_second, target) == Projection::Refused,
             "stale guard-only authority was ignored");
     require(target.lookup_commit({scope, transition_id.value()}).status == am::RecordReadStatus::NotFound &&
             target.read_exact({{scope, workflow.value()}, 1}).status == am::RecordReadStatus::NotFound,
             "refused publication left partial workflow evidence");
-    require(project(source, second, target) == Projection::Published, "verified D1 batch was not projected");
-    require(project(source, second, target) == Projection::AlreadyPublished, "verified replay was not idempotent");
+    require(project(source, second, retained_second, target) == Projection::Published,
+            "verified D1 batch was not projected");
+    require(project(source, second, retained_second, target) == Projection::AlreadyPublished,
+            "verified replay was not idempotent");
 
-    require(project(source, changed_guard, target) == Projection::Refused,
+    require(project(source, changed_guard, retained_second, target) == Projection::Refused,
             "replay accepted a different guard-only operand");
 
     am::InMemoryDurableRecordStore divergent{{scope}};
-    require(project(source, first, divergent) == Projection::Published,
+    require(project(source, first, retained_first, divergent) == Projection::Published,
             "could not prepare comparison destination");
-    auto conflict = collect(source, second);
+    auto conflict = collect(source, second, retained_second);
     require(static_cast<bool>(conflict), "could not verify comparison batch");
     auto& changed_attempt = conflict->appends[1];
     changed_attempt.canonical_payload = {0x8f};
@@ -237,7 +273,7 @@ void verify_projection(const std::filesystem::path& path) {
         {changed_attempt.canonical_payload.data(), changed_attempt.canonical_payload.size()});
     require(divergent.append_batch(*conflict) == am::RecordMutationStatus::Committed,
             "could not prepare divergent receipt with its original batch ID");
-    require(project(source, second, divergent) == Projection::Refused,
+    require(project(source, second, retained_second, divergent) == Projection::Refused,
             "replay accepted a receipt with different canonical bytes");
 
     const auto raw = value(source.read({attempt, 1}), "D1 opaque payload read failed");
