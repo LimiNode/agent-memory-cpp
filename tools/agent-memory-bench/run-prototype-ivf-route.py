@@ -36,13 +36,19 @@ def bounded_document_scores(documents: np.memmap, candidates: np.ndarray,
         values /= np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-30)
         scores = values @ query
         take = min(limit, scores.size)
-        local = np.argpartition(-scores, take - 1)[:take]
+        # Use the same total order before both truncations. Sorting survivors
+        # of a score-only partition cannot recover a discarded cutoff tie.
+        local = np.lexsort((chunk_ids, -scores))[:take]
         merged_ids = np.concatenate((best_ids, chunk_ids[local]))
         merged_scores = np.concatenate((best_scores, scores[local]))
         order = np.lexsort((merged_ids, -merged_scores))[:limit]
         best_ids = merged_ids[order]
         best_scores = merged_scores[order]
     return best_ids, best_scores
+
+
+def posting_union(postings: list[list[int]], cells: np.ndarray) -> np.ndarray:
+    return np.asarray(sorted({doc for cell in cells for doc in postings[int(cell)]}), dtype="int32")
 
 
 def self_test() -> None:
@@ -52,12 +58,27 @@ def self_test() -> None:
     ids = np.argsort(-scores, kind="stable")[:2]
     if ids.tolist() != [0, 2] or not np.all(np.isfinite(scores)):
         raise AssertionError("prototype route self-test differs")
-    # The bounded posting selection must be score-first, not ID-first.
-    candidate_ids = np.asarray([9, 1, 7], dtype="int32")
-    candidate_scores = np.asarray([0.1, 0.9, 0.8], dtype="float32")
-    bounded = np.lexsort((candidate_ids, -candidate_scores))[:2]
-    if candidate_ids[bounded].tolist() != [1, 7]:
-        raise AssertionError("prototype route score-bound self-test differs")
+    # Axis vectors have exact, independent scores under the chosen query.
+    documents = np.asarray([[0, 1], [0, -1], [1, 0], [1, 0], [-1, 0],
+                            [1, 0], [0, 1], [1, 0]], dtype="float32")
+    direct_ids = np.arange(4, dtype="int32")
+    cutoff_ids, _ = bounded_document_scores(documents, direct_ids, queries[0], 1, 4)
+    if cutoff_ids.tolist() != [2]:
+        raise AssertionError(f"tied local cutoff kept {cutoff_ids.tolist()}, expected [2]")
+    expected_scores = [0, 0, 1, 1, -1, 1, 0, 1]
+    postings = [[3, 5, 0, 2], [6, 2, 4, 7], [5, 1, 3]]
+    cells = np.asarray([1, 2, 0])
+    candidates = posting_union(postings, cells)
+    if candidates.tolist() != list(range(8)):
+        raise AssertionError("probe union must deduplicate before local top-K")
+    for ordering in (candidates, candidates[::-1]):
+        oracle = sorted(ordering.tolist(), key=lambda i: (-expected_scores[i], i))
+        for tile in (1, 2, 3, 4, 8):
+            for limit in (1, 2, 3, 4, 5, 8):
+                top, values = bounded_document_scores(documents, ordering, queries[0], limit, tile)
+                expected = oracle[:limit]
+                if top.tolist() != expected or values.tolist() != [expected_scores[i] for i in expected]:
+                    raise AssertionError(f"wrong cutoff for tile={tile}, limit={limit}: {top.tolist()}")
     print("prototype-ivf route self-test PASS")
 
 
@@ -115,7 +136,7 @@ def main() -> None:
     raw_counts = []
     for query_index in range(query_count):
         cells = np.argsort(-centroid_scores[query_index], kind="stable")[: min(args.nprobe, args.nlist)]
-        candidates = np.asarray(sorted({doc for cell in cells for doc in postings[int(cell)]}), dtype="int32")
+        candidates = posting_union(postings, cells)
         if candidates.size == 0:
             raise RuntimeError("prototype route selected no postings")
         raw_counts.append(int(candidates.size))
