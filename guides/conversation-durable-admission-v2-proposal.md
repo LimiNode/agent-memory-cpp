@@ -207,8 +207,9 @@ on each call, own results and retain no MDBX txn/view. `ConversationStoreAccess`
 is trusted host input, not an authentication token or ACL engine; the host
 obtains current permissions before calling the library.
 No cast/mutable escape or artificial `append()` implementation is introduced.
-Durable exposure stays internal until all three reads, especially Current, are
-real and qualified; no fake empty/Complete/NotFound/Unsupported read result.
+Durable exposure stays internal until all three reads are implemented and
+functionally qualified. Serving qualification is a separate gate; no fake
+empty/Complete/NotFound/Unsupported read result or latency promise.
 
 Continuations are owning, instance-bound values. They contain no MDBX
 transaction, connection or borrowed view, so destroying one after its
@@ -231,12 +232,12 @@ does not add a second conversation model or expose the MDBX implementation.
 
 | Concern | Decision | Contract boundary |
 | --- | --- | --- |
-| Create/open a store | EXTEND later | Add an owning factory/options layer only after the internal candidate has a separate public-API review; this proposal does not invent a factory name or promise a durable backend. |
+| Create/open a profile | EXTEND later | [Section 7](#7-proposed-c17-public-factories) proposes two factories over the existing shared context; neither is implemented or installed by this PR. |
 | Admission/import | REUSE | `IConversationImportSink::create_conversation()` and `import_observation()` remain the atomic observation boundary; one call is one transaction. |
 | Exact/history/current reads | REUSE | `IConversationHistory::read_exact()`, `read_history()` and `read_current()` return owning bounded results and validate scope, binding and continuation consistency on every call. |
 | Correction | REUSE | `IConversationStore::correct()` and the sink correction seam retain CAS, exact targets and representation-correction semantics. |
 | Read-only access | REUSE | `IConversationImportSink::history()` returns a borrowed `const IConversationHistory&`; no mutable cast or artificial `append()` implementation. |
-| Ownership/shutdown | EXTEND later | The host owns the concrete store/sink and destroys it only after borrowed history references and continuations are released; no backend transaction or borrowed MDBX view crosses the boundary. |
+| Ownership/shutdown | EXTEND later | The host owns the sink; the sink retains the shared context. Calls and uses of borrowed history must finish before sink destruction. Owning results and continuations may outlive the sink; they hold no transaction, connection or borrowed MDBX view. |
 | Configuration/quotas | REUSE + EXTEND later | Existing bounded options and refusal statuses remain authoritative; public construction must expose the selected limits without silently widening them. |
 | Concurrency | REUSE | The concrete implementation documents its serialization/reader guarantees; callers do not assume a continuation is a lock or an authorization token. |
 | Error model | REUSE | Existing `ConversationWriteStatus`, `ConversationReadStatus` and bounded refusal semantics are preserved; no exception-only public protocol is introduced. |
@@ -297,26 +298,23 @@ the unchanged [Current screen](experiments/2026-11-24-conversation-durable-curre
 Only after its semantic gate proceed to separate P4-5 scale/full qualification.
 No automatic merge, migration, release or new DBI is authorized by this draft.
 
-## 7. Corrected C++17 public-factory sketch
+## 7. Proposed C++17 public factories
 
-The following is still a proposal, not an existing declaration. It keeps the
-qualification backend private and makes two independent choices explicit:
-
-1. how the host obtains an MDBX environment (`MdbxStorageContext::open()` for
-   an owned environment or `MdbxStorageContext::attach()` for a host-owned
-   connection); and
-2. whether the conversation profile is created or opened inside that
-   environment.
-
-There is deliberately no `attach` value in the profile mode enum: attaching an
-environment and creating a profile is a valid combination. The factory accepts
-the existing shared context and never closes it; context construction remains
-the responsibility of the existing `MdbxStorageContext` API.
+This is a documentation-only proposal. The runtime mapping below is based on
+the private #715 candidate at `ee024d4ede68061aa66595d6248e9565884e6976`, not on a
+public implementation. The factories would reuse its canonical fold, source
+admission and persistence. The host obtains its environment separately through
+the existing `MdbxStorageContext::open(path, relative_to_exe, max_dbs)` or
+`MdbxStorageContext::attach(shared_ptr<Connection>)`. Either context can be
+used to create or open a profile. No path, mode enum, initialization flag, or
+second storage context is part of the factory options.
 
 ```cpp
-enum class ConversationProfileOpenMode { create, open };
-
 struct ConversationDurableQuotas final {
+    ConversationDurableQuotas(std::uint64_t conversations, std::uint64_t entries,
+        std::uint64_t revisions_per_entry, std::uint64_t canonical_bytes,
+        std::uint64_t mapping_rows, std::uint64_t mapping_bytes) noexcept;
+
     std::uint64_t conversations;
     std::uint64_t entries;
     std::uint64_t revisions_per_entry;
@@ -325,20 +323,30 @@ struct ConversationDurableQuotas final {
     std::uint64_t mapping_bytes;
 };
 
+struct ConversationDurableDescriptor final {
+    ConversationCodecLimits codec;
+    std::uint64_t max_observation_bytes = 2U * 1024U * 1024U;
+    std::uint64_t max_transaction_bytes = 32U * 1024U * 1024U;
+    std::uint64_t bucket_rows = 16;
+    std::uint64_t bucket_bytes = 8U * 1024U * 1024U;
+};
+
 struct ConversationDurableProfileOptions final {
-    ConversationProfileOpenMode mode = ConversationProfileOpenMode::open;
+    ConversationDurableProfileOptions(std::string allocation_namespace,
+        ConversationDurableQuotas quotas, std::uint64_t map_upper_bytes,
+        std::uint64_t map_growth_bytes);
+
     std::string allocation_namespace;
     std::string table_prefix = "agent_memory";
-    ConversationCodecLimits codec_limits;
+    ConversationDurableDescriptor descriptor;
     ConversationDurableQuotas quotas;
     std::uint64_t map_upper_bytes;
     std::uint64_t map_growth_bytes;
-    std::uint64_t other_profile_peak_dbis;
-    std::uint64_t max_live_bytes;
-    std::uint64_t max_read_raw_bytes;
-    std::uint64_t max_read_rows;
+    std::uint64_t other_profile_peak_dbis = 0;
+    std::uint64_t max_live_bytes = 128U * 1024U * 1024U;
+    std::uint64_t max_read_raw_bytes = 32U * 1024U * 1024U;
+    std::uint64_t max_read_rows = 262144;
     std::uint64_t max_current_cache_bytes = 0;
-    bool allow_initialize = false;
 };
 
 // Proposed names; neither factory is implemented or installed by this PR.
@@ -353,51 +361,84 @@ open_mdbx_conversation_import_sink(
     const ConversationDurableProfileOptions& profile);
 ```
 
-`MdbxStorageContext::open(path, relative_to_exe, max_dbs)` is the existing
-owned-environment path. `MdbxStorageContext::attach(shared_ptr<Connection>)`
-is the existing attached/shared path. Both return the same context type; the
-profile factory does not infer ownership from a path and does not shut down an
-attached connection. The `create` factory requires a verified empty profile
-namespace (or an explicitly compatible existing profile when the internal
-`allow_initialize` rule permits it); the `open` factory never initializes,
-stamps, migrates, rehashes or deletes a profile. A future implementation must
-define whether invalid profile, unsupported schema, resource exhaustion and
-uncertain commit outcome are returned as statuses or documented exception
-types; it must not silently widen quotas or turn `BudgetExhausted` into an
-unchecked Current result.
+**Create** requires all three selected DBIs to be absent in an otherwise valid,
+writable environment. The no-CREATE probe and creation of all three DBIs plus
+the witness2 marker/profile are in the same writer transaction; a duplicate
+or partial namespace is refused. Concurrent creates of the same prefix can
+produce at most one successful creation. #715's internal `allow_initialize=true`
+also opens compatible existing profiles; that behavior alone cannot implement
+strict create. Do not substitute a preflight in a separate transaction.
 
-The public option mapping is intentionally one-to-one; it does not embed
-`ConversationStoreOptions` inside `ConversationImportOptions`, repeat
-`allocation_namespace`, or use a boolean in place of a bounded cache limit:
+**Open** requires an existing complete, compatible witness2 profile. It never
+initializes, stamps, migrates, rehashes, or deletes anything. It refuses missing
+or partial layouts, witness1, descriptor/quota/namespace mismatches, and
+unsupported environment configurations without changing profile data or DBIs.
+A read-only verification transaction during open is not a read-only sink; the
+result still supports the normal importer operations on the writable context.
+As in section 3, logical non-mutation does not rule out MDBX bookkeeping I/O.
 
-| Public field | Durable owner and nature | Create/open rule |
+### Options mapped to the internal candidate
+
+Do not reuse the in-memory `ConversationStoreOptions` or its nested copy in
+`ConversationImportOptions`. The private types are mapping targets, not
+public headers. Defaults here match #715; `required` means explicit input, not
+an implicit zero or unlimited default.
+
+| Proposed input | #715 owner and nature | Default; open rule |
 | --- | --- | --- |
-| `allocation_namespace`, `table_prefix` | Profile identity; persisted | Exact match on open; mismatch refuses the profile |
-| `codec_limits` / persisted descriptor | Immutable wire/object bounds; persisted | Exact descriptor compatibility is required |
-| six `quotas` fields | Persisted admission policy | Create requires explicit values; open uses stored values and rejects incompatible writes |
-| `map_upper_bytes`, `map_growth_bytes` | MDBX environment geometry | Owned create/open applies host geometry; attach never changes it |
-| `other_profile_peak_dbis` | Host-declared environment DBI reserve; runtime | Revalidate against the shared environment; never persisted as profile identity |
-| `max_live_bytes`, `max_read_raw_bytes`, `max_read_rows` | Bounded operation/read budgets; runtime | A stricter local value is allowed; zero means no work, not unlimited |
-| `max_current_cache_bytes` | Bounded Current cache budget; runtime | `0` disables the cache; no `cache_enabled` shorthand |
-| `allow_initialize` | Construction permission; runtime only | Never upgrades, migrates or rewrites an existing profile |
+| Shared `context` argument | `DurableOptions::context`; host environment handle, runtime | Required, non-null, already configured; retained by the sink |
+| `allocation_namespace` | `DurableOptions::allocation_namespace` and `Profile` field; persisted logical identity | Required; exact match against the selected profile |
+| `table_prefix` | `DurableOptions::table_prefix`; physical DBI selector, not a persisted descriptor field or logical identity | `agent_memory`; exact ASCII `[a-z][a-z0-9_]*`, 1–64 bytes, no sanitization or fallback search |
+| `descriptor.codec` | `StorageDescriptor::codec`; persisted immutable codec field/frame/object policy | Existing `ConversationCodecLimits{}`; all fields must match |
+| `descriptor.max_observation_bytes`, `descriptor.max_transaction_bytes` | `StorageDescriptor` source preflight and changed-key/value byte bounds; persisted | 2 MiB / 32 MiB respectively (caps 32 MiB / 256 MiB); exact descriptor match |
+| `descriptor.bucket_rows`, `descriptor.bucket_bytes` | `StorageDescriptor` collision-bucket bounds; persisted | 16 rows / 8 MiB (caps 256 / 32 MiB); exact descriptor match |
+| `quotas.conversations`, `quotas.entries`, `quotas.revisions_per_entry`, `quotas.canonical_bytes`, `quotas.mapping_rows`, `quotas.mapping_bytes` | `DurableOptions::quotas` (`Quotas`); persisted admission policy | All six required; exact match under quota-policy v1, no override on open. Zero forbids new consumption; `UINT64_MAX` is reserved |
+| `map_upper_bytes`, `map_growth_bytes` | `DurableOptions::map_policy` (`MapPolicy`); expected environment geometry, not conversation profile bytes | Both required; upper > 0, growth ≤ upper, and actual upper/growth must match on create and open. Neither factory applies or resizes geometry |
+| `other_profile_peak_dbis` | `DurableOptions::other_profile_peak_dbis`; host-declared runtime environment capacity budget | `0` for an otherwise empty environment with no companion reserves. Count all companion/host occupancy and simultaneous reserves. Declared peak + 3 + 16 must fit environment capacity; conservatively counted main-table rows plus missing profile DBIs must not exceed declared peak + 3 |
+| `max_live_bytes` | `DurableOptions::max_live_bytes`; local charged live-buffer budget, not RSS | 128 MiB (cap 512 MiB); local override does not change profile compatibility |
+| `max_read_raw_bytes`, `max_read_rows` | Same `DurableOptions` fields; local physical read/lookup work | 32 MiB / 262144 rows (caps 256 MiB / 262144); local override does not change profile compatibility |
+| `max_current_cache_bytes` | Same `DurableOptions` field; runtime instance-local completed Current fold | `0` disables; cap 64 MiB. Retained cache and per-call scratch/output must also fit `max_live_bytes`; capacity miss uses the bounded canonical path |
+| `ConversationReadLimits` on history calls | Existing per-call logical output/decode/visit limits; runtime, not factory options | 64 items, 1 MiB output, 4096 visits, 32 MiB decoded by default; caps 65536 items, 262144 visits, 256 MiB per byte budget; applied in addition to local backend limits |
 
-The six quota names above correspond to `DurableOptions::Quotas`; map geometry
-belongs to the environment, while descriptor and quotas belong to the profile.
-The factory must use the existing `DurableOptions` conversion and the existing
-storage-context ownership paths rather than introduce a second universal
-`StorageContext` or a second set of limits.
+The host configures the environment, including map geometry and DBI capacity,
+before calling a factory. The simple `MdbxStorageContext::open` overload
+defaults `relative_to_exe` to `false` and `max_dbs` to 96 but has no explicit
+map geometry arguments. If its environment does not match the selected
+geometry, use a configured host connection via the existing `attach` path;
+neither factory alters geometry, flags or host lifecycle. A lower local work
+limit may refuse a call without invalidating persisted history; zero is never
+unlimited. The fixed, bounded #715 schema bootstrap is separate from those
+operation budgets. Current returns no unverified state on `BudgetExhausted`
+and does not substitute History.
 
-The factory acceptance matrix must include:
+The sink retains the context without explicitly shutting it down. Releasing
+the sink releases its reference; it does not shut down a host-owned attached
+connection. The host must not disconnect an attached environment while sinks
+or other adapters use it. Transactions remain call- and thread-bound. Public
+Doxygen in the implementation PR must distinguish the borrowed history from
+owning values, and say that the host authorizes each operation while the
+library validates supplied scope, binding and token consistency. A token can
+be destroyed after sink shutdown and cannot be resumed on a reopened sink.
 
-- create/open/attach with witness2-only profile and three canonical DBIs;
-- shared-context ownership, shutdown ordering and no connection use after close;
-- read/write concurrency and commit-outcome uncertainty;
-- default-disabled cache, map geometry and durable quotas;
-- an installed C++17 consumer that includes only public headers;
-- a package scan proving no MDBX implementation header leaks into domain/core;
-- `BudgetExhausted` returning no unverified Current state and never substituting
-  History implicitly.
+Expected operation refusals keep the existing read/write statuses. The
+implementation PR must document construction, validation and backend
+exceptions and how to reconcile an uncertain commit; an unacknowledged commit
+is not proof of rollback. Retain the source occurrence key and reconcile or
+replay through the normal importer, not raw append. The proposal requires no
+public `read_history_at`/`read_current_at`, private MDBX headers, new persisted
+format, or 100 ms SLA.
 
-This sketch deliberately does not define an ACL framework, a raw append path,
-`read_history_at()` as a public operation, or a concrete PIMPL layout. Those
-are separate reviewed decisions.
+### Public implementation acceptance (NOT RUN)
+
+After #715 internal integration and review of this proposal, qualify a
+separate implementation Draft and a compiled C++17 usage example:
+
+| Case | Required observation |
+| --- | --- |
+| Strict create; duplicate and concurrent create | Three canonical DBIs and witness2 profile appear atomically. Duplicate, losing concurrent create, and partial-layout attempts do not change logical data or DBIs |
+| Open compatible; absent/partial/witness1/mismatched profile; unsupported environment | Only the compatible profile opens. No implicit initialization, migration or mutation on refusal |
+| Shared environment, owned and attached contexts | Profile create/open do not reconfigure the environment, affect companion profiles, or shut down the attached connection; verify independent adapter lifetime and shutdown ordering |
+| Admission, replay, correction; Exact, History and Current | Existing reference semantics, bounded budgets, CAS and original replay receipt; default-disabled cache and no unchecked Current fallback |
+| Fresh-process reopen; post-close owner lifetimes | Verify persisted reads and replay, `InvalidContinuation` across instances, and safe destruction of owning results/tokens after sink teardown |
+| Concurrent reads/writes; operational errors | Document concurrency and exception guarantees; verify refused/rolled-back writes versus uncertain commit outcomes |
+| C++17 packaging | Installed and relocated consumers; MDBX-off build and header isolation; no private backend, raw append or MDBX implementation headers exposed |
