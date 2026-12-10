@@ -103,9 +103,15 @@ class GitMetadataResolution(unittest.TestCase):
             root = Path(directory) / "repo"
             linked = Path(directory) / "linked"
             root.mkdir()
-            def git(*args, cwd=root, env=None):
+            # Setup writes must be confined to the fixture even when the
+            # test process was launched with Git repository overrides.
+            fixture_env = {key: value for key, value in os.environ.items()
+                           if not key.upper().startswith("GIT_")}
+            fixture_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+            def git(*args):
                 return subprocess.check_output(
-                    ["git", *args], cwd=cwd, env=env, text=True).strip()
+                    ["git", *args], cwd=root, env=fixture_env, text=True).strip()
             git("init", "--quiet")
             git("config", "user.email", "qualification@example.test")
             git("config", "user.name", "qualification")
