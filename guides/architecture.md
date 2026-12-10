@@ -116,6 +116,13 @@ The neutral contracts live in
 Reference integrations such as ADELIA map their native ids to
 `RuntimeObjectRef` in adapters; core headers must not include ADELIA types.
 
+The [Early Opt-in Runtime Core proposal](early-runtime-core.md) separates
+neutral immutable record storage from cognitive projection and execution. An
+opt-in backend may hold authoritative owner records, while the external owner
+still defines their semantics, authorization, effects, and recovery. The
+record-store lane does not require Conversation Core, search or graph support,
+and does not replace specialized history, document, or knowledge stores.
+
 The [memory-foundations corrective audit](audits/2026-11-23-memory-foundations-corrective-audit.md)
 records follow-up temporal, epistemic-awareness, prompt/keyed-memory,
 extensible processing/presentation and maintained-view questions. It requires
