@@ -128,14 +128,15 @@ std::string workflow_key(char family, std::uint8_t sequence = 0) {
 }
 
 void copy_record_row(const ex::MdbxDurableRecordOptions& source,
-                     const ex::MdbxDurableRecordOptions& target, std::string key) {
+                     const ex::MdbxDurableRecordOptions& target, std::string key,
+                     const char* family = "_dr_records_exp1") {
     const MDBX_val input{key.data(), key.size()};
     std::string copy;
     {
         auto transaction = source.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto tx = transaction.handle();
         MDBX_dbi from = 0;
-        const auto source_name = source.table_prefix + "_dr_records_exp1";
+        const auto source_name = source.table_prefix + family;
         check(mdbx_dbi_open(tx, source_name.c_str(), MDBX_DB_DEFAULTS, &from));
         MDBX_val native{};
         check(mdbx_get(tx, from, &input, &native));
@@ -144,7 +145,7 @@ void copy_record_row(const ex::MdbxDurableRecordOptions& source,
     auto transaction = target.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     const auto tx = transaction.handle();
     MDBX_dbi to = 0;
-    const auto target_name = target.table_prefix + "_dr_records_exp1";
+    const auto target_name = target.table_prefix + family;
     check(mdbx_dbi_open(tx, target_name.c_str(), MDBX_DB_DEFAULTS, &to));
     MDBX_val value{copy.data(), copy.size()};
     check(mdbx_put(tx, to, &input, &value, MDBX_UPSERT));
@@ -329,6 +330,36 @@ void inconsistent_sealed_rows(const std::filesystem::path& root) {
             base.lookup_commit(batch.id).status == Read::Corrupt,
             ("sealed row with wrong " + name + " was accepted").c_str());
     }
+}
+
+void historical_guard_evidence(const std::filesystem::path& root) {
+    const auto opt = options(root / "guard-main.mdbx");
+    const auto alternate = options(root / "guard-fork.mdbx");
+    ex::MdbxDurableRecordStore base(opt, Mode::CreateOnly), fork(alternate, Mode::CreateOnly);
+    const am::RecordStreamHead empty{authority, 1, std::nullopt};
+    const auto seed = make_record(empty, 41);
+    const auto other_seed = make_record(empty, 42);
+    require(base.append_batch({{scope, "seed"}, {empty}, {seed}}) == Write::Committed &&
+        fork.append_batch({{scope, "seed"}, {empty}, {other_seed}}) == Write::Committed, "guard fixture seed");
+
+    const auto batch = write_batch(base, "guarded");
+    const auto other_batch = write_batch(fork, "guarded");
+    require(base.append_batch(batch) == Write::Committed && fork.append_batch(other_batch) == Write::Committed,
+        "guard fixture commit");
+    const auto head = base.head(authority).head;
+    require(head && base.append_batch({{scope, "advance-guard"}, {*head}, {make_record(*head, 43)}}) ==
+        Write::Committed, "guard fixture head advancement");
+    const am::RecordHistoricalFrontier historical{opt.identity, batch.id, 2};
+    require(base.lookup_commit(batch.id).status == Read::Found && base.resolve_frontier(historical).status ==
+        Read::Found, "advanced guard was substituted for original evidence");
+
+    // Both receipts have the same valid membership under the same descriptor.
+    // Only the historical guard-only CAS digest is different.
+    copy_record_row(alternate, opt, std::string{"B\0\x07" "guarded", 10}, "_dr_receipts_exp1");
+    require(base.read_exact({workflow, 1}).status == Read::Found &&
+        base.lookup_commit(batch.id).status == Read::Corrupt &&
+        base.resolve_frontier(historical).status == Read::Corrupt,
+        "sealed receipt with wrong original guard was accepted");
 }
 
 void indeterminate_acknowledgment(const std::filesystem::path& root) {
@@ -534,6 +565,7 @@ int main(int argc, char** argv) try {
     deleted_rows(root);
     malformed_rows(root);
     inconsistent_sealed_rows(root);
+    historical_guard_evidence(root);
     indeterminate_acknowledgment(root);
     bounded_refusals(root);
     concurrent_snapshot(root);
