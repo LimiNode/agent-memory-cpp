@@ -25,6 +25,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
