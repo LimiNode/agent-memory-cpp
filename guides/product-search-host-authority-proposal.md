@@ -1,11 +1,12 @@
 # Product Search: host authority at the final read frontier
 
-Status: research proposal, 2026-12-10. Source baseline:
-`07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5`. **GO** for a bounded
-research fixture with explicit local grants; **HOLD** for dynamic host policy
-and product activation. This does not resolve decision A in the
-[product lexical path proposal](https://github.com/LimiNode/agent-memory-cpp/pull/692),
-change the Conversation Core contract, or record owner approval.
+Source baseline (2026-12-10): `07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5`.
+Implementation decision (2026-12-11): the first opt-in candidate uses Profile A
+with explicit approval of the ranking population and separate hit disclosure.
+The [Product Lexical Path specification](https://github.com/LimiNode/agent-memory-cpp/pull/692)
+records the normative owner update. This companion document does not enable
+the route, change Conversation Core authority, or establish that a host
+binding has been tested. Profile B and product activation remain **HOLD**.
 
 ## Authority boundary
 
@@ -44,8 +45,9 @@ grant API are proposed here. Policy semantics belong to the host.
 **A — explicitly bounded trusted local host.** The host chooses this profile
 before execution and supplies an operation-bound grant from its own trusted
 configuration, not from query fields or content. The grant binds the subject,
-audience, exact scope, allowed search and materialization targets, disclosure,
-and validity through the operation's T1. A fixture may represent allowed
+audience, exact scope and operation, the allowed ranking population, allowed
+search and materialization targets, disclosure, and validity through the
+operation's T1. A fixture may represent allowed
 targets as an immutable set of exact unit/source revision bindings and
 allowed source ranges. A local host using this profile must guarantee that
 the grant cannot change within the operation under the agreed semantics
@@ -125,11 +127,14 @@ learn anything from denied units, then every ranking input that influences
 which authorized results are returned and in what order must come from
 authorized inputs: BM25 `N`, DF and mean length included. For example, a
 denied non-hit can still alter mean length and the order of permitted hits.
-Comparing a full-corpus window with an independent authorized-corpus oracle
-is a test, not permission to use global statistics. A host may explicitly
-approve a different ranking/disclosure domain; it cannot be the implicit
-default. Timing isolation and indistinguishability across denied corpora are
-not established by this proposal.
+For Profile A the host must affirmatively approve the entire selected
+scope-local population whose N/DF/length feed BM25; approval is not inferred
+from the scope identifier or grants to materialize particular units. If that
+population is not permitted, select an already permitted population under the
+same contract or refuse. Do not silently recompute per-principal statistics
+or substitute a smaller unrestricted window. An authorized-corpus statistics
+profile is separate. Neither an exact audit nor score omission establishes
+timing or completion-category isolation.
 
 Apply final K after canonical admission, bounded verified hydration, and
 deduplication. No result can claim complete current top-K without both
@@ -147,6 +152,7 @@ coverage and ranking oracles remain separate.
 |---|---|
 | Explicit A grant; missing, wrong-scope, expired or B-tagged evidence | Exact in-profile binding can proceed. Invalid evidence returns no candidate data and never falls back to A. |
 | K=1, denied would-be leader | The eligible second result wins against an independently computed authorized ranking. A bounded scan that cannot prove coverage reports incompleteness. |
+| Same eligibility, with and without explicit whole-population ranking permission | A permitted non-hit may influence average length and ordering without being materialized. An unapproved population must be refused, including when scores and counters would be omitted. |
 | Static MDBX data; revoke or change bound range/disclosure between A0 and T1 | No candidate data are released even though the data witness passes. |
 | Static MDBX data; grant a previously ineligible leader | No complete result for the old authority identity. |
 | Allow → revoke → regrant; issuer restart with local counter reuse; expiry without a write | The old authority evidence is rejected in each case. |
