@@ -1,5 +1,10 @@
 # Conversation Core: proposed functional closure boundary
 
+This is the historical 2026-12-06 proposal and evidence record. The
+[2026-12-10 Phase 4 owner decision](../conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary)
+now governs the separate functional, serving, API and deployment/release
+acceptance paths; the evidence below does not accept a later tree.
+
 Status: **HOLD for owner decision.** This qualification candidate starts at
 #706 `adfab8e7f7d038c509e1fd5a41de40f160b95c49` and merges current main
 `07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5` ordinarily. The merge

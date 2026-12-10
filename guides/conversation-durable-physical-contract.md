@@ -1,7 +1,8 @@
 # Conversation Phase 4: approved MDBX physical contract (P4-0)
 
 - Status: **P4-1/P4-2/P4-3 INTERNAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
-  No published durable API/deployed-schema freeze; full Phase 4 remains open.
+  #715 is the witness2 functional integration candidate. Optimized serving is
+  HOLD; no published durable API or deployed-schema freeze.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
 - Base: integrated Phase 2/3 tree `00cbb85105cb57a5a455dbb0e380238edef74cfa`,
   `main@77a278bef338074227efa05365e83e967334f429`, promotion PR #698.
@@ -58,6 +59,15 @@ tree and post-main checks. No Current or full public store is advertised. This
 status update does not amend the physical grammar, schema marker, witness or
 DBI manifest; P4-4 contract approval is recorded above, separately from
 implementation qualification.
+
+The [2026-12-10 acceptance boundary](conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary)
+separates the functional internal candidate from optimized Current serving,
+public API and deployment/release. Functional acceptance means only the private,
+fresh opt-in witness2 journal with canonical bounded reads and coordinated
+writes. It does not activate the profile for existing data, relax a serving
+gate, publish the backend or alter the three DBIs, physical key/value encoding,
+persisted descriptor, witness grammar, defaults or AMCE/AMXR. No migration or
+additional integrity semantics are selected.
 
 ## 1. Reuse, ownership and smallest layout
 
@@ -599,8 +609,8 @@ measured peak-heap/RSS guarantees.
 | Materialized Current | Small hot-page reads | Atomic projection updates, corrections/branches, historical version retention; new measured DBI delta |
 | Periodic checkpoints | Amortized prefix reconstruction | Checkpoint schema/frontier/invalidation, tail folds and retention; separate measured DBI delta |
 
-No production strategy is selected by theoretical complexity. P4-1 may use a
-conformant bounded full fold; P4-4 must choose using the
+No production strategy is selected by theoretical complexity. The internal
+candidate uses a conformant bounded full fold; optimized serving must pass the
 [predeclared experiment](experiments/2026-11-24-conversation-durable-current-plan.md).
 All strategies must match the in-memory reference oracle before timing:
 every retained revision, correction of old occurrence, sibling branch,
@@ -610,13 +620,19 @@ On incomplete input fold return BudgetExhausted with no unqualified Current
 output. A partial output page does not make a partial-input fold valid.
 
 The 2026-11-30 execution screens a default-disabled cache (64 MiB cap) over
-the same three DBI, keyed by instance/incarnation/conversation/scope/policy and
-exact frontier. It improves repeated pages without promoting derived state to
-evidence or weakening input/output limits. Eviction is reconstructible; tokens
-do not own snapshots. This is not a production strategy selection: the failed
-state-heavy first-page gate keeps P4-4 on HOLD. See the experiment for exact
-SHAs, measured memory/latency and unexecuted regimes. No persisted projection
-or checkpoint schema is approved by this update.
+the same three DBIs, keyed by instance/incarnation/conversation/scope/policy and
+exact frontier. In the internal candidate an uncached Current fold checks
+the canonical selected revisions, their generation records and exact retained
+Restore inputs needed for that result in one snapshot. It is not a scrub of
+all old revisions, mappings or metadata. A hit rechecks the context and
+frontier binding but reuses an owning completed fold without rereading those
+canonical inputs; it is not evidence that those rows were checked again.
+Eviction is reconstructible; tokens do not own cached snapshots. All per-call
+authorization and work/live/output limits still apply. The failed state-heavy
+first-page gate keeps optimized serving on HOLD, independently of the bounded
+functional candidate. See the experiment for exact SHAs, measured
+memory/latency and unexecuted regimes. No persisted projection or checkpoint
+schema is approved by this update.
 
 ## 7. Deterministic failure, crash and concurrency qualification
 
@@ -720,10 +736,10 @@ See the [foundation gate](audits/2026-11-foundation-closure.md).
 | NEW proposed | Three DBIs, private versioned witness/value/key framing, durable allocator/generation and collision-verifying source buckets |
 | DEFER | Portable cursor/export API, selected Current projection/checkpoints, migration/retention/erase, sync, SQLite, provider SDKs, runtime execution, generic knowledge/Managed Memory Blocks |
 
-Deferred public direction: optional concrete `MdbxConversationImportSink`
-implementing existing `IConversationImportSink`, constructed from existing
-`MdbxStorageContext` plus bounded options, returning a lifetime-bound const
-`IConversationStore&`. This is a design name, **not a published signature**.
+Deferred public direction: a host-facing construction boundary over
+`IConversationImportSink` and the existing shared `MdbxStorageContext`, with
+bounded options and a borrowed `const IConversationHistory&` via the sink.
+This is a direction, **not a published construction signature**.
 Do not expose handles, DBI names or transactions through ingestion/domain APIs;
 do not allow public mutable append to bypass the source allocator/map.
 

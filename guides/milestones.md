@@ -105,7 +105,7 @@ preserves exact source/main trees and post-main CI/Packaging. Historical
 local/independent evidence remains in the
 [P4-2 note](experiments/2026-11-25-conversation-durable-p4-2.md) and
 [P4-3 correction/frontier slice](experiments/2026-11-26-conversation-durable-p4-3.md)
-note. Current/public durable activation and P4-5 scale qualification remain open.
+note. Full P4-5 and public durable activation remain open.
 The [P4-4 admission audit](audits/2026-11-26-conversation-p4-4-admission-gate.md)
 records the resolved contract gate: coordinated Edit/Tombstone/Restore requires
 the [exact DTO/witness2/read-only delta](conversation-durable-admission-v2-proposal.md).
@@ -114,10 +114,14 @@ dual-reader/migration and read-only API extraction. P4-4 implementation is
 authorized on fresh experimental environments, not existing-data activation.
 The [P4-4 qualification](experiments/2026-11-27-conversation-durable-p4-4.md)
 now records randomized oracle/fault/crash coverage and measured full-fold/cache
-Current results. P4-4 remains HOLD: state-heavy fresh-process latency exceeds
-the frozen gate, and the full declared screen is incomplete. The P4-5
-65,537-admission fixture remains NOT RUN and conditional on that gate. Neither
-Draft is authorized for automatic merge or existing-data activation.
+Current results. The
+[2026-12-10 acceptance boundary](conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary)
+records #715 as the Functional Internal Canonical Durable Store candidate,
+including the opt-in 65,537-admission bounded read/reopen/replay fixture.
+Optimized Current Serving remains HOLD: state-heavy fresh-process latency
+exceeds the unchanged gate and the full screen is incomplete. This does not
+close full P4-5; public API and deployment/release remain separately gated,
+with no activation against existing data.
 Its concrete [P4-0 physical contract](conversation-durable-physical-contract.md)
 and optional three-DBI manifest delta have a private P4-1 implementation, not a
 deployed schema or complete installed API; the full profile remains Planned.

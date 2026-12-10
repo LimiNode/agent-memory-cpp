@@ -2,9 +2,9 @@
 
 - Status: P4-0 and INTERNAL P4-1/P4-2/P4-3 integrated through #703. P4-4 full
   DTO/witness2/read-only contract is OWNER-APPROVED at `aa0bae40`;
-  implementation and semantic qualification remain OPEN;
-  P4-4 Current and P4-5 qualification remain OPEN. No deployed schema/full Core
-  claim or automatic merge authorization for new Drafts.
+  #715 is the internal functional integration candidate. Optimized Current
+  serving remains HOLD; public API, full P4-5 and deployment remain OPEN.
+  No deployed schema or full Core claim.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
 - Entry gate: qualified combined Phase 2/3A/3B tree and separate owner decision.
 - Contract owners: [events](conversation-event-contract.md),
@@ -30,9 +30,9 @@ post-main checks and source-PR disposition. P4-0's concrete
 defines three optional DBIs, bytewise keys, versioned values/witnesses,
 transactions, durability flags, frontier/token boundaries and test fixtures.
 Its [Current decision screen](experiments/2026-11-24-conversation-durable-current-plan.md)
-is predeclared; the bounded full-fold implementation is present in the P4-4
-Draft, while the durable screen itself remains NOT RUN. The YAML delta
-allocates/deploys nothing.
+is predeclared; the bounded full-fold implementation and dated durable
+measurements are recorded there. The complete serving screen has not passed.
+The YAML delta allocates/deploys nothing.
 
 The [Foundation Closure Gate](audits/2026-11-foundation-closure.md) now precedes
 P4-1 authorization. It separates profile-qualified compact physical keys from
@@ -71,9 +71,35 @@ must not violate one mapping per occurrence. The owner has approved the
 P4-4 implementation on fresh experimental environments is authorized with exact
 targets, fresh opt-in witness2, no dual-reader/migration and a read-only interface.
 Contract approval does not establish qualified implementation or permit activation
-against existing user data. The predeclared Current
-screen and P4-5 65,537-admission fixture remain NOT RUN; later slices stay separate
-Drafts with no automatic merge, release, migration or deployment authorization.
+against existing user data. #706 supplies the source implementation for #715;
+it is not a separate integration path.
+
+## 2026-12-10 acceptance boundary
+
+The owner separates four decisions. Each boundary needs its own evidence;
+passing one does not pass any of the others.
+
+| Boundary | Required evidence and disposition |
+| --- | --- |
+| A. Functional Internal Canonical Durable Store | #715 is the integration candidate for the private three-DBI, fresh-only witness2 profile. Require coordinated source admission, replay/conflict, Correction CAS, exact/history/bounded Current and pinned-frontier parity, budget refusal, crash/concurrency and fresh-process reopen. The 65,537-admission fixture covers bounded first/middle/last reads and original replay at quota under explicit test-host options. Its [functional receipt](audits/2026-12-06-conversation-functional-closure.md) does not close formal P4-5. |
+| B. Optimized Current Serving Profile | **HOLD.** Require the same oracle and a separately approved integrity contract, plus the unchanged [predeclared serving screen](experiments/2026-11-24-conversation-durable-current-plan.md#decision-criteria-fixed-before-implementation). The frozen state-heavy fresh-process p95 exceeds 100 ms; repeated-page wins do not replace first-page acceptance. Keep the warm-page, pagination, synchronous write regression, read work, memory, live-space and written-byte gates unchanged. No production projection/checkpoint is selected. |
+| C. Public Conversation API | **OPEN.** Separate host-facing contract and implementation review. Require real create/open and admission/Correction/exact/history/Current semantics, ownership and shutdown, and matching optional-MDBX, installed and relocated C++17 consumers. Internal packaging checks do not install or qualify the private durable backend as a public implementation. |
+| D. Deployment and release qualification | **OPEN / not authorized.** Keep full P4-5 and the separate deployment/release gates: production configuration and capacity, failure/recovery evidence (including device/filesystem/power loss where claimed), compatibility and any migration/retention policy, and explicit release/activation approval. Process termination is not loss-of-power evidence. |
+
+Integration of A requires a qualified #717 runner correction, reconciliation
+against current `main` without rewriting historical refs, runtime/receipt
+provenance and independent final review of the prospective tree, and passing
+exact-head CI/Packaging. Do not include #708, #711 or #716; their projection and
+checkpoint research remains separate. Confirm the accepted tree, ancestry and
+post-main checks after integration. The intermittent MSVC importer failure
+[#691](https://github.com/LimiNode/agent-memory-cpp/issues/691) remains open
+with unknown root cause. Without evidence of a candidate regression it is a
+recorded internal residual risk, not an automatic veto; successful runs do not
+close it or qualify a production release.
+
+Internal acceptance does not enable existing-data activation, publish an API,
+change defaults, introduce a migration or grant a serving SLA. Full Conversation
+Core and the exact-source/derived-knowledge bridge keep their separate gates.
 
 ## Transaction and authority decisions
 
@@ -192,7 +218,7 @@ gate, not implied by this plan.
 | P4-1 first durable vertical | Create conversation -> import one source message -> exact/history -> close/reopen -> replay | Same canonical bytes/ref/generation; no duplicate or ID gap, changed witness Conflict; independent fresh process and installed optional-MDBX consumer |
 | P4-2 crash/concurrent admission | Atomic mapping/allocator/history/index commit | Kill child before each write/commit, after commit before acknowledgment; reopen sees all or none; two processes same key yield one Applied + original NoChange, distinct keys consecutive IDs |
 | P4-3 correction/frontier reads | CAS receipts/history/pinned pages across reopen | Stale CAS before NoChange, original replay after correction, old-frontier pages unchanged, foreign/policy-revoked cursor fails closed |
-| P4-4 Current strategy | Measured bounded fold/projection/checkpoint choice | Oracle parity on every prefix/frontier and randomized histories; explicit exhausted-input failure, edit/delete/restore/branch cases and long-history cost report |
+| P4-4 coordinated admission and Current | Bounded canonical fold for internal use; separate optimized serving decision | Oracle parity on every prefix/frontier and randomized histories; explicit exhausted-input failure, edit/delete/restore/branch cases and long-history cost report. Serving still requires the separate screen above. |
 | P4-5 qualification | Full matrix and handoff | Windows/Linux optional-MDBX + default core, ASan/UBSan relevant paths, crash/process races, installed/relocated consumers, exact-head CI/Packaging and independent review |
 
 Crash fixtures use fresh temporary environments and child-process termination
@@ -216,9 +242,10 @@ P4-1 is the first authorized implementation boundary, contingent on qualified
 integration of P4-0 and its AMXR correction. It must not be shipped
 as a fully durable Conversation Core before P4-2/P4-3 recovery/frontier gates.
 P4-1 adds private optional backend code, not a deployed/public full store.
-Before Phase 4 completion, P4-5 must execute at least 65537 small admissions
+Before Phase 4 completion, full P4-5 must cover at least 65,537 small admissions
 with explicit durable quotas, close/fresh-process reopen and bounded first/
-middle/last-page reads plus replay at a reached quota. This scale fixture is
-deferred from P4-1: synchronous per-record commits and the current multi-toolchain
-fault/sanitizer qualification are the bounded first-slice workload. Source
-inspection of u64 counters and synthetic MAX seeds are not that scale evidence.
+middle/last-page reads plus replay at a reached quota. #715 exercises this
+functional boundary; carry its receipt only with verified equivalence to the
+accepted runtime candidate. It does not substitute for the remaining scale,
+serving and deployment qualification. Source inspection of u64 counters and
+synthetic MAX seeds are not scale evidence.
