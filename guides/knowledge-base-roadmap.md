@@ -647,6 +647,11 @@ frontier, so quality and latency effects remain measurable.
 
 ### 7.1.4. Product Lexical metadata authority proposal (M)
 
+Implementation decision (2026-12-11): the first opt-in profile accepts no
+additional metadata predicates. It rejects a nonempty filter list as
+`UnsupportedQuery` before candidate work; filtered profiles still require the
+per-key authority specified below. No new metadata storage is introduced.
+
 Status: **Bounded semantics accepted for research** (2026-12-06); concrete key
 bindings still require canonical-owner approval. This refines eligibility for
 the [Product Lexical Path](product-lexical-path-proposal.md#canonical-owner-decisions);

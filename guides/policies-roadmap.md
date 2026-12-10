@@ -81,6 +81,21 @@ bounded profile of the planned `AccessPolicy` / `RetrievalAccessContext`, not
 implemented ACLs, a new identity model or permission to infer an allow from a
 `ScopeId`. Existing compatibility entry points are unchanged.
 
+Implementation decision (2026-12-11): the first opt-in profile explicitly
+selects **Trusted Local Host**. The host provides an immutable, authenticated
+grant bound to one scope, operation, subject and receiving audience. It
+includes permission to use the chosen ranking population, eligibility for
+specific candidate/source bindings and permission to disclose the requested
+fields. The host must guarantee that the evidence remains valid through T1.
+Missing grants, wrong scope and unsupported authority profiles fail closed.
+Scope membership, a caller-supplied policy fingerprint or a copied live
+decision without that lifetime guarantee do not confer permission.
+
+The versioned, revocable authority described below is a separate **Dynamic
+Host Policy** extension. An unsupported or unobservable dynamic policy
+cannot fall back to Trusted Local Host. Neither profile performs potentially
+blocking policy calls inside a database transaction.
+
 The application owns the authorization decision; the library consumes and
 validates its evidence, not a user/ACL management subsystem. The host must
 supply authenticated, immutable principal/grant/scope context
@@ -122,10 +137,13 @@ access. Proposed default for this profile:
   trusted telemetry, not the ordinary client trace. No raw claims, grants,
   protected IDs or exception text become ordinary diagnostics.
 
-Scope-local BM25 statistics include ineligible units, so a score can disclose
-more than the returned text. This rule does not change scorer statistics or
-establish noninterference through timing, rank or observable completion
-categories. The current result/trace DTOs cannot be
+Scope-local BM25 statistics can include units the host forbids materializing.
+Use them only with explicit permission for the full selected statistical
+population. A denied nonmatching unit can change mean length and reorder
+permitted hits. If that influence is itself forbidden, use a wholly permitted
+ranking population or refuse; per-principal statistics are a separate
+profile. Omitting scores does not establish noninterference through timing,
+rank or observable completion categories. The current result/trace DTOs cannot be
 made omission-capable by substituting zero for a hidden score/counter; selecting
 an approved host-facing representation is an implementation gate, not a new
 DTO in this docs slice.

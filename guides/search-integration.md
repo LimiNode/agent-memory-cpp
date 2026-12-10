@@ -40,10 +40,13 @@ have been approved. A16 now includes BM25 score/statistic and aggregate-counter
 disclosure as well as identifiers, text and diagnostics. No new product test
 or implementation is implied by these specification edits.
 
-The [2026-12-06 research work order](product-lexical-path-proposal.md#canonical-owner-decisions)
-accepts bounded metadata and access/disclosure semantics for experiments, not
-production authority. The native MDBX witness and BM25 reconstruction variants
-are separate research changes; this PR remains documentation only.
+The [2026-12-11 implementation decision](product-lexical-path-proposal.md#canonical-owner-decisions)
+selects a no-filter Trusted Local Host profile and a conservative native MDBX
+T0/T1 witness under one continuously open context. The host must explicitly
+allow the ranking population; equal native IDs do not prove publication or
+authority. This remains a documentation change, not product qualification.
+The [research promotion ledger](experiments/2026-12-11-search-research-disposition.md)
+records source-bound research dispositions and integration gates.
 
 ## R6 disposition (2026-11-21)
 

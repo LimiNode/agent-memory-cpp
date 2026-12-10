@@ -1,6 +1,6 @@
 # Product Lexical Path proposal
 
-Status: **Draft proposal / owner decisions pending**. Audited baseline:
+Status: **Bounded implementation contract / product qualification pending**. Audited baseline:
 `main@aea7d89f657c04b7b6388353530d9418a6a6ad81` (2026-11-23).
 Specification follow-up (2026-11-30): synchronized with
 `main@ee086a359dd0c1ed97b73843c2b5fa21e385e618`; the relevant lexical,
@@ -13,6 +13,9 @@ Research work order (2026-12-06): synchronized with
 neither that receipt nor this synchronization validates a query-frontier witness.
 This promotes the local next-slice plan into tracked review material. It adds
 no production API, test-double authority, persisted fields or defaults.
+Implementation decision (2026-12-11): the first opt-in profile may be
+implemented under the M/A/F restrictions below. This specification does not
+qualify, activate or release a product route.
 
 Goal: one opt-in persistent BM25 route with canonical eligibility, final top-K
 and explicitly verified source materialization. The current candidate source
@@ -57,7 +60,7 @@ those additional persistent-observation checks.
 Query + approved immutable host policy context + total work budget
   -> validate supported predicates; pin one agreed query read frontier
   -> establish strict scope/access/metadata eligibility at that frontier
-  -> persistent BM25: eligible candidates, unchanged scope-local statistics
+  -> persistent BM25: eligible candidates, explicitly authorized statistics population
   -> retain a bounded ranked window, not final K
   -> canonical unit/projection/manifest + full persistent-observation checks
   -> exact source opening + access/revision/provenance revalidation
@@ -87,34 +90,33 @@ needs an approved mapping to the existing query/route completion vocabulary;
 if the current DTO cannot express a safe outcome, that is a blocker, not a
 reason to return a successful empty response. No new status enum is proposed.
 
-Eligibility changes candidate membership, not the BM25 statistic population:
-retain the foundation's scope-local active-snapshot N/DF/length statistics.
-Recomputing them for each filtered subset would be a separate scoring decision.
-The access owner must also approve disclosure of resulting scores/aggregates;
-scope-local statistics are not, by themselves, permission to expose them.
-Omitting raw values does not establish noninterference through rank order,
-execution time or observable completion categories.
+Eligibility changes candidate membership, not the BM25 population. Scope-local
+active-snapshot N/DF/length may be used only when the host explicitly allows
+that entire population for ranking this query. This is separate from permission
+to return a given item's identity, provenance or bytes. If the required
+isolation disallows influence from materialization-denied records, use a scope
+whose full population is permitted under that policy, or refuse the profile.
+Do not silently recalculate per-principal statistics. Omitting raw scores
+does not establish rank, timing or completion-category noninterference.
 
 ## Canonical-owner decisions
 
-The research work order accepts bounded M semantics, A admission principles and
-the default A16 disclosure restriction as constraints for experiments. F's
-T0/verify/T1 structure is an experimental design, not an accepted mechanism.
-The profiles live in their existing specifications below. Actual authority and
-production decisions remain open; none is implemented by this change.
+The 2026-12-06 research restrictions and A01–A18 / E1–E6 evidence boundary
+remain in force. The 2026-12-11 implementation decision selects the following
+narrow profile in the existing owning specifications. This is not a claim that
+the prerequisites are implemented, tested or ready for activation.
 
 | Decision / specification owner | Proposed bounded choice | Remaining approval / evidence source |
 | --- | --- | --- |
-| [M — metadata authority](knowledge-base-roadmap.md#714-product-lexical-metadata-authority-proposal-m) | Exact-string AND capability contract; no approved keys means every nonempty filter is `UnsupportedQuery`; absent field is distinct from failed authority | Per-key canonical record, exact string representation and revision/change predicate remain OPEN; no invented aliases or metadata store |
-| [A — application access](policies-roadmap.md#121-product-lexical-access-decision-proposal-a) | Affirmative allow before candidate creation; final revocation revalidation; changed/unverifiable evidence aborts the route; ordinary scores/work counters omitted without explicit disclosure permission | Host-issued context and concrete authoritative policy reader/version remain OPEN; scope is not ACL |
-| [F — query frontier](storage-backend-integration-roadmap.md#631-product-lexical-query-frontier-proposal-f) | One coherent T0 capture, close for bounded CAS verification, one T1 validation before release; test the native MDBX read-snapshot ID as a conservative same-environment witness | Complete coverage, environment identity, external authority and publication coherence remain OPEN; lexical sequence alone is insufficient |
+| [M — metadata authority](knowledge-base-roadmap.md#714-product-lexical-metadata-authority-proposal-m) | No additional predicates. Nonempty filters return `UnsupportedQuery` before candidate work. | Filtered profiles and per-key bindings remain OPEN. |
+| [A — application access](policies-roadmap.md#121-product-lexical-access-decision-proposal-a) | Explicit Trusted Local Host: bounded grant valid through T1; separate permissions for ranking population, candidate eligibility and disclosure. | Host binding and output shape must be demonstrated by the implementation. Dynamic policy has no fallback and remains OPEN. |
+| [F — query frontier](storage-backend-integration-roadmap.md#631-product-lexical-query-frontier-proposal-f) | One coherent T0 capture; bounded CAS verification outside a transaction; T1 before release. Native MDBX read ID is a conservative reference within one retained environment. | Bounded authoritative census, coverage and exact source evidence must be verified independently of equal IDs. Scoped witness remains OPEN. |
 
-The first profile needs no additional metadata binding: it explicitly rejects
-nonempty metadata filters. A's principles deliver no policy authority by
-themselves, and F's design delivers no complete change witness. Production
-implementation remains blocked until applicable authorities, witness coverage
-and safe completion/output representation are named and reviewed. No formal
-GitHub `APPROVED`, activation or Phase 1 closure is inferred.
+The product implementation must still demonstrate bounded membership work,
+whole-universe publication coverage, an actual host binding and safe output.
+The strict publication audit remains an independent reference, not the default
+serving validation algorithm. Missing evidence is a refusal, not successful
+empty. No formal GitHub `APPROVED`, activation or Phase 1 closure is inferred.
 
 ## Minimal proposed API delta, not approved signatures
 
@@ -154,7 +156,7 @@ reference engine. Existing component coverage does not close a SPEC gate.
 
 | Case | Fixture / intentional counterexample | Required observation | Existing evidence / product gap |
 | --- | --- | --- | --- |
-| A01 BM25 | Fixed token stream, repeated terms, unequal lengths, equal scores; filtered membership | Frozen numeric goldens within `1e-6`; exact-index parity within `1e-5`; stable canonical-ID order; filtering does not silently change scope-local statistics | E1 unfiltered subset; full/filtered product replay SPEC |
+| A01 BM25 | Fixed token stream, repeated terms, unequal lengths, equal scores; filtered membership | Frozen numeric goldens within `1e-6`; exact-index parity within `1e-5`; stable canonical-ID order; eligibility does not change the explicitly authorized ranking population | E1 unfiltered subset; full/filtered product replay SPEC |
 | A02 Empty/no-match | Empty text, zero limit, tokenless text; absent term in a valid query | Preserve declared unsupported/zero-limit semantics; genuine no-match is distinct from failed admission | E1/E2 have different entry-point edge semantics; unified product mapping SPEC |
 | A03 Freshness | Replace/supersede projection or advance unit revision after generation | No stale text/bytes; full projection version, not just unit revision, checked at F | E1/E3; common generation/admission frontier SPEC |
 | A04 Delete | Canonical unit erased/tombstoned while lexical row remains | No current product hit, no resurrection after reopen | E1/E2; product/reopen SPEC |
@@ -164,12 +166,12 @@ reference engine. Existing component coverage does not close a SPEC gate.
 | A08 Metadata evidence | Matching copied/stale metadata; unsupported predicate; unreadable authority; operational field changes without unit-revision increment | No allow from copied/stale evidence; explicit unsupported/failure instead of absent-field non-match or successful empty | E1/E2 unsupported subset; M/F integration SPEC |
 | A09 Denied leader | Highest BM25 scorer denied, next scorer allowed, K=1 | Leader never becomes visible candidate/hit; next eligible verified unit wins without early-K loss | SPEC (A/F); E1's stale/scope rejection is not ACL proof |
 | A10 Missing/error policy | Missing/stale allow, callback failure, authority budget exhausted | Fail closed, explicit non-success/incompleteness, never infer allow from scope | SPEC (A) |
-| A11 Policy change | Allow/grant/revocation evidence changes between T0 and T1 | Under proposed A/F rule, discard whole pending result/bytes/trace; no mixed-policy pruning or hidden retry; post-T1 changes do not retroactively invalidate a completed proof | SPEC (A/F), pending approval |
+| A11 Policy change | Local grant validity cannot be established through T1; or dynamic grant/revocation evidence changes between T0 and T1 | Refuse the local request without valid evidence. For the future dynamic profile, discard the whole pending result/bytes/trace; no mixed-policy pruning or hidden retry | SPEC (A/F); dynamic extension remains open |
 | A12 Truncation | Cap candidates, postings or terms so better eligible matches may be omitted | No exhaustive `Complete`/`Exact`; mapped failure retained through admission | E1 candidate/posting subset; final product mapping SPEC |
 | A13 Dedup/refill | Duplicate canonical ID or conflicting revision; leader rejected; insufficient window | One logical hit after checks; conflict rejected; bounded refill or explicit incomplete result | E1 duplicate rejection/window subset; product dedup/refill SPEC |
 | A14 Mixed publication | Publish replacement or add an unselected higher scorer between T0 and T1; ABA change; interrupt membership publication | Whole-query witness detects change even if selected hits match; reject mixed/incomplete evidence; no "snapshot-consistent" claim from admission alone | E3 final-admission race only; E4 hydration race only; whole-query SPEC |
 | A15 Hydration | Current preview; missing/corrupt CAS, wrong quote/range/UTF-8 or verification cap | `SummaryOnly` never promoted; only authorized exact verified bytes count as hydrated hits | E4/E5/E6 bounded Markdown; authorized query-frontier integration SPEC |
-| A16 Ordinary trace | Denied/stale protected leader; sentinel ID/path/text in backend error; distinct raw BM25 scores and work/deny/eligible counters; disclosure permission absent, granted, then revoked | No protected identities/content/diagnostics in ordinary hit/trace/error channels; scores/statistics/work counters omitted by default, never masked as zero; only expressly permitted fields disclosed under unchanged A/F evidence | SPEC (A/F); existing DTO/trace is not omission/redaction proof |
+| A16 Ordinary trace | Denied/stale protected leader; sentinel ID/path/text in backend error; varying raw scores/counters; absent ranking-population grant; disclosure absent, granted, then revoked | Refuse an unapproved ranking population; no protected identities/content/diagnostics in ordinary channels; default omission, not zero masking; only expressly permitted fields disclosed under agreed A/F evidence | SPEC (A/F); existing DTO/trace is not omission/redaction proof |
 | A17 Work/lifetime | Exhaust each budget, cancel mid-read/refill, attempt foreign-context evidence | No hidden scan/refill or leaked pin; explicit outcome and no completeness upgrade | E1/E2 budget subset; cancellation/provenance/product envelope SPEC |
 | A18 Reopen | Update/delete then close all handles; reopen same process, then distinct writer/reader processes | IDs/scores/order and eligibility/source bindings preserved; fail-closed faults still rejected | E1/E6 same-process subsets; full product fresh-process SPEC |
 
@@ -209,13 +211,11 @@ independently enumerated eligible-set/numeric oracle plus negative mutations.
 
 ## Next slices and separate flat-reconstruction proposal
 
-1. Review M/A/F and this matrix; record approved semantics in their existing
-   owners. Keep this PR Draft until independently reviewed; do not merge without
-   a separate decision. Frontier and BM25 experiments proceed in separate
-   Draft PRs and do not change Conversation Core work.
-2. Only after approval, implement the minimal opt-in composition and actual
-   A01–A18 checks. Preserve legacy entry points/defaults and installed C++17
-   compatibility; no speculative production authority while decisions are open.
+1. Review this documentation and its owning specifications independently
+   before integration. Keep historical experiment sources and receipts separate.
+2. Implement the transaction-aware read seams, then the minimal opt-in
+   composition and applicable A01–A18 checks. Preserve legacy defaults and
+   installed C++17 compatibility. Do not change Conversation Core authority.
 3. Qualify the whole query, not just scoring: GNU/MSVC, Linux MDBX, applicable
    MDBX ON/OFF and installed consumers, update/delete, same/fresh-process reopen,
    publication races, correctness/completeness and source hydration. New latency,
@@ -233,7 +233,7 @@ a physical-layout/migration review. No WAND/BMW, BM25F or new algorithm here.
 
 Completion is reported separately: component subset **implemented/integrated**;
 target product path **not implemented/integrated/correctness-qualified**;
-representative quality/performance **not qualified**; M/A/F **owner-blocked**;
+representative quality/performance **not qualified**; bounded M/A/F **specified**;
 release eligibility **not established**. Historical importer incident
 [#691](https://github.com/LimiNode/agent-memory-cpp/issues/691) stays open with
 unknown root cause; no speculative importer fix or untargeted retest batch.

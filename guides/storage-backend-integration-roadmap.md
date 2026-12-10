@@ -552,21 +552,23 @@ Individual hydration failures still require the execution owner's conservative
 completion/refill semantics; a full K alone is not a completeness certificate.
 Budget/cancellation consumes one total envelope and never triggers hidden retry.
 
-The **complete change witness is an explicit blocker**, not a new counter
-introduced here. Lexical publication sequence alone does not cover arbitrary
-canonical or policy writes; one resource generation does not cover the corpus.
-The owner must establish witness coverage of every relevant change and prove
-the producers' publication coherence before enabling this protocol.
-Until then this route is unavailable. A coherent MDBX snapshot cannot repair
-incomplete independently committed publication, and metadata consistency does
-not guarantee continued CAS availability.
+Implementation decision (2026-12-11): this T0/verify/T1 sequence is the
+contract for the first opt-in profile. The operation must establish coverage
+with a census that bounds work while traversing the authoritative scope, not
+after an unbounded allocation. Strict publication audit remains a reference
+oracle; serving validation must justify which evidence covers the relevant
+producers before avoiding that work. A coherent MDBX snapshot cannot repair
+incomplete independently committed publication, and metadata consistency
+does not guarantee continued CAS availability. A failure to prove coverage
+must remain a refusal or explicit incompleteness.
 
-The first experiment compares native MDBX read-snapshot identifiers as a
-conservative witness within one retained environment. Match environment
+Use native MDBX read-snapshot identifiers as the conservative reference in
+one retained environment. Match environment
 identity as well as the identifier; do not make a cross-reopen identity claim
 from the number alone. An unrelated commit may cause a conservative rejection.
 Equal IDs cannot establish that publication was coherent at T0, or cover
-changes in an external authority or CAS. Compare against selected-hit-only
+changes in an external authority or CAS. A lexical publication sequence is not
+a whole-query witness. Compare against selected-hit-only
 revalidation as a negative control and evaluate scoped/composed versions only
 where actual write paths establish coverage. This is not a new DBI or counter.
 
