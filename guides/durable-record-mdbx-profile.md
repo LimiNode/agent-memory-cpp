@@ -165,6 +165,18 @@ round-trip through reopen. A private injected failure after successful native
 commit returns `Indeterminate` while a lookup still finds the original receipt.
 
 Manifest validation passed locally. Native failure injection at the commit
-call itself, other I/O failure coverage, retained-history scale, Linux/MSVC
-and sanitizer qualification, D1 parity beyond the R1 profile, and
+call itself, other I/O failure coverage, retained-history scale, Linux and
+sanitizer qualification, D1 parity beyond the R1 profile, and
 device/power-loss testing remain separate promotion gates.
+
+## MSVC reader-slot control
+
+Windows x64 MSVC 19.44 Release, MDBX ON and pinned dependencies: the earlier
+`fba9d7a5` fixture reached native reader exhaustion and correctly reported
+`Unavailable`, but failed after the tasks completed. MDBX retains a sticky
+slot after abort, and completion of an MSVC `std::async` task need not exit
+its worker thread. Explicitly unregister each fixture reader after abort.
+With that test-only change, and with historical guard verification enabled,
+the targeted R1/R2 suite passes 2/2 on both MSVC and MinGW. This does not
+change the production backend's threading policy or imply platform-wide
+release qualification.

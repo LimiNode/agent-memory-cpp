@@ -421,6 +421,10 @@ void reader_exhaustion(const std::filesystem::path& root) {
                 if (rc == MDBX_SUCCESS) {
                     wait.wait();
                     check(mdbx_txn_abort(tx));
+                    // A pooled std::async worker can outlive its returned task.
+                    // Abort ends the read but does not release a sticky slot.
+                    const auto unregister = mdbx_thread_unregister(env);
+                    if (unregister != MDBX_RESULT_TRUE) check(unregister);
                 }
             }));
             const auto open = ready.get();
