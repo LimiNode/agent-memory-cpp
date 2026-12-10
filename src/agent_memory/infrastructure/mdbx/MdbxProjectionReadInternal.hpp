@@ -9,10 +9,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace agent_memory::mdbx_detail {
 
 struct ProjectionReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxProjectionStore& store, const MdbxStorageContext& context,
+        std::string_view table_prefix) noexcept;
+
     // Fixed-key read only. The caller establishes the required revision and
     // publication coverage; this does not audit unvisited projection keys.
     // The byte budget applies before decoding or copying the mapped value.

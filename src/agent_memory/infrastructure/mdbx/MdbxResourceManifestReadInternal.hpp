@@ -7,10 +7,15 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <cstddef>
+#include <string_view>
 
 namespace agent_memory::mdbx_detail {
 
 struct ResourceManifestReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxResourceManifestStorage& store, const MdbxStorageContext& context,
+        std::string_view table_prefix) noexcept;
+
     // Both limits are literal. The record limit applies to the combined
     // published and pending-reclaim lists before cross-record validation.
     [[nodiscard]] static std::optional<ResourceManifest> find_bounded(

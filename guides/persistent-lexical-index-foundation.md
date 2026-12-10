@@ -438,13 +438,16 @@ The operation-owned flat reader also has an internal per-candidate admission
 seam. It checks the full persisted observation (scope, unit revision, Original
 projection version, resource ID and generation) against canonical unit,
 projection and manifest data in the same active MDBX read-only transaction.
-Each table checks the transaction's environment before using its DBI; the
-backend coordinator remains responsible for choosing a common table prefix.
-This reuses revision-bound admission and does not change legacy/public
-candidate generation or admission. A matching candidate still proves neither
-query-wide coverage, host authority nor verified source bytes. The seam
-currently lists stored projection revisions; it is not a bounded
-product-operation qualification.
+All three canonical stores must match the coordinator's context and explicit
+DBI prefix; sharing an environment does not make different prefixes the same
+logical namespace. The coordinator must select the lexical index from that
+same profile. Each value is checked against its byte budget before decoding,
+and the manifest reader also checks its combined record limit. The only
+projection sought is the candidate's exact Original revision. A budget
+refusal is distinct from a stale candidate. This reuses revision-bound
+admission without changing the legacy/public path. Per-candidate admission
+does not prove query-wide coverage, host authority or verified source bytes;
+the coordinator still owns the total operation budget.
 
 ## Implementation sequence
 

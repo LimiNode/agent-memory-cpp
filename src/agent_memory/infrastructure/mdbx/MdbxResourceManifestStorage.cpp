@@ -555,6 +555,11 @@ namespace agent_memory {
             return m_manifests.erase(resource_id.value());
         }
 
+        [[nodiscard]] bool matches_namespace(const MdbxStorageContext& context,
+                                             std::string_view prefix) const noexcept {
+            return m_connection.get() == context.connection().get() && m_table_prefix == prefix;
+        }
+
         [[nodiscard]] std::optional<ResourceManifest> find_bounded(
             const ResourceId& resource_id,
             const mdbxc::Transaction& transaction,
@@ -673,6 +678,13 @@ namespace agent_memory {
         std::size_t max_records
     ) {
         return store.m_impl->find_bounded(resource, transaction, max_payload_bytes, max_records);
+    }
+
+    bool mdbx_detail::ResourceManifestReadAccess::matches_namespace(
+        const MdbxResourceManifestStorage& store, const MdbxStorageContext& context,
+        std::string_view table_prefix
+    ) noexcept {
+        return store.m_impl->matches_namespace(context, table_prefix);
     }
 
 } // namespace agent_memory
