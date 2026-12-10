@@ -138,7 +138,11 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
         const auto token_id = snapshot.index.find_token_id(token.text);
         if(!token_id) continue;
         const auto token_stats = snapshot.index.find_token_stats(*token_id);
+        const auto physical_posting_count = snapshot.index.posting_count(*token_id);
         if(!token_stats) {
+            // The dictionary retains retired IDs. Only independent posting
+            // membership can distinguish retirement from lost statistics.
+            if(physical_posting_count == 0) continue;
             response.completeness =
                 PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
             response.diagnostic =
@@ -146,7 +150,6 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
             return response;
         }
         const auto posting_count = token_stats->document_frequency;
-        const auto physical_posting_count = snapshot.index.posting_count(*token_id);
         if(!is_consistent_flat_lexical_posting_count(
                 posting_count, physical_posting_count)) {
             response.completeness =
