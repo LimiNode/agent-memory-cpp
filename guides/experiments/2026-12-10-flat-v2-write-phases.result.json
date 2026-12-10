@@ -1,0 +1,39 @@
+{
+  "protocol": "flat_v2_write_phases_v1",
+  "production_baseline": "07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5",
+  "measured_source_commit": "72bae6c040ba6507588316b9a1d39b0c0b2ba476",
+  "dependency_gitlinks": {
+    "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "mdbx-containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "archive": {
+    "location_kind": "local_research_workspace",
+    "path": "flat-v2-write-phases-v1",
+    "receipt": "receipt.json",
+    "receipt_sha256": "0122a880819add30dba159ef4a4e305c6f9b18cdf8aa634896a92fb6afe787f0",
+    "verified_manifest_entries": 58,
+    "manifest_bytes_excluding_receipt": 51837165,
+    "binary_sha256": "e3cc1a690b07f8ead2b381c88a62f19c099e7652d5b63eb8f568cf8281cce053",
+    "generated_cpp_sha256": "b94e2678516dbfe4bbacc8e59e722fa6e14a8125d616f9a6dcfd8a21a325aba3",
+    "generated_hpp_sha256": "89a86efffd71da86b8e9fa8151d4e4570ba04cf4533cd3311a2212bc584bdc45"
+  },
+  "controls": {
+    "ctest": "flat_v2_write_phase_controls: 1/1 PASS",
+    "corpus_cells": 4,
+    "operations_per_repetition": 7,
+    "repetitions_per_cell_and_arm": 12,
+    "matched_operation_pairs": 336,
+    "operation_observations": 672,
+    "fresh_process_reopens": 8,
+    "held_writer_requested_ms": 30,
+    "held_writer_observed_open_ns": 34803600
+  },
+  "limits": [
+    "Synthetic, warm/prefetched, single-writer run on one Windows machine.",
+    "Repeated samples, not independent requests or production tail evidence.",
+    "Vocabulary cases differ in both serialized size and posting topology.",
+    "Seed preparation, 2048-unit scale, and seg-v2 comparison not timed in this run.",
+    "Logical bytes and MDBX geometry/page operations are not physical write amplification.",
+    "No crash/power-loss, application import, authorization or end-to-end search qualification."
+  ]
+}
