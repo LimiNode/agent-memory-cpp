@@ -30,7 +30,8 @@ int main() {
     }
 
     const auto pinned = store.capture_frontier();
-    const auto page = store.read_range(workflow, 1, pinned);
+    if(pinned.status != am::RecordReadStatus::Found || !pinned.frontier) return 3;
+    const auto page = store.read_range(workflow, 1, *pinned.frontier);
     if(page.status != am::RecordReadStatus::Found || page.records.size() != 1) return 3;
     const auto& state = page.records.front();
     if(!(state.membership.batch == id) || state.membership.record_index != 0 ||
