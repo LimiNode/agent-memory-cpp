@@ -98,15 +98,48 @@ use the reference backend without waiting for R2.
 
 ## Neutral identity and operation contract (R1)
 
-Qualify streams and commits under one explicit host-bound `ScopeId` and
-logical record-store namespace; a bare local ID is not a portable reference.
-Do not silently rebind an existing stream to a different scope/namespace.
 The first slice does not commit across scopes, profiles or environments.
-`RecordRef` selects exactly one immutable `(stream, sequence)`; a namespace
-selector or qualified ref must be retained for later external evidence.
+`RecordRef` selects exactly one immutable `(scope, stream, sequence)`
+**inside one store history**. An identical local position or batch name in
+another history is not the same evidence.
+
+### Store qualification and durable historical anchors (2026-12-11)
+
+| Coordinate | Contract |
+| --- | --- |
+| Logical store identity | Reuse a validated, exact host-issued `ExternalObjectRef` (standalone AMXR v1). The provider/instance/domain/kind recipe belongs to its issuer. This identity does not encode a file path, table prefix or authority. |
+| Persisted incarnation | Separate nonzero 16-byte creation identity, issued uniquely by the trusted host per new independent history. Keep it across compatible reopens or relocation of that same history; create a fresh incarnation at replacement, reset or independent fork. Never reuse an incarnation to give substituted history the same identity. |
+| External reference | `QualifiedRecordRef{RecordStoreIdentity{logical_store, incarnation}, local}`. Short local row keys and original batch members do not repeat external store identity. Require both components to match the verified opened profile; comparison is exact, not hash-only. |
+| Physical location | Table prefix, environment and compact key encoding select and constrain a backend. They are not logical identities and cannot override the verified profile identity. |
+| Open instance | Independent memory-owned token identity for `RecordFrontier`. The pin owns no transaction, is never serialized and is rejected by another instance, even after an intact reopen. |
+| Batch/commit visibility | Host-scoped `RecordBatchId` is unique within one history. A confirmed receipt reports its local `publication_ordinal`; it is not a causal or global clock. |
+
+`RecordHistoricalFrontier{store, batch, publication_ordinal}` is a
+data-only coordinate suitable for an owner checkpoint or publication recipe.
+It is **not** a serialization of `RecordFrontier`. The trusted host retains
+it from a verified commit; an empty history has no committed anchor. On
+resolution, validate the matching incarnation and read/verify the exact
+receipt at the supplied coordinate; never substitute latest or a matching
+batch ID at another ordinal. Issue a new instance pin only on success.
+After reopen a persistent backend must still verify that the requisite
+history exists. R1 exercises same-instance resolution and fail-closed
+replacement; it cannot prove durable reopen. No persisted representation
+of these new DTOs is fixed by R0/R1.
+
+R1 may omit identity for local-only use; qualified reads or durable anchor
+resolution then return `IncompatibleProfile`. A persistent profile must
+carry the identity explicitly. A malformed supplied reference is
+`InvalidRequest`, a different identity/incarnation is `ForeignStore`, a
+verified missing receipt is `NotFound`, and a mismatched ordinal of a known
+commit is `InvalidFrontier`. Identity and evidence references are not grants.
+
+### Local sequence and owner identities
+
 Streams are owner-defined, with one-based contiguous sequences: empty
 head is `(next_sequence=1, last_digest=absent)`. Advance checked; no wrap,
-holes, reorder or overwrite. Batch IDs are scoped to this record store and
+holes, reorder or overwrite. The narrow R1 profile reserves `UINT64_MAX` as
+an unappendable position; a valid request needing it is a resource/profile
+refusal, not CAS conflict. Batch IDs are scoped to this record store and
 unique over its committed history. Batch position, sequence, and publication
 frontier are not semantic time, an event clock, or an external ID.
 
@@ -121,8 +154,8 @@ The proposed C++17 operation shapes below are aligned with the R1 reference
 candidate, **not an installed release contract or frozen ABI**. R1 owns the
 exact declarations and defaults; its fixture exercises the interface end to
 end. Its `RecordStreamId` and `RecordBatchId` carry scope and owner-assigned
-name; callers using refs outside an instance retain the logical-store binding
-separately. Scope is trusted host input, not a stand-alone grant.
+name; callers using refs outside a bound store use the qualified types above.
+Scope is trusted host input, not a stand-alone grant.
 
 ```cpp
 struct RecordPayloadProfile { std::string name; std::uint64_t revision; };
@@ -151,13 +184,17 @@ struct RecordBatch {
 class IDurableRecordStore {
 public:
     virtual ~IDurableRecordStore() = default;
-    virtual RecordHeadResult head(const RecordStreamId&) const = 0;
+    virtual RecordHeadResult head(const RecordStreamId&, const RecordReadLimits&) const = 0;
     virtual RecordMutationStatus append_batch(const RecordBatch&) = 0;
     virtual RecordCommitResult lookup_commit(
         const RecordBatchId&, const RecordReadLimits&, const RecordFrontier*) const = 0;
     virtual ExactRecordResult read_exact(
         const RecordRef&, const RecordReadLimits&, const RecordFrontier*) const = 0;
-    virtual RecordFrontier capture_frontier() const = 0;
+    virtual ExactRecordResult read_qualified(
+        const QualifiedRecordRef&, const RecordReadLimits&, const RecordFrontier*) const = 0;
+    virtual RecordFrontierResult capture_frontier(const RecordReadLimits&) const = 0;
+    virtual RecordFrontierResult resolve_frontier(
+        const RecordHistoricalFrontier&, const RecordReadLimits&) const = 0;
     virtual RecordRangeResult read_range(const RecordStreamId&, std::uint64_t first_sequence,
         const RecordFrontier&, const RecordReadLimits&) const = 0;
 };
@@ -192,8 +229,8 @@ public:
   proposed payload/guard equality: compare original expected heads and resolve
   original refs to compare exact envelopes, or verify a qualified original
   proposal fingerprint. R3 fails closed if equivalent evidence is unavailable.
-- Exact read reports `Found`, `Empty`, `Unavailable` or `Corrupt`, with
-  argument/resource/compatibility refusal kept distinct from corruption.
+- Exact read reports `Found`, verified `NotFound`, `Unavailable` or `Corrupt`,
+  with argument/resource/compatibility refusal kept distinct from corruption.
   Return an owning record and original membership only on `Found`. Recognizing
   an opaque semantic profile is not required for `Found` when its integrity
   can be checked; an unknown digest algorithm cannot yield a verified record.
@@ -207,6 +244,13 @@ public:
   page with exact continuation; exhaustion without a verified prefix must not
   imply end-of-range or emit unverified rows. Prepare success results before
   commit where possible; distinguish allocation exceptions from logical CAS.
+- `head`, `capture_frontier` and `resolve_frontier` also report typed failures.
+  An empty head is successful only when absence is verified. Refuse exhausted
+  work, corrupt profile/history, incompatible profile and unavailable backend
+  distinctly; only successful capture/resolution returns a pin. Keep request
+  work (visited/decoded values/bytes) independent from owning output budgets.
+  In a persistent implementation count all work necessary to verify the result,
+  even for an empty outcome or a head with only one returned object.
 
 Example using the proposed R1 header. The caller has read the three heads and
 has authority to submit this request; `authority` is a guard-only operand.
@@ -237,8 +281,8 @@ agent_memory::RecordMutationStatus stage_attempt(
 ```
 
 A stale authority head produces `Conflict` and neither record becomes visible.
-To inspect history, capture one frontier, call `read_range(stream, 1, pin,
-limits)` and reuse the same pin and returned `next_sequence` on the next
+To inspect history, capture one frontier, require a successful result and pass
+its pin to `read_range(stream, 1, pin, limits)`. Reuse that pin and returned `next_sequence` on the next
 page. On lost acknowledgement inspect the verified commit receipt and exact
 members after recovery. None of these operations dispatches or authorizes
 a provider attempt.
@@ -264,6 +308,16 @@ No ADELIA tests were run in R0.
 | `StorageReadStatus` / `PayloadInterpretationStatus` | Preserve `Found/Empty/Unavailable/Corrupt`; don't collapse invalid requests or resource refusal into corruption. `Supported/Unsupported/Incompatible` are owner/adapter verdicts. Preserve exact bytes for an unknown semantic profile with supported digest. |
 | `MutationStatus` / D1-2 acknowledgment | `Committed`/`Conflict` are definitive protocol statuses; map operational/validation failures separately. A LocalFile publication exception leaves the store unavailable pending recovery; lost acknowledgement can mean committed. Neutral commit lookup and pinned range are additions, not methods already exported by LocalFileDurableStore. |
 | Verification/recovery | D1 in-memory reads validate through the requested prefix; heads check the complete stream. R1 sealed, immutable records can maintain that invariant by construction. A persisted backend must qualify integrity under its declared failure model and prove the same observable refusal where D1 requires it; neighbor-only reads are not whole-prefix parity. Don't copy LocalFile framing, incomplete-tail policy, or recovery statuses into the MDBX API. |
+
+### Supported subset, not blanket input compatibility
+
+| Input dimension | Pinned D1 / first neutral profile |
+| --- | --- |
+| Owner stream and batch IDs | The D1 `StrongId` wraps opaque strings; it does not impose R1's 1–256-byte cap. R1 preserves NUL/high bytes and exact equality in that bound. The adapter binds an exact scope and store history, verifies injectivity and refuses out-of-profile identifiers explicitly. Never truncate, weaken equality or use AMXR text keys to normalize opaque local IDs. |
+| Canonical profile and digest | Preserve opaque profile name bytes and nonzero revision as supplied within the R1 name cap; validate exact equality of both D1 canonical profile fields. Only qualified SHA-256 revision 1 is supported. Preserve unrecognized owner payload schema bytes when integrity is verifiable. |
+| Heads/appends and limits | Both require unique expected heads and nonempty records with guard-only CAS preserved. R1 defaults are 256 guards, 256 appends, 2 MiB per payload, 16 MiB logical batch, 1024 streams, 16,384 retained records and commits, and 128 MiB retained logical bytes. D1 LocalFile has separate default 64 MiB serialized frame / 256 MiB log budgets—not equivalent to R1 logical accounting. Fit must be checked before translating. |
+| Sequence | D1 can accept a final record at unsigned `MAX` and then report inability to advance the head. R1 has positions 1 through `MAX-1` and reserves `MAX` as a non-appendable next head. Explicitly refuse a D1 request adding the final position, rather than wrapping/saturating, relabeling as a conflict, or hiding the difference. |
+| Outcomes | Duplicate ID and stale expected heads are `Conflict` for otherwise admissible requests; profile, sequence, budget, undetermined commit and storage failures are separate. No adapter converts an unverified absence to D1 `Empty`. |
 
 R1: deterministic workflow/attempt/authority fixture; stale expected head
 of any participant; malformed framing/digest versus an unknown semantic
