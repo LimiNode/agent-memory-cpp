@@ -169,7 +169,8 @@ RevisionBoundRetrievalResult mdbx_detail::admit_persistent_lexical_candidate_in_
     if(candidate.scope_id != scope || candidate.resource_id.empty() ||
        candidate.resource_generation == 0 ||
        !is_valid_projection_version(candidate.projection_version) ||
-       candidate.projection_version.unit_revision_at_build != identity.unit_revision) {
+       candidate.projection_version.unit_revision_at_build != identity.unit_revision ||
+       candidate.projection_version.projection_revision != identity.unit_revision) {
         return stale(scope, identity.score, identity.knowledge_unit_id, identity.unit_revision);
     }
 

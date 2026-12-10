@@ -246,7 +246,15 @@ void test_persistent_snapshot(
     refuse([](auto& wrong) { ++wrong.projection_version.projection_revision; });
     refuse([](auto& wrong) { ++wrong.projection_version.derivation_generation; });
     refuse([](auto& wrong) { wrong.projection_version.derivation_fingerprint += "-mismatch"; });
-    refuse([](auto& wrong) { ++wrong.identity.unit_revision; ++wrong.projection_version.unit_revision_at_build; });
+    refuse([](auto& wrong) {
+        ++wrong.identity.unit_revision;
+        ++wrong.projection_version.unit_revision_at_build;
+        ++wrong.projection_version.projection_revision;
+    });
+    auto historical = candidate;
+    ++historical.projection_version.projection_revision;
+    expect(admit_with_limits(historical, read, {}).freshness == RevisionBoundFreshness::Stale,
+           "intrinsically stale Original revision consumed a read budget");
 
     for(auto small : std::array<mdbx_detail::PersistentLexicalAdmissionLimits, 4>{{
             {limits.unit_payload_bytes - 1, 16384, 16384, limits.manifest_records},
