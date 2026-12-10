@@ -1,9 +1,11 @@
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStoreInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include "exact_generation_fixture.hpp"
 
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <limits>
 #include <system_error>
 
@@ -47,6 +49,12 @@ int main() try {
         a = all[0]; b = all[1]; canonical = snapshot(context, cas);
         MdbxExactIndexGenerationStore store(context, "test");
         rejects(IndexGenerationFailure::NotFound, [&] { (void)store.pin(d); });
+        {
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            rejects(IndexGenerationFailure::NotFound, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            });
+        }
         rejects(IndexGenerationFailure::InvalidInput, [&] { store.begin("oversized", d, 1025); });
         store.begin("first", d, 2); store.begin("first", d, 2);
         rejects(IndexGenerationFailure::Conflict, [&] { store.begin("first", d, 3); });
@@ -110,6 +118,10 @@ int main() try {
                 (void)separate_store.query(*pinned, d.scope_id, {1, 0}, 8, allow);
             });
             expired_snapshot = separate_store.pin(d);
+            auto foreign_txn = separate_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            rejects(IndexGenerationFailure::InvalidInput, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, foreign_txn, d, {1, 0});
+            });
         }
         auto replacement_context = MdbxStorageContext::open((path / "separate.mdbx").string());
         MdbxExactIndexGenerationStore replacement_store(replacement_context, "test");
@@ -223,6 +235,61 @@ int main() try {
         store.append("identical", {{a, 1, {10, 0}}, {b, 1, {1, 0}}}); store.complete("identical");
         store.activate("identical", d);
         expect(store.pin(d).source_frontier() == pinned->source_frontier(), "identical rebuild frontier differs");
+        {
+            store.begin("new-leader", d, 2);
+            store.append("new-leader", {{a, 1, {1, 0}}, {b, 1, {10, 0}}});
+            store.complete("new-leader");
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            std::async(std::launch::async, [&] { store.activate("new-leader", d); }).get();
+            const auto prior = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            expect(prior.generation_id == "identical" && prior.source_frontier == pinned->source_frontier() &&
+                   prior.retained_count == 2 && prior.canonically_admitted.size() == 2,
+                   "capture did not use the caller's selected generation and retain all hits");
+            expect(prior.canonically_admitted[0].unit.id == a && prior.canonically_admitted[0].score == 10,
+                   "captured prior generation returned the new leader");
+            t0.commit();
+            rejects(IndexGenerationFailure::InvalidInput, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            });
+            t0.begin();
+            const auto current = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            const auto ties = MdbxExactDotReadAccess::capture(store, t0, d, {0, 0});
+            expect(current.generation_id == "new-leader" && current.canonically_admitted.size() == 2 &&
+                   current.canonically_admitted[0].unit.id == b && current.canonically_admitted[0].score == 10,
+                   "renewed capture did not see new committed leader");
+            expect(ties.canonically_admitted.size() == 2 && ties.canonically_admitted[0].score == 0 &&
+                   ties.canonically_admitted[1].score == 0 &&
+                   ties.canonically_admitted[0].unit.id < ties.canonically_admitted[1].unit.id,
+                   "captured dot ties are not ordered by canonical unit ID");
+            auto wrong = d;
+            wrong.model_id += "-wrong";
+            rejects(IndexGenerationFailure::Incompatible, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, wrong, {1, 0});
+            });
+            wrong = d; wrong.recipe_id += "-wrong";
+            rejects(IndexGenerationFailure::Incompatible, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, wrong, {1, 0});
+            });
+            wrong = d; wrong.scope_id = ScopeId{"other"};
+            rejects(IndexGenerationFailure::Incompatible, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, wrong, {1, 0});
+            });
+            rejects(IndexGenerationFailure::Incompatible, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1});
+            });
+            rejects(IndexGenerationFailure::InvalidInput, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, d, {std::numeric_limits<float>::infinity(), 0});
+            });
+            t0.commit();
+            expect(prior.canonically_admitted[0].unit.id == a && prior.canonically_admitted[0].unit.revision == 1,
+                   "capture is not owning after renewal and release");
+            auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            rejects(IndexGenerationFailure::InvalidInput, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, write, d, {1, 0});
+            });
+            write.rollback();
+            store.activate("identical", d);
+        }
         auto alternative = d; alternative.model_id = "alternative-model"; alternative.metric = "negative_squared_l2";
         store.begin("alternative", alternative, 2);
         store.append("alternative", {{a, 1, {0, 0}}, {b, 1, {1, 0}}}); store.complete("alternative");
@@ -233,6 +300,12 @@ int main() try {
         store.set_before_activation_commit_hook_for_testing({}); store.activate("alternative", alternative);
         expect(store.query(store.pin(alternative), d.scope_id, {1, 0}, 1, allow).front().unit.id == b,
                "negative L2 golden mismatch");
+        {
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            rejects(IndexGenerationFailure::Incompatible, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, alternative, {1, 0});
+            });
+        }
         expect(pinned->generation_id() == "first" && store.query(*pinned, d.scope_id, {1, 0}, 1, allow).front().unit.id == a,
                "activation changed pinned generation");
         store.activate("first", d);
@@ -274,7 +347,23 @@ int main() try {
         rejects(IndexGenerationFailure::Corrupt, [&] { (void)store.pin(d); });
         rows.insert_or_assign(row_key("first"), *original);
         expect(snapshot(context, cas) == canonical, "fault paths mutated canonical logical records/CAS");
-        import(context, cas, d.scope_id, "resource:a", "# Alpha revision two\n\nNew retained source.\n", 2);
+        {
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            std::async(std::launch::async, [&] {
+                import(context, cas, d.scope_id, "resource:a", "# Alpha revision two\n\nNew retained source.\n", 2);
+            }).get();
+            const auto prior = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            expect(prior.generation_id == "first" && prior.canonically_admitted.size() == 2 &&
+                   prior.canonically_admitted[0].unit.id == a && prior.canonically_admitted[0].unit.revision == 1,
+                   "reopened capture did not use the caller snapshot for canonical admission");
+            t0.commit();
+            t0.begin();
+            const auto current = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            expect(current.generation_id == "first" && current.retained_count == 2 &&
+                   current.canonically_admitted.size() == 1 && current.canonically_admitted[0].unit.id == b,
+                   "renewed capture returned a stale source or confused retention with admission");
+            t0.commit();
+        }
         const auto after_update = store.query(first, d.scope_id, {1, 0}, 8, allow);
         for(const auto& hit : after_update) expect(hit.unit.id != a, "A@1 survived A@2 publication");
         rejects(IndexGenerationFailure::StaleBinding, [&] { store.activate("first", d); });
