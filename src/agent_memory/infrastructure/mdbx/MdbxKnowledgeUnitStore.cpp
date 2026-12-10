@@ -3,6 +3,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxKnowledgeUnitReadInternal.hpp"
+
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
@@ -992,7 +994,48 @@ namespace agent_memory {
             if(payload->size() > max_payload_bytes) {
                 throw std::runtime_error("knowledge-unit payload exceeds frontier read budget");
             }
-            auto envelope = deserialize_envelope(*payload);
+            return decode_point_envelope(*payload);
+        }
+
+        std::optional<KnowledgeUnitEnvelope> find_bounded(
+            KnowledgeUnitId id, const mdbxc::Transaction& transaction,
+            std::size_t max_payload_bytes
+        ) const {
+            auto* handle = transaction.handle();
+            auto* env = m_context->connection()->env_handle();
+            const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
+            if(!env || flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
+               (flags & MDBX_TXN_RDONLY) == 0 || mdbx_txn_env(handle) != env) {
+                throw std::invalid_argument("unit read requires the local active MDBX read transaction");
+            }
+            if(id.empty()) return std::nullopt;
+            MDBX_dbi dbi{};
+            mdbxc::check_mdbx(mdbx_dbi_open(handle, m_units.dbi_name().c_str(), MDBX_DB_DEFAULTS, &dbi),
+                              "open knowledge-unit read table");
+            mdbxc::SerializeScratch scratch;
+            const auto serialized_id = id_key(id);
+            const auto key = mdbxc::serialize_key(serialized_id, scratch);
+            MDBX_val value{};
+            const auto status = mdbx_get(handle, dbi, &key, &value);
+            if(status == MDBX_NOTFOUND) return std::nullopt;
+            mdbxc::check_mdbx(status, "read knowledge-unit envelope");
+            if(value.iov_len > max_payload_bytes)
+                throw std::length_error("knowledge-unit payload exceeds its byte budget");
+            const auto bytes = value.iov_len == 0 ? std::string_view{} :
+                std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
+            auto envelope = decode_point_envelope(bytes);
+            if(envelope.id != id)
+                throw MdbxPersistedMetadataError("knowledge-unit key and envelope identity mismatch");
+            return envelope;
+        }
+
+        [[nodiscard]] bool matches_namespace(const MdbxStorageContext& context,
+                                             std::string_view prefix) const noexcept {
+            return m_context->connection().get() == context.connection().get() && m_prefix == prefix;
+        }
+
+        static KnowledgeUnitEnvelope decode_point_envelope(std::string_view payload) {
+            auto envelope = deserialize_envelope(payload);
             if(envelope.kind == KnowledgeUnitKind::Chunk && envelope.sources.size() != 1) {
                 throw std::runtime_error(
                     "Persisted M0 Chunk has unsupported multi-source identity"
@@ -1375,6 +1418,20 @@ namespace agent_memory {
         MdbxCanonicalCensusLimits limits
     ) const {
         return m_impl->census_in_transaction(scope_id, kind, transaction, limits);
+    }
+
+    bool mdbx_detail::KnowledgeUnitReadAccess::matches_namespace(
+        const MdbxKnowledgeUnitStore& store, const MdbxStorageContext& context,
+        std::string_view table_prefix
+    ) noexcept {
+        return store.m_impl->matches_namespace(context, table_prefix);
+    }
+
+    std::optional<KnowledgeUnitEnvelope> mdbx_detail::KnowledgeUnitReadAccess::find_bounded(
+        const MdbxKnowledgeUnitStore& store, KnowledgeUnitId id,
+        const mdbxc::Transaction& transaction, std::size_t max_payload_bytes
+    ) {
+        return store.m_impl->find_bounded(id, transaction, max_payload_bytes);
     }
 
     std::optional<KnowledgeUnitId> MdbxKnowledgeUnitStore::find_by_content_key(

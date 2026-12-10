@@ -119,7 +119,8 @@ void check_operation_read(
            "same-T0 persistent candidate window was not complete");
     const auto& hit = window.candidates.front();
     const auto admitted = admit_persistent_lexical_candidate_in_transaction(
-        hit, scope, *context, units, projections, manifests, read, admission);
+        hit, scope, *context, "raw_catalog_test", units, projections, manifests, read, admission,
+        {16384, 16384, 16384, 16});
     expect(admitted.freshness == RevisionBoundFreshness::Current && admitted.knowledge_unit_id == id &&
                admitted.source && admitted.source->resource_revision,
            "same-T0 canonical admission lost the persistent source");
