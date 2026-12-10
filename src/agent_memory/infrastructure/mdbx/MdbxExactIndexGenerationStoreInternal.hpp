@@ -15,6 +15,7 @@ namespace agent_memory {
 
 // Detached evidence for an internal coordinator, not a releasable reply.
 // The retained count and frontier describe only the selected generation.
+// The frontier hashes canonical bindings, not the retained FP32 coordinates.
 struct MdbxExactDotCapture final {
     std::string generation_id;
     std::string source_frontier;

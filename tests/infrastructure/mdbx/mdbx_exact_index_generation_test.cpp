@@ -8,6 +8,7 @@
 #include <future>
 #include <limits>
 #include <system_error>
+#include <utility>
 
 namespace {
 using namespace agent_memory;
@@ -27,6 +28,14 @@ ExactIndexSpaceDescriptor descriptor() {
 void frame(std::string& out, const std::string& value) {
     for(unsigned i = 0; i < 8; ++i) out.push_back(static_cast<char>((value.size() >> (8U * i)) & 255U));
     out += value;
+}
+template<class F> void write_while_pinned(mdbxc::Transaction& read, F&& write) {
+    auto done = std::async(std::launch::async, std::forward<F>(write));
+    if(done.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        read.rollback();
+        throw std::runtime_error("writer could not commit while capture read transaction stayed open");
+    }
+    done.get();
 }
 std::string row_key(const std::string& generation) {
     std::string out; frame(out, "test"); frame(out, generation); out.push_back('r'); out.append(8, '\0'); return out;
@@ -240,7 +249,7 @@ int main() try {
             store.append("new-leader", {{a, 1, {1, 0}}, {b, 1, {10, 0}}});
             store.complete("new-leader");
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-            std::async(std::launch::async, [&] { store.activate("new-leader", d); }).get();
+            write_while_pinned(t0, [&] { store.activate("new-leader", d); });
             const auto prior = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
             expect(prior.generation_id == "identical" && prior.source_frontier == pinned->source_frontier() &&
                    prior.retained_count == 2 && prior.canonically_admitted.size() == 2,
@@ -345,13 +354,22 @@ int main() try {
         rows.insert_or_assign(row_key("first"), *original);
         auto corrupted = *original; corrupted.back() ^= 1; rows.insert_or_assign(row_key("first"), corrupted);
         rejects(IndexGenerationFailure::Corrupt, [&] { (void)store.pin(d); });
-        rows.insert_or_assign(row_key("first"), *original);
-        expect(snapshot(context, cas) == canonical, "fault paths mutated canonical logical records/CAS");
         {
             auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-            std::async(std::launch::async, [&] {
-                import(context, cas, d.scope_id, "resource:a", "# Alpha revision two\n\nNew retained source.\n", 2);
-            }).get();
+            rejects(IndexGenerationFailure::Corrupt, [&] {
+                (void)MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            });
+        }
+        rows.insert_or_assign(row_key("first"), *original);
+        expect(snapshot(context, cas) == canonical, "fault paths mutated canonical logical records/CAS");
+        MdbxResourceManifestStorageOptions m; m.context = context; MdbxResourceManifestStorage manifests(m);
+        const auto manifest_a = manifests.find_manifest(ResourceId{"resource:a"});
+        expect(manifest_a.has_value(), "missing source manifest for pinned admission control");
+        {
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            write_while_pinned(t0, [&] {
+                expect(manifests.erase_manifest(ResourceId{"resource:a"}), "pinned-control source deletion failed");
+            });
             const auto prior = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
             expect(prior.generation_id == "first" && prior.canonically_admitted.size() == 2 &&
                    prior.canonically_admitted[0].unit.id == a && prior.canonically_admitted[0].unit.revision == 1,
@@ -364,10 +382,18 @@ int main() try {
                    "renewed capture returned a stale source or confused retention with admission");
             t0.commit();
         }
+        manifests.upsert_manifest(*manifest_a);
+        import(context, cas, d.scope_id, "resource:a", "# Alpha revision two\n\nNew retained source.\n", 2);
         const auto after_update = store.query(first, d.scope_id, {1, 0}, 8, allow);
         for(const auto& hit : after_update) expect(hit.unit.id != a, "A@1 survived A@2 publication");
+        {
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const auto admitted = MdbxExactDotReadAccess::capture(store, t0, d, {1, 0});
+            expect(admitted.retained_count == 2 && admitted.canonically_admitted.size() == 1 &&
+                   admitted.canonically_admitted.front().unit.id == b,
+                   "capture kept replaced source or treated retention as current admission");
+        }
         rejects(IndexGenerationFailure::StaleBinding, [&] { store.activate("first", d); });
-        MdbxResourceManifestStorageOptions m; m.context = context; MdbxResourceManifestStorage manifests(m);
         const auto original_manifest = manifests.find_manifest(ResourceId{"resource:b"});
         expect(original_manifest.has_value(), "missing source manifest");
         expect(manifests.erase_manifest(ResourceId{"resource:b"}), "source manifest deletion failed");
