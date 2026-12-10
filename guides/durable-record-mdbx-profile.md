@@ -141,8 +141,11 @@ fresh-process receipt verification, bounded paging, reopen and foreign
 identity/frontier refusal, a missing receipt, a missing earlier position, a
 malformed head and an earlier corrupt row. An intact record copied from a
 different store incarnation is rejected even though its local key and content
-match. Fresh-process verification compares the original guards in order and
-the complete original member sequence, digests and payload bytes. A concurrent
+match. Intact rows from deliberately diverged test-only histories under the
+same descriptor separately exercise predecessor, original member index and
+member count checks without changing the row seals. Fresh-process verification
+compares the original guards in order and the complete original member
+sequence, digests and payload bytes. A concurrent
 reader keeps its old logical pin while observing only full publications on
 unpinned reads. A reader-slot exhaustion control confirms `Unavailable` rather
 than authoritative absence and normal service after readers release.
@@ -151,9 +154,10 @@ at 98, and verifies a native map-full refusal leaves neither partial rows nor
 a receipt. This is a declared-capacity fixture, not a simultaneous real
 Knowledge/Conversation storage qualification. A relocated installed
 C++17 consumer built against packaged dependencies and passed qualified
-round-trip through reopen.
+round-trip through reopen. A private injected failure after successful native
+commit returns `Indeterminate` while a lookup still finds the original receipt.
 
-Manifest validation passed locally. Other I/O/commit failure injection,
-the remaining semantic-framing corruption cases, retained-history scale, Linux/MSVC and
-sanitizer qualification, D1 parity beyond the R1 profile, and device/power-loss
-testing remain separate promotion gates.
+Manifest validation passed locally. Native failure injection at the commit
+call itself, other I/O failure coverage, retained-history scale, Linux/MSVC
+and sanitizer qualification, D1 parity beyond the R1 profile, and
+device/power-loss testing remain separate promotion gates.

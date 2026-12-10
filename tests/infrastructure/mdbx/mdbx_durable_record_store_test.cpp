@@ -127,6 +127,30 @@ std::string workflow_key(char family, std::uint8_t sequence = 0) {
     return key;
 }
 
+void copy_record_row(const ex::MdbxDurableRecordOptions& source,
+                     const ex::MdbxDurableRecordOptions& target, std::string key) {
+    const MDBX_val input{key.data(), key.size()};
+    std::string copy;
+    {
+        auto transaction = source.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto tx = transaction.handle();
+        MDBX_dbi from = 0;
+        const auto source_name = source.table_prefix + "_dr_records_exp1";
+        check(mdbx_dbi_open(tx, source_name.c_str(), MDBX_DB_DEFAULTS, &from));
+        MDBX_val native{};
+        check(mdbx_get(tx, from, &input, &native));
+        copy.assign(static_cast<const char*>(native.iov_base), native.iov_len);
+    }
+    auto transaction = target.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    const auto tx = transaction.handle();
+    MDBX_dbi to = 0;
+    const auto target_name = target.table_prefix + "_dr_records_exp1";
+    check(mdbx_dbi_open(tx, target_name.c_str(), MDBX_DB_DEFAULTS, &to));
+    MDBX_val value{copy.data(), copy.size()};
+    check(mdbx_put(tx, to, &input, &value, MDBX_UPSERT));
+    transaction.commit();
+}
+
 void parity(const std::filesystem::path& root) {
     auto opt = options(root / "parity.mdbx");
     std::cout << "native max key bytes: " <<
@@ -269,25 +293,57 @@ void malformed_rows(const std::filesystem::path& root) {
         require(target.append_batch(batch) == Write::Committed && source.append_batch(batch) == Write::Committed,
             "transplant fixture seeds refused");
 
-        auto transaction = opt.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        const auto tx = transaction.handle();
-        MDBX_dbi from = 0, to = 0;
-        check(mdbx_dbi_open(tx, "other_dr_records_exp1", MDBX_DB_DEFAULTS, &from));
-        check(mdbx_dbi_open(tx, "fixture_dr_records_exp1", MDBX_DB_DEFAULTS, &to));
-        auto key = workflow_key('R', 1);
-        const MDBX_val input{key.data(), key.size()};
-        MDBX_val native{};
-        check(mdbx_get(tx, from, &input, &native));
-        const auto* start = static_cast<const char*>(native.iov_base);
-        std::string copy(start, start + native.iov_len);
-        MDBX_val value{copy.data(), copy.size()};
-        check(mdbx_put(tx, to, &input, &value, MDBX_UPSERT));
-        transaction.commit();
+        copy_record_row(other, opt, workflow_key('R', 1));
         require(source.read_exact({workflow, 1}).status == Read::Found &&
             target.read_exact({workflow, 1}).status == Read::Corrupt &&
             target.lookup_commit(batch.id).status == Read::Corrupt,
             "intact row from separate incarnation was accepted under the same local key");
     }
+}
+
+void inconsistent_sealed_rows(const std::filesystem::path& root) {
+    // Test-only independently generated forks share a descriptor so the native
+    // row digest still matches. Every copied row is valid in its own fixture;
+    // the comparison exercises the chain and receipt checks beyond the seal.
+    for (const std::string name : {"predecessor", "index", "count"}) {
+        const auto opt = options(root / (name + "-main.mdbx"));
+        const auto fork_opt = options(root / (name + "-fork.mdbx"));
+        ex::MdbxDurableRecordStore base(opt, Mode::CreateOnly), fork(fork_opt, Mode::CreateOnly);
+        const auto batch = initial_batch(name);
+        auto alternate = batch;
+        std::uint8_t sequence = 1;
+        if (name == "predecessor") {
+            auto& first = alternate.appends.at(0);
+            first = make_record(alternate.expected_heads.at(0), 42);
+            alternate.appends.at(2).predecessor = first.content_digest;
+            sequence = 2;
+        } else if (name == "index") {
+            std::swap(alternate.appends.at(0), alternate.appends.at(1));
+        } else {
+            alternate.appends.push_back(make_record({attempt, 2, alternate.appends.at(1).content_digest}, 10));
+        }
+        require(base.append_batch(batch) == Write::Committed && fork.append_batch(alternate) == Write::Committed &&
+            fork.read_exact({workflow, sequence}).status == Read::Found, "independent valid fork seed refused");
+        copy_record_row(fork_opt, opt, workflow_key('R', sequence));
+        require(base.read_exact({workflow, sequence}).status == Read::Corrupt &&
+            base.lookup_commit(batch.id).status == Read::Corrupt,
+            ("sealed row with wrong " + name + " was accepted").c_str());
+    }
+}
+
+void indeterminate_acknowledgment(const std::filesystem::path& root) {
+    auto opt = options(root / "indeterminate.mdbx");
+    ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+    using Access = ex::detail::MdbxRecordTestAccess;
+    using Stage = Access::Stage;
+    Access::set_checkpoint(db, [](Stage stage) {
+        if (stage == Stage::AfterCommit) throw std::runtime_error("test-only acknowledgment loss");
+    });
+    const auto batch = initial_batch("ack-interrupted");
+    require(db.append_batch(batch) == Write::Indeterminate, "lost acknowledgment reported definite failure");
+    Access::set_checkpoint(db, nullptr);
+    require(db.lookup_commit(batch.id).status == Read::Found && db.append_batch(batch) == Write::Conflict,
+        "durable receipt did not reconcile the lost acknowledgment");
 }
 
 void concurrent_snapshot(const std::filesystem::path& root) {
@@ -477,6 +533,8 @@ int main(int argc, char** argv) try {
     parity(root);
     deleted_rows(root);
     malformed_rows(root);
+    inconsistent_sealed_rows(root);
+    indeterminate_acknowledgment(root);
     bounded_refusals(root);
     concurrent_snapshot(root);
     reader_exhaustion(root);
