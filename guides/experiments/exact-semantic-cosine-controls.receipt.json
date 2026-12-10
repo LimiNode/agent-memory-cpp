@@ -1,0 +1,52 @@
+{
+  "protocol": "exact-semantic-cosine-controls-v1",
+  "baseline": "b5996cdc74ee8becffa01eab93de301fdef8733f",
+  "executed_source": "c8ba332859bff528bd6c27e22f603729b7842c08",
+  "clean_source_before_and_after": true,
+  "git_blobs": {
+    "tools/exact-semantic-cosine-controls/CMakeLists.txt": "fc81126ab12b14b03cd83b99f8df9592508544a7",
+    "tools/exact-semantic-cosine-controls/controls.cpp": "208d172edd9fc1f4abd3734080d698a1ddd40428",
+    "tools/exact-semantic-cosine-controls/oracle.py": "6fc28ac6cdcd41b02ac1befbbf0f61648f49f53a",
+    "src/agent_memory/index/ExactVectorIndex.cpp": "15d797463dc18156a5fd47e58c7fb93aa6388072"
+  },
+  "build": {
+    "compiler": "GNU/MinGW-Builds 15.2.0 x86_64-posix-seh-rev0",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "python": "3.14.3",
+    "mode": "C++17 Release -O3 -DNDEBUG -fno-fast-math -ffp-contract=off",
+    "path": "C:/tmp/am-search-cosine-controls-c8ba3328",
+    "cmake_cache_sha256": "b4460c029fa417fab29800ffc0a16abbc114a409429b14182881fc5b0a9d4f4c",
+    "executable_bytes": 213887,
+    "executable_sha256": "225249951b951d3f9af7ee13faf838076670134e8bb2ef6f0883003becdd8572"
+  },
+  "checks": {
+    "ctest_passed": 1,
+    "ctest_failed": 0,
+    "matched_fixtures": 9,
+    "scored_pairs": 27,
+    "boundaries_rejected": [
+      "cap1025", "dim0", "dim4097", "inf_candidate", "inf_query",
+      "mismatched_dimension", "missing_candidate_vector", "nan_candidate", "nan_query"
+    ],
+    "boundary_accepted": "cap1024",
+    "oracle_mutations_rejected": ["normalized coordinate", "top-1 ID", "explicit cosine score"],
+    "max_absolute_errors_or_upper_bounds": {
+      "explicit_cosine": 2.877541398485882e-15,
+      "fp32_normalization_coordinate": 2.980232105542775e-8,
+      "in_memory_float_cosine": 2.980232105542775e-8,
+      "normalization_only_score": 2.980232105542775e-8,
+      "normalized_dot_accumulation": 1.746172650918254e-14,
+      "normalized_dot_vs_cosine": 2.9802321055427683e-8,
+      "raw_dot": 1
+    },
+    "binary64_near_tie_top1": {"computed": 2, "mathematical_oracle": 4}
+  },
+  "repeats": {
+    "native_transcripts": ["run1.tsv", "run2.tsv"],
+    "exit_codes": [0, 0],
+    "byte_identical": true,
+    "bytes_each": 202784,
+    "sha256_each": "9c44f0b15280a0357c971e62ec6df88797ae6a9e1c240191da3ec4c941ce5b87"
+  }
+}
