@@ -659,7 +659,8 @@ void require_same_window(const PersistentLexicalCandidateResponse& full,
                 right.active_snapshot.statistics_epoch == left.active_snapshot.statistics_epoch &&
                 right.active_snapshot.statistics_generation == left.active_snapshot.statistics_generation &&
                 right.active_snapshot.posting_layout_version == left.active_snapshot.posting_layout_version &&
-                right.consistency == left.consistency,
+                right.consistency == left.consistency &&
+                left.observed_unit_revisions.empty() && right.observed_unit_revisions.empty(),
             "selective window changed its frontier, completeness or visited postings");
     const auto binding = [](const PersistentLexicalCandidate& candidate) {
         const auto& id = candidate.identity;
@@ -716,6 +717,17 @@ void test_selective_materialization(const std::filesystem::path& path) {
         const auto b1 = score_selected_persistent_lexical_window(source, read, query, tokenizer, policy);
         require_same_window(b0, b1);
         return b1;
+    };
+    const auto check_retired = [&](MdbxPersistentLexicalIndex& source,
+                                  const std::shared_ptr<MdbxStorageContext>& context) {
+        const auto retired = compare(source, context, "rare", bm25);
+        require(retired.completeness == Completeness::Complete && retired.diagnostic.empty() &&
+                    retired.candidates.empty() && retired.examined_postings == 0,
+                "known retired term was not a complete empty window in both arms");
+        const auto live = compare(source, context, "common", bm25);
+        require(live.completeness == Completeness::Complete && !live.candidates.empty(),
+                "mixed-query retirement control lost its active term");
+        require_same_window(live, compare(source, context, "rare common", bm25));
     };
 
     {
@@ -814,18 +826,21 @@ void test_selective_materialization(const std::filesystem::path& path) {
         const auto rejected_by_both = [&](const std::string& bytes, const char* message) {
             raw.insert_or_assign(key, bytes);
             auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-            const auto rejects = [](auto&& capture) {
+            const auto rejection = [](auto&& capture) -> std::string {
                 try { capture(); }
-                catch(const std::invalid_argument&) { return true; }
-                catch(const std::runtime_error&) { return true; }
-                return false;
+                catch(const std::invalid_argument& error) { return error.what(); }
+                catch(const std::runtime_error& error) { return error.what(); }
+                return {};
             };
-            require(rejects([&] { (void)PersistentLexicalReadAccess::capture(index, read); }),
+            const auto full_error = rejection([&] { (void)PersistentLexicalReadAccess::capture(index, read); });
+            require(!full_error.empty(),
                     "flat-v2 mutation was not rejected by the full replay control");
             const RetrievalQuery query{"rare", std::nullopt, 1, {}};
-            require(rejects([&] {
+            const auto selected_error = rejection([&] {
                 (void)score_selected_persistent_lexical_window(index, read, query, tokenizer, bm25);
-            }), message);
+            });
+            require(!selected_error.empty(), message);
+            require(selected_error == full_error, "flat-v2 paths disagreed on malformed replay input");
         };
         rejected_by_both(with_duplicate + off_query_row("1",
             {"other", "background", "background", "other", "background"}),
@@ -895,7 +910,7 @@ void test_selective_materialization(const std::filesystem::path& path) {
             auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
             const auto full = PersistentLexicalReadAccess::capture(index, read);
             const auto id = full.index.find_token_id("rare").value();
-            const RetrievalQuery query{"rare", std::nullopt, 1, {}};
+            const RetrievalQuery query{"common rare", std::nullopt, 1, {}};
             for(const auto fault : {FlatLexicalStatisticsFaultPoint::RemoveTokenStatistics,
                                     FlatLexicalStatisticsFaultPoint::DocumentFrequencyTooLow,
                                     FlatLexicalStatisticsFaultPoint::DocumentFrequencyTooHigh}) {
@@ -905,7 +920,8 @@ void test_selective_materialization(const std::filesystem::path& path) {
                 index.set_statistics_fault_for_testing(id, fault);
                 const auto b1 = score_selected_persistent_lexical_window(index, read, query, tokenizer, bm25);
                 require_same_window(b0, b1);
-                require(b1.completeness == Completeness::InconsistentSnapshot && b1.candidates.empty(),
+                require(b1.completeness == Completeness::InconsistentSnapshot && b1.candidates.empty() &&
+                            b1.examined_postings == 3,
                         "selective view did not fail closed on active term statistics");
             }
         }
@@ -918,7 +934,7 @@ void test_selective_materialization(const std::filesystem::path& path) {
                     updated.candidates.front().identity.unit_revision == 2,
                 "selective view lost a replacement revision");
         require(index.erase(KnowledgeUnitId{10}), "selective fixture erase failed");
-        (void)compare(index, context, "rare common", bm25);
+        check_retired(index, context);
         config.context.reset();
     }
     {
@@ -929,15 +945,43 @@ void test_selective_materialization(const std::filesystem::path& path) {
         require(reopened.candidates.size() == 1 &&
                     reopened.candidates.front().identity.unit_revision == 2,
                 "selective view lost a replacement after reopen");
-        // The separate retirement corrective can change the shared outcome,
-        // but the optimized reader must retain the historical ID either way.
-        (void)compare(index, context, "rare", bm25);
+        check_retired(index, context);
         auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto retired = PersistentLexicalReadAccess::capture_selected(
             index, read, tokenizer.tokenize("rare").tokens);
         const auto id = retired.find_token_id("rare").value();
         require(!retired.find_token_stats(id) && retired.posting_count(id) == 0,
                 "selective view lost the standalone retired dictionary state");
+        config.context.reset();
+    }
+    {
+        const auto context = MdbxStorageContext::open(path.string());
+        config.context = context;
+        config.table_prefix = "selective_read_growing_test";
+        MdbxPersistentLexicalIndex index{config};
+        const auto append = [&](const std::size_t first, const std::size_t last) {
+            for(auto id = first; id <= last; ++id) {
+                const auto token = std::string{"token"} + static_cast<char>('a' + id - 1);
+                index.upsert(unit(scope, id, 1, "growing-resource", {"anchor", token, token}));
+            }
+        };
+        append(1, 8);
+        const auto before = compare(index, context, "tokenp", bm25);
+        require(before.completeness == Completeness::Complete && before.candidates.empty(),
+                "not-yet-added term in growing vocabulary produced a hit");
+        append(9, 16);
+        const auto grown = compare(index, context, "anchor tokenp", bm25);
+        require(grown.completeness == Completeness::Complete && grown.candidates.size() == 16 &&
+                    grown.candidates.front().identity.knowledge_unit_id == KnowledgeUnitId{16},
+                "growing vocabulary changed the matched scorer result");
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto view = PersistentLexicalReadAccess::capture_selected(
+            index, read, tokenizer.tokenize("tokenp").tokens);
+        const auto* stats = view.find_token_stats(view.find_token_id("tokenp").value());
+        require(view.size() == 16 && view.collection_stats().total_token_count == 48 &&
+                    view.work.postings_constructed == 1 && stats &&
+                    stats->document_frequency == 1 && stats->collection_frequency == 2,
+                "selective growing vocabulary lost whole-population or requested DF/CF");
     }
 }
 

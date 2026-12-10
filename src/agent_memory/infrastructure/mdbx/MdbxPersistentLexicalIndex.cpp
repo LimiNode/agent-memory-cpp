@@ -4,6 +4,7 @@
 
 #include "MdbxPersistentLexicalReadInternal.hpp"
 
+#include <agent_memory/lexical/FlatLexicalReplayInternal.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
@@ -399,7 +400,27 @@ void validate_descriptor_match(
     }
 }
 
+void validate_replay_header(const StoredState& state) {
+    // Decode has admitted row shape, limits, membership and dictionary
+    // bijection/high-water. Both replay paths require an Original, supported
+    // layout and the text order of the writer's exported dictionary.
+    if(state.descriptor.ref.projection_kind != ProjectionKind::Original) {
+        throw std::invalid_argument("flat lexical index supports only the Original projection");
+    }
+    const auto& layouts = state.descriptor.supported_posting_layout_versions;
+    if(std::find(layouts.begin(), layouts.end(), state.snapshot.posting_layout_version)
+            == layouts.end()) {
+        throw std::invalid_argument("unsupported lexical posting layout");
+    }
+    const auto& dictionary = state.token_dictionary;
+    if(!std::is_sorted(dictionary.begin(), dictionary.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; })) {
+        throw std::runtime_error("persistent lexical token dictionary failed replay validation");
+    }
+}
+
 FlatLexicalIndex rebuild_index(const StoredState& state) {
+    validate_replay_header(state);
     FlatLexicalIndex index{state.descriptor, state.snapshot.posting_layout_version};
     index.restore_token_dictionary_for_storage(
         state.token_dictionary, state.next_token_id);
@@ -430,42 +451,13 @@ LexicalReadFrontier make_frontier(const StoredState& state) {
     return frontier;
 }
 
-bool same_replay_unit(const FlatLexicalUnitInput& first,
-                      const FlatLexicalUnitInput& repeated) {
-    // The caller has already checked scope/projection and grouped by unit ID.
-    const auto& a = first.projection_version;
-    const auto& b = repeated.projection_version;
-    return first.resource_id == repeated.resource_id
-        && first.resource_generation == repeated.resource_generation
-        && first.unit_revision == repeated.unit_revision
-        && a.unit_revision_at_build == b.unit_revision_at_build
-        && a.projection_revision == b.projection_revision
-        && a.derivation_generation == b.derivation_generation
-        && a.derivation_fingerprint == b.derivation_fingerprint
-        && first.normalized_tokens == repeated.normalized_tokens;
-}
-
 mdbx_detail::SelectedPersistentLexicalView materialize_selected(
     const StoredState& state,
     const std::vector<Token>& query_terms,
     std::size_t payload_bytes
 ) {
-    // Decode has admitted row shape, limits, membership and dictionary
-    // bijection/high-water. Full replay also requires an Original, supported
-    // layout and equality with the text-ordered exported dictionary.
-    if(state.descriptor.ref.projection_kind != ProjectionKind::Original) {
-        throw std::invalid_argument("flat lexical index supports only the Original projection");
-    }
-    const auto& layouts = state.descriptor.supported_posting_layout_versions;
-    if(std::find(layouts.begin(), layouts.end(), state.snapshot.posting_layout_version)
-            == layouts.end()) {
-        throw std::invalid_argument("unsupported lexical posting layout");
-    }
+    validate_replay_header(state);
     const auto& dictionary = state.token_dictionary;
-    if(!std::is_sorted(dictionary.begin(), dictionary.end(),
-            [](const auto& a, const auto& b) { return a.first < b.first; })) {
-        throw std::runtime_error("persistent lexical token dictionary failed replay validation");
-    }
 
     mdbx_detail::SelectedPersistentLexicalView view;
     view.frontier = make_frontier(state);
@@ -495,11 +487,7 @@ mdbx_detail::SelectedPersistentLexicalView materialize_selected(
         view.work.decoded_tokens += length;
         const auto inserted = seen.emplace(unit.unit_id, &unit);
         if(!inserted.second) {
-            // Replay supplies no expected state. It accepts an exact no-op,
-            // never a replacement, even for an off-query unit.
-            if(!same_replay_unit(*inserted.first->second, unit)) {
-                throw std::runtime_error("nonidentical duplicate flat lexical unit in replay");
-            }
+            flat_lexical_detail::require_replay_noop(*inserted.first->second, unit);
             continue;
         }
         // uint32 framing bounds per-unit TF by length and DF by row count.
