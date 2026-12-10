@@ -5,12 +5,11 @@ Initial implementation baseline: `acd5ad5545386b3feeaa79f8a587855b60801b4d`.
 
 This work reuses existing algorithms in the product path. It does not promote
 research conclusions to production readiness or replace the normative
-[milestones](milestones.md). The only active functional goal is persistent
-lexical retrieval. Complete its independent correctness/qualification work
-before switching to exact semantic. If only approved metadata/access/publication
-contracts remain external, that documented dependency may remain open during
-the exact-semantic slice; it does not close lexical Phase 1. PRR/PR-IVF + THQ
-follows exact semantic, then explicit search composition.
+[milestones](milestones.md). Persistent lexical retrieval is the first
+functional integration target. The bounded Exact Dot profile can progress
+independently of B1/B2/B3 and cosine qualification, without claiming lexical
+Phase 1 closure. A hybrid or ANN adapter follows a functional exact path
+and reviewed common admission, not a new broad bakeoff.
 PRR means Prototype–Representative Routing; PR-IVF means
 Prototype–Representative Inverted File. Historical R4 is evidence, not a backend.
 
@@ -47,6 +46,25 @@ allow the ranking population; equal native IDs do not prove publication or
 authority. This remains a documentation change, not product qualification.
 The [research promotion ledger](experiments/2026-12-11-search-research-disposition.md)
 records source-bound research dispositions and integration gates.
+
+### Runtime and application boundary
+
+Conversation Core and Runtime Core own their authoritative records and
+artifact retention. Search consumes **explicitly published** canonical
+knowledge/projections with exact source references; it does not enumerate
+or index an authoritative runtime journal, checkpoint or opaque record
+automatically. The host owns the publication policy and serving authority.
+Corpus eligibility is declared per route: a semantic population also names
+its selected model/recipe and projection, so a non-indexed record need not
+be embedded. An eligible record missing from an active generation makes
+that route incomplete.
+
+The Raw Markdown profile is one source-backed consumer, not a generic
+provenance format. Keep source identity, revision and bounded byte
+verification as specific owner contracts. In a future runtime integration,
+do not require a Markdown locator, a resource ID or a conversation ID in
+every production retrieval result. Review the first actual runtime-derived
+publication with its owner before unifying sources or adding an API.
 
 ## R6 disposition (2026-11-21)
 
