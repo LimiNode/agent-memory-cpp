@@ -1,5 +1,6 @@
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalCandidateAdapter.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
@@ -72,7 +73,9 @@ struct Canonical {
     Frequencies frequencies;
 };
 
-enum class Outcome { Complete, Publication, Budget, Hydration, Changed, Unsupported };
+enum class Outcome {
+    Complete, Publication, Budget, Hydration, Changed, Unsupported, IncompleteGeneration
+};
 
 struct Reply {
     Outcome outcome;
@@ -213,6 +216,52 @@ public:
         if(native_id() != t0) return {Outcome::Changed, {}};
         // K=1 applies only after the private allowed window is verified.
         return {Outcome::Complete, verified.empty() ? std::string{} : std::move(verified.front())};
+    }
+
+    Reply query_dot(const std::vector<DocumentFixture>& universe,
+                    const MdbxExactIndexGenerationStore& store,
+                    const ExactIndexSpaceDescriptor& space,
+                    const std::vector<float>& query_vector) {
+        const auto t0 = native_id();
+        const auto rows = capture(universe);
+        if(!rows) return stopped(t0, Outcome::Publication);
+
+        using Identity = std::pair<KnowledgeUnitId, std::uint64_t>;
+        std::set<Identity> expected;
+        for(const auto& row : *rows)
+            expected.emplace(row.id, row.version.unit_revision_at_build);
+
+        const auto snapshot = store.pin(space);
+        std::set<Identity> retained;
+        for(const auto& input : snapshot.retained_inputs())
+            retained.emplace(input.unit_id, input.unit_revision);
+        if(retained != expected || retained.size() != snapshot.size())
+            return stopped(t0, Outcome::IncompleteGeneration);
+
+        // All exact canonical bindings in this fixture are explicitly allowed.
+        // The callback only checks the local set; it does not call a host service.
+        const auto hits = store.query(snapshot, scope, query_vector, max_sources,
+            [&](const KnowledgeUnitEnvelope& unit) {
+                return expected.count({unit.id, unit.revision}) != 0;
+            });
+        std::string winner_bytes;
+        for(const auto& hit : hits) {
+            if(expected.erase({hit.unit.id, hit.unit.revision}) != 1)
+                return stopped(t0, Outcome::Publication);
+            const auto& source = hit.unit.sources.front();
+            // Hydration uses revision evidence, not the dot score. Keep the
+            // durable double score out of the byte-only result.
+            const auto verified = hydrator.hydrate({
+                {hit.unit.id, hit.unit.revision, ProjectionKind::Original, 0.0F}, scope,
+                source.excerpt, source.resource_revision, std::nullopt, max_source_bytes
+            });
+            if(verified.status != AuthoritativeArticleHydrationStatus::Hydrated)
+                return stopped(t0, Outcome::Hydration);
+            if(winner_bytes.empty()) winner_bytes = verified.bytes;
+        }
+        if(!expected.empty()) return stopped(t0, Outcome::IncompleteGeneration);
+        if(native_id() != t0) return {Outcome::Changed, {}};
+        return {Outcome::Complete, std::move(winner_bytes)};
     }
 
     fs::path cas_path;
@@ -414,6 +463,58 @@ void seed(Fixture& f) {
     f.index(f.ingest(low));
 }
 
+void shared_corpus(Fixture& f, KnowledgeUnitId a, KnowledgeUnitId b) {
+    ExactIndexSpaceDescriptor space;
+    space.model_id = "shared-corpus-literal";
+    space.recipe_id = "shared-corpus-two-coordinates";
+    space.dimensions = 2;
+    space.scope_id = scope;
+    MdbxExactIndexGenerationStore dot{f.context, "shared-corpus-dot", prefix};
+    const auto vector_for = [&](KnowledgeUnitId id, std::vector<float> values) {
+        return ExactIndexVectorInput{id, f.units.find(id).value().revision, std::move(values)};
+    };
+    const auto publish = [&](const std::string& generation,
+                             const std::vector<ExactIndexVectorInput>& inputs) {
+        dot.begin(generation, space, inputs.size());
+        dot.append(generation, inputs);
+        dot.complete(generation);
+        dot.activate(generation, space);
+    };
+
+    // Independent literal oracle: q=(1,0) gives scores 1, 2 and later 3.
+    // BM25 instead prefers the higher alpha count of equal-length high over low.
+    const std::vector<float> q{1.0F, 0.0F};
+    const std::vector<ExactIndexVectorInput> initial{
+        vector_for(a, {1.0F, 5.0F}), vector_for(b, {2.0F, 0.0F})
+    };
+    publish("initial", initial);
+    const std::set<ResourceId> grants{high.resource, low.resource, newcomer.resource};
+    const std::vector<DocumentFixture> corpus{high, low};
+    accepted(f.query(corpus, grants), oracle(corpus, grants));
+    require(oracle(corpus, grants).resource != low.resource, "fixture lacks opposite winners");
+    accepted(f.query_dot(corpus, dot, space, q), low);
+
+    const auto c = f.ingest(newcomer);
+    f.index(c);
+    const std::vector<DocumentFixture> expanded{high, low, newcomer};
+    accepted(f.query(expanded, grants), newcomer);
+    const auto pinned = dot.pin(space);
+    const auto selected = dot.query(pinned, scope, q, max_sources,
+        [&](const KnowledgeUnitEnvelope& unit) { return unit.id == a || unit.id == b || unit.id == c; });
+    require(pinned.generation_id() == "initial" && selected.size() == 2 &&
+            selected[0].unit.id == b && selected[0].score == 2.0 &&
+            selected[1].unit.id == a && selected[1].score == 1.0,
+            "old selected generation no longer matches the independent dot oracle");
+    rejected(f.query_dot(expanded, dot, space, q), Outcome::IncompleteGeneration);
+
+    auto repaired = initial;
+    repaired.push_back(vector_for(c, {3.0F, 0.0F}));
+    publish("repaired", repaired);
+    require(dot.pin(space).generation_id() == "repaired", "repaired generation is not active");
+    accepted(f.query_dot(expanded, dot, space, q), newcomer);
+    accepted(f.query(expanded, grants), newcomer);
+}
+
 void run(const fs::path& root) {
     const std::vector<DocumentFixture> corpus{high, low};
     const std::set<ResourceId> grants{high.resource, low.resource, newcomer.resource};
@@ -566,6 +667,7 @@ void run(const fs::path& root) {
         // this valid dictionary-only ID. Preserve that fail-closed result.
         rejected(f.query(corpus, grants, {}, max_sources, "substitute"), Outcome::Publication);
     });
+    control("shared-corpus-lexical-and-exact-dot", shared_corpus);
 }
 
 void external_reader(const fs::path& path) {
