@@ -10,6 +10,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <array>
@@ -155,6 +156,33 @@ void check_operation_read(
                missing_lexical.candidates.empty(),
            "control must distinguish a complete lexical window from a complete canonical query");
     gap_final.commit();
+
+    // Omit the same Chunk from both derived stores, without altering its envelope.
+    mdbxc::KeyValueTable<std::string, std::string> by_kind{
+        context->connection(), "raw_catalog_test_knowledge_units_by_kind"};
+    const auto memberships = by_kind.retrieve_all<std::map>();
+    expect(memberships.size() == 1 && memberships.begin()->second == std::to_string(id.value()),
+           "missing-membership control needs one imported Chunk");
+    const auto& membership = *memberships.begin();
+    expect(by_kind.erase(membership.first), "control did not remove the by-kind row");
+
+    auto both_gap = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto both_t0 = mdbx_txn_id(both_gap.handle());
+    const auto derived = units.census_in_transaction(scope, KnowledgeUnitKind::Chunk, both_gap);
+    const auto lexical_view = PersistentLexicalReadAccess::capture(lexical, both_gap);
+    const auto authoritative = units.primary_census_in_transaction(
+        scope, KnowledgeUnitKind::Chunk, both_gap, {16, 16384});
+    both_gap.commit();
+    auto both_final = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    expect(both_t0 != 0 && both_t0 == mdbx_txn_id(both_final.handle()) &&
+               derived.status == MdbxCanonicalCensusStatus::Complete && derived.units.empty() &&
+               lexical_view.index.size() == 0 &&
+               authoritative.status == MdbxCanonicalCensusStatus::Complete &&
+               authoritative.units.size() == 1 && authoritative.units.front().id == id &&
+               !lexical_view.index.find_unit_stats(id),
+           "matching empty derived sets cannot prove coverage of the primary Chunk");
+    both_final.commit();
+    by_kind.insert_or_assign(membership.first, membership.second);
 }
 
 } // namespace
