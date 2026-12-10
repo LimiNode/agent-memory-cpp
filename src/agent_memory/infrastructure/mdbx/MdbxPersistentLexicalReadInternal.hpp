@@ -74,6 +74,17 @@ struct PersistentLexicalReadAccess final {
         const MdbxPersistentLexicalIndex& source,
         const mdbxc::Transaction& transaction);
 
+    // Reference generation check against an independently enumerated, complete
+    // publication set from this T0. The caller must bound and validate that set
+    // against canonical population and exact Original source evidence. Empty
+    // means absent/mismatched publication, not successful empty retrieval.
+    // max_payload_bytes is literal and checked before any lexical decode.
+    [[nodiscard]] static std::optional<OwnedPersistentLexicalView> capture_matching_publication(
+        const MdbxPersistentLexicalIndex& source,
+        const mdbxc::Transaction& transaction,
+        const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+        std::size_t max_payload_bytes);
+
     [[nodiscard]] static SelectedPersistentLexicalView capture_selected(
         const MdbxPersistentLexicalIndex& source,
         const mdbxc::Transaction& transaction,
