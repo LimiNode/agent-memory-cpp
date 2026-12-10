@@ -3,6 +3,8 @@
 
 The OLD fixture uses the declared original flat-v1 physical schema, not an OLD
 library binary. No data migration or OLD-binary upgrade compatibility is claimed.
+Windows worktree markers on WSL require the default /mnt/<drive> layout;
+custom mount roots are outside this runner's supported profile.
 """
 from __future__ import annotations
 
@@ -60,9 +62,7 @@ def git_environment(source: Path) -> dict[str, str]:
     wsl = running_under_wsl()
     raw_source = line[len(prefix):]
     raw = translate_gitdir(raw_source, wsl=wsl)
-    # A Windows drive marker on a non-Windows, non-WSL host must remain an
-    # invalid absolute marker. Do not reinterpret it as source/C:/... and bind
-    # Git metadata to an unrelated local directory.
+    # A foreign drive marker must not be resolved as a relative POSIX path.
     windows_marker = bool(re.match(r"^[A-Za-z]:/", raw_source.strip().replace("\\", "/")))
     if windows_marker and not wsl and os.name != "nt":
         raise ValueError("Windows worktree marker is unsupported on this host")

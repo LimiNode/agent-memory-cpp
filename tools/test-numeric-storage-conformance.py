@@ -57,14 +57,9 @@ class GitMetadataResolution(unittest.TestCase):
             source = Path(directory) / "checkout"
             source.mkdir()
             marker = source / ".git"
-            marker.write_text("gitdir: C:/repo/.git/worktrees/native\n", encoding="utf-8")
-            self.assertEqual(
-                DRIVER.translate_gitdir("C:/repo/.git/worktrees/native", wsl=False),
-                "C:/repo/.git/worktrees/native",
-            )
-            expected = "/mnt/c/repo/.git/worktrees/native" if DRIVER.running_under_wsl() \
-                else "C:/repo/.git/worktrees/native"
-            self.assertEqual(DRIVER.git_environment(source)["GIT_DIR"].replace("\\", "/"), expected)
+            native = source.parent / "metadata" / "worktrees" / "native"
+            marker.write_text(f"gitdir: {native.as_posix()}\n", encoding="utf-8")
+            self.assertEqual(Path(DRIVER.git_environment(source)["GIT_DIR"]), native)
             relative = source / "relative"
             relative.mkdir()
             relative_marker = relative / ".git"
@@ -84,17 +79,16 @@ class GitMetadataResolution(unittest.TestCase):
             "E:/repo/.git/worktrees/linked",
         )
 
-    def test_invalid_marker_is_preserved_for_git_to_reject(self):
+    @unittest.skipIf(os.name == "nt", "Generic POSIX path semantics")
+    def test_foreign_drive_marker_is_rejected_before_starting_git(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
             (source / ".git").write_text("gitdir: Z:/does/not/exist\n", encoding="utf-8")
-            if DRIVER.running_under_wsl() or os.name == "nt":
-                environment = DRIVER.git_environment(source)
-                expected = "/mnt/z/does/not/exist" if DRIVER.running_under_wsl() else "Z:/does/not/exist"
-                self.assertEqual(environment["GIT_DIR"].replace("\\", "/"), expected)
-            else:
-                with self.assertRaises(ValueError):
-                    DRIVER.git_environment(source)
+            with mock.patch.object(DRIVER, "running_under_wsl", return_value=False), \
+                    mock.patch.object(DRIVER.subprocess, "check_output") as git:
+                with self.assertRaisesRegex(ValueError, "Windows worktree marker is unsupported"):
+                    DRIVER.git_output(source, "rev-parse", "HEAD")
+                git.assert_not_called()
 
     def test_real_linked_worktree_uses_its_own_metadata_and_clears_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -111,18 +105,24 @@ class GitMetadataResolution(unittest.TestCase):
             git("add", "marker.txt")
             git("commit", "--quiet", "-m", "fixture")
             expected_head = git("rev-parse", "HEAD")
-            git("worktree", "add", "--quiet", str(linked))
+            git("worktree", "add", "--quiet", "--detach", str(linked))
+            git("commit", "--quiet", "--allow-empty", "-m", "different checkout")
+            self.assertNotEqual(git("rev-parse", "HEAD"), expected_head)
             with mock.patch.dict(os.environ, {
                 "GIT_DIR": str(root / ".git"),
                 "GIT_WORK_TREE": str(root),
+                "GIT_COMMON_DIR": str(root / "wrong-common-dir"),
                 "GIT_INDEX_FILE": str(root / "wrong-index"),
             }, clear=False):
                 environment = DRIVER.git_environment(linked)
                 self.assertNotEqual(environment.get("GIT_WORK_TREE"), str(root))
                 self.assertNotIn("GIT_INDEX_FILE", environment)
-                actual_head = DRIVER.git_output(linked, "rev-parse", "HEAD")
-            self.assertEqual(actual_head, expected_head)
-            self.assertEqual(DRIVER.git_output(linked, "status", "--porcelain"), "")
+                self.assertNotIn("GIT_COMMON_DIR", environment)
+                self.assertEqual(DRIVER.git_output(linked, "rev-parse", "HEAD"), expected_head)
+                self.assertEqual(DRIVER.git_output(linked, "status", "--porcelain"), "")
+                (linked / "marker.txt").write_text("edited\n", encoding="utf-8")
+                self.assertEqual(
+                    DRIVER.git_output(linked, "status", "--porcelain"), "M marker.txt")
 
 
 if __name__ == "__main__":
