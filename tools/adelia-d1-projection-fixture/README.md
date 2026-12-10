@@ -48,10 +48,11 @@ ctest --test-dir .build/runtime-r3-adelia-fixture -C Release --output-on-failure
 
 ## Observed / not claimed
 
-- **TESTED** locally with Windows x64 MinGW GCC 15.2.0 Release, C++17,
-  R1 package at `92b1d4a6b76b6da84c134fa3bfd80d9202061eec`, Python 3.14:
-  standalone CTest `adelia_d1_projection` passed (1/1). ADELIA source is
-  unmodified and its dedicated durable target is the one linked.
+- **TESTED** locally with Windows x64 MinGW GCC 15.2.0 and MSVC 19.44 Release,
+  C++17, matching builds of the R1 package at
+  `92b1d4a6b76b6da84c134fa3bfd80d9202061eec`, Python 3.14:
+  standalone CTest `adelia_d1_projection` passed on both (1/1 each). ADELIA
+  source is unmodified and its dedicated durable target is the one linked.
 - The fixture verifies exact original membership and qualified predecessor,
   opaque binary bytes including NUL and high bytes, semantic-profile
   nonrecognition distinct from verified storage, and a bounded pinned range.
