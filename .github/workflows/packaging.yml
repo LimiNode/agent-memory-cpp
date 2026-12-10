@@ -201,6 +201,9 @@ jobs:
           cmake --build $consumerBuild --parallel
           & (Join-Path $consumerBuild 'agent_memory_mdbx_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'MDBX installed consumer failed' }
+          $recordFixture = New-Item -ItemType Directory -Path (Join-Path $consumerBuild 'durable-record-fixture')
+          & (Join-Path $consumerBuild 'agent_memory_mdbx_durable_record_installed_consumer') $recordFixture.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'MDBX durable record installed consumer failed' }
 
           $hydrationBuild = Join-Path $repo '.build/packaging-consumer-mdbx-hydration'
           cmake -S (Join-Path $repo 'packaging/consumers/mdbx-hydration-installed') -B $hydrationBuild -G Ninja `
