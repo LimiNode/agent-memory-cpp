@@ -6,16 +6,22 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
+
 #include <array>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -576,6 +582,91 @@ void test_bm25_window(const std::filesystem::path& path) {
     }
 }
 
+void test_operation_owned_read(const std::filesystem::path& path) {
+    using mdbx_detail::PersistentLexicalReadAccess;
+    using mdbx_detail::score_persistent_lexical_window;
+    const ScopeId scope{"op"};
+    auto context = MdbxStorageContext::open(path.string());
+    auto config = options(path, context, scope);
+    config.table_prefix = "operation_read_test";
+    config.max_payload_bytes = 4096;
+    MdbxPersistentLexicalIndex index{config};
+    index.upsert(unit(scope, 1, 1, "resource-first", {"alpha"}));
+    StandardTokenizer tokenizer;
+    PersistentLexicalCandidateOptions bm25;
+    bm25.scoring = PersistentLexicalScoring::Bm25;
+    const RetrievalQuery query{"alpha", std::nullopt, 1, {}};
+    MdbxPersistentLexicalCandidateAdapter legacy{index, tokenizer, bm25};
+    const auto original = legacy.generate_window(query);
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto view = PersistentLexicalReadAccess::capture(index, read);
+    std::exception_ptr writer_error;
+    std::thread writer([&] {
+        try {
+            index.upsert(unit(scope, 2, 1, "resource-new", {"alpha", "alpha"}));
+        } catch(...) {
+            writer_error = std::current_exception();
+        }
+    });
+    writer.join();
+    if(writer_error) std::rethrow_exception(writer_error);
+    const auto old_pin = PersistentLexicalReadAccess::capture(index, read);
+    require(old_pin.index.size() == 1 && old_pin.frontier.publication_sequence.value() ==
+                view.frontier.publication_sequence.value(),
+            "capture reopened after the concurrent commit");
+    require(score_persistent_lexical_window(old_pin, query, tokenizer, bm25).candidates.size() == 1,
+            "scorer did not work under the caller's existing transaction");
+    read.commit();
+    const auto next = legacy.generate_window(query);
+    const auto from_owned = score_persistent_lexical_window(view, query, tokenizer, bm25);
+    require(next.candidates.size() == 2 && from_owned.candidates.size() == 1 &&
+                original.candidates.size() == 1 &&
+                from_owned.completeness == original.completeness &&
+                from_owned.examined_postings == original.examined_postings &&
+                from_owned.candidates.front().identity.score == original.candidates.front().identity.score,
+            "owned view did not preserve the old ranked window after transaction close");
+    const auto& hit = from_owned.candidates.front();
+    require(hit.identity.knowledge_unit_id == KnowledgeUnitId{1} &&
+                hit.identity.unit_revision == 1 && hit.identity.projection_kind == ProjectionKind::Original &&
+                hit.scope_id == scope && hit.resource_id == ResourceId{"resource-first"} &&
+                hit.resource_generation == 1 && hit.projection_version.unit_revision_at_build == 1 &&
+                hit.projection_version.projection_revision == 1 &&
+                hit.projection_version.derivation_generation == 1 &&
+                hit.projection_version.derivation_fingerprint == "m0.original.primary_text.v1",
+            "operation window lost the full candidate binding");
+
+    auto rejected = [&](const mdbxc::Transaction& transaction) {
+        try {
+            (void)PersistentLexicalReadAccess::capture(index, transaction);
+            return false;
+        } catch(const std::invalid_argument&) {
+            return true;
+        }
+    };
+    require(rejected(read), "closed transaction accepted");
+    auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    require(rejected(write), "write transaction accepted");
+    write.rollback();
+    auto other = MdbxStorageContext::open((path.parent_path() / "other.mdbx").string());
+    auto foreign = other->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    require(rejected(foreign), "foreign transaction accepted");
+    foreign.commit();
+
+    mdbxc::KeyValueTable<std::string, std::string> raw{
+        context->connection(), "operation_read_test_lexical_posting_segments"};
+    const auto key = std::string{"flat-v2\x1f" "6f70\x1f"}
+        + std::to_string(static_cast<std::uint16_t>(ProjectionKind::Original));
+    raw.insert_or_assign(key, std::string(config.max_payload_bytes + 1, 'x'));
+    auto oversized = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    bool refused = false;
+    try {
+        (void)PersistentLexicalReadAccess::capture(index, oversized);
+    } catch(const std::runtime_error& error) {
+        refused = std::string_view(error.what()) == "persistent lexical payload exceeds configured limit";
+    }
+    require(refused, "owned read did not enforce the payload budget before decode");
+}
+
 } // namespace
 
 int main() {
@@ -590,6 +681,7 @@ int main() {
             }
             const auto path = workspace.database_path();
             test_bm25_window(path);
+            test_operation_owned_read(path);
             const ScopeId scope{"candidate-scope"};
             {
                 auto context = MdbxStorageContext::open(path.string());
