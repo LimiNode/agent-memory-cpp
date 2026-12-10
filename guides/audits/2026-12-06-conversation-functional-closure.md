@@ -21,7 +21,7 @@ companion DBIs, publishers and serving mechanisms are not included.
 | Main merge | `69bab5134cee6bb33e4804403f695f31dfd52d38`, parents `07b2039e` and `eb25c2a9` |
 | Reviewed and integrated tree | Both `c93bd61cfdc369341cfb34c923918b0b634f3037` |
 | Source checks | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48643604392): 32 passed, two skipped. [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48643604600): all six passed after the macOS retry. Independent final review passed. |
-| Post-main checks | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48667370490) and [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48667370508) started for the exact main merge; their results are separate from the source checks. |
+| Post-main checks | [CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48667370490): 32 passed, two skipped. [Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48667370508): all six passed. Both workflows ran on the exact main merge. |
 
 #706 and #717 are ancestors; #708, #711, #716 and #719 are not included.
 Source-bound local qualification carries only for unchanged inputs;
