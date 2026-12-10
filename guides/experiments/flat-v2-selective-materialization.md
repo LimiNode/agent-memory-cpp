@@ -86,7 +86,7 @@ directory on a volume with at least the 14 GiB reserve plus fixture space.
 ```powershell
 cmake -S tools/flat-v2-selective-read -B ../flat-read-build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build ../flat-read-build --target flat-v2-selective-read --parallel 2
-python tools/flat-v2-selective-read/run.py --binary ../flat-read-build/bin/flat-v2-selective-read.exe --historical <historical-directory> --output <fresh-output-directory> --repetitions 32 --include-2048
+python tools/flat-v2-selective-read/run.py --binary ../flat-read-build/flat-v2-selective-read.exe --historical 'C:/research/persistent-bm25-reconstruction-v1' --output 'C:/research/flat-v2-selective-read-run' --repetitions 32 --include-2048
 ```
 
 The measured Windows link reused the unchanged `agent_memory` and `libmdbx`
