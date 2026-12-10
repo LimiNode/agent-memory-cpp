@@ -13,9 +13,10 @@
   no executable API or persisted bytes. Existing-data activation, migration,
   release and automatic merge of new implementation Drafts remain unauthorized.
 
-Internal functional qualification evidence is tracked in Draft #715 and its
-dependent qualification-harness correction #717. Those candidates do not
-authorize public durable exposure, release or production activation.
+Internal functional qualification evidence is tracked in #715 and its
+dependent qualification-harness correction #717. The public factory candidate
+in section 7 is separately under review. Internal acceptance does not
+authorize public activation, release or production deployment.
 
 Owners remain [source import](conversation-source-import.md),
 [reference semantics](conversation-reference-store.md),
@@ -207,8 +208,9 @@ on each call, own results and retain no MDBX txn/view. `ConversationStoreAccess`
 is trusted host input, not an authentication token or ACL engine; the host
 obtains current permissions before calling the library.
 No cast/mutable escape or artificial `append()` implementation is introduced.
-Durable exposure stays internal until all three reads are implemented and
-functionally qualified. Serving qualification is a separate gate; no fake
+Durable exposure remains subject to review of the public implementation
+candidate in section 7. The private functional candidate already implements
+all three reads. Serving qualification is a separate gate; no fake
 empty/Complete/NotFound/Unsupported read result or latency promise.
 
 Continuations are owning, instance-bound values. They contain no MDBX
@@ -232,7 +234,7 @@ does not add a second conversation model or expose the MDBX implementation.
 
 | Concern | Decision | Contract boundary |
 | --- | --- | --- |
-| Create/open a profile | EXTEND later | [Section 7](#7-proposed-c17-public-factories) proposes two factories over the existing shared context; neither is implemented or installed by this PR. |
+| Create/open a profile | EXTEND | [Section 7](#7-proposed-c17-public-factories) implements two candidate factories over the existing shared context in the optional adapter. |
 | Admission/import | REUSE | `IConversationImportSink::create_conversation()` and `import_observation()` remain the atomic observation boundary; one call is one transaction. |
 | Exact/history/current reads | REUSE | `IConversationHistory::read_exact()`, `read_history()` and `read_current()` return owning bounded results and validate scope, binding and continuation consistency on every call. |
 | Correction | REUSE | `IConversationStore::correct()` and the sink correction seam retain CAS, exact targets and representation-correction semantics. |
@@ -242,11 +244,10 @@ does not add a second conversation model or expose the MDBX implementation.
 | Concurrency | REUSE | The concrete implementation documents its serialization/reader guarantees; callers do not assume a continuation is a lock or an authorization token. |
 | Error model | REUSE | Existing `ConversationWriteStatus`, `ConversationReadStatus` and bounded refusal semantics are preserved; no exception-only public protocol is introduced. |
 
-The only NEW item permitted by this proposal is the acceptance review itself:
-a host-facing factory, lifetime wrapper or public durable backend must be a
-separate implementation decision with installed-consumer, ownership,
-concurrency and shutdown tests. No private MDBX header becomes public merely
-because the internal qualification executable passes.
+The host-facing factory is a separate implementation decision with
+installed-consumer, ownership, concurrency and shutdown tests. No private
+MDBX header becomes public merely because the internal qualification
+executable passes.
 
 ## 6. Usage and acceptance gate
 
@@ -291,75 +292,30 @@ retain the committed prefix/retry position. The snippet is proposed API usage,
 | Corrections between pinned pages, wrong-view/foreign/reopened tokens, policy changes | Frozen frontier/exact content and current authorization; no MDBX handles across calls |
 | GNU/MSVC/Linux, MDBX-off, header probes, installed/relocated C++17 read-only consumers | Intended source changes verified; no optional dependency leaks or synthetic append |
 
-All new implementation/grammar/consumer checks above are **NOT RUN** in this
-documentation-only PR. Under the recorded owner approval, implement coordinated
-admission and bounded Current in P4-4, then run
-the unchanged [Current screen](experiments/2026-11-24-conversation-durable-current-plan.md).
-Only after its semantic gate proceed to separate P4-5 scale/full qualification.
-No automatic merge, migration, release or new DBI is authorized by this draft.
+This matrix describes the original coordinated admission and bounded Current
+contract; results are tracked in the separate internal qualification. The
+[Current screen](experiments/2026-11-24-conversation-durable-current-plan.md)
+and P4-5 are still independent of the public interface; this Draft changes
+neither their gates nor the physical profile. No migration, release or new
+DBI is authorized by this Draft.
 
 ## 7. Proposed C++17 public factories
 
-This is a documentation-only proposal. The runtime mapping below is based on
-the private #715 candidate at `ee024d4ede68061aa66595d6248e9565884e6976`, not on a
-public implementation. The factories would reuse its canonical fold, source
-admission and persistence. The host obtains its environment separately through
+The accepted public API direction from #718 is implemented in this separate
+Draft as an optional C++17 adapter, not a released capability. It reuses the
+private #715 candidate's canonical fold, source admission and persistence.
+The host obtains its environment separately through
 the existing `MdbxStorageContext::open(path, relative_to_exe, max_dbs)` or
 `MdbxStorageContext::attach(shared_ptr<Connection>)`. Either context can be
 used to create or open a profile. No path, mode enum, initialization flag, or
 second storage context is part of the factory options.
 
-```cpp
-struct ConversationDurableQuotas final {
-    ConversationDurableQuotas(std::uint64_t conversations, std::uint64_t entries,
-        std::uint64_t revisions_per_entry, std::uint64_t canonical_bytes,
-        std::uint64_t mapping_rows, std::uint64_t mapping_bytes) noexcept;
-
-    std::uint64_t conversations;
-    std::uint64_t entries;
-    std::uint64_t revisions_per_entry;
-    std::uint64_t canonical_bytes;
-    std::uint64_t mapping_rows;
-    std::uint64_t mapping_bytes;
-};
-
-struct ConversationDurableDescriptor final {
-    ConversationCodecLimits codec;
-    std::uint64_t max_observation_bytes = 2U * 1024U * 1024U;
-    std::uint64_t max_transaction_bytes = 32U * 1024U * 1024U;
-    std::uint64_t bucket_rows = 16;
-    std::uint64_t bucket_bytes = 8U * 1024U * 1024U;
-};
-
-struct ConversationDurableProfileOptions final {
-    ConversationDurableProfileOptions(std::string allocation_namespace,
-        ConversationDurableQuotas quotas, std::uint64_t map_upper_bytes,
-        std::uint64_t map_growth_bytes);
-
-    std::string allocation_namespace;
-    std::string table_prefix = "agent_memory";
-    ConversationDurableDescriptor descriptor;
-    ConversationDurableQuotas quotas;
-    std::uint64_t map_upper_bytes;
-    std::uint64_t map_growth_bytes;
-    std::uint64_t other_profile_peak_dbis = 0;
-    std::uint64_t max_live_bytes = 128U * 1024U * 1024U;
-    std::uint64_t max_read_raw_bytes = 32U * 1024U * 1024U;
-    std::uint64_t max_read_rows = 262144;
-    std::uint64_t max_current_cache_bytes = 0;
-};
-
-// Proposed names; neither factory is implemented or installed by this PR.
-[[nodiscard]] std::unique_ptr<IConversationImportSink>
-create_mdbx_conversation_import_sink(
-    std::shared_ptr<MdbxStorageContext> context,
-    const ConversationDurableProfileOptions& profile);
-
-[[nodiscard]] std::unique_ptr<IConversationImportSink>
-open_mdbx_conversation_import_sink(
-    std::shared_ptr<MdbxStorageContext> context,
-    const ConversationDurableProfileOptions& profile);
-```
+See [the public declarations](../src/agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp)
+and [the compiled C++17 example](../examples/conversation_durable.cpp).
+With MDBX enabled, the example takes `create <environment-file>` for explicit
+profile creation and `verify <environment-file>` for compatible reopen and
+original-source reconciliation in a separate process. The optional header
+declares no factory or dependency types when MDBX is disabled.
 
 **Create** requires all three selected DBIs to be absent in an otherwise valid,
 writable environment. The no-CREATE probe and creation of all three DBIs plus
@@ -420,18 +376,34 @@ owning values, and say that the host authorizes each operation while the
 library validates supplied scope, binding and token consistency. A token can
 be destroyed after sink shutdown and cannot be resumed on a reopened sink.
 
-Expected operation refusals keep the existing read/write statuses. The
-implementation PR must document construction, validation and backend
-exceptions and how to reconcile an uncertain commit; an unacknowledged commit
-is not proof of rollback. Retain the source occurrence key and reconcile or
-replay through the normal importer, not raw append. The proposal requires no
-public `read_history_at`/`read_current_at`, private MDBX headers, new persisted
-format, or 100 ms SLA.
+Expected operation refusals keep the existing read/write statuses.
+Construction throws `std::invalid_argument` for invalid configuration
+values. `ConversationDurableProfileError::code()` classifies absent or
+already-existing tables, well-framed incompatible layout, corrupt profile
+metadata, and bounded bootstrap refusal. Native MDBX errors and allocation
+failures propagate; do not infer a storage decision from diagnostic text. A
+thrown operation or a lost acknowledgement is not proof of rollback.
+For uncertain profile creation, explicitly verify an existing profile with
+`open`; do not turn `create` into an implicit open. Retain the original
+source occurrence key and payload and reconcile/replay through the normal
+importer. For representation Correction, read the exact revision and
+history before deciding whether to retry the CAS. No public raw append,
+`read_history_at`/`read_current_at`, private MDBX headers, new persisted
+format or 100 ms SLA is offered.
 
-### Public implementation acceptance (NOT RUN)
+Separate operations may use the same sink from distinct threads; each
+operation owns its transaction, and the optional Current cache serializes
+its instance-local state. The host synchronizes environment shutdown and
+sink destruction with all operations and releases borrowed history before
+destroying its sink. Owning results and continuations retain no MDBX handle.
 
-After #715 internal integration and review of this proposal, qualify a
-separate implementation Draft and a compiled C++17 usage example:
+### Public implementation acceptance
+
+The Draft does not close any gate besides making the public candidate
+available to qualify. Follow the [A/B/C/D boundary](conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary):
+functional internal integration, optimized serving, public API qualification,
+and deployment/release remain distinct. The following acceptance cases still
+apply to this Draft and its compiled example:
 
 | Case | Required observation |
 | --- | --- |

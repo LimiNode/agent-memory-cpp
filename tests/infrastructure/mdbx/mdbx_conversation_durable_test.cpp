@@ -1,10 +1,13 @@
 #include <agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -35,6 +38,12 @@ template<class Function> void rejects(Function&& function, const char* message) 
 template<class Function> void rejects_codec(Function&& function, cd::CodecCode expected, const char* message) {
     try { function(); }
     catch(const cd::CodecError& error) { expect(error.code() == expected, message); return; }
+    throw std::runtime_error(message);
+}
+template<class Function> void rejects_profile(Function&& function,
+    am::ConversationDurableProfileFailure expected, const char* message) {
+    try { function(); }
+    catch(const am::ConversationDurableProfileError& error) { expect(error.code() == expected, message); return; }
     throw std::runtime_error(message);
 }
 am::ByteView view(const am::ByteBuffer& bytes) { return {bytes.data(), bytes.size()}; }
@@ -141,6 +150,15 @@ struct Fixture final {
         return result;
     }
 };
+
+am::ConversationDurableProfileOptions public_options(const Fixture& fixture) {
+    const auto old = fixture.options(false);
+    const auto& q = old.quotas;
+    return {old.allocation_namespace,
+        {q.conversations, q.entries, q.revisions_per_entry, q.canonical_bytes, q.mapping_rows,
+            q.mapping_bytes},
+        old.map_policy.upper_bytes, old.map_policy.growth_bytes};
+}
 
 using Snapshot = std::vector<std::tuple<std::string, std::string, std::string>>;
 Snapshot snapshot(Fixture& fixture) {
@@ -761,6 +779,163 @@ void current_state_frontier_parity() {
         am::ConversationReadStatus::InvalidContinuation, "Current continuation is instance-bound after reopen");
 }
 
+void public_factory_refusals() {
+    using Failure = am::ConversationDurableProfileFailure;
+    Fixture fixture("public_factory");
+    const auto options = public_options(fixture);
+    const auto empty = snapshot(fixture);
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::Missing, "public open created a missing profile");
+    expect(snapshot(fixture) == empty, "missing profile refusal mutated tables");
+    auto invalid = options;
+    invalid.descriptor.bucket_rows = 257;
+    try {
+        (void)am::create_mdbx_conversation_import_sink(fixture.context, invalid);
+        throw std::runtime_error("invalid public descriptor accepted");
+    } catch(const std::invalid_argument&) {}
+    expect(snapshot(fixture) == empty, "invalid options created tables");
+    {
+        auto write = fixture.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        MDBX_dbi dbi{};
+        checked(mdbx_dbi_open(write.handle(), kTables[1], MDBX_CREATE, &dbi), "partial fixture");
+        write.commit();
+    }
+    const auto partial = snapshot(fixture);
+    rejects_profile([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::Incompatible, "public create accepted partial profile");
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::Incompatible, "public open accepted partial profile");
+    expect(snapshot(fixture) == partial, "public factory repaired a partial layout");
+}
+
+void public_factory_lifetime() {
+    using Failure = am::ConversationDurableProfileFailure;
+    Fixture fixture("public_lifetime");
+    const auto connection = fixture.context->connection();
+    mdbxc::KeyValueTable<std::string, std::string> companion(connection, "public_fixture_companion");
+    companion.insert_or_assign("owner", "companion");
+    auto options = public_options(fixture);
+    options.other_profile_peak_dbis = 1;
+    expect(options.max_current_cache_bytes == 0, "public cache must be disabled by default");
+
+    std::promise<void> start;
+    const auto ready = start.get_future().share();
+    const auto concurrent_create = [&] {
+        ready.wait();
+        try {
+            return am::create_mdbx_conversation_import_sink(fixture.context, options);
+        } catch(const am::ConversationDurableProfileError& error) {
+            expect(error.code() == Failure::AlreadyExists, "strict create did not report existing tables");
+            return std::unique_ptr<am::IConversationImportSink>{};
+        }
+    };
+    auto first = std::async(std::launch::async, concurrent_create);
+    auto second = [&] {
+        try { return std::async(std::launch::async, concurrent_create); }
+        catch(...) {
+            // An allocation/thread launch failure must not strand the first caller.
+            start.set_value();
+            throw;
+        }
+    }();
+    start.set_value();
+    auto sink = first.get();
+    auto other = second.get();
+    expect(static_cast<bool>(sink) != static_cast<bool>(other), "strict create must commit once");
+    if(other) sink = std::move(other);
+    expect(sink->create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
+        "public conversation creation");
+    const auto input = message("public-entry");
+    const auto admitted = sink->import_observation(access(), input);
+    expect(admitted.status == am::ConversationWriteStatus::Applied && admitted.ref, "public admission");
+    const auto original = sink->history().read_exact(access(), *admitted.ref);
+    expect(original.status == am::ConversationReadStatus::Complete && original.records.size() == 1, "public Exact");
+    auto revised = original.records.front().envelope;
+    revised.metadata.ref.revision = am::EventRevision{std::uint64_t{2}};
+    revised.payload = am::ConversationPayload{am::ConversationMessageCreated{{std::string{"corrected"}, {}}}};
+    expect(sink->correct(access(), revised, admitted.ref->revision, "public-cas").status ==
+        am::ConversationWriteStatus::Applied, "public Correction");
+    expect(sink->correct(access(), revised, admitted.ref->revision, "public-cas").status ==
+        am::ConversationWriteStatus::Conflict, "stale public Correction CAS");
+
+    am::ConversationReadLimits one;
+    one.max_items = 1;
+    const auto page = sink->history().read_history(access(), conversation(), one);
+    expect(page.status == am::ConversationReadStatus::Partial && page.continuation, "public History token");
+    const auto read = [&] { return sink->history().read_current(access(), conversation()); };
+    auto reader = std::async(std::launch::async, read);
+    const auto later = message("public-later");
+    expect(sink->import_observation(access(), later).status == am::ConversationWriteStatus::Applied,
+        "public writer concurrent with Current");
+    auto current = reader.get();
+    expect(current.status == am::ConversationReadStatus::Complete &&
+        (current.messages.size() == 1 || current.messages.size() == 2) &&
+        current.messages.front().content && current.messages.front().content->text == "corrected",
+        "public Current snapshot with concurrent append");
+    current = read();
+    expect(current.messages.size() == 2 && current.visited_records > 0, "public default uncached Current");
+    expect(read().visited_records > 0, "public default must re-read canonical inputs");
+    const auto before = snapshot(fixture);
+    auto wrong = options;
+    ++wrong.descriptor.bucket_rows;
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, wrong); },
+        Failure::Incompatible, "wrong descriptor opened");
+    wrong = options;
+    ++wrong.quotas.entries;
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, wrong); },
+        Failure::Incompatible, "wrong quota opened");
+    wrong = options;
+    wrong.map_upper_bytes -= kMapGrowth;
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, wrong); },
+        Failure::Incompatible, "wrong geometry opened");
+    rejects_profile([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::AlreadyExists, "strict duplicate create accepted");
+    expect(snapshot(fixture) == before, "public refusals changed existing profile");
+
+    sink.reset();
+    expect(companion.find("owner") == "companion", "sink changed or shut down the companion");
+    expect(original.records.front().envelope.metadata.ref == *admitted.ref,
+        "owning result lost source after sink teardown");
+    auto reopened = am::open_mdbx_conversation_import_sink(fixture.context, options);
+    expect(reopened->history().read_history(access(), conversation(), one, page.continuation).status ==
+        am::ConversationReadStatus::InvalidContinuation, "reopened sink accepted a foreign token");
+    const auto replay = reopened->import_observation(access(), input);
+    expect(replay.status == am::ConversationWriteStatus::NoChange && replay.ref == admitted.ref &&
+        replay.commit_generation == admitted.commit_generation, "public replay reconciliation");
+    auto bounded = options;
+    bounded.max_read_rows = 0;
+    auto limited = am::open_mdbx_conversation_import_sink(fixture.context, bounded);
+    const auto refused = limited->history().read_current(access(), conversation());
+    expect(refused.status == am::ConversationReadStatus::BudgetExhausted && refused.messages.empty(),
+        "public local read bounds changed compatibility or returned unverified Current");
+    expect(snapshot(fixture) == before, "public reopen/replay changed existing rows");
+}
+
+void public_owned_context() {
+    using Failure = am::ConversationDurableProfileFailure;
+    Fixture fixture("public_owned");
+    fixture.context.reset();
+    fixture.context = am::MdbxStorageContext::open(fixture.path.string());
+    const auto options = public_options(fixture);
+    auto sink = am::create_mdbx_conversation_import_sink(fixture.context, options);
+    std::weak_ptr<am::MdbxStorageContext> lifetime = fixture.context;
+    fixture.context.reset();
+    expect(!lifetime.expired(), "sink did not retain the owned context");
+    expect(sink->create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
+        "owned context lost when host released its reference");
+    sink.reset();
+    expect(lifetime.expired(), "sink leaked the owned context");
+
+    mdbxc::Config config;
+    config.pathname = fixture.path.string();
+    config.read_only = true;
+    config.no_subdir = true;
+    config.max_dbs = 96;
+    auto read_only = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(read_only, options); },
+        Failure::Incompatible, "public writable sink accepted a read-only context");
+}
+
 void historical_profile_refusal() {
     Fixture fixture("historical_profile");
     { cd::MdbxConversationDurable store(fixture.options()); }
@@ -778,6 +953,12 @@ void historical_profile_refusal() {
             cd::CodecCode::UnsupportedSchema, "historical profile must be explicitly unsupported");
         expect(snapshot(fixture) == before, "historical profile refusal is nonmutating");
     }
+    const auto options = public_options(fixture);
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        am::ConversationDurableProfileFailure::Incompatible, "public open accepted a foreign profile marker");
+    rejects_profile([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, options); },
+        am::ConversationDurableProfileFailure::AlreadyExists, "public create accepted a foreign profile's tables");
+    expect(snapshot(fixture) == before, "public historical profile refusal changed persisted bytes");
 }
 
 int child_mode(const std::string& mode, const std::filesystem::path& path) {
@@ -850,6 +1031,9 @@ int main(int argc, char** argv) {
         run("authored_source_parity", authored_source_parity);
         run("state_payload_admission", state_payload_admission);
         run("current_state_frontier_parity", current_state_frontier_parity);
+        run("public_factory_refusals", public_factory_refusals);
+        run("public_factory_lifetime", public_factory_lifetime);
+        run("public_owned_context", public_owned_context);
         run("historical_profile_refusal", historical_profile_refusal);
         run("quotas_and_owning_outputs", quotas_and_owning_outputs);
         run("zero_quotas", zero_quotas_forbid_new_consumption);
