@@ -1,7 +1,8 @@
 # Conversation Phase 4: approved MDBX physical contract (P4-0)
 
 - Status: **P4-1/P4-2/P4-3 INTERNAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
-  No published durable API/deployed-schema freeze; full Phase 4 remains open.
+  #715 is the witness2 functional integration candidate. Optimized serving is
+  HOLD; no published durable API or deployed-schema freeze.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
 - Base: integrated Phase 2/3 tree `00cbb85105cb57a5a455dbb0e380238edef74cfa`,
   `main@77a278bef338074227efa05365e83e967334f429`, promotion PR #698.
@@ -19,14 +20,18 @@ authority; the [physical guide](mdbx-containers-extension-tz.md) contains its
 checked review projection. P4-1 executable evidence and its unrun gates are
 tracked in the [qualification note](experiments/2026-11-25-conversation-durable-p4-1.md).
 P4-2 crash/race qualification and P4-3 private corrections/frontiers are integrated
-through #702/#703. Current strategy and full scale remain later gates; complete
+through #702/#703. P4-4 adds coordinated state-event admission and bounded
+Current in a separate internal Draft. The
+[dated qualification](experiments/2026-11-27-conversation-durable-p4-4.md)
+records measured full-fold/cache results and a HOLD for state-heavy fresh-process
+latency; full scale/public-profile qualification remains gated. Complete
 state-event admission follows the owner-approved
 [exact DTO/witness2/read-only delta](conversation-durable-admission-v2-proposal.md).
 The owner accepted exact proposal `aa0bae40` and authorized implementation on
 fresh experimental environments. The grammar below describes the integrated
-witness1 implementation; the approved delta supersedes its profile/witness/API
-sections for the separate, not-yet-qualified P4-4 implementation. There is no
-authorization to activate the new profile against existing user data.
+witness1 implementation; the active P4-4 implementation uses the approved
+witness2 grammar and profile. There is no authorization to activate the new
+profile against existing user data.
 The owner accepted P4-0
 on 2026-11-25 and authorized P4-1 in a separate Draft after qualified #700/#699
 integration. P4-0 deploys nothing; release, migration and automatic P4-1 merge
@@ -37,11 +42,11 @@ remain unauthorized. AMXR byte APIs are integrated through #700 at
 #701 was integrated at `2c895c9812128dcfc3ccd07ae84a7175e5ff371c`, tree
 `86ec0e739dd382a45b0c6bd89302a276abbc8dfa`. The owner's 2026-11-26 assignment
 then authorized guarded #702/#703 integration. New P4-4/P4-5 Drafts are not
-authorized for automatic merge.
-P4-1 uses private physical codecs and a private optional MDBX vertical, not
-an incomplete `IConversationStore`/`IConversationImportSink`. Its three headers
-are excluded from install. No Current/correction method or public continuation
-is advertised. This is the internal alternative selected in section 8.
+authorized for automatic merge. P4-1/P4-2/P4-3 use private physical codecs and
+a private optional MDBX vertical, not an incomplete installed
+`IConversationStore`/`IConversationImportSink`. P4-4 extends that internal
+vertical with coordinated admission, bounded Current and read-only continuations;
+its headers remain excluded from install and no public durable API is advertised.
 
 P4-2 passed at `b546791191bb15b89436b7b09e25de08035a234b` (#702),
 CI 45850534246 / Packaging 45850534204, with source-bound local and independent
@@ -54,6 +59,15 @@ tree and post-main checks. No Current or full public store is advertised. This
 status update does not amend the physical grammar, schema marker, witness or
 DBI manifest; P4-4 contract approval is recorded above, separately from
 implementation qualification.
+
+The [2026-12-10 acceptance boundary](conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary)
+separates the functional internal candidate from optimized Current serving,
+public API and deployment/release. Functional acceptance means only the private,
+fresh opt-in witness2 journal with canonical bounded reads and coordinated
+writes. It does not activate the profile for existing data, relax a serving
+gate, publish the backend or alter the three DBIs, physical key/value encoding,
+persisted descriptor, witness grammar, defaults or AMCE/AMXR. No migration or
+additional integrity semantics are selected.
 
 ## 1. Reuse, ownership and smallest layout
 
@@ -73,8 +87,11 @@ would waste capacity. A single untyped mega-table would obscure the admission
 boundary and quotas. Three tables isolate metadata, immutable history and
 potentially large source witnesses without speculative graph/time indexes.
 
-The proposed profile is `conversation_durable_v1`, schema marker
-`conversation_durable.v1.be.keys.sha256.values.witness1`. YAML names are
+The original P4-0 profile proposal is `conversation_durable_v1`, schema marker
+`conversation_durable.v1.be.keys.sha256.values.witness1`; it remains a historical
+baseline for the integrated P4-1/P4-3 evidence. The active P4-4 implementation
+uses the owner-approved `conversation_durable.v2` profile and marker described
+in section 3. YAML names are
 suffixes, physically `<prefix>_<suffix>`; default prefix `agent_memory`.
 Proposed prefixes are exact ASCII `[a-z][a-z0-9_]*`, 1..64 bytes: reject invalid
 input rather than sanitize two spellings into one namespace. Check resolved
@@ -326,16 +343,16 @@ This counts neither MDBX pages nor source mapping/secondary rows.
 
 Persisting only normalized AMCE is **incorrect**: it loses producer, raw flags,
 effective request, declared source target and distinctions normalized to Unknown.
-The private witness is lossless over the admitted `ConversationSourceObservation`
-DTO, with schema 1, fixed field order, U32 lengths/counts, U8 explicit enum tags,
+The active private witness is lossless over the admitted `ConversationSourceObservation`
+DTO, with schema 2, fixed field order, U32 lengths/counts, U8 explicit enum tags,
 O-presence, exact nested AMXR and B for both text and opaque bytes. The binary
 framing does not redefine field validation. Source witness equality must match
 the existing `same_witness()` predicate exactly.
 
-Proposed witness grammar (`content` attachments retain order):
+Active witness2 grammar (`content` attachments retain order):
 
 ```text
-witness = U16(1) | C | B(scope bytes) | source_binding | B(producer)
+witness2 = U16(2) | C | B(scope bytes) | source_binding | B(producer)
           | O(actor) | O(observer) | O(llm_role)
           | O(i64(source_unix_us)) | O(i64(observed_unix_us)) | source_payload
 actor = U16(namespace length) | namespace bytes | U64(ActorId)
@@ -350,6 +367,9 @@ source_payload = U8(1 message) | U8(Created=1 | Snapshot=2) | content
                OR U8(3 result) | call_target | B(call_id bytes) | U8(origin)
                   | U8(reported_outcome) | O(B(result artifact))
                   | O(U8(is_error)) | O(i64(exit_code))
+              OR U8(4 edit) | R(affected) | content(replacement)
+              OR U8(5 tombstone) | R(affected)
+              OR U8(6 restore) | R(affected) | R(retained_state)
 call_target = U8(1 exact) | R
               OR U8(2 source) | C | B(scope bytes) | source_binding
               OR U8(3 unresolved) | O(B(AMXR external)) | evidence
@@ -370,6 +390,12 @@ validation of legacy opaque bindings. Original source-shaped target stays in
 the witness even if normalization resolved it; normalized frozen resolution
 stays in original AMCE. Correcting AMCE never rewrites this row or its original
 ref/generation. Exact original replay after correction still returns original@1.
+
+The former witness1 grammar is retained only as historical qualification
+evidence. The active marker is
+`conversation_durable.v2.be.keys.sha256.values.witness2`; an existing witness1
+profile is rejected before any marker, row, counter or DBI mutation, including
+when initialization is requested. There is no dual-reader or migration path.
 
 ## 4. Atomic publication and error boundary
 
@@ -579,11 +605,12 @@ measured peak-heap/RSS guarantees.
 | Strategy | Advantage | Cost / acceptance issue |
 | --- | --- | --- |
 | Bounded full fold | Smallest implementation, oracle-like reconstruction | Repeats full input work on every output page; no long-dialogue SLA |
+| Optional immutable instance-local fold cache | Reuses one exact-frontier completed fold; no DBI/write path | Bounded ownership, fresh authorization and baseline fallback; first fold remains expensive |
 | Materialized Current | Small hot-page reads | Atomic projection updates, corrections/branches, historical version retention; new measured DBI delta |
 | Periodic checkpoints | Amortized prefix reconstruction | Checkpoint schema/frontier/invalidation, tail folds and retention; separate measured DBI delta |
 
-No production strategy is selected by theoretical complexity. P4-1 may use a
-conformant bounded full fold; P4-4 must choose using the
+No production strategy is selected by theoretical complexity. The internal
+candidate uses a conformant bounded full fold; optimized serving must pass the
 [predeclared experiment](experiments/2026-11-24-conversation-durable-current-plan.md).
 All strategies must match the in-memory reference oracle before timing:
 every retained revision, correction of old occurrence, sibling branch,
@@ -591,6 +618,21 @@ tombstone, edit-after-tombstone Ambiguous, explicit Restore selecting old
 content, snapshots, tools/unresolved and pinned historical frontier.
 On incomplete input fold return BudgetExhausted with no unqualified Current
 output. A partial output page does not make a partial-input fold valid.
+
+The 2026-11-30 execution screens a default-disabled cache (64 MiB cap) over
+the same three DBIs, keyed by instance/incarnation/conversation/scope/policy and
+exact frontier. In the internal candidate an uncached Current fold checks
+the canonical selected revisions, their generation records and exact retained
+Restore inputs needed for that result in one snapshot. It is not a scrub of
+all old revisions, mappings or metadata. A hit rechecks the context and
+frontier binding but reuses an owning completed fold without rereading those
+canonical inputs; it is not evidence that those rows were checked again.
+Eviction is reconstructible; tokens do not own cached snapshots. All per-call
+authorization and work/live/output limits still apply. The failed state-heavy
+first-page gate keeps optimized serving on HOLD, independently of the bounded
+functional candidate. See the experiment for exact SHAs, measured
+memory/latency and unexecuted regimes. No persisted projection or checkpoint
+schema is approved by this update.
 
 ## 7. Deterministic failure, crash and concurrency qualification
 
@@ -694,10 +736,10 @@ See the [foundation gate](audits/2026-11-foundation-closure.md).
 | NEW proposed | Three DBIs, private versioned witness/value/key framing, durable allocator/generation and collision-verifying source buckets |
 | DEFER | Portable cursor/export API, selected Current projection/checkpoints, migration/retention/erase, sync, SQLite, provider SDKs, runtime execution, generic knowledge/Managed Memory Blocks |
 
-Deferred public direction: optional concrete `MdbxConversationImportSink`
-implementing existing `IConversationImportSink`, constructed from existing
-`MdbxStorageContext` plus bounded options, returning a lifetime-bound const
-`IConversationStore&`. This is a design name, **not a published signature**.
+Deferred public direction: a host-facing construction boundary over
+`IConversationImportSink` and the existing shared `MdbxStorageContext`, with
+bounded options and a borrowed `const IConversationHistory&` via the sink.
+This is a direction, **not a published construction signature**.
 Do not expose handles, DBI names or transactions through ingestion/domain APIs;
 do not allow public mutable append to bypass the source allocator/map.
 
