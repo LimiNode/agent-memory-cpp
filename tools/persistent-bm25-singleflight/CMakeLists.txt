@@ -28,6 +28,10 @@ set(backends "${project_source}/src/agent_memory/infrastructure/mdbx")
 include("${project_source}/tools/persistent-bm25-reconstruction/source-views.cmake")
 
 add_executable(persistent-bm25-singleflight singleflight.cpp)
+set(runner_source "${CMAKE_CURRENT_SOURCE_DIR}/singleflight.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${runner_source}")
+file(SHA256 "${runner_source}" runner_sha256)
+file(SHA256 "${CMAKE_CURRENT_BINARY_DIR}/shared_rank.hpp" scorer_sha256)
 target_include_directories(persistent-bm25-singleflight PRIVATE
     "${project_source}/src"
     "${CMAKE_CURRENT_BINARY_DIR}"
@@ -40,13 +44,22 @@ target_link_libraries(persistent-bm25-singleflight PRIVATE
 )
 target_compile_definitions(persistent-bm25-singleflight PRIVATE
     PERSISTENT_BM25_SOURCE_COMMIT="${source_commit}"
+    PERSISTENT_BM25_RUNNER_SHA256="${runner_sha256}"
+    PERSISTENT_BM25_SCORER_SHA256="${scorer_sha256}"
 )
 if(WIN32)
     target_link_libraries(persistent-bm25-singleflight PRIVATE psapi)
 endif()
+if(MSVC)
+    target_compile_options(persistent-bm25-singleflight PRIVATE /W4 /Zc:__cplusplus)
+else()
+    target_compile_options(persistent-bm25-singleflight PRIVATE -Wall -Wextra)
+endif()
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 enable_testing()
 add_test(NAME persistent_bm25_singleflight_controls
-    COMMAND "$<TARGET_FILE:persistent-bm25-singleflight>" --self-test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run.py"
+        --binary "$<TARGET_FILE:persistent-bm25-singleflight>" --self-test
 )
 set_tests_properties(persistent_bm25_singleflight_controls PROPERTIES TIMEOUT 120)
