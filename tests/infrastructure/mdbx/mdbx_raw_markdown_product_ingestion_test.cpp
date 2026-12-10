@@ -4,6 +4,15 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceManifestReadInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
+#include <mdbx_containers/common.hpp>
+
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -40,6 +49,112 @@ RawMarkdownProductIngestionOptions options(
     result.max_verified_cas_bytes = 8U * 1024U * 1024U;
     (void)database;
     return result;
+}
+
+template<class Options>
+Options preflight_store_options(const std::shared_ptr<MdbxStorageContext>& context) {
+    Options result;
+    result.context = context;
+    result.table_prefix = "raw_catalog_test";
+    return result;
+}
+
+void check_operation_read(
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const std::filesystem::path& cas,
+    const ScopeId& scope,
+    const KnowledgeUnitId id,
+    const std::string& expected_bytes
+) {
+    using namespace mdbx_detail;
+    MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
+    MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
+    MdbxResourceManifestStorage manifests(
+        preflight_store_options<MdbxResourceManifestStorageOptions>(context));
+    MdbxResourceArtifactBindingStore joins(
+        preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
+    auto index_options = preflight_store_options<MdbxPersistentLexicalIndexOptions>(context);
+    std::array<std::uint8_t, 16> epoch{};
+    epoch[0] = 81;
+    index_options.descriptor = {{scope, ProjectionKind::Original, LexicalStatisticsEpoch{epoch}},
+                                "original", 1, "standard-v1", "lowercase-v1", {1}};
+    MdbxPersistentLexicalIndex lexical(index_options);
+    const auto unit = units.find(id).value();
+    const auto original = projections.list(scope, id, ProjectionKind::Original).at(0);
+    const auto revision = unit.sources.at(0).resource_revision.value();
+    StandardTokenizer tokenizer;
+    std::vector<std::string> indexed_terms;
+    for(const auto& token : tokenizer.tokenize(original.body).tokens) indexed_terms.push_back(token.text);
+    lexical.upsert({scope, id, ProjectionKind::Original, revision.resource_id,
+                    revision.generation, unit.revision, original.version, std::move(indexed_terms)});
+    auto hydration = preflight_store_options<MdbxAuthoritativeArticleHydrationOptions>(context);
+    hydration.raw_cas_root = cas;
+    hydration.expected_manifest_schema_id =
+        "agent_memory.m0_resource_importer.raw_chunks_original@raw_catalog_test";
+    MdbxAuthoritativeArticleHydrator hydrator(hydration);
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id = hydration.expected_manifest_schema_id;
+    PersistentLexicalCandidateOptions rank;
+    rank.scoring = PersistentLexicalScoring::Bm25;
+
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto t0 = mdbx_txn_id(read.handle());
+    const auto census = units.census_in_transaction(scope, KnowledgeUnitKind::Chunk, read, {2, 16384});
+    expect(census.status == MdbxCanonicalCensusStatus::Complete && census.units.size() == 1 &&
+               census.units[0].id == id,
+           "same-T0 census did not cover the test's imported Chunk");
+    const auto point = ProjectionReadAccess::find_original(projections, scope, id, unit.revision,
+                                                          read, 16384);
+    expect(point && point->body == expected_bytes, "same-T0 point read did not return Original");
+    const auto manifest = ResourceManifestReadAccess::find_bounded(
+        manifests, revision.resource_id, read, 16384, 16);
+    expect(manifest && manifest->revision.generation == revision.generation &&
+               manifest->revision.body_digest &&
+               manifest->revision.body_digest->bytes == revision.body_digest.bytes,
+           "same-T0 manifest did not bind the exact resource revision");
+    const auto window = score_selected_persistent_lexical_window(
+        lexical, read, RetrievalQuery{"authoritative", std::nullopt, 1, {}}, tokenizer, rank);
+    expect(window.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+               window.candidates.size() == 1,
+           "same-T0 persistent candidate window was not complete");
+    const auto& hit = window.candidates.front();
+    const auto admitted = admit_persistent_lexical_candidate_in_transaction(
+        hit, scope, *context, units, projections, manifests, read, admission);
+    expect(admitted.freshness == RevisionBoundFreshness::Current && admitted.knowledge_unit_id == id &&
+               admitted.source && admitted.source->resource_revision,
+           "same-T0 canonical admission lost the persistent source");
+    const auto join = joins.find_in_transaction(*admitted.source->resource_revision, read);
+    expect(join.has_value(), "same-T0 proof did not find the typed join");
+    read.commit();
+
+    // The existing hydrator runs its own metadata checks around the CAS read.
+    // Successful bytes remain private until the same-environment comparison.
+    const auto verified = hydrator.hydrate({hit.identity, scope, admitted.source->excerpt,
+                                          admitted.source->resource_revision, std::nullopt, 16384});
+    auto final_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    expect(t0 != 0 && t0 == mdbx_txn_id(final_read.handle()) &&
+               verified.status == AuthoritativeArticleHydrationStatus::Hydrated &&
+               verified.artifact_binding_id == join->artifact_binding_id &&
+               verified.source_revision_id == join->source_revision_id &&
+               verified.bytes == expected_bytes,
+           "stable composition did not retain the exact typed source evidence");
+    final_read.commit();
+
+    expect(lexical.erase(id), "publication gap control did not remove the persisted lexical row");
+    auto gap_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto gap_t0 = mdbx_txn_id(gap_read.handle());
+    const auto still_canonical = units.census_in_transaction(scope, KnowledgeUnitKind::Chunk, gap_read, {2, 16384});
+    const auto missing_lexical = score_selected_persistent_lexical_window(
+        lexical, gap_read, RetrievalQuery{"authoritative", std::nullopt, 1, {}}, tokenizer, rank);
+    gap_read.commit();
+    auto gap_final = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    expect(gap_t0 == mdbx_txn_id(gap_final.handle()) &&
+               still_canonical.status == MdbxCanonicalCensusStatus::Complete &&
+               still_canonical.units.size() == 1 && still_canonical.units.front().id == id &&
+               missing_lexical.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+               missing_lexical.candidates.empty(),
+           "control must distinguish a complete lexical window from a complete canonical query");
+    gap_final.commit();
 }
 
 } // namespace
@@ -107,6 +222,7 @@ int main() {
         expect(first.source_revision_id && first.artifact_binding_id &&
                first.resource_artifact_binding,
                "published import omitted provenance identities");
+        check_operation_read(context, cas, scope, first.resource->raw_units.at(0), body_v1);
 
         const auto replay = ingestion.import(ObservedResource{
             scope, resource, "https://example.test/product.md", body_v1,
