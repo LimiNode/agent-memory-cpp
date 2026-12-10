@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -108,7 +109,9 @@ PersistentLexicalCandidateResponse score_terms(
     const View& view,
     const LexicalReadFrontier& frontier,
     const std::vector<Token>& tokens,
-    const PersistentLexicalCandidateOptions& options
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>* eligible = nullptr,
+    std::size_t posting_budget = std::numeric_limits<std::size_t>::max()
 ) {
     PersistentLexicalCandidateResponse response;
     response.frontier = frontier;
@@ -149,6 +152,14 @@ PersistentLexicalCandidateResponse score_terms(
         const auto posting_limit = posting_count > options.max_postings_per_term
             ? options.max_postings_per_term
             : static_cast<std::size_t>(posting_count);
+        if(eligible) {
+            if(posting_limit > posting_budget) {
+                response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
+                response.diagnostic = "persistent lexical total posting budget exceeded";
+                return response;
+            }
+            posting_budget -= posting_limit;
+        }
         if(posting_count > options.max_postings_per_term) {
             response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
         }
@@ -176,6 +187,7 @@ PersistentLexicalCandidateResponse score_terms(
         for(std::size_t index = 0; index < postings.size(); ++index) {
             ++response.examined_postings;
             const auto& posting = postings[index];
+            if(eligible && eligible->find(posting.unit_id) == eligible->end()) continue;
             auto found = accumulated.find(posting.unit_id);
             if(found == accumulated.end()) {
                 if(accumulated.size() >= options.max_candidates) {
@@ -304,6 +316,30 @@ PersistentLexicalCandidateResponse mdbx_detail::score_persistent_lexical_window(
     const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response);
     if(terms.empty()) return response;
     return score_terms(view.index, view.frontier, terms, options);
+}
+
+PersistentLexicalCandidateResponse mdbx_detail::score_authorized_reference_lexical_window(
+    const OwnedPersistentLexicalView& view,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits
+) {
+    validate_options(options);
+    PersistentLexicalCandidateResponse response;
+    if(query.text.size() > limits.max_query_bytes) {
+        response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
+        response.diagnostic = "persistent lexical raw query budget exceeded";
+        return response;
+    }
+    const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response);
+    if(terms.empty()) return response;
+    auto scored = score_terms(view.index, view.frontier, terms, options,
+                              &eligible_ids, limits.max_posting_visits);
+    if(scored.completeness != PersistentLexicalCandidateCompleteness::Complete)
+        scored.candidates.clear();
+    return scored;
 }
 
 std::optional<TokenId> mdbx_detail::SelectedPersistentLexicalView::find_token_id(
