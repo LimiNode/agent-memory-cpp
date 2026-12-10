@@ -88,10 +88,12 @@ auto digest = digest_record_payload({"example-owner/workflow-state", 1},
 const RecordBatch proposal{id, {{stream, 1, std::nullopt}},
     {{{stream, 1}, digest, bytes, std::nullopt}}};
 if(store.append_batch(proposal) == RecordMutationStatus::Committed) {
-    const auto pin = store.capture_frontier();
-    const auto result = store.read_range(stream, 1, pin);
-    // Found contains one owning record with its exact original batch membership.
-    (void)result;
+    const auto captured = store.capture_frontier();
+    if(captured.frontier) {
+        const auto result = store.read_range(stream, 1, *captured.frontier);
+        // Found contains one owning record with its exact original batch membership.
+        (void)result;
+    }
 }
 ```
 
@@ -116,3 +118,49 @@ NOT RUN by this in-memory reference: process termination, close/reopen,
 device/power-loss and production recovery claims. ADELIA adapter mode A
 and mode B, which must separately prove preservation of their D1 guarantees,
 are not implemented here.
+
+## 2026-12-11 corrective qualification
+
+The shared contract now separates a local position from exact external
+`QualifiedRecordRef` ownership. Host-issued `ExternalObjectRef` (AMXR) identifies
+the logical journal; a separate nonzero 16-byte creation incarnation prevents
+substitution after replacement or namespace reuse. No persisted layout is
+selected by this change. Local-only R1 remains useful without an external
+identity, but it does not resolve qualified evidence. A physical prefix
+never substitutes for either identity component.
+
+The original commit now also returns its local publication ordinal. A
+`RecordHistoricalFrontier` names a verified store identity and exact
+`(batch, publication ordinal)` receipt. Resolve that receipt to issue a fresh
+owning instance pin; an empty history has no such anchor. Do not serialize
+`RecordFrontier`, reinterpret an ordinal as causal time, or substitute latest.
+R1 proves ownership, instance rejection and exact same-instance resolution,
+not reopen or permission. Matching identity after a real reopen still requires
+verified retained history on the durable backend.
+
+`head`, `capture_frontier` and `resolve_frontier` return typed read outcomes.
+Output counts/bytes and work counts/bytes have independent ceilings. R1
+charges logical values instead of re-decoding members already admitted into
+its immutable state; the persistent backend must account for actual verification
+work. An insufficient budget yields no head or frontier. A foreign identity
+or unbound profile is distinct from verified absence. No mutation failure here
+implies a durable commit result.
+
+R1's one-scope store binding and 1–256-byte opaque stream, batch and profile
+names are a **narrow D1 subset**. Binary NUL/high bytes within the boundary
+are accepted unchanged. D1 has longer usable IDs and separate LocalFile
+limits. R1 reserves the maximum unsigned sequence (reports a resource refusal);
+D1 can accept it as the final position and subsequently refuse advancing the
+head. The D1 adapter must explicitly detect incompatible input without
+truncation or returning `Conflict` for resource/profile mismatch.
+
+Corrective fixture: 280 deterministic multi-stream proposals compared to a
+separate vector state model; original guards, transaction coordinates and
+member order; independent logical quota boundaries; zero/MAX sequence and
+exact binary-ID boundary; failure injections before record preparation,
+after individual record nodes, and after the receipt node; owning result
+and pin lifetime through destruction/replacement; shared-pin concurrent
+reader/append; empty and binary SHA-256 golden vectors. MinGW 15.2 Release
+and MSVC 19.44 Release each passed the targeted CTest (MDBX/JSON off).
+Persistent reopen, R2 corruption coverage and production/serving qualification
+remain separate.

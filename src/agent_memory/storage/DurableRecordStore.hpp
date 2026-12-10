@@ -7,6 +7,7 @@
 /// \note No execution, recovery decisions, filesystem durability or persisted format.
 
 #include <agent_memory/domain/ByteView.hpp>
+#include <agent_memory/domain/ExternalObjectRef.hpp>
 #include <agent_memory/domain/KnowledgeUnit.hpp>
 
 #include <array>
@@ -37,6 +38,27 @@ struct RecordRef final {
     std::uint64_t sequence = 0;
 };
 
+/// Exact identity of one store history. Creation requires a new host-issued
+/// nonzero incarnation; reopen preserves it. A physical prefix is not an issuer.
+struct RecordStoreIdentity final {
+    ExternalObjectRef logical_store;
+    std::array<std::uint8_t, 16> incarnation{};
+};
+
+/// External evidence; local keys and batch members remain compact.
+struct QualifiedRecordRef final {
+    RecordStoreIdentity store;
+    RecordRef local;
+};
+
+/// A durable coordinate naming one confirmed commit, not a cursor or causal clock.
+/// A persistent backend may resolve it after reopen; an empty history has no anchor.
+struct RecordHistoricalFrontier final {
+    RecordStoreIdentity store;
+    RecordBatchId batch;
+    std::uint64_t publication_ordinal = 0;
+};
+
 /// Opaque schema/canonicalization identity, independent of the verification algorithm.
 struct RecordPayloadProfile final {
     std::string name;
@@ -54,6 +76,10 @@ struct QualifiedRecordDigest final {
 [[nodiscard]] bool operator==(const RecordStreamId&, const RecordStreamId&) noexcept;
 [[nodiscard]] bool operator==(const RecordBatchId&, const RecordBatchId&) noexcept;
 [[nodiscard]] bool operator==(const RecordRef&, const RecordRef&) noexcept;
+[[nodiscard]] bool is_valid_record_store_identity(const RecordStoreIdentity&) noexcept;
+[[nodiscard]] bool operator==(const RecordStoreIdentity&, const RecordStoreIdentity&);
+[[nodiscard]] bool operator==(const QualifiedRecordRef&, const QualifiedRecordRef&);
+[[nodiscard]] bool operator==(const RecordHistoricalFrontier&, const RecordHistoricalFrontier&);
 [[nodiscard]] bool operator==(const RecordPayloadProfile&, const RecordPayloadProfile&) noexcept;
 [[nodiscard]] bool operator==(const QualifiedRecordDigest&, const QualifiedRecordDigest&) noexcept;
 
@@ -103,21 +129,28 @@ struct RecordCommit final {
     /// Also retains guard-only heads for explicit lost-acknowledgement reconciliation.
     std::vector<ExpectedRecordHead> expected_heads;
     std::vector<RecordRef> ordered_records;
+    /// Local visibility boundary, not a distributed clock or an authorization grant.
+    std::uint64_t publication_ordinal = 0;
 };
 
 enum class RecordMutationStatus {
     Committed, Conflict, InvalidRequest, IntegrityMismatch, UnsupportedDigest,
-    ResourceLimit, Unavailable, Indeterminate
+    ResourceLimit, Unavailable, Indeterminate, IncompatibleProfile
 };
 
 enum class RecordReadStatus {
     Found, Partial, NotFound, InvalidRequest, InvalidFrontier,
-    BudgetExhausted, Corrupt, UnsupportedDigest, Unavailable
+    BudgetExhausted, Corrupt, UnsupportedDigest, Unavailable,
+    ForeignStore, IncompatibleProfile
 };
 
 struct RecordReadLimits final {
     std::size_t max_items = 64;
     std::size_t max_output_bytes = 4U * 1024U * 1024U;
+    /// Independent work ceilings: visited/decoded physical values on a durable backend;
+    /// inspected logical values and their charges on the in-memory reference.
+    std::size_t max_work_items = 16384;
+    std::size_t max_work_bytes = 128U * 1024U * 1024U;
 };
 
 struct RecordHeadResult final {
@@ -156,6 +189,12 @@ private:
     std::uint64_t m_ordinal = 0;
 };
 
+/// No pin is returned on refusal; a missing/unverified store is not an empty cut.
+struct RecordFrontierResult final {
+    RecordReadStatus status = RecordReadStatus::InvalidRequest;
+    std::optional<RecordFrontier> frontier;
+};
+
 /// \brief Neutral record operations. Scope/authority and semantic interpretation are host responsibilities.
 /// \note Buffer and limit ownership are explicit; results do not borrow store memory.
 /// Unknown payload schemas remain opaque. A valid digest is not evidence of authority,
@@ -165,7 +204,8 @@ class IDurableRecordStore {
 public:
     virtual ~IDurableRecordStore();
 
-    [[nodiscard]] virtual RecordHeadResult head(const RecordStreamId&) const = 0;
+    [[nodiscard]] virtual RecordHeadResult head(
+        const RecordStreamId&, const RecordReadLimits& = {}) const = 0;
     /// A valid but previously committed batch ID is a Conflict, even if its appends are identical.
     [[nodiscard]] virtual RecordMutationStatus append_batch(const RecordBatch&) = 0;
     /// Lookup never appends or executes anything; resolve the receipt's exact refs to compare bytes.
@@ -173,7 +213,13 @@ public:
         const RecordBatchId&, const RecordReadLimits& = {}, const RecordFrontier* = nullptr) const = 0;
     [[nodiscard]] virtual ExactRecordResult read_exact(
         const RecordRef&, const RecordReadLimits& = {}, const RecordFrontier* = nullptr) const = 0;
-    [[nodiscard]] virtual RecordFrontier capture_frontier() const = 0;
+    /// Refuses unqualified/mismatched history even when the local position exists.
+    [[nodiscard]] virtual ExactRecordResult read_qualified(
+        const QualifiedRecordRef&, const RecordReadLimits& = {}, const RecordFrontier* = nullptr) const = 0;
+    [[nodiscard]] virtual RecordFrontierResult capture_frontier(const RecordReadLimits& = {}) const = 0;
+    /// Resolves an exact retained committed anchor and issues a new instance-local pin.
+    [[nodiscard]] virtual RecordFrontierResult resolve_frontier(
+        const RecordHistoricalFrontier&, const RecordReadLimits& = {}) const = 0;
     /// Bounded ordered read at the same pin across pages. A pin is not a causal order.
     [[nodiscard]] virtual RecordRangeResult read_range(
         const RecordStreamId&, std::uint64_t first_sequence, const RecordFrontier&,
@@ -197,6 +243,8 @@ struct RecordStoreOptions final {
     std::size_t max_expected_heads = 256;
     std::size_t max_batch_bytes = 16U * 1024U * 1024U;
     std::size_t max_retained_bytes = 128U * 1024U * 1024U;
+    /// Optional for local-only R1 use; required for qualified reads and durable anchors.
+    std::optional<RecordStoreIdentity> identity = std::nullopt;
 };
 
 namespace detail { struct RecordStoreTestAccess; }
@@ -213,13 +261,17 @@ public:
     InMemoryDurableRecordStore(const InMemoryDurableRecordStore&) = delete;
     InMemoryDurableRecordStore& operator=(const InMemoryDurableRecordStore&) = delete;
 
-    [[nodiscard]] RecordHeadResult head(const RecordStreamId&) const override;
+    [[nodiscard]] RecordHeadResult head(const RecordStreamId&, const RecordReadLimits& = {}) const override;
     [[nodiscard]] RecordMutationStatus append_batch(const RecordBatch&) override;
     [[nodiscard]] RecordCommitResult lookup_commit(
         const RecordBatchId&, const RecordReadLimits& = {}, const RecordFrontier* = nullptr) const override;
     [[nodiscard]] ExactRecordResult read_exact(
         const RecordRef&, const RecordReadLimits& = {}, const RecordFrontier* = nullptr) const override;
-    [[nodiscard]] RecordFrontier capture_frontier() const override;
+    [[nodiscard]] ExactRecordResult read_qualified(
+        const QualifiedRecordRef&, const RecordReadLimits& = {}, const RecordFrontier* = nullptr) const override;
+    [[nodiscard]] RecordFrontierResult capture_frontier(const RecordReadLimits& = {}) const override;
+    [[nodiscard]] RecordFrontierResult resolve_frontier(
+        const RecordHistoricalFrontier&, const RecordReadLimits& = {}) const override;
     [[nodiscard]] RecordRangeResult read_range(
         const RecordStreamId&, std::uint64_t first_sequence, const RecordFrontier&,
         const RecordReadLimits& = {}) const override;
