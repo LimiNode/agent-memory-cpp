@@ -340,9 +340,11 @@ void test_persistent_snapshot(
     const auto unit_payload = unit_rows.find(unit_key).value();
     auto inactive = unit;
     inactive.lifecycle_state = KnowledgeUnitLifecycleState::Deprecated;
-    unit_rows.insert_or_assign(unit_key, MdbxKnowledgeUnitStore::encode_envelope_payload(inactive));
-    read.begin();
+    auto inactive_payload = MdbxKnowledgeUnitStore::encode_envelope_payload(inactive);
     auto early_limits = limits;
+    early_limits.unit_payload_bytes = inactive_payload.size();
+    unit_rows.insert_or_assign(unit_key, std::move(inactive_payload));
+    read.begin();
     early_limits.projection_payload_bytes = 0;
     early_limits.manifest_payload_bytes = 0;
     const auto deprecated = admit_with_limits(candidate, read, early_limits);
