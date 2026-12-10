@@ -3,6 +3,7 @@
 #include <agent_memory/lexical/LexicalSegmentEncoding.hpp>
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
+#include <mdbx_containers/common/Config.hpp>
 
 #include <algorithm>
 #include <array>
@@ -140,7 +141,12 @@ std::uint64_t peak_working_set() {
 
 void run(std::string_view mode, const char* path, std::size_t n, std::size_t repeats) {
     require(std::filesystem::is_regular_file(path), "retained fixture copy is missing");
-    const auto context = MdbxStorageContext::open(path);
+    mdbxc::Config storage;
+    storage.pathname = path;
+    storage.no_subdir = true;
+    storage.relative_to_exe = false;
+    storage.read_only = true;
+    const auto context = MdbxStorageContext::attach(mdbxc::Connection::create(storage));
     MdbxPersistentLexicalIndexOptions config;
     config.context = context;
     config.table_prefix = "bm25_study";
