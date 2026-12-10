@@ -8,6 +8,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 
 namespace mdbxc {
@@ -113,6 +114,23 @@ void require_persistent_read_transaction(
     const RetrievalQuery& query,
     ITokenizer& tokenizer,
     const PersistentLexicalCandidateOptions& options);
+
+struct ReferenceLexicalScoringLimits final {
+    std::size_t max_query_bytes;
+    std::size_t max_posting_visits;
+};
+
+// Only for a view whose entire ranking population the trusted host has
+// approved. eligible_ids must already be authorized for the exact bindings in
+// that view. No denied row is accumulated and no callback runs in the scorer.
+// The response is private: diagnostics/scores are not safe to release.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_reference_lexical_window(
+    const OwnedPersistentLexicalView& view,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
 
 // Explicit opt-in; the public candidate adapter still uses full replay.
 [[nodiscard]] PersistentLexicalCandidateResponse score_selected_persistent_lexical_window(
