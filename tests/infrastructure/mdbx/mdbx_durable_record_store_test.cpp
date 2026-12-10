@@ -1,9 +1,11 @@
 #include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
 #include <mdbx_containers/common.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -44,7 +46,8 @@ am::RecordStoreIdentity identity(std::uint8_t incarnation = 1) {
 }
 
 ex::MdbxDurableRecordOptions options(const std::filesystem::path& path, std::int64_t dbis = 32,
-                                    std::int64_t page_size = 4096, std::int64_t map_bytes = -1) {
+                                    std::int64_t page_size = 4096, std::int64_t map_bytes = -1,
+                                    std::int64_t readers = 0) {
     ex::MdbxDurableRecordOptions result;
     mdbxc::Config config;
     config.pathname = path.string();
@@ -53,6 +56,7 @@ ex::MdbxDurableRecordOptions options(const std::filesystem::path& path, std::int
     config.no_subdir = true;
     config.page_size = page_size;
     config.size_upper = map_bytes;
+    config.max_readers = readers;
     result.context = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
     result.table_prefix = "fixture";
     result.identity = identity();
@@ -76,6 +80,14 @@ am::RecordBatch write_batch(const am::IDurableRecordStore& store, std::string id
     am::RecordStreamHead next{workflow, w.head->next_sequence + 1, first.content_digest};
     return {{scope, std::move(id)}, {*w.head, *c.head, *a.head},
         {first, make_record(*a.head, salt + 1), make_record(next, salt + 2)}};
+}
+
+am::RecordBatch initial_batch(std::string id) {
+    const am::RecordStreamHead w{workflow, 1, std::nullopt};
+    const am::RecordStreamHead a{attempt, 1, std::nullopt};
+    auto first = make_record(w, 3);
+    return {{scope, std::move(id)}, {w, {authority, 1, std::nullopt}, a},
+        {first, make_record(a, 4), make_record({workflow, 2, first.content_digest}, 5)}};
 }
 
 void profile_refusal(const ex::MdbxDurableRecordOptions& opt, Mode mode, ex::RecordProfileRefusal expected) {
@@ -107,6 +119,12 @@ void erase(const ex::MdbxDurableRecordOptions& opt, const char* table, std::stri
         check(mdbx_put(txn.handle(), db, &input, &output, MDBX_UPSERT));
     }
     txn.commit();
+}
+
+std::string workflow_key(char family, std::uint8_t sequence = 0) {
+    auto key = std::string(1, family) + std::string{"\0\x08" "workflow", 10};
+    if (sequence) key += std::string(7, '\0') + static_cast<char>(sequence);
+    return key;
 }
 
 void parity(const std::filesystem::path& root) {
@@ -202,8 +220,7 @@ void parity(const std::filesystem::path& root) {
     require(db->append_batch(large_name) == Write::Committed &&
         db->read_exact(large_name.appends[0].ref).status == Read::Found, "binary maximal name not admitted");
 
-    const auto key = std::string{"R\0\x08" "workflow", 11} + std::string(7, '\0') + '\x01';
-    erase(opt, "fixture_dr_records_exp1", key, false);
+    erase(opt, "fixture_dr_records_exp1", workflow_key('R', 1), false);
     require(db->read_exact(first.appends[2].ref).status == Read::Corrupt &&
         db->head(workflow).status == Read::Corrupt &&
         db->lookup_commit(first.id).status == Read::Corrupt &&
@@ -219,6 +236,127 @@ void deleted_rows(const std::filesystem::path& root) {
     erase(opt, "fixture_dr_receipts_exp1", std::string{"B\0\x07" "missing", 10}, true);
     require(db.lookup_commit(batch.id).status == Read::Corrupt && db.head(workflow).status == Read::Corrupt,
         "missing receipt was treated as absent");
+}
+
+void malformed_rows(const std::filesystem::path& root) {
+    {
+        auto opt = options(root / "deleted-record.mdbx");
+        ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+        const auto batch = initial_batch("missing-position");
+        require(db.append_batch(batch) == Write::Committed, "position fixture seed refused");
+        erase(opt, "fixture_dr_records_exp1", workflow_key('R', 1), true);
+        require(db.read_exact(batch.appends[2].ref).status == Read::Corrupt &&
+            db.read_exact({workflow, 1000}).status == Read::Corrupt,
+            "missing earlier position resulted in a valid later row or false absence");
+    }
+    {
+        auto opt = options(root / "head.mdbx");
+        ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+        require(db.append_batch(initial_batch("head")) == Write::Committed, "head fixture seed refused");
+        erase(opt, "fixture_dr_meta_exp1", workflow_key('H'), false);
+        require(db.head(workflow).status == Read::Corrupt &&
+            db.read_exact({workflow, 1}).status == Read::Corrupt,
+            "damaged head passed strict exact or head read");
+    }
+    {
+        auto opt = options(root / "transplanted-record.mdbx");
+        opt.companion_peak_dbis = 3;
+        auto other = opt;
+        other.identity = identity(2);
+        other.table_prefix = "other";
+        ex::MdbxDurableRecordStore target(opt, Mode::CreateOnly), source(other, Mode::CreateOnly);
+        const auto batch = initial_batch("same-local-id");
+        require(target.append_batch(batch) == Write::Committed && source.append_batch(batch) == Write::Committed,
+            "transplant fixture seeds refused");
+
+        auto transaction = opt.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        const auto tx = transaction.handle();
+        MDBX_dbi from = 0, to = 0;
+        check(mdbx_dbi_open(tx, "other_dr_records_exp1", MDBX_DB_DEFAULTS, &from));
+        check(mdbx_dbi_open(tx, "fixture_dr_records_exp1", MDBX_DB_DEFAULTS, &to));
+        auto key = workflow_key('R', 1);
+        const MDBX_val input{key.data(), key.size()};
+        MDBX_val native{};
+        check(mdbx_get(tx, from, &input, &native));
+        const auto* start = static_cast<const char*>(native.iov_base);
+        std::string copy(start, start + native.iov_len);
+        MDBX_val value{copy.data(), copy.size()};
+        check(mdbx_put(tx, to, &input, &value, MDBX_UPSERT));
+        transaction.commit();
+        require(source.read_exact({workflow, 1}).status == Read::Found &&
+            target.read_exact({workflow, 1}).status == Read::Corrupt &&
+            target.lookup_commit(batch.id).status == Read::Corrupt,
+            "intact row from separate incarnation was accepted under the same local key");
+    }
+}
+
+void concurrent_snapshot(const std::filesystem::path& root) {
+    auto opt = options(root / "concurrent-reader.mdbx");
+    ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+    const auto first = initial_batch("reader-first");
+    require(db.append_batch(first) == Write::Committed, "reader fixture seed refused");
+    const auto old = db.capture_frontier();
+    require(old.frontier.has_value(), "reader fixture could not capture pin");
+    const auto second = write_batch(db, "reader-second");
+    auto writer = std::async(std::launch::async, [&] { return db.append_batch(second); });
+    for (unsigned i = 0; i < 32; ++i) {
+        const auto stable = db.read_range(workflow, 1, *old.frontier);
+        require(stable.status == Read::Found && stable.records.size() == 2 &&
+            db.lookup_commit(second.id, {}, &*old.frontier).status == Read::NotFound,
+            "writer changed pinned history");
+        const auto live = db.lookup_commit(second.id);
+        require(live.status == Read::NotFound ||
+            (live.commit && live.commit->ordered_records.size() == 3), "reader saw a partial publication");
+    }
+    require(writer.get() == Write::Committed && db.lookup_commit(second.id).status == Read::Found,
+        "writer did not publish the concurrent batch");
+}
+
+void reader_exhaustion(const std::filesystem::path& root) {
+    auto opt = options(root / "reader-slots.mdbx", 32, 4096, -1, 4);
+    ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+    auto* env = opt.context->connection()->env_handle();
+    unsigned max_readers = 0;
+    check(mdbx_env_get_maxreaders(env, &max_readers));
+    require(max_readers > 0 && max_readers <= 128, "reader exhaustion geometry is not bounded");
+    std::promise<void> release;
+    const auto wait = release.get_future().share();
+    std::vector<std::future<void>> tasks;
+    tasks.reserve(max_readers);
+    try {
+        for (unsigned i = 0; i < max_readers; ++i) {
+            std::promise<int> opened;
+            auto ready = opened.get_future();
+            tasks.push_back(std::async(std::launch::async, [env, wait, signal = std::move(opened)]() mutable {
+                MDBX_txn* tx = nullptr;
+                const auto rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &tx);
+                signal.set_value(rc);
+                if (rc == MDBX_SUCCESS) {
+                    wait.wait();
+                    check(mdbx_txn_abort(tx));
+                }
+            }));
+            const auto open = ready.get();
+            if (open == MDBX_READERS_FULL) break;
+            check(open);
+        }
+        auto independent = std::async(std::launch::async, [&] {
+            MDBX_txn* tx = nullptr;
+            const auto status = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &tx);
+            if (status == MDBX_SUCCESS) check(mdbx_txn_abort(tx));
+            require(status == MDBX_READERS_FULL, "fixture did not exhaust native readers");
+            require(db.read_exact({workflow, 1}).status == Read::Unavailable &&
+                db.lookup_commit({scope, "unavailable"}).status == Read::Unavailable,
+                "reader exhaustion was converted to authoritative absence");
+        });
+        independent.get();
+    } catch (...) {
+        release.set_value();
+        throw;
+    }
+    release.set_value();
+    for (auto& task : tasks) task.get();
+    require(db.capture_frontier().status == Read::Found, "reader limit did not recover");
 }
 
 void bounded_refusals(const std::filesystem::path& root) {
@@ -275,8 +413,25 @@ int child(const std::filesystem::path& root, std::string_view mode) {
         for (const auto name : {"a", "b"}) {
             const auto found = db.lookup_commit({scope, name});
             if (found.status == Read::NotFound) continue;
-            require(found.commit && found.commit->ordered_records.size() == 3 &&
-                found.commit->expected_heads.at(1).stream == authority, "partial child commit");
+            const auto proposed = initial_batch(name);
+            require(found.commit && found.commit->ordered_records.size() == proposed.appends.size() &&
+                std::equal(found.commit->expected_heads.begin(), found.commit->expected_heads.end(),
+                    proposed.expected_heads.begin(), proposed.expected_heads.end(),
+                    [](const auto& a, const auto& b) {
+                        return a.stream == b.stream && a.next_sequence == b.next_sequence && a.last_digest == b.last_digest;
+                    }) && found.commit->publication_ordinal == 1,
+                "partial or different child commit");
+            for (std::size_t i = 0; i < proposed.appends.size(); ++i) {
+                const auto& original = proposed.appends[i];
+                const auto saved = db.read_exact(original.ref);
+                require(found.commit->ordered_records[i] == original.ref && saved.record &&
+                    saved.record->envelope.canonical_payload == original.canonical_payload &&
+                    saved.record->envelope.content_digest == original.content_digest &&
+                    saved.record->envelope.predecessor == original.predecessor &&
+                    saved.record->membership.record_index == i &&
+                    saved.record->membership.record_count == proposed.appends.size(),
+                    "fresh process did not reconcile the exact original append");
+            }
             ++count;
         }
         require(count <= 1, "two writers won same expected heads");
@@ -299,11 +454,7 @@ int child(const std::filesystem::path& root, std::string_view mode) {
     if (mode == "writer-a" || mode == "writer-b") {
         // The driver starts both children together. They propose the initial heads
         // even if one has already committed before the other starts.
-        const am::RecordStreamHead w{workflow, 1, std::nullopt};
-        const am::RecordStreamHead a{attempt, 1, std::nullopt};
-        auto first = make_record(w, 3);
-        proposal.expected_heads = {w, {authority, 1, std::nullopt}, a};
-        proposal.appends = {first, make_record(a, 4), make_record({workflow, 2, first.content_digest}, 5)};
+        proposal = initial_batch(mode == "writer-b" ? "b" : "a");
     }
     const auto result = db.append_batch(proposal);
     if (result == Write::Committed) std::cout << "committed\n";
@@ -325,7 +476,10 @@ int main(int argc, char** argv) try {
     if (mode != "parity") return child(root, mode);
     parity(root);
     deleted_rows(root);
+    malformed_rows(root);
     bounded_refusals(root);
+    concurrent_snapshot(root);
+    reader_exhaustion(root);
     profile_refusal(options(root / "capacity.mdbx", 18), Mode::CreateOnly, ex::RecordProfileRefusal::Capacity);
     profile_refusal(options(root / "geometry.mdbx", 32, 256), Mode::CreateOnly, ex::RecordProfileRefusal::Incompatible);
     return 0;
