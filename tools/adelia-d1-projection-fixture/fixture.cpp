@@ -289,7 +289,15 @@ void verify_projection(const std::filesystem::path& path) {
                                          opaque_profile.canonical_profile_revision} &&
             copied.record->membership.record_index == 1 && copied.record->membership.record_count == 3,
             "opaque D1 bytes, schema identity or original membership changed");
-    const auto pin = target.capture_frontier();
+    am::RecordReadLimits exhausted;
+    exhausted.max_work_items = 0;
+    const auto refused = target.capture_frontier(exhausted);
+    require(refused.status == am::RecordReadStatus::BudgetExhausted && !refused.frontier,
+            "exhausted frontier capture returned an owning pin");
+    const auto captured = target.capture_frontier();
+    require(captured.status == am::RecordReadStatus::Found && captured.frontier,
+            "projection frontier capture did not return an owning pin");
+    const auto& pin = *captured.frontier;
     const auto page = target.read_range({scope, workflow.value()}, 1, pin, {1, 8192});
     require(page.status == am::RecordReadStatus::Partial && page.records.size() == 1 &&
             page.next_sequence == 2, "pinned projection page is not bounded");

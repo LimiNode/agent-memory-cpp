@@ -64,6 +64,13 @@ ctest --test-dir .build/runtime-r3-adelia-fixture -C Release --output-on-failure
   `92b1d4a6b76b6da84c134fa3bfd80d9202061eec`, Python 3.14:
   standalone CTest `adelia_d1_projection` passed on both (1/1 each). ADELIA
   source is unmodified and its dedicated durable target is the one linked.
+- **Corrective R1 retest:** the same standalone CTest passed (1/1) in C++17
+  Release on Windows x64 MinGW GCC 15.2.0 and Python 3.14.3, using the
+  relocated install from `7b4ac8317fff6c81974e80f786229411ccb73365` and the
+  same clean ADELIA pin. It checks that work-budget exhaustion returns no
+  frontier pin and that a successful capture supplies the pin used for both
+  pages. The original guard-omission control still runs before admission.
+  The earlier MSVC result is for the earlier R1 package only.
 - The fixture verifies exact original membership and qualified predecessor,
   opaque binary bytes including NUL and high bytes, semantic-profile
   nonrecognition distinct from verified storage, and a bounded pinned range.
