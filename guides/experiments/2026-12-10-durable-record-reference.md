@@ -162,5 +162,10 @@ after individual record nodes, and after the receipt node; owning result
 and pin lifetime through destruction/replacement; shared-pin concurrent
 reader/append; empty and binary SHA-256 golden vectors. MinGW 15.2 Release
 and MSVC 19.44 Release each passed the targeted CTest (MDBX/JSON off).
+On implementation commit `7b4ac8317fff6c81974e80f786229411ccb73365`,
+GCC 15.2 WSL Debug with `-fsanitize=address,undefined -fno-omit-frame-pointer`
+also passed the targeted CTest (1/1, MDBX/JSON/Zstd off). The MinGW C++17
+consumer built and ran against the installed package and again after that
+installation was moved and reconfigured from a fresh consumer build.
 Persistent reopen, R2 corruption coverage and production/serving qualification
 remain separate.
