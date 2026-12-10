@@ -648,26 +648,37 @@ struct MdbxDurableRecordStore::Impl final {
     }
 
     void verify_receipt(MDBX_txn* tx, const RecordCommit& commit, const State& state, Work& work) const {
-        // Check the prefix through the last member on each stream and prove every
-        // original receipt index against that stream's exact immutable rows.
+        // Verify each original guard at the commit boundary, including streams
+        // with no published member. Never substitute the live stream head.
         std::map<std::string_view, std::vector<std::size_t>> members;
         for (std::size_t i = 0; i < commit.ordered_records.size(); ++i)
             members[commit.ordered_records[i].stream.name].push_back(i);
-        for (const auto& item : members) {
+        for (const auto& guard : commit.expected_heads) {
+            const auto group = members.find(guard.stream.name);
+            const auto* indices = group == members.end() ? nullptr : &group->second;
+            const auto last_sequence = indices ? commit.ordered_records[indices->back()].sequence : guard.next_sequence;
             std::size_t matched = 0;
-            const auto& last = commit.ordered_records[item.second.back()];
-            scan(tx, last.stream, state, work, [&](Row data) {
-                const auto& ref = data.record.envelope.ref;
-                if (matched < item.second.size() &&
-                    ref.sequence == commit.ordered_records[item.second[matched]].sequence) {
+            bool verified_guard = guard.next_sequence == 1;
+            const auto head = scan(tx, guard.stream, state, work, [&](Row data) {
+                const auto sequence = data.record.envelope.ref.sequence;
+                if (sequence == guard.next_sequence - 1) {
+                    if (data.ordinal >= commit.publication_ordinal ||
+                        !(guard.last_digest == data.record.envelope.content_digest)) corrupt();
+                    verified_guard = true;
+                }
+                if (!indices && sequence == guard.next_sequence && data.ordinal <= commit.publication_ordinal)
+                    corrupt();
+                if (indices && matched < indices->size() &&
+                    sequence == commit.ordered_records[(*indices)[matched]].sequence) {
                     if (!(data.record.membership.batch == commit.batch) ||
-                        data.record.membership.record_index != item.second[matched] ||
+                        data.record.membership.record_index != (*indices)[matched] ||
                         data.ordinal != commit.publication_ordinal) corrupt();
                     ++matched;
                 }
-                return ref.sequence < last.sequence;
+                return sequence < last_sequence;
             });
-            if (matched != item.second.size()) corrupt();
+            if (!verified_guard || head.next_sequence < guard.next_sequence ||
+                (indices && matched != indices->size())) corrupt();
         }
     }
 };

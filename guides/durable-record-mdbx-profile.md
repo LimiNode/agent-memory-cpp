@@ -113,7 +113,15 @@ membership. When reaching a declared head, the next key must not hide a
 record under that prefix. An absent stream or out-of-range sequence is
 authoritative for that stream only after the relevant prefix was verified.
 Commit lookup and historical anchor resolution check original membership and
-prefixes of member streams. They do not execute effects or re-admit a batch.
+the historical position and digest of every recorded guard, including
+guard-only streams. They verify the selected prefixes and can visit the next
+record of a guard-only stream to bound the guard position at that commit.
+These operations do not execute effects or re-admit a batch. This check is
+not a proof of guard completeness against a coherent metadata rewrite.
+A logical pin does not hold a native reader transaction open. Later calls take
+a fresh native snapshot and can verify one boundary row to establish a page
+end or the pin cutoff. Inability to verify that boundary can cause a read
+refusal; a pin does not bypass current storage-integrity checks.
 
 Independent work operands bound visited rows and physical key/value bytes
 before copying or decoding. The output count/byte limits remain separate.
@@ -134,15 +142,29 @@ libmdbx (`fc8b8e4`) and mdbx-containers (`b28ce3a`): the R1 and R2 targeted
 CTest entries passed. The R2 test covers reference parity, two competing
 process writers, first-write and pre-/post-commit process termination,
 fresh-process receipt verification, bounded paging, reopen and foreign
-identity/frontier refusal, a missing receipt and an earlier corrupt row.
+identity/frontier refusal, a missing receipt, a missing earlier position, a
+malformed head and an earlier corrupt row. An intact record copied from a
+different store incarnation is rejected even though its local key and content
+match. Intact rows from deliberately diverged test-only histories under the
+same descriptor separately exercise predecessor, original member index and
+member count checks without changing the row seals. Fresh-process verification
+compares the original guards in order and the complete original member
+sequence, digests and payload bytes. A concurrent
+reader keeps its old logical pin while observing only full publications on
+unpinned reads. A reader-slot exhaustion control confirms `Unavailable` rather
+than authoritative absence and normal service after readers release.
+A sealed receipt from a separate fixture with matching members but a wrong
+historical guard-only digest is rejected; advancing the genuine guard stream
+does not invalidate the original receipt.
 The fixture rejects 96 DBIs for a declared peak of 82, admits a new profile
 at 98, and verifies a native map-full refusal leaves neither partial rows nor
 a receipt. This is a declared-capacity fixture, not a simultaneous real
 Knowledge/Conversation storage qualification. A relocated installed
 C++17 consumer built against packaged dependencies and passed qualified
-round-trip through reopen.
+round-trip through reopen. A private injected failure after successful native
+commit returns `Indeterminate` while a lookup still finds the original receipt.
 
-Manifest validation passed locally. Full reader/commit failure injection,
-the remaining corruption cases, retained-history scale, Linux/MSVC and
-sanitizer qualification, D1 parity beyond the R1 profile, and device/power-loss
-testing remain separate promotion gates.
+Manifest validation passed locally. Native failure injection at the commit
+call itself, other I/O failure coverage, retained-history scale, Linux/MSVC
+and sanitizer qualification, D1 parity beyond the R1 profile, and
+device/power-loss testing remain separate promotion gates.
