@@ -111,8 +111,9 @@ std::vector<Token> query_tokens(
     return std::move(tokens.tokens);
 }
 
+template<typename View>
 PersistentLexicalCandidateResponse score_terms(
-    const FlatLexicalIndex& view,
+    const View& view,
     const LexicalReadFrontier& frontier,
     const std::vector<Token>& tokens,
     const PersistentLexicalCandidateOptions& options
@@ -308,6 +309,60 @@ PersistentLexicalCandidateResponse mdbx_detail::score_persistent_lexical_window(
     const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response);
     if(terms.empty()) return response;
     return score_terms(view.index, view.frontier, terms, options);
+}
+
+std::optional<TokenId> mdbx_detail::SelectedPersistentLexicalView::find_token_id(
+    const std::string& text
+) const {
+    const auto found = token_ids.find(text);
+    if(found == token_ids.end()) return std::nullopt;
+    return found->second;
+}
+
+const FlatLexicalTokenStats* mdbx_detail::SelectedPersistentLexicalView::find_token_stats(
+    TokenId token_id
+) const {
+    const auto found = terms.find(token_id);
+    if(found == terms.end() || !found->second.statistics) return nullptr;
+    return &*found->second.statistics;
+}
+
+const mdbx_detail::SelectedPersistentLexicalView::Unit*
+mdbx_detail::SelectedPersistentLexicalView::find_unit_stats(KnowledgeUnitId unit_id) const {
+    const auto found = units.find(unit_id);
+    return found == units.end() ? nullptr : &found->second;
+}
+
+std::size_t mdbx_detail::SelectedPersistentLexicalView::posting_count(TokenId token_id) const {
+    const auto found = terms.find(token_id);
+    return found == terms.end() ? 0U : found->second.postings.size();
+}
+
+std::vector<FlatLexicalPosting> mdbx_detail::SelectedPersistentLexicalView::postings_prefix(
+    TokenId token_id, std::size_t limit
+) const {
+    const auto found = terms.find(token_id);
+    if(found == terms.end()) return {};
+    const auto& postings = found->second.postings;
+    return {postings.begin(), postings.begin() + std::min(limit, postings.size())};
+}
+
+PersistentLexicalCandidateResponse mdbx_detail::score_selected_persistent_lexical_window(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    SelectiveLexicalReadWork* work
+) {
+    validate_options(options);
+    if(work) *work = {};
+    PersistentLexicalCandidateResponse response;
+    const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response);
+    if(terms.empty()) return response;
+    const auto view = PersistentLexicalReadAccess::capture_selected(source, transaction, terms);
+    if(work) *work = view.work;
+    return score_terms(view, view.frontier, terms, options);
 }
 
 RevisionBoundRetrievalResponse admit_persistent_lexical_candidates(

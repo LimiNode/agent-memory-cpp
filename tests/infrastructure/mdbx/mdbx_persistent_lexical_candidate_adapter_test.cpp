@@ -17,11 +17,14 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -542,6 +545,7 @@ void test_bm25_window(const std::filesystem::path& path) {
 void test_operation_owned_read(const std::filesystem::path& path) {
     using mdbx_detail::PersistentLexicalReadAccess;
     using mdbx_detail::score_persistent_lexical_window;
+    using mdbx_detail::score_selected_persistent_lexical_window;
     const ScopeId scope{"op"};
     auto context = MdbxStorageContext::open(path.string());
     auto config = options(path, context, scope);
@@ -573,6 +577,11 @@ void test_operation_owned_read(const std::filesystem::path& path) {
             "capture reopened after the concurrent commit");
     require(score_persistent_lexical_window(old_pin, query, tokenizer, bm25).candidates.size() == 1,
             "scorer did not work under the caller's existing transaction");
+    const auto selected = score_selected_persistent_lexical_window(index, read, query, tokenizer, bm25);
+    require(selected.candidates.size() == 1 && selected.examined_postings == 1 &&
+                selected.frontier.publication_sequence.value() == view.frontier.publication_sequence.value() &&
+                selected.candidates.front().identity.knowledge_unit_id == KnowledgeUnitId{1},
+            "selective read moved to the new generation instead of using the caller's pin");
     read.commit();
     const auto next = legacy.generate_window(query);
     const auto from_owned = score_persistent_lexical_window(view, query, tokenizer, bm25);
@@ -622,6 +631,314 @@ void test_operation_owned_read(const std::filesystem::path& path) {
         refused = std::string_view(error.what()) == "persistent lexical payload exceeds configured limit";
     }
     require(refused, "owned read did not enforce the payload budget before decode");
+    refused = false;
+    try {
+        (void)score_selected_persistent_lexical_window(index, oversized, query, tokenizer, bm25);
+    } catch(const std::runtime_error& error) {
+        refused = std::string_view(error.what()) == "persistent lexical payload exceeds configured limit";
+    }
+    require(refused, "selective read did not enforce the payload budget before decode");
+}
+
+void require_same_window(const PersistentLexicalCandidateResponse& full,
+                         const PersistentLexicalCandidateResponse& selected) {
+    const auto& left = full.frontier;
+    const auto& right = selected.frontier;
+    require(selected.completeness == full.completeness &&
+                selected.diagnostic == full.diagnostic &&
+                selected.examined_postings == full.examined_postings &&
+                selected.candidates.size() == full.candidates.size() &&
+                right.publication_sequence.value() == left.publication_sequence.value() &&
+                right.index_descriptor.ref == left.index_descriptor.ref &&
+                right.index_descriptor.projection_schema_id == left.index_descriptor.projection_schema_id &&
+                right.index_descriptor.projection_schema_version == left.index_descriptor.projection_schema_version &&
+                right.index_descriptor.tokenizer_fingerprint == left.index_descriptor.tokenizer_fingerprint &&
+                right.index_descriptor.normalization_fingerprint == left.index_descriptor.normalization_fingerprint &&
+                right.index_descriptor.supported_posting_layout_versions ==
+                    left.index_descriptor.supported_posting_layout_versions &&
+                right.active_snapshot.statistics_epoch == left.active_snapshot.statistics_epoch &&
+                right.active_snapshot.statistics_generation == left.active_snapshot.statistics_generation &&
+                right.active_snapshot.posting_layout_version == left.active_snapshot.posting_layout_version &&
+                right.consistency == left.consistency,
+            "selective window changed its frontier, completeness or visited postings");
+    const auto binding = [](const PersistentLexicalCandidate& candidate) {
+        const auto& id = candidate.identity;
+        const auto& version = candidate.projection_version;
+        return std::tie(id.knowledge_unit_id, id.unit_revision, id.projection_kind, id.score,
+                        candidate.scope_id, candidate.resource_id, candidate.resource_generation,
+                        version.unit_revision_at_build, version.projection_revision,
+                        version.derivation_generation, version.derivation_fingerprint);
+    };
+    for(std::size_t i = 0; i < full.candidates.size(); ++i) {
+        require(binding(selected.candidates[i]) == binding(full.candidates[i]),
+                "selective window changed candidate order, score or revision binding");
+    }
+}
+
+std::string wire_fields(std::initializer_list<std::string_view> values) {
+    std::string bytes;
+    for(const auto value : values) {
+        bytes += std::to_string(value.size()) + ':';
+        bytes.append(value);
+    }
+    return bytes;
+}
+
+std::string replace_wire_anchor(std::string bytes, const std::string& anchor,
+                                const std::string& replacement) {
+    const auto offset = bytes.find(anchor);
+    require(offset != std::string::npos &&
+                bytes.find(anchor, offset + 1U) == std::string::npos,
+            "flat-v2 mutation fixture lost its unique anchor");
+    bytes.replace(offset, anchor.size(), replacement);
+    return bytes;
+}
+
+void test_selective_materialization(const std::filesystem::path& path) {
+    using mdbx_detail::PersistentLexicalReadAccess;
+    using mdbx_detail::score_persistent_lexical_window;
+    using mdbx_detail::score_selected_persistent_lexical_window;
+    using Completeness = PersistentLexicalCandidateCompleteness;
+
+    const ScopeId scope{"s2"};
+    StandardTokenizer tokenizer;
+    PersistentLexicalCandidateOptions bm25;
+    bm25.scoring = PersistentLexicalScoring::Bm25;
+    auto config = options(path, nullptr, scope);
+    config.table_prefix = "selective_read_test";
+    const auto compare = [&](MdbxPersistentLexicalIndex& source,
+                             const std::shared_ptr<MdbxStorageContext>& context,
+                             const char* text, const PersistentLexicalCandidateOptions& policy) {
+        const RetrievalQuery query{text, std::nullopt, 1, {}};
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto full = PersistentLexicalReadAccess::capture(source, read);
+        const auto b0 = score_persistent_lexical_window(full, query, tokenizer, policy);
+        const auto b1 = score_selected_persistent_lexical_window(source, read, query, tokenizer, policy);
+        require_same_window(b0, b1);
+        return b1;
+    };
+
+    {
+        const auto context = MdbxStorageContext::open(path.string());
+        config.context = context;
+        MdbxPersistentLexicalIndex index{config};
+        // Insertion order differs from posting order. Units 10 and 30 tie;
+        // unit 40 contributes to N and average length but never matches rare.
+        index.upsert(unit(scope, 30, 1, "doc-thirty", {"common", "rare", "common", "rare"}));
+        index.upsert(unit(scope, 10, 1, "doc-ten", {"common", "rare", "common", "rare"}));
+        index.upsert(unit(scope, 20, 1, "doc-twenty", {"common", "background", "common", "background"}));
+        index.upsert(unit(scope, 40, 1, "doc-forty", {"background", "other", "background", "other", "background"}));
+
+        const auto rare = compare(index, context, "rare", bm25);
+        // Independent formula: N=4, DF=2, TF=2, length=4, total length=17.
+        const double expected = std::log(2.0) * 5.0 / (2.0 + 1.5 * (0.25 + 0.75 * 4.0 / (17.0 / 4.0)));
+        require(rare.completeness == Completeness::Complete && rare.examined_postings == 2 &&
+                    rare.candidates.size() == 2 &&
+                    rare.candidates[0].identity.knowledge_unit_id == KnowledgeUnitId{10} &&
+                    rare.candidates[1].identity.knowledge_unit_id == KnowledgeUnitId{30} &&
+                    rare.candidates[0].identity.score == rare.candidates[1].identity.score &&
+                    std::fabs(rare.candidates[0].identity.score - expected) < 1e-6,
+                "selective rare BM25 window omitted population statistics or tie order");
+        for(const auto& policy : {PersistentLexicalCandidateOptions{}, bm25}) {
+            for(const auto* query : {"common", "common rare", "common rare common", "missing"}) {
+                (void)compare(index, context, query, policy);
+            }
+        }
+        const auto repeated_tf = compare(index, context, "common rare common", {});
+        require(repeated_tf.examined_postings == 8 && repeated_tf.candidates.size() == 3 &&
+                    repeated_tf.candidates[0].identity.score == 6.0F &&
+                    repeated_tf.candidates[1].identity.score == 6.0F &&
+                    repeated_tf.candidates[2].identity.score == 4.0F,
+                "selective TF did not retain repeated query contributions");
+        auto capped = bm25;
+        capped.max_query_terms = 1;
+        const auto term_cap = compare(index, context, "common rare", capped);
+        require(term_cap.completeness == Completeness::UnsupportedQuery &&
+                    term_cap.examined_postings == 0 && term_cap.candidates.empty(),
+                "selective term cap did not stop the query before scoring");
+        capped = bm25;
+        capped.max_postings_per_term = 1;
+        const auto posting_cap = compare(index, context, "common", capped);
+        require(posting_cap.completeness == Completeness::Truncated &&
+                    posting_cap.examined_postings == 1 && posting_cap.candidates.size() == 1 &&
+                    posting_cap.candidates.front().identity.knowledge_unit_id == KnowledgeUnitId{10},
+                "selective posting cap lost the first ID-ordered posting");
+        capped = bm25;
+        capped.max_candidates = 1;
+        const auto candidate_cap = compare(index, context, "common", capped);
+        require(candidate_cap.completeness == Completeness::Truncated &&
+                    candidate_cap.examined_postings == 3 && candidate_cap.candidates.size() == 1,
+                "selective candidate cap did not retain the full posting visit count");
+
+        // Raw mutations below use the same physical table and preserve the
+        // ordinary writer-generated payload as the healthy control.
+        mdbxc::KeyValueTable<std::string, std::string> raw{
+            context->connection(), "selective_read_test_lexical_posting_segments"};
+        const std::string key{"flat-v2\x1f" "7332\x1f" "1"};
+        const auto original = raw.find(key).value();
+        const auto inspect_rare = [&](std::size_t raw_rows, std::uint64_t raw_tokens,
+                                      std::size_t payload_bytes) {
+            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const auto view = PersistentLexicalReadAccess::capture_selected(
+                index, read, tokenizer.tokenize("rare").tokens);
+            const auto id = view.find_token_id("rare").value();
+            const auto* stats = view.find_token_stats(id);
+            require(view.size() == 4 && view.collection_stats().unit_count == 4 &&
+                        view.collection_stats().total_token_count == 17 &&
+                        stats && stats->document_frequency == 2 && stats->collection_frequency == 4 &&
+                        view.posting_count(id) == 2 && !view.find_token_id("common") &&
+                        !view.find_unit_stats(KnowledgeUnitId{40}) &&
+                        view.work.decoded_rows == raw_rows && view.work.decoded_tokens == raw_tokens &&
+                        view.work.payload_bytes == payload_bytes && view.work.postings_constructed == 2,
+                    "selective view omitted decoded work or materialized off-query postings");
+        };
+        inspect_rare(4, 17, original.size());
+
+        const auto off_query_row = [](std::string_view revision,
+                                      std::initializer_list<std::string_view> tokens) {
+            auto bytes = wire_fields({"s2", "40", "1", "doc-forty", revision, revision,
+                revision, revision, "1", "m0.original.primary_text.v1",
+                std::to_string(tokens.size())});
+            for(const auto token : tokens) bytes += wire_fields({token});
+            return bytes;
+        };
+        const auto tail = off_query_row("1", {"background", "other", "background", "other", "background"});
+        const auto with_duplicate = replace_wire_anchor(original,
+            wire_fields({"4", "s2", "30", "1", "doc-thirty"}),
+            wire_fields({"5", "s2", "30", "1", "doc-thirty"}));
+        const auto identical = with_duplicate + tail;
+        raw.insert_or_assign(key, identical);
+        inspect_rare(5, 22, identical.size());
+        require_same_window(rare, compare(index, context, "rare", bm25));
+
+        const auto rejected_by_both = [&](const std::string& bytes, const char* message) {
+            raw.insert_or_assign(key, bytes);
+            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const auto rejects = [](auto&& capture) {
+                try { capture(); }
+                catch(const std::invalid_argument&) { return true; }
+                catch(const std::runtime_error&) { return true; }
+                return false;
+            };
+            require(rejects([&] { (void)PersistentLexicalReadAccess::capture(index, read); }),
+                    "flat-v2 mutation was not rejected by the full replay control");
+            const RetrievalQuery query{"rare", std::nullopt, 1, {}};
+            require(rejects([&] {
+                (void)score_selected_persistent_lexical_window(index, read, query, tokenizer, bm25);
+            }), message);
+        };
+        rejected_by_both(with_duplicate + off_query_row("1",
+            {"other", "background", "background", "other", "background"}),
+            "selective view admitted a same-identity off-query duplicate with reordered tokens");
+        rejected_by_both(with_duplicate + off_query_row("2",
+            {"background", "other", "background", "other", "background"}),
+            "selective view admitted a newer off-query replacement without expected state");
+        rejected_by_both(replace_wire_anchor(original, tail, off_query_row("0", {"background"})),
+            "selective view admitted a malformed off-query row identity");
+        rejected_by_both(replace_wire_anchor(original, tail, off_query_row("1", {"absent-from-dictionary"})),
+            "selective view admitted an off-query token absent from the dictionary");
+        rejected_by_both(original + "tail", "selective view ignored malformed trailing bytes");
+
+        const auto dictionary = wire_fields({"4", "background", "3", "common", "1", "other", "4", "rare", "2", "5"});
+        rejected_by_both(replace_wire_anchor(original, dictionary,
+            wire_fields({"4", "common", "1", "background", "3", "other", "4", "rare", "2", "5"})),
+            "selective view admitted an out-of-order dictionary");
+        rejected_by_both(replace_wire_anchor(original, dictionary,
+            wire_fields({"4", "background", "3", "common", "3", "other", "4", "rare", "2", "5"})),
+            "selective view admitted a non-bijective dictionary");
+        rejected_by_both(replace_wire_anchor(original, dictionary,
+            wire_fields({"4", "background", "3", "common", "1", "other", "4", "rare", "2", "4"})),
+            "selective view admitted a dictionary ID beyond its allocator high-water mark");
+
+        raw.insert_or_assign(key, original);
+        const auto snapshot = index.active_snapshot();
+        const auto generation = std::to_string(snapshot.statistics_generation);
+        const auto sequence = std::to_string(index.publication_sequence().value());
+        const auto layout = std::to_string(snapshot.posting_layout_version);
+        const auto& epoch_bytes = snapshot.statistics_epoch.bytes();
+        const std::string epoch{reinterpret_cast<const char*>(epoch_bytes.data()), epoch_bytes.size()};
+        const auto header = wire_fields({epoch, generation, layout, sequence}) + dictionary;
+        const auto maximum = std::numeric_limits<std::uint64_t>::max();
+        const auto maximum_text = std::to_string(maximum);
+        raw.insert_or_assign(key, replace_wire_anchor(original, header,
+            wire_fields({epoch, maximum_text, layout, maximum_text}) + dictionary));
+        const auto exhausted = compare(index, context, "rare", bm25);
+        require(exhausted.frontier.active_snapshot.statistics_generation == maximum &&
+                    exhausted.frontier.publication_sequence.value() == maximum &&
+                    exhausted.candidates.size() == 2,
+                "selective view treated a read of an exhausted generation as an increment");
+        rejected_by_both(replace_wire_anchor(original, header,
+            wire_fields({epoch, "18446744073709551616", layout, sequence}) + dictionary),
+            "selective view admitted a uint64 generation overflow");
+        rejected_by_both(replace_wire_anchor(original, header,
+            wire_fields({epoch, generation, "2", sequence}) + dictionary),
+            "selective view admitted an unsupported posting layout");
+        auto wrong_epoch = epoch;
+        wrong_epoch.front() ^= 1;
+        rejected_by_both(replace_wire_anchor(original, header,
+            wire_fields({wrong_epoch, generation, layout, sequence}) + dictionary),
+            "selective view admitted a mismatched statistics epoch");
+
+        // Unsupported requests must not try to decode even a corrupt value.
+        {
+            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const RetrievalQuery filtered{"rare", std::nullopt, 1, {{"tag", "restricted"}}};
+            mdbx_detail::SelectiveLexicalReadWork work{};
+            const auto unsupported = score_selected_persistent_lexical_window(
+                index, read, filtered, tokenizer, bm25, &work);
+            require(unsupported.completeness == Completeness::UnsupportedQuery &&
+                        unsupported.candidates.empty() && work.payload_bytes == 0,
+                    "selective preflight attempted to decode an unsupported query");
+        }
+        raw.insert_or_assign(key, original);
+        {
+            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const auto full = PersistentLexicalReadAccess::capture(index, read);
+            const auto id = full.index.find_token_id("rare").value();
+            const RetrievalQuery query{"rare", std::nullopt, 1, {}};
+            for(const auto fault : {FlatLexicalStatisticsFaultPoint::RemoveTokenStatistics,
+                                    FlatLexicalStatisticsFaultPoint::DocumentFrequencyTooLow,
+                                    FlatLexicalStatisticsFaultPoint::DocumentFrequencyTooHigh}) {
+                index.set_statistics_fault_for_testing(id, fault);
+                const auto corrupted = PersistentLexicalReadAccess::capture(index, read);
+                const auto b0 = score_persistent_lexical_window(corrupted, query, tokenizer, bm25);
+                index.set_statistics_fault_for_testing(id, fault);
+                const auto b1 = score_selected_persistent_lexical_window(index, read, query, tokenizer, bm25);
+                require_same_window(b0, b1);
+                require(b1.completeness == Completeness::InconsistentSnapshot && b1.candidates.empty(),
+                        "selective view did not fail closed on active term statistics");
+            }
+        }
+
+        index.upsert(unit(scope, 30, 2, "doc-thirty", {"updated", "common"}),
+            FlatLexicalExpectedState{KnowledgeUnitId{30}, 1, 1,
+                ProjectionVersionRef{1, 1, 1, "m0.original.primary_text.v1"}});
+        const auto updated = compare(index, context, "updated", bm25);
+        require(updated.candidates.size() == 1 &&
+                    updated.candidates.front().identity.unit_revision == 2,
+                "selective view lost a replacement revision");
+        require(index.erase(KnowledgeUnitId{10}), "selective fixture erase failed");
+        (void)compare(index, context, "rare common", bm25);
+        config.context.reset();
+    }
+    {
+        const auto context = MdbxStorageContext::open(path.string());
+        config.context = context;
+        MdbxPersistentLexicalIndex index{config};
+        const auto reopened = compare(index, context, "updated", bm25);
+        require(reopened.candidates.size() == 1 &&
+                    reopened.candidates.front().identity.unit_revision == 2,
+                "selective view lost a replacement after reopen");
+        // The separate retirement corrective can change the shared outcome,
+        // but the optimized reader must retain the historical ID either way.
+        (void)compare(index, context, "rare", bm25);
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto retired = PersistentLexicalReadAccess::capture_selected(
+            index, read, tokenizer.tokenize("rare").tokens);
+        const auto id = retired.find_token_id("rare").value();
+        require(!retired.find_token_stats(id) && retired.posting_count(id) == 0,
+                "selective view lost the standalone retired dictionary state");
+    }
 }
 
 } // namespace
@@ -639,6 +956,7 @@ int main() {
             const auto path = workspace.database_path();
             test_bm25_window(path);
             test_operation_owned_read(path);
+            test_selective_materialization(path);
             const ScopeId scope{"candidate-scope"};
             {
                 auto context = MdbxStorageContext::open(path.string());
