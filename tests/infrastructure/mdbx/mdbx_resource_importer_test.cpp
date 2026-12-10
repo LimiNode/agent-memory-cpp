@@ -4,6 +4,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxStorageErrors.hpp>
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -15,23 +16,29 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <exception>
 #include <filesystem>
 #include <functional>
-#include <exception>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
 
 void expect(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
+}
+
+void diagnostic_note(const char* stage) {
+    std::cerr << "[mdbx_resource_importer_test] " << stage << '\n' << std::flush;
 }
 
 template <typename Operation>
@@ -46,28 +53,109 @@ void diagnostic_stage(const char* name, Operation&& operation) {
     }
 }
 
-class DiagnosticThreadJoin final {
+// The importer callback borrows this state. Keep it alive until after both
+// the importer and its (separately owned) worker have been destroyed.
+class DiagnosticWorkerProgress final {
 public:
-    DiagnosticThreadJoin(std::thread& worker, std::function<void()> release)
-        : m_worker(worker), m_release(std::move(release)) {}
-    DiagnosticThreadJoin(const DiagnosticThreadJoin&) = delete;
-    DiagnosticThreadJoin& operator=(const DiagnosticThreadJoin&) = delete;
-    void finish() noexcept {
-        if(!m_worker.joinable()) return;
-        try { m_release(); } catch(...) {}
-        try { m_worker.join(); } catch(...) {}
+    struct Report final {
+        bool has_started = false;
+        bool has_reached_barrier = false;
+        bool has_finished = false;
+        std::exception_ptr failure;
+    };
+
+    template <typename Operation>
+    void run(Operation& operation) {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_report.has_started = true;
+        }
+        std::exception_ptr failure;
+        try {
+            operation();
+        } catch(...) {
+            failure = std::current_exception();
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_report.failure = std::move(failure);
+            m_report.has_finished = true;
+        }
+        m_condition.notify_all();
     }
-    ~DiagnosticThreadJoin() noexcept {
-        finish();
+
+    void pause_at_barrier() {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_report.has_reached_barrier = true;
+        m_condition.notify_all();
+        m_condition.wait(lock, [&] { return m_is_released; });
     }
+
+    void wait_for_barrier(const char* early_completion) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        m_condition.wait(lock, [&] {
+            return m_report.has_reached_barrier || m_report.has_finished;
+        });
+        if(m_report.has_reached_barrier) return;
+        const auto failure = m_report.failure;
+        lock.unlock();
+        if(failure) std::rethrow_exception(failure);
+        throw std::runtime_error(early_completion);
+    }
+
+    void release_barrier() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_is_released = true;
+        }
+        m_condition.notify_all();
+    }
+
+    [[nodiscard]] Report report() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_report;
+    }
+
 private:
-    std::thread& m_worker;
-    std::function<void()> m_release;
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    Report m_report;
+    bool m_is_released = false;
 };
 
-bool is_expected_fencing_failure(std::string_view message) {
-    return message == "resource import executor was fenced out" ||
-        message.find("publication fence rejected") != std::string_view::npos;
+class DiagnosticWorker final {
+public:
+    template <typename Operation>
+    DiagnosticWorker(DiagnosticWorkerProgress& progress, Operation operation)
+        : m_progress(progress), m_worker([&progress, operation = std::move(operation)]() mutable {
+            progress.run(operation);
+        }) {}
+    DiagnosticWorker(const DiagnosticWorker&) = delete;
+    DiagnosticWorker& operator=(const DiagnosticWorker&) = delete;
+    ~DiagnosticWorker() { finish(); }
+
+    void finish() {
+        if(!m_worker.joinable()) return;
+        m_progress.release_barrier();
+        m_worker.join();
+    }
+
+private:
+    DiagnosticWorkerProgress& m_progress;
+    // Launch last: there is no potentially throwing guard setup after launch.
+    std::thread m_worker;
+};
+
+template <typename ExpectedException, typename Match>
+void expect_fenced_worker(DiagnosticWorkerProgress& progress, const char* message, Match&& match) {
+    const auto report = progress.report();
+    expect(report.has_started && report.has_finished && report.has_reached_barrier &&
+               static_cast<bool>(report.failure), message);
+    try {
+        std::rethrow_exception(report.failure);
+    } catch(const ExpectedException& error_value) {
+        if(!match(error_value)) throw;
+    }
 }
 
 void expect_digest(const agent_memory::ResourceBodyDigest& digest) {
@@ -1345,107 +1433,70 @@ void run_manifest_aware_original_publication_check() {
 }
 
 void run_exception_safe_coordination_negative_checks() {
+    enum class Injection {
+        WorkerBeforeBarrier, WorkerAfterBarrier, CoordinatorAfterStart,
+        CoordinatorDuringRecovery, WorkerReturnsBeforeBarrier
+    };
     struct Scenario final {
         const char* name;
-        bool worker_before_barrier;
-        bool worker_after_barrier;
-        bool coordinator_throws;
+        Injection injection;
+        bool has_expected_barrier;
+        bool has_expected_worker_failure;
     };
-    const std::array<Scenario, 4> scenarios{{
-        {"worker-before-barrier", true, false, false},
-        {"worker-after-barrier", false, true, false},
-        {"coordinator-after-start", false, false, true},
-        {"coordinator-during-recovery", false, true, true}
+    const std::array<Scenario, 5> scenarios{{
+        {"worker-before-barrier", Injection::WorkerBeforeBarrier, false, true},
+        {"worker-after-barrier", Injection::WorkerAfterBarrier, true, true},
+        {"coordinator-after-start", Injection::CoordinatorAfterStart, true, false},
+        {"coordinator-during-recovery", Injection::CoordinatorDuringRecovery, true, false},
+        {"worker-returned-before-barrier", Injection::WorkerReturnsBeforeBarrier, false, false}
     }};
 
     for(const auto& scenario : scenarios) {
-        std::mutex mutex;
-        std::condition_variable condition;
-        bool started = false;
-        bool reached_barrier = false;
-        bool release = false;
-        bool done = false;
-        bool failed = false;
-        std::exception_ptr worker_exception;
-        bool coordinator_exception = false;
-
-        try {
-            std::thread worker([&] {
-                {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    started = true;
-                    condition.notify_all();
+        diagnostic_stage(scenario.name, [&] {
+            DiagnosticWorkerProgress progress;
+            bool has_expected_exception = false;
+            try {
+                DiagnosticWorker worker(progress, [&] {
+                    if(scenario.injection == Injection::WorkerBeforeBarrier) {
+                        throw std::runtime_error(scenario.name);
+                    }
+                    if(scenario.injection == Injection::WorkerReturnsBeforeBarrier) return;
+                    progress.pause_at_barrier();
+                    if(scenario.injection == Injection::WorkerAfterBarrier) {
+                        throw std::runtime_error(scenario.name);
+                    }
+                });
+                if(scenario.injection == Injection::CoordinatorAfterStart) {
+                    throw std::runtime_error(scenario.name);
                 }
-                try {
-                    if(scenario.worker_before_barrier) {
-                        throw std::runtime_error("synthetic worker-before-barrier");
+                progress.wait_for_barrier("worker-returned-before-barrier");
+                const auto recover_successor = [&] {
+                    if(scenario.injection == Injection::CoordinatorDuringRecovery) {
+                        expect(!progress.report().has_finished,
+                               "synthetic recovery did not run with a parked worker");
+                        throw std::runtime_error(scenario.name);
                     }
-                    {
-                        std::lock_guard<std::mutex> lock(mutex);
-                        reached_barrier = true;
-                        condition.notify_all();
-                    }
-                    std::unique_lock<std::mutex> lock(mutex);
-                    condition.wait(lock, [&] { return release || done; });
-                    lock.unlock();
-                    if(scenario.worker_after_barrier) {
-                        throw std::runtime_error("synthetic worker-after-barrier");
-                    }
-                } catch(...) {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    failed = true;
-                    worker_exception = std::current_exception();
-                    done = true;
-                    condition.notify_all();
-                    return;
-                }
-                std::lock_guard<std::mutex> lock(mutex);
-                done = true;
-                condition.notify_all();
-            });
-            DiagnosticThreadJoin guard(worker, [&] {
-                std::lock_guard<std::mutex> lock(mutex);
-                release = true;
-                condition.notify_all();
-            });
-            {
-                std::unique_lock<std::mutex> lock(mutex);
-                condition.wait(lock, [&] { return reached_barrier || done; });
-                expect(started, "synthetic worker did not start");
+                };
+                recover_successor();
+                worker.finish();
+                const auto report = progress.report();
+                if(report.failure) std::rethrow_exception(report.failure);
+            } catch(const std::runtime_error& error_value) {
+                if(std::string_view{error_value.what()} != scenario.name) throw;
+                has_expected_exception = true;
             }
-            if(scenario.coordinator_throws) {
-                throw std::runtime_error(scenario.name);
-            }
-            guard.finish();
-        } catch(const std::runtime_error&) {
-            coordinator_exception = true;
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            expect(done, "synthetic worker did not terminate");
-            if(scenario.worker_before_barrier || scenario.worker_after_barrier) {
-                expect(failed, "synthetic worker failure was not captured");
-                expect(static_cast<bool>(worker_exception),
-                       "synthetic worker exception was not retained");
-            } else {
-                expect(!failed, "synthetic worker unexpectedly failed");
-            }
-            expect(coordinator_exception == scenario.coordinator_throws,
-                   "synthetic coordinator exception outcome changed");
-            if(scenario.worker_before_barrier) {
-                expect(!reached_barrier,
-                       "worker-before-barrier control falsely reached barrier");
-            }
-            if(scenario.worker_after_barrier) {
-                expect(reached_barrier,
-                       "worker-after-barrier control missed the barrier");
-            }
-        }
+            const auto report = progress.report();
+            expect(has_expected_exception, "synthetic coordinator did not receive expected outcome");
+            expect(report.has_started && report.has_finished, "synthetic worker did not finish");
+            expect(report.has_reached_barrier == scenario.has_expected_barrier,
+                   "synthetic worker reported the wrong barrier state");
+            expect(static_cast<bool>(report.failure) == scenario.has_expected_worker_failure,
+                   "synthetic worker reported the wrong failure state");
+        });
     }
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     if(argc == 2 && std::string_view{argv[1]} == "--benchmark") {
         run_benchmark();
         return 0;
@@ -2222,91 +2273,30 @@ int main(int argc, char** argv) {
 
     const auto raw_takeover_path = test_path("raw_takeover");
     std::filesystem::remove(raw_takeover_path, error);
-    {
+    diagnostic_stage("raw-takeover", [&] {
         const auto context = MdbxStorageContext::open(raw_takeover_path.string());
-        std::mutex coordination_mutex;
-        std::condition_variable coordination;
-        bool paused_after_raw = false;
-        bool resume_stale = false;
-        bool stale_rejected = false;
-        bool worker_started = false;
-        bool worker_done = false;
-        bool worker_failed = false;
-        bool worker_failed_after_barrier = false;
-        std::exception_ptr worker_exception;
+        DiagnosticWorkerProgress progress;
         MdbxResourceImporterOptions stale_options;
         stale_options.context = context;
         stale_options.publication_profile =
             ResourceImportPublicationProfile::LexicalWithRawChunks;
         use_test_clock(stale_options, 100);
         stale_options.fault_injector = [&](ResourceImporterFaultPoint point) {
-            if(point != ResourceImporterFaultPoint::AfterRawUnitPublication) return;
-            std::unique_lock<std::mutex> lock(coordination_mutex);
-            if(paused_after_raw) return;
-            paused_after_raw = true;
-            coordination.notify_all();
-            coordination.wait(lock, [&] { return resume_stale || worker_done; });
+            if(point == ResourceImporterFaultPoint::AfterRawUnitPublication) {
+                progress.pause_at_barrier();
+            }
         };
         MdbxResourceImporter stale{std::move(stale_options)};
-        std::thread stale_thread([&] {
-            {
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_started = true;
-                coordination.notify_all();
-            }
-            try {
-                (void)stale.import(original(
-                    "resource:raw-takeover",
-                    "https://example.test/raw-takeover",
-                    std::string(2'500, 'z')
-                ));
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_done = true;
-                coordination.notify_all();
-            } catch(const std::runtime_error& error_value) {
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_done = true;
-                const bool expected = paused_after_raw &&
-                    is_expected_fencing_failure(error_value.what());
-                if(expected) {
-                    stale_rejected = true;
-                } else {
-                    worker_failed = true;
-                    worker_failed_after_barrier = paused_after_raw;
-                    worker_exception = std::current_exception();
-                }
-                coordination.notify_all();
-            } catch(...) {
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_done = true;
-                worker_failed = true;
-                worker_failed_after_barrier = paused_after_raw;
-                worker_exception = std::current_exception();
-                coordination.notify_all();
-            }
+        diagnostic_note("raw-takeover: launch stale importer");
+        DiagnosticWorker worker(progress, [&] {
+            (void)stale.import(original(
+                "resource:raw-takeover",
+                "https://example.test/raw-takeover",
+                std::string(2'500, 'z')
+            ));
         });
-        DiagnosticThreadJoin stale_join(stale_thread, [&] {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            resume_stale = true;
-            coordination.notify_all();
-        });
-        {
-            std::unique_lock<std::mutex> lock(coordination_mutex);
-            coordination.wait(lock, [&] { return paused_after_raw || worker_done; });
-            expect(worker_started, "stale writer worker did not start");
-            expect(paused_after_raw || worker_done,
-                   "stale writer worker did not reach a terminal state");
-        }
-        {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            if(worker_exception) std::rethrow_exception(worker_exception);
-            expect(!worker_failed,
-                   worker_failed_after_barrier
-                       ? "stale writer failed after the expected barrier"
-                       : "stale writer failed before the expected barrier");
-            expect(paused_after_raw,
-                   "stale writer completed before reaching the expected barrier");
-        }
+        progress.wait_for_barrier("stale writer completed before the raw publication barrier");
+        diagnostic_note("raw-takeover: barrier reached, construct and recover successor");
         MdbxResourceImporterOptions successor_options;
         successor_options.context = context;
         successor_options.publication_profile =
@@ -2314,22 +2304,17 @@ int main(int argc, char** argv) {
         use_test_clock(successor_options, 1'000);
         MdbxResourceImporter successor{std::move(successor_options)};
         const auto recovered = successor.find_manifest(ResourceId{"resource:raw-takeover"});
-        {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            resume_stale = true;
-        }
-        coordination.notify_all();
-        stale_join.finish();
-        {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            if(worker_exception) std::rethrow_exception(worker_exception);
-            expect(stale_rejected,
-                   "stale writer was not fenced during raw publication");
-            expect(worker_done, "stale writer did not report completion");
-        }
         expect(recovered && recovered->records.size() == 5,
                "raw takeover did not recover a complete manifest");
-    }
+        diagnostic_note("raw-takeover: release and join stale importer");
+        worker.finish();
+        expect_fenced_worker<std::runtime_error>(
+            progress, "stale writer was not fenced during raw publication",
+            [](const auto& error_value) {
+                return std::string_view{error_value.what()} == "resource import executor was fenced out";
+            }
+        );
+    });
     std::filesystem::remove(raw_takeover_path, error);
 
     const auto admission_path = test_path("raw_admission");
@@ -2583,91 +2568,30 @@ int main(int argc, char** argv) {
 
     const auto fencing_path = test_path("publication_fencing");
     std::filesystem::remove(fencing_path, error);
-    {
+    diagnostic_stage("lexical-publication-fencing", [&] {
         const auto context = MdbxStorageContext::open(fencing_path.string());
-        std::mutex coordination_mutex;
-        std::condition_variable coordination;
-        bool paused_before_lexical = false;
-        bool resume_stale_writer = false;
-        bool stale_writer_fenced = false;
-        bool worker_started = false;
-        bool worker_done = false;
-        bool worker_failed = false;
-        bool worker_failed_after_barrier = false;
-        std::exception_ptr worker_exception;
+        DiagnosticWorkerProgress progress;
 
         MdbxResourceImporterOptions stale_options;
         stale_options.context = context;
         use_test_clock(stale_options, 100);
         stale_options.fault_injector = [&](ResourceImporterFaultPoint point) {
-            if(point != ResourceImporterFaultPoint::BeforeLexicalPublication) return;
-            std::unique_lock<std::mutex> lock(coordination_mutex);
-            paused_before_lexical = true;
-            coordination.notify_all();
-            coordination.wait(lock, [&] { return resume_stale_writer || worker_done; });
+            if(point == ResourceImporterFaultPoint::BeforeLexicalPublication) {
+                progress.pause_at_barrier();
+            }
         };
         MdbxResourceImporter stale{std::move(stale_options)};
-        std::thread stale_thread([&] {
-            {
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_started = true;
-                coordination.notify_all();
-            }
-            try {
-                (void)stale.import(original(
-                    "resource:fenced",
-                    "https://example.test/fenced-p",
-                    "obsoletealpha"
-                ));
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_done = true;
-                coordination.notify_all();
-            } catch(const std::runtime_error& error_value) {
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_done = true;
-                const bool expected = paused_before_lexical &&
-                    is_expected_fencing_failure(error_value.what());
-                if(expected) {
-                    stale_writer_fenced = true;
-                } else {
-                    worker_failed = true;
-                    worker_failed_after_barrier = paused_before_lexical;
-                    worker_exception = std::current_exception();
-                }
-                coordination.notify_all();
-            } catch(...) {
-                std::lock_guard<std::mutex> lock(coordination_mutex);
-                worker_done = true;
-                worker_failed = true;
-                worker_failed_after_barrier = paused_before_lexical;
-                worker_exception = std::current_exception();
-                coordination.notify_all();
-            }
+        diagnostic_note("lexical-publication-fencing: launch stale importer");
+        DiagnosticWorker worker(progress, [&] {
+            (void)stale.import(original(
+                "resource:fenced",
+                "https://example.test/fenced-p",
+                "obsoletealpha"
+            ));
         });
-        DiagnosticThreadJoin stale_join(stale_thread, [&] {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            resume_stale_writer = true;
-            coordination.notify_all();
-        });
+        progress.wait_for_barrier("stale writer completed before the lexical publication barrier");
 
-        {
-            std::unique_lock<std::mutex> lock(coordination_mutex);
-            coordination.wait(lock, [&] { return paused_before_lexical || worker_done; });
-            expect(worker_started, "stale lexical worker did not start");
-            expect(paused_before_lexical || worker_done,
-                   "stale lexical worker did not reach a terminal state");
-        }
-        {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            if(worker_exception) std::rethrow_exception(worker_exception);
-            expect(!worker_failed,
-                   worker_failed_after_barrier
-                       ? "stale lexical worker failed after the expected barrier"
-                       : "stale lexical worker failed before the expected barrier");
-            expect(paused_before_lexical,
-                   "stale lexical worker completed before reaching the expected barrier");
-        }
-
+        diagnostic_note("lexical-publication-fencing: barrier reached, construct and recover successor");
         MdbxResourceImporterOptions successor_options;
         successor_options.context = context;
         use_test_clock(successor_options, 1'000);
@@ -2683,19 +2607,12 @@ int main(int argc, char** argv) {
         expect(latest.revision.generation == 2,
                "successor did not publish payload Q after recovery");
 
-        {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            resume_stale_writer = true;
-        }
-        coordination.notify_all();
-        stale_join.finish();
-        {
-            std::lock_guard<std::mutex> lock(coordination_mutex);
-            if(worker_exception) std::rethrow_exception(worker_exception);
-            expect(stale_writer_fenced,
-                   "stale executor was not rejected at lexical publication");
-            expect(worker_done, "stale lexical worker did not report completion");
-        }
+        diagnostic_note("lexical-publication-fencing: release and join stale importer");
+        worker.finish();
+        expect_fenced_worker<MdbxPublicationFenceError>(
+            progress, "stale executor was not rejected at lexical publication",
+            [](const MdbxPublicationFenceError&) { return true; }
+        );
         MdbxCanonicalContentStore canonical(MdbxCanonicalContentStoreOptions{
             {}, "agent_memory", false, kDefaultMdbxMaxDbs, context
         });
@@ -2722,6 +2639,7 @@ int main(int argc, char** argv) {
         expect(successor.search(ScopeId{"tenant-a"}, "obsoletealpha", 5).empty(),
                "stale payload P remained active after payload Q");
 
+        diagnostic_note("lexical-publication-fencing: reopen and validate successor");
         MdbxResourceImporterOptions reopen_options;
         reopen_options.context = context;
         use_test_clock(reopen_options, 1'000);
@@ -2737,12 +2655,18 @@ int main(int argc, char** argv) {
         expect(reopened_canonical && !reopened_canonical->blocks.empty() &&
                    reopened_canonical->blocks.front().text == "currentomega",
                "reopen changed the fenced canonical head");
-    }
+    });
     std::filesystem::remove(fencing_path, error);
 
     std::filesystem::remove(path, error);
     std::filesystem::remove(recovery_path, error);
     return 0;
+} catch(const std::exception& error_value) {
+    std::cerr << "[mdbx_resource_importer_test] FAILED: " << error_value.what() << '\n' << std::flush;
+    return 1;
+} catch(...) {
+    diagnostic_note("FAILED: non-standard exception");
+    return 1;
 }
 
 #else
