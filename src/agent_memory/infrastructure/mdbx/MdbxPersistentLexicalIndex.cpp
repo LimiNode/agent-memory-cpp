@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -584,8 +585,10 @@ public:
         return state;
     }
 
-    StoredState read_state_bounded(MDBX_txn* transaction,
-                                   std::size_t* payload_bytes = nullptr) const {
+    StoredState read_state_bounded(
+        MDBX_txn* transaction,
+        std::size_t* payload_bytes = nullptr,
+        std::size_t operation_limit = std::numeric_limits<std::size_t>::max()) const {
         MDBX_dbi dbi;
         mdbxc::check_mdbx(mdbx_dbi_open(transaction, table.dbi_name().c_str(),
                                        MDBX_DB_DEFAULTS, &dbi),
@@ -594,11 +597,18 @@ public:
         const auto persisted_key = mdbxc::serialize_key(key, scratch);
         MDBX_val value{};
         const auto status = mdbx_get(transaction, dbi, &persisted_key, &value);
-        if(status == MDBX_NOTFOUND) return empty_state(descriptor);
+        if(status == MDBX_NOTFOUND) {
+            if(payload_bytes) *payload_bytes = 0;
+            return empty_state(descriptor);
+        }
         mdbxc::check_mdbx(status, "Failed to retrieve persistent lexical state");
         // Check the mapped value size before decoding or allocating its rows.
         // No view into MDBX escapes this call.
         if(payload_bytes) *payload_bytes = value.iov_len;
+        if(value.iov_len > operation_limit) {
+            throw ProjectionAwareLexicalRetrievalBudgetExceeded(
+                "persistent lexical mapped payload exceeds operation budget");
+        }
         return decode_state({static_cast<const char*>(value.iov_base), value.iov_len});
     }
 
@@ -898,6 +908,35 @@ mdbx_detail::OwnedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess
     auto& impl = *source.m_impl;
     require_persistent_read_transaction(*impl.context, transaction);
     return impl.materialize(impl.read_state_bounded(transaction.handle()));
+}
+
+std::optional<mdbx_detail::OwnedPersistentLexicalView>
+mdbx_detail::PersistentLexicalReadAccess::capture_matching_publication(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+    std::size_t max_payload_bytes
+) {
+    auto& impl = *source.m_impl;
+    require_persistent_read_transaction(*impl.context, transaction);
+    std::size_t payload_bytes = 0;
+    const auto state = impl.read_state_bounded(transaction.handle(), &payload_bytes,
+                                               max_payload_bytes);
+    if(payload_bytes == 0 || state.units.size() != expected.size()) return std::nullopt;
+    std::set<KnowledgeUnitId> seen;
+    for(const auto& row : state.units) {
+        const auto it = expected.find(row.unit_id);
+        if(it == expected.end() || !seen.insert(row.unit_id).second) return std::nullopt;
+        const auto& canonical = it->second;
+        if(row.scope_id != canonical.scope_id || row.unit_id != canonical.unit_id ||
+           row.projection_kind != canonical.projection_kind ||
+           row.resource_id != canonical.resource_id ||
+           row.resource_generation != canonical.resource_generation ||
+           row.unit_revision != canonical.unit_revision ||
+           !same_projection_version(row.projection_version, canonical.projection_version) ||
+           row.normalized_tokens != canonical.normalized_tokens) return std::nullopt;
+    }
+    return impl.materialize(state);
 }
 
 mdbx_detail::SelectedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess::capture_selected(
