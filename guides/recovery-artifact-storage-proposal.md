@@ -114,8 +114,8 @@ promise these guarantees. No cross-backend ACID or automatic repair.
 | Recovery/index scans stop at limits | Explicit incomplete/retry frontiers and no collection decision from incomplete evidence |
 | Device/power-loss and backup | Separate qualification, not evidence from child termination or injected exceptions |
 
-All new controls are **NOT RUN**. Next slice: an isolated process fixture with
-report-only GC and an additive bounded binary path, independent of Current
-serving, ANN and the public Conversation API. Metadata layout and DBI budget
-require separate review before a persisted implementation. No existing
-catalog or Conversation DBI is repurposed.
+The restart and liveness controls are **NOT RUN**. The additive bounded
+binary path is a separate candidate (#745). The proposed [hold metadata
+layout](recovery-artifact-hold-layout.md) provides the next review gate for
+the isolated process fixture; no existing catalog or Conversation DBI is
+repurposed.
