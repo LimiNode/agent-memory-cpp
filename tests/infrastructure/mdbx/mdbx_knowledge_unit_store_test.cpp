@@ -484,6 +484,23 @@ void test_bounded_census() {
                short_bytes.bytes_examined < initial.bytes_examined,
                "byte budget must bound index and envelope work without returning a prefix");
 
+        const auto primary = store.primary_census_in_transaction(scope, chunk, read, {32, 4096});
+        expect(primary.status == complete && primary.units.size() == 2 &&
+               primary.units[0].id == a.id && primary.units[1].id == b.id &&
+               primary.index_rows_examined == 0 && primary.primary_rows_examined > 3,
+               "primary census must filter results but charge off-scope and bookkeeping rows");
+        const auto primary_exact = store.primary_census_in_transaction(scope, chunk, read,
+            {primary.primary_rows_examined, primary.bytes_examined});
+        const auto primary_n_plus_one = store.primary_census_in_transaction(scope, chunk, read,
+            {primary.primary_rows_examined - 1, primary.bytes_examined});
+        const auto primary_byte_short = store.primary_census_in_transaction(scope, chunk, read,
+            {primary.primary_rows_examined, primary.bytes_examined - 1});
+        expect(primary_exact.status == complete && primary_exact.units.size() == 2 &&
+               primary_n_plus_one.status == budget && primary_n_plus_one.units.empty() &&
+               primary_n_plus_one.primary_rows_examined == primary.primary_rows_examined &&
+               primary_byte_short.status == budget && primary_byte_short.units.empty(),
+               "primary row and byte caps must refuse without partial evidence");
+
         std::exception_ptr writer_failure;
         std::thread writer([&] {
             try {
@@ -556,6 +573,18 @@ void test_bounded_census() {
         expect(oversized.status == budget && oversized.units.empty() &&
                oversized.index_rows_examined == 1 && oversized.bytes_examined <= 4096,
                "an over-budget malformed envelope must not reach its decoder");
+        const auto primary_oversized = store.primary_census_in_transaction(
+            ScopeId{"empty"}, chunk, read, {32, 4096});
+        expect(primary_oversized.status == budget && primary_oversized.units.empty(),
+               "an off-scope primary row must still consume the byte budget before decode");
+        bool invalid_primary = false;
+        try {
+            static_cast<void>(store.primary_census_in_transaction(
+                ScopeId{"empty"}, chunk, read, {32, 16384}));
+        } catch(const MdbxPersistedMetadataError&) {
+            invalid_primary = true;
+        }
+        expect(invalid_primary, "malformed admitted primary data must not prove an empty population");
         read.commit();
     }
     std::error_code error;
