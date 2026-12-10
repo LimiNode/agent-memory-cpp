@@ -383,6 +383,12 @@ already-existing tables, well-framed incompatible layout, corrupt profile
 metadata, and bounded bootstrap refusal. Native MDBX errors and allocation
 failures propagate; do not infer a storage decision from diagnostic text. A
 thrown operation or a lost acknowledgement is not proof of rollback.
+The reserve/composition check is an `Incompatible` environment refusal, not
+an admission quota result. If MDBX itself cannot obtain a DBI handle or
+start a read transaction (for example, `MDBX_DBS_FULL` or
+`MDBX_READERS_FULL`), its operational exception is not reclassified as
+`Missing`, `Incompatible` or a read status. A recognized, supported profile
+marker with a bad checksum is `Corrupt`.
 For uncertain profile creation, explicitly verify an existing profile with
 `open`; do not turn `create` into an implicit open. Retain the original
 source occurrence key and payload and reconcile/replay through the normal
@@ -414,3 +420,11 @@ apply to this Draft and its compiled example:
 | Fresh-process reopen; post-close owner lifetimes | Verify persisted reads and replay, `InvalidContinuation` across instances, and safe destruction of owning results/tokens after sink teardown |
 | Concurrent reads/writes; operational errors | Document concurrency and exception guarantees; verify refused/rolled-back writes versus uncertain commit outcomes |
 | C++17 packaging | Installed and relocated consumers; MDBX-off build and header isolation; no private backend, raw append or MDBX implementation headers exposed |
+
+The Windows/Linux process control races two independently opened public
+creators against a real held writer lock. Its lost-acknowledgement control
+terminates the worker after the factory returns, before application
+acknowledgement. A fresh process verifies the initial marker, opens the
+compatible profile, and observes `AlreadyExists` from strict retry without
+changing any rows. This controls process restart and lost host
+acknowledgement, not a native commit error, device fault, or power loss.

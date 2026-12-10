@@ -808,6 +808,27 @@ void public_factory_refusals() {
     expect(snapshot(fixture) == partial, "public factory repaired a partial layout");
 }
 
+void public_checksummed_profile_refusal() {
+    Fixture fixture("public_corrupt_metadata");
+    const auto options = public_options(fixture);
+    {
+        auto sink = am::create_mdbx_conversation_import_sink(fixture.context, options);
+        expect(sink->create_conversation(access(), conversation()).status ==
+            am::ConversationWriteStatus::Applied, "create compatible marker fixture");
+    }
+    auto damaged = profile_bytes(fixture);
+    expect(damaged.size() > cd::kValueOverheadBytes, "profile must be a complete value");
+    // Change the final checksum octet, leaving the recognized marker, framing,
+    // namespace and descriptor bytes exactly as written by the public factory.
+    damaged.back() ^= 1U;
+    put_raw(fixture, kTables[0], cd::encode_profile_key(), damaged);
+    fixture.reopen();
+    const auto corrupt = snapshot(fixture);
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        am::ConversationDurableProfileFailure::Corrupt, "recognized corrupted profile was not classified");
+    expect(snapshot(fixture) == corrupt, "corrupt metadata refusal changed rows or DBIs");
+}
+
 void public_factory_lifetime() {
     using Failure = am::ConversationDurableProfileFailure;
     Fixture fixture("public_lifetime");
@@ -1032,6 +1053,7 @@ int main(int argc, char** argv) {
         run("state_payload_admission", state_payload_admission);
         run("current_state_frontier_parity", current_state_frontier_parity);
         run("public_factory_refusals", public_factory_refusals);
+        run("public_checksummed_profile_refusal", public_checksummed_profile_refusal);
         run("public_factory_lifetime", public_factory_lifetime);
         run("public_owned_context", public_owned_context);
         run("historical_profile_refusal", historical_profile_refusal);
