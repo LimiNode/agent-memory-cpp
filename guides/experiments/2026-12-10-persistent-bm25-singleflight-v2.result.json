@@ -1,0 +1,45 @@
+{
+  "protocol": "persistent_bm25_singleflight_v2",
+  "base_commit": "09aacb2ec33ed75a55f4d4e43f973f7085950dbb",
+  "measured_commit": "5129ac899ad31ef58e1b1371b6e53091b072cf2b",
+  "workspace": "E:/_repoz/agent-memory-workspaces/persistent-bm25-singleflight-v2",
+  "raw_receipt": {
+    "path": "receipt.json",
+    "sha256": "4c42c6f9346676ef6c31df097b14273ae9d7fbdc3e19b4454fddd51b9ad96e75"
+  },
+  "dependency_gitlinks": {
+    "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "mdbx-containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "binary_sha256": "630af32a91bb8c0f2277a13e6e1b76a9881a953e99fcb7e2315a4fda42119e9c",
+  "runner_source_sha256": "c858a1a0b43912c1db1783ed1b481b50d2b978ef9e35207c0119e8981bc03606",
+  "generated_scorer_sha256": "9d58579ee2c15bfc29fa396286b6d534d8706f1a7c47eab5758e1f7a19bf1e0f",
+  "build": "Windows 10.0.26100, MinGW/GNU 15.2.0, C++17 Release -O3 -DNDEBUG, 18 physical/36 logical cores",
+  "fixture_units": 128,
+  "readers": [
+    1,
+    4,
+    8,
+    16
+  ],
+  "nominal_writes_per_s": [
+    0,
+    1,
+    10
+  ],
+  "injected_delay_ms": [
+    0,
+    150
+  ],
+  "waves_per_cell": 8,
+  "cells": 48,
+  "requests": 2784,
+  "successful_oracle_checks": 2289,
+  "stale": 495,
+  "busy_in_mixed_pilot": 0,
+  "actual_commits": 245,
+  "local_named_controls": 11,
+  "verified_raw_artifacts": 105,
+  "verified_raw_bytes": 18130866,
+  "decision": "CONDITIONAL_MECHANISM_ONLY_NO_PRODUCT_OR_P1_QUALIFICATION"
+}

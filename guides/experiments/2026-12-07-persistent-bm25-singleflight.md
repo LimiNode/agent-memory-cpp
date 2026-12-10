@@ -1,5 +1,108 @@
 # Persistent BM25 single-flight comparison
 
+## 2026-12-10 correction: clean-source S0/S1 experiment
+
+**The 2026-12-07 measurements below are superseded and not used for a
+conclusion.** The preserved executable and CMake cache match the original
+receipt, but the reported SHA of the TSV does not. The executable identifies
+the parent commit, which does not contain this runner. The original workspace
+and the original receipt are retained for audit rather than silently relabeled
+or deleted.
+
+The corrected runner uses the same pinned flat-v2 ranker and materialization
+path in both arms. S0 allows each concurrent miss to reconstruct independently;
+S1 uses one fill slot per cache instance and a shared future for same-snapshot
+waiters. Requests seeing another snapshot while that slot is occupied return
+explicit `busy` without retry. A leader owns its exact flight record and only
+clears that record. Reconstruction closes its own read transaction before
+delay or callback; waiters release theirs before waiting and acquire a fresh
+transaction before accepting the value. Changed snapshots return `stale`.
+Malformed committed bytes raise the actual decoding error and are not counted
+as stale, so unexpected errors invalidate the run.
+
+This is single-context committed lexical evidence. The ID is qualified by the
+fixed owned context lifetime and descriptor. It is not safe across disconnect/
+reconnect, does not detect silent media corruption on cache hits, and says
+nothing about authorization, canonical admission, hydration or CAS. B2 remains
+conditional.
+
+### Deterministic mechanics
+
+The 11 named controls are separate from timing. An arrival barrier on cache
+claims forces all readers into a cold miss before rebuilding. For 1/4/8/16
+readers, S0 reconstructs N times and S1 once (N-1 joins). One real write is
+scheduled after capture to force failure to propagate to the leader and all
+seven waiters. Another forces a new-snapshot request into an occupied slot,
+then checks that it reports busy, the old fill goes stale without publishing,
+and the next request can fill and hit. The malformed-commit control checks
+that the cache cannot hide a decode error. Successful responses match an
+independent lexical BM25 oracle, IDs/evidence, and candidate count.
+
+### Bounded mixed-workload pilot (not production P1 qualification)
+
+Two arms × 1/4/8/16 readers × nominal 0/1/10 updates/sec × 0/150 ms imposed
+delay; 128 units, eight reader waves (200 ms cadence) per cell. Every cell runs
+in a fresh process against a separate byte-copy of the same initial database.
+The writer replaces one actually matching unit, toggling term frequency, and
+records every committed revision and start/finish offset. In-flight requests
+keep their original budget; a follow-up wave is a distinct request, not a
+retry. Reader times exclude validation/oracle and writer teardown; oracle
+computation still runs between waves. Each cell has one repetition, and writes
+are serialized; nominal rates are not claimed as achieved sustained QPS.
+
+Artifacts and summaries are bound in the [corrected receipt](2026-12-10-persistent-bm25-singleflight-v2.result.json).
+The wrapper requires clean tracked and untracked source, exact gitlinks, and
+the measured commit plus source/scorer hashes embedded in the binary. It
+preserves the source-bound executable, generated scorer, CMake cache,
+deterministic fixture, control logs, individual request/fill/wait timing arrays
+and actual writer rows. Any malformed trace or unexpected runtime error exits
+nonzero. No OS page-cache or host-frequency isolation was imposed; activity
+from an unrelated local build was observed during the pilot.
+
+Reproduction at the measured commit with the pinned MDBX submodules:
+
+    cmake -S tools/persistent-bm25-singleflight -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release
+    cmake --build <build> --target persistent-bm25-singleflight --parallel 3
+    ctest --test-dir <build> --output-on-failure
+    python tools/persistent-bm25-singleflight/run.py --binary <runner> --output <new-workspace>
+
+### Result and limits
+
+48 cells emitted 2,784 request observations and 245 committed updates. All
+2,289 successful responses passed the oracle. The other 495 requests
+explicitly rejected changed snapshots. No busy event occurred in the mixed
+pilot; the busy handling is established by its deterministic control only.
+
+| Readers | Nominal updates/sec | Added delay | S0/S1 fills | S0/S1 stale responses | S0/S1 peak active fills |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 0 | 0 ms | 16 / 1 | 0 / 0 | 16 / 1 |
+| 16 | 1 | 0 ms | 32 / 2 | 0 / 0 | 16 / 1 |
+| 16 | 10 | 0 ms | 128 / 8 | 26 / 0 | 16 / 1 |
+| 16 | 10 | 150 ms | 128 / 8 | 128 / 128 | 16 / 1 |
+
+Across the separate process runs, S1 started 88 fills and joined 550 requests
+against those fills; S0 started 638 fills. S1 published no duplicate
+same-snapshot entries; S0 counted 323 same-snapshot replacements. Neither the
+sum of overlapping reconstruction intervals nor a forced-delay request
+median is a CPU or latency speedup. At 10/s the 0 ms arms realized 13 or 14
+writes in each 16-reader cell; phase alignment differs between the two runs.
+The apparent stale-rejection difference in that cell is not a stable
+availability estimate. At 150 ms the 10/s stress cell rejected every request
+for both arms: deduplicating reconstruction does not repair snapshot churn.
+
+At 16 readers, no writer, and 0 ms delay, peak live Entry objects were 9 / 1;
+fresh process peak working sets were 11.74 / 8.92 MiB (S0/S1). Entry counts
+track immutable cache objects; transient decoder/rebuild allocations are
+represented only by the active-fill count and whole-process working set, not
+retained-byte accounting. With a writer, S1 observed two live entries while
+replacing the retained generation, despite one active fill. No absolute
+heap-byte cap, stable p99, production speedup, admission/quality, or P1
+mixed-workload qualification follows. Scope for next work, if justified:
+owner-defined incarnation/lifetime and a bounded byte/admission budget,
+then representative churn with multiple interleaved repetitions.
+
+## 2026-12-07 historical report (superseded)
+
 Date: 2026-12-07. Research-only continuation of the B2 cache study.
 Measured source commit: 09aacb2ec33ed75a55f4d4e43f973f7085950dbb.
 This experiment does not change production code, defaults, persisted bytes,

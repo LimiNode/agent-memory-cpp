@@ -1,5 +1,9 @@
 {
   "protocol": "persistent_bm25_singleflight_v1",
+  "evidence_status": "SUPERSEDED_UNBOUND_NOT_QUALIFICATION",
+  "superseded_by": "2026-12-10-persistent-bm25-singleflight-v2.result.json",
+  "observed_raw_tsv_sha256": "a64d20b9f16bcb85c3bd6e5c8df10f07074d31810afc83fc0f944b26298ae9c1",
+  "limitations": "The preserved TSV does not match the originally declared hash. The preserved binary identifies the parent commit, which does not contain the measured runner. The original fields and artifacts are retained for audit.",
   "baseline_commit": "459244a44775453c73842c03fbe57db192a02b84",
   "measured_commit": "09aacb2ec33ed75a55f4d4e43f973f7085950dbb",
   "dependency_gitlinks": {
