@@ -1375,6 +1375,17 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_artifact_catalog_test
         COMMAND agent_memory_mdbx_artifact_catalog_test
     )
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(agent_memory_mdbx_artifact_catalog_receipt_test
+            infrastructure/mdbx/mdbx_artifact_catalog_receipt_test.cpp)
+        target_link_libraries(agent_memory_mdbx_artifact_catalog_receipt_test
+            PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        add_test(NAME agent_memory_mdbx_artifact_catalog_receipt_test
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_artifact_catalog_receipt.py
+                $<TARGET_FILE:agent_memory_mdbx_artifact_catalog_receipt_test>)
+        set_tests_properties(agent_memory_mdbx_artifact_catalog_receipt_test PROPERTIES TIMEOUT 90)
+    endif()
     add_executable(agent_memory_mdbx_verified_artifact_hydration_test
         infrastructure/mdbx/mdbx_verified_artifact_hydration_test.cpp
     )
