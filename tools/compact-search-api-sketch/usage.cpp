@@ -138,7 +138,7 @@ struct PreparedThqQuery {
 };
 
 std::optional<PreparedThqQuery> thq_adc(const Request& request, am::ByteView table) {
-    // Frozen draft layout: four little-endian binary32 costs per coordinate.
+    // Fixture-only byte shape: four binary32 costs per coordinate. Not a wire format.
     if(request.route != Route::ThqAdc || !table.data || table.size != thq.dimensions * 4U * 4U)
         return std::nullopt;
     return PreparedThqQuery{request, thq, table};
@@ -149,7 +149,7 @@ HybridInputs hybrid(const Request& envelope, const Request& text, const Request&
     return {envelope, text, dense};
 }
 
-constexpr bool can_claim_exhaustive_result(RouteEvidence evidence) {
+constexpr bool route_completed_exhaustively(RouteEvidence evidence) {
     return evidence.completion == Completion::Finished && evidence.coverage == Coverage::Exhaustive;
 }
 
@@ -160,8 +160,8 @@ constexpr bool ordered_before(double left_score, am::KnowledgeUnitId left_id,
 
 static_assert(!std::is_convertible<UnitOrdinal, am::KnowledgeUnitId>::value);
 static_assert(!std::is_convertible<RoutingAddress, PrototypeId>::value);
-static_assert(!can_claim_exhaustive_result({Coverage::Approximate, Completion::Finished, true}));
-static_assert(!can_claim_exhaustive_result({Coverage::Exhaustive, Completion::BudgetExceeded, true}));
+static_assert(!route_completed_exhaustively({Coverage::Approximate, Completion::Finished, true}));
+static_assert(!route_completed_exhaustively({Coverage::Exhaustive, Completion::BudgetExceeded, true}));
 static_assert(ordered_before(1, am::KnowledgeUnitId{2}, 1, am::KnowledgeUnitId{3}));
 
 } // namespace

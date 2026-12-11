@@ -105,8 +105,9 @@ not a new matrix-scale ANN bake-off.
   enumerated membership, ties, duplicate reads, skew, empty probes, budget
   caps, stale generation and exact source byte checks. Then freeze sources,
   binaries, corpus/qrels and model inputs for fresh **qrels nDCG@10**;
-  record recall, candidate survival and exact teacher overlap separately.
-  Run full native e2e and phase costs (prepare, route, score/rerank, canonical
+  preregister baseline and quality margin, and record recall, candidate
+  survival and exact teacher overlap separately. Run full native end-to-end
+  p50/p95/p99 and phase costs (prepare, route, score/rerank, canonical
   admission, CAS/T1), persistent file and mapped/resident memory footprint,
   reads/pages, startup/reopen/recovery and build/update cost. No large run
   until the native paths, independent quality protocol and disk budget exist.
