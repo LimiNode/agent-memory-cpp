@@ -55,6 +55,9 @@ fusion rule rather than sorting unrelated route scores together. Route work must
 be charged against one operation envelope with sublimits for routing, membership,
 unique candidates, scoring, rerank, decoded bytes and source verification. Sketch
 values are not policy grants, work reservations or qualification of that API.
+In particular, hybrid components cannot each spend a copy of the full budget
+or independently pick an authority or T0/T1 frontier; orchestration must prove
+that participating views are compatible before fused results are released.
 
 ## Evidence and recommended first candidates
 

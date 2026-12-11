@@ -82,7 +82,11 @@ struct SafeReplyShape {
 struct Request {
     Route route;
     am::RetrievalQuery query;
-    RemainingWork work;
+};
+
+struct Operation {
+    const am::ScopeId& scope;
+    RemainingWork remaining;
 };
 
 constexpr VectorProfile raw_dot{"fixture-model", "original-fp32", 384, Metric::Dot,
@@ -94,16 +98,22 @@ constexpr VectorProfile thq{"fixture-model", "thq4-384", 384, Metric::IntervalSq
 constexpr VectorProfile int8{"fixture-model", "int8-384", 384, Metric::ReconstructedCosine,
                               Normalization::L2, "int8-reconstructed-control", 392, 392, "int8-fixture"};
 
-Request bm25(am::RetrievalQuery query, RemainingWork work) { return {Route::Bm25, std::move(query), work}; }
+Request bm25(am::RetrievalQuery query) { return {Route::Bm25, std::move(query)}; }
 
-[[maybe_unused]] am::VectorSearchQuery exact_control(const Request& request, const VectorProfile& profile) {
+struct ExactControl {
+    const VectorProfile& profile;
+    am::VectorSearchQuery query;
+};
+
+ExactControl exact_control(const Request& request, const VectorProfile& profile, const Operation& operation) {
     if(request.route != Route::Exact || !request.query.embedding ||
        request.query.embedding->values.size() != profile.dimensions ||
        (profile.metric != Metric::Dot && profile.metric != Metric::Cosine)) {
         throw std::invalid_argument("fixture requires a matched exact query");
     }
-    // This is the existing isolated exact reference shape, not final product K.
-    return {*request.query.embedding, request.work.scored_rows, {}};
+    // The control index is selected by profile; its argument does not carry
+    // metric or generation identity. Its limit is not final product K.
+    return {profile, {*request.query.embedding, operation.remaining.scored_rows, {}}};
 }
 
 struct PrIvfStage { const Request& request; const VectorProfile& rerank; };
@@ -144,9 +154,16 @@ std::optional<PreparedThqQuery> thq_adc(const Request& request, am::ByteView tab
     return PreparedThqQuery{request, thq, table};
 }
 
-struct HybridInputs { const Request& envelope; const Request& text; const Request& dense; };
-HybridInputs hybrid(const Request& envelope, const Request& text, const Request& dense) {
-    return {envelope, text, dense};
+struct HybridInputs {
+    Operation& operation;
+    const Request& envelope;
+    const Request& text;
+    const Request& dense;
+};
+HybridInputs hybrid(Operation& operation, const Request& envelope, const Request& text, const Request& dense) {
+    // Only the coordinator admits and releases. Both arms share one scope
+    // and one remaining envelope, not independent copyable budgets.
+    return {operation, envelope, text, dense};
 }
 
 constexpr bool route_completed_exhaustively(RouteEvidence evidence) {
@@ -168,18 +185,20 @@ static_assert(ordered_before(1, am::KnowledgeUnitId{2}, 1, am::KnowledgeUnitId{3
 
 int main() {
     const RemainingWork work{4096, 32, 5000, 5000, 128, 1048576};
-    const auto lexical = bm25({"bounded search", std::nullopt, 10, {}}, work);
-    Request exact{Route::Exact, {"", am::Embedding{std::vector<float>(384)}, 10, {}}, work};
-    const auto dot = exact_control(exact, raw_dot);
-    const auto cosine = exact_control(exact, explicit_cosine);
-    const Request ivf_request{Route::PrIvf, exact.query, work};
-    const Request r4_request{Route::ModernR4, exact.query, work};
-    const Request thq_request{Route::ThqAdc, exact.query, work};
-    const Request hybrid_request{Route::Hybrid, lexical.query, work};
+    const am::ScopeId scope;  // A shape-only placeholder, not a valid host grant.
+    Operation operation{scope, work};
+    const auto lexical = bm25({"bounded search", std::nullopt, 10, {}});
+    Request exact{Route::Exact, {"", am::Embedding{std::vector<float>(384)}, 10, {}}};
+    const auto dot = exact_control(exact, raw_dot, operation);
+    const auto cosine = exact_control(exact, explicit_cosine, operation);
+    const Request ivf_request{Route::PrIvf, exact.query};
+    const Request r4_request{Route::ModernR4, exact.query};
+    const Request thq_request{Route::ThqAdc, exact.query};
+    const Request hybrid_request{Route::Hybrid, lexical.query};
     const auto ivf = pr_ivf(ivf_request);
     const auto r4 = modern_r4(r4_request, true);
     const auto direct = modern_r4(r4_request, false);
-    const auto fused = hybrid(hybrid_request, lexical, r4_request);
+    const auto fused = hybrid(operation, hybrid_request, lexical, r4_request);
 
     const am::ByteBuffer codes(192, 0);
     const am::ByteBuffer adc_table(384 * 4 * 4, 0);
@@ -194,18 +213,24 @@ int main() {
     auto invalid_stride = adc->profile;
     invalid_stride.row_stride = (std::numeric_limits<std::size_t>::max)();
     const auto overflow = thq_document_code(packed, UnitOrdinal{2}, invalid_stride);
-    const CandidateObservation observation{{GenerationId{1}, UnitOrdinal{0}},
+    const CandidateObservation observation{{GenerationId{1}, UnitOrdinal{7}},
         {am::ScopeId{}, am::KnowledgeUnitId{2}, 1, am::ProjectionKind::Original,
          {1, 1, 1, "fixture"}, {}}, 1.0};
+    auto other = observation;
+    other.key.ordinal = UnitOrdinal{1};
+    other.binding.unit = am::KnowledgeUnitId{3};
     const SafeReplyShape undisclosed{};
-    if(fused.envelope.route != Route::Hybrid || fused.text.route != Route::Bm25 ||
-       fused.dense.route != Route::ModernR4 || dot.limit != work.scored_rows ||
-       cosine.embedding.values.size() != 384 || ivf.request.route != Route::PrIvf || ivf.rerank.metric != Metric::Cosine ||
+    if(&fused.operation != &operation || fused.envelope.route != Route::Hybrid || fused.text.route != Route::Bm25 ||
+       fused.dense.route != Route::ModernR4 || dot.profile.metric != Metric::Dot || dot.query.limit != work.scored_rows ||
+       cosine.profile.metric != Metric::Cosine || cosine.query.embedding.values.size() != 384 ||
+       ivf.request.route != Route::PrIvf || ivf.rerank.metric != Metric::Cosine ||
        !r4.prefilter || r4.prefilter->metric != Metric::IntervalSquaredAdc || direct.prefilter ||
        r4.final_scorer.metric != Metric::ReconstructedCosine || direct.final_scorer.metric != r4.final_scorer.metric ||
        code.size != 96 || code.data != codes.data() + 96 || absent.data || short_block.data || invalid.data ||
-       overflow.data || adc->bounded_adc_table.size != adc_table.size() || observation.key.ordinal.value != 0 ||
-       observation.binding.unit.value() != 2 || undisclosed.disclosed_score || undisclosed.disclosed_work) {
+       overflow.data || adc->bounded_adc_table.size != adc_table.size() ||
+       observation.key.ordinal.value <= other.key.ordinal.value ||
+       !ordered_before(observation.score, observation.binding.unit, other.score, other.binding.unit) ||
+       undisclosed.disclosed_score || undisclosed.disclosed_work) {
         return 1;
     }
     std::cout << "six review-only C++17 consumer shapes passed; no search backend executed\n";
