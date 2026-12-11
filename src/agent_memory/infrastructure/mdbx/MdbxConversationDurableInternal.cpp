@@ -1,6 +1,7 @@
 #include "MdbxConversationDurableInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
+#include "MdbxConversationImportSink.hpp"
 #include <agent_memory/ingestion/ConversationSourceImporterInternal.hpp>
 #include <agent_memory/storage/ConversationStoreInternal.hpp>
 #include <mdbx_containers/common.hpp>
@@ -262,11 +263,13 @@ private:
     CurrentPhaseProfile* m_phases;
 };
 
-void validate_environment(const DurableOptions& options, MDBX_txn* txn, bool writing) {
+void validate_environment(const DurableOptions& options, MDBX_txn* txn, bool writing,
+    bool require_writable_environment = false) {
     auto* env = options.context->connection()->env_handle();
     if(!env || !txn || mdbx_txn_env(txn) != env) unsupported();
     unsigned flags = 0;
     checked(mdbx_env_get_flags(env, &flags));
+    if(require_writable_environment && (flags & MDBX_RDONLY)) unsupported();
     if(flags & (MDBX_NOMETASYNC | MDBX_SAFE_NOSYNC | MDBX_UTTERLY_NOSYNC | MDBX_WRITEMAP)) unsupported();
     const auto txn_flags = mdbx_txn_flags(txn);
     if(txn_flags == MDBX_TXN_INVALID || (txn_flags & MDBX_TXN_BLOCKED) ||
@@ -339,15 +342,17 @@ struct MdbxConversationDurable::Impl final {
     mutable std::mutex current_cache_mutex;
     mutable std::unique_ptr<const CurrentCache> current_cache;
 
-    Impl(DurableOptions input, QualificationHooks input_hooks) : options(std::move(input)), hooks(input_hooks) {
+    Impl(DurableOptions input, QualificationHooks input_hooks, ProfileBootstrap bootstrap)
+        : options(std::move(input)), hooks(input_hooks) {
         validate_options(options);
         names = {options.table_prefix + "_conversation_meta_v1", options.table_prefix + "_conversation_events_v1",
             options.table_prefix + "_conversation_sources_v1"};
         descriptor = encode_descriptor(options.descriptor);
-        const auto writable = options.allow_initialize;
+        const auto writable = bootstrap == ProfileBootstrap::CreateOnly ||
+            (bootstrap == ProfileBootstrap::Qualification && options.allow_initialize);
         auto txn = options.context->connection()->transaction(writable ? mdbxc::TransactionMode::WRITABLE :
             mdbxc::TransactionMode::READ_ONLY);
-        validate_environment(options, txn.handle(), writable);
+        validate_environment(options, txn.handle(), writable, bootstrap != ProfileBootstrap::Qualification);
         std::size_t missing = 0;
         for(std::size_t i = 0; i < dbis.size(); ++i) {
             const auto code = open_table(txn.handle(), names[i], MDBX_DB_DEFAULTS, dbis[i]);
@@ -355,8 +360,12 @@ struct MdbxConversationDurable::Impl final {
             else { checked(code); table_flags(txn.handle(), dbis[i]); }
         }
         capacity(options, txn.handle(), missing);
+        if(bootstrap == ProfileBootstrap::CreateOnly && missing == 0)
+            throw ConversationDurableProfileError(ConversationDurableProfileFailure::AlreadyExists);
+        if(bootstrap == ProfileBootstrap::OpenExisting && missing == dbis.size())
+            throw ConversationDurableProfileError(ConversationDurableProfileFailure::Missing);
         if(missing) {
-            if(missing != 3 || !writable) unsupported();
+            if(missing != dbis.size() || !writable) unsupported();
             identity.allocation_namespace = options.allocation_namespace;
             identity.quotas = options.quotas;
             identity.descriptor = options.descriptor;
@@ -725,7 +734,9 @@ struct MdbxConversationDurable::Impl final {
 };
 
 MdbxConversationDurable::MdbxConversationDurable(DurableOptions options, QualificationHooks hooks)
-    : m_impl(std::make_unique<Impl>(std::move(options), hooks)) {}
+    : m_impl(std::make_unique<Impl>(std::move(options), hooks, ProfileBootstrap::Qualification)) {}
+MdbxConversationDurable::MdbxConversationDurable(DurableOptions options, ProfileBootstrap bootstrap)
+    : m_impl(std::make_unique<Impl>(std::move(options), QualificationHooks{}, bootstrap)) {}
 MdbxConversationDurable::~MdbxConversationDurable() = default;
 
 ConversationWriteResult MdbxConversationDurable::create_conversation(
