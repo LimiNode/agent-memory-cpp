@@ -1,0 +1,19 @@
+f2045ba62a22bf5edb85a2e023d72f954190eae1
+g++ (Debian 14.2.0-19) 14.2.0
+bm25 N=df=100000 score=5.00677742821e-06 expected=4.99996250029e-06
+bm25 N=df=8388607 score=1.19209282445e-07 expected=5.96046465517e-08
+bm25 N=df=8388608 score=0 expected=5.96046394463e-08
+bm25 N=df=10000000 score=0 expected=4.999999625e-08
+simd_request=0 dim=3 permuted=0 top=y 0.5 next=x 0
+simd_request=0 dim=3 permuted=1 top=x 1 next=y 0.5
+simd_request=0 dim=8 permuted=0 top=y 0.5 next=x 0
+simd_request=0 dim=8 permuted=1 top=x 1 next=y 0.5
+simd_request=0 dim=9 permuted=0 top=y 0.5 next=x 0
+simd_request=0 dim=9 permuted=1 top=x 1 next=y 0.5
+simd_request=1 dim=3 permuted=0 top=y 0.5 next=x 0
+simd_request=1 dim=3 permuted=1 top=x 1 next=y 0.5
+simd_request=1 dim=8 permuted=0 top=y 0.5 next=x 0
+simd_request=1 dim=8 permuted=1 top=x 1 next=y 0.5
+simd_request=1 dim=9 permuted=0 top=y 0.5 next=x 0
+simd_request=1 dim=9 permuted=1 top=x 1 next=y 0.5
+deviations=8

@@ -1,0 +1,9 @@
+original
+mixed=10 expected=10
+existing_exit=0 mixed_exit=0
+ordinal
+mixed=22 expected=10
+existing_exit=0 mixed_exit=1
+table
+mixed=5 expected=10
+existing_exit=0 mixed_exit=1

@@ -1,0 +1,5 @@
+Python 3.12.16 NumPy 2.3.5 BLAS 0.3.30
+tile 1 top [0, 1] score_bits [1031990564, 1031990564]
+tile 8 top [16384, 0] score_bits [1031990564, 1031990562]
+tile 16384 top [16384, 0] score_bits [1031990564, 1031990562]
+default stream K=1 [[16384]] [{'postings_visited': 16385, 'unique_candidates': 16385, 'scored_candidates': 16385, 'retained_candidates': 1}]

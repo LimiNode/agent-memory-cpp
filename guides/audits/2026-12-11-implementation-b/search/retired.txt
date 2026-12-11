@@ -1,0 +1,14 @@
+main
+mode=0 query=beta status=3 hits=0 persistent lexical token is missing collection statistics
+mode=0 query=alpha beta status=3 hits=0 persistent lexical token is missing collection statistics
+mode=0 query=alpha status=0 hits=1
+mode=1 query=beta status=3 hits=0 persistent lexical token is missing collection statistics
+mode=1 query=alpha beta status=3 hits=0 persistent lexical token is missing collection statistics
+mode=1 query=alpha status=0 hits=1
+main with the #735 adapter
+mode=0 query=beta status=0 hits=0
+mode=0 query=alpha beta status=0 hits=1
+mode=0 query=alpha status=0 hits=1
+mode=1 query=beta status=0 hits=0
+mode=1 query=alpha beta status=0 hits=1
+mode=1 query=alpha status=0 hits=1
