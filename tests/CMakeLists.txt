@@ -880,6 +880,26 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             $<TARGET_FILE:agent_memory_mdbx_durable_record_store_test>)
     set_tests_properties(agent_memory_mdbx_durable_record_store_test PROPERTIES TIMEOUT 120)
 
+    add_executable(agent_memory_mdbx_durable_record_scale_test
+        infrastructure/mdbx/mdbx_durable_record_scale_test.cpp)
+    target_link_libraries(agent_memory_mdbx_durable_record_scale_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_durable_record_scale_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/run_record_characterization.py
+            $<TARGET_FILE:agent_memory_mdbx_durable_record_scale_test>)
+    set_tests_properties(agent_memory_mdbx_durable_record_scale_test PROPERTIES TIMEOUT 120)
+
+    add_executable(agent_memory_mdbx_durable_record_recovery_fixture
+        infrastructure/mdbx/mdbx_durable_record_recovery_fixture.cpp)
+    target_link_libraries(agent_memory_mdbx_durable_record_recovery_fixture
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_durable_record_recovery_fixture
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/run_record_characterization.py
+            $<TARGET_FILE:agent_memory_mdbx_durable_record_recovery_fixture>)
+    set_tests_properties(agent_memory_mdbx_durable_record_recovery_fixture PROPERTIES TIMEOUT 120)
+
     # The deterministic termination/IPC harness has Windows and Linux implementations.
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(agent_memory_conversation_durable_correction_process_test
