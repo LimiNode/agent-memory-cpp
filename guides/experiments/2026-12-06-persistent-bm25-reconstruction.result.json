@@ -1,0 +1,55 @@
+{
+  "protocol": "persistent_bm25_reconstruction_v1",
+  "baseline_commit": "459244a44775453c73842c03fbe57db192a02b84",
+  "measured_commit": "f1bca7752ee634d09a552c4fbf4c43c13a0ab6c5",
+  "dependency_gitlinks": {
+    "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "mdbx-containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "binary_sha256": "1c01cb7d1fa61f51e24f664a7b835911eb4e4d24c20128db3bdd9cd6e3aff7f1",
+  "cmake_cache_sha256": "1d90977ad20e6dbbf5e1a257cde98d112070f04389270e9983e3778e28f6186b",
+  "workspace": "E:/_repoz/agent-memory-workspaces/persistent-bm25-reconstruction-v1",
+  "receipt_template": "size-<units>/receipt.json",
+  "retained_binary_template": "size-<units>/measured-persistent-bm25-reconstruction.exe",
+  "raw_receipts": [
+    {
+      "units": 128,
+      "sha256": "d5f6d4190dd39d5deddb4be3c45fc16dd7afa9b30a6fc4d4a8804609cc3888d9"
+    },
+    {
+      "units": 512,
+      "sha256": "4b2e6a9a470d4ac746f3c2c5c26a7c461ae761f849453ab7e883ccaefa8c0bd1"
+    },
+    {
+      "units": 2048,
+      "sha256": "66817893d9267bbe93e21bf6182bba4ce4865473acd656425fec6abb0899ccfe"
+    }
+  ],
+  "scope": {
+    "evaluation_rung": 3,
+    "synthetic": true,
+    "independent_bm25_oracle": true,
+    "unfiltered_lexical_candidates_only": true,
+    "canonical_admission": "NOT_RUN",
+    "fresh_process_is_cold_os_cache": false,
+    "query_cases": 6,
+    "bm25_k1": 1.5,
+    "bm25_b": 0.75,
+    "result_limit": 10,
+    "candidate_and_per_term_posting_limit": "corpus_size",
+    "query_term_limit": 32,
+    "warm_samples_per_query_phase": 9,
+    "fresh_samples_per_query": 1,
+    "timed_query_samples": 1026,
+    "diagnostic_samples": 18,
+    "verified_raw_artifact_hashes": 162,
+    "larger_sizes_not_run": [8192, 32768, 131072]
+  },
+  "decisions": {
+    "B0": "GO_EXPERIMENTAL_BASELINE",
+    "B1": "HOLD_REPLAY_PRESERVING_DECODER",
+    "B2": "CONDITIONAL_COMMITTED_SNAPSHOT_CACHE",
+    "B3_full": "NO_GO_READ_OPTIMIZATION_MEASURED_PROFILE",
+    "B3_selective": "HOLD_NO_SELECTIVE_READ_SEAM"
+  }
+}
