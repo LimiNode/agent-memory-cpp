@@ -2,7 +2,7 @@
 
 - Status: P4-0 and INTERNAL P4-1/P4-2/P4-3 integrated through #703. P4-4 full
   DTO/witness2/read-only contract is OWNER-APPROVED at `aa0bae40`;
-  #715 is the internal functional integration candidate. Optimized Current
+  #715 integrated the private functional witness2 profile. Optimized Current
   serving remains HOLD; public API, full P4-5 and deployment remain OPEN.
   No deployed schema or full Core claim.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
@@ -81,17 +81,16 @@ passing one does not pass any of the others.
 
 | Boundary | Required evidence and disposition |
 | --- | --- |
-| A. Functional Internal Canonical Durable Store | #715 is the integration candidate for the private three-DBI, fresh-only witness2 profile. Require coordinated source admission, replay/conflict, Correction CAS, exact/history/bounded Current and pinned-frontier parity, budget refusal, crash/concurrency and fresh-process reopen. The 65,537-admission fixture covers bounded first/middle/last reads and original replay at quota under explicit test-host options. Its [functional receipt](audits/2026-12-06-conversation-functional-closure.md) does not close formal P4-5. |
+| A. Functional Internal Canonical Durable Store | **INTEGRATED** via #715 at `69bab513` for the private three-DBI, fresh-only witness2 profile. Evidence covers coordinated source admission, replay/conflict, Correction CAS, exact/history/bounded Current and pinned-frontier parity, budget refusal, crash/concurrency and fresh-process reopen. The 65,537-admission fixture covers bounded first/middle/last reads and original replay at quota under explicit test-host options. Its [integration receipt](audits/2026-12-06-conversation-functional-closure.md#2026-12-11-internal-integration-receipt) does not close formal P4-5. |
 | B. Optimized Current Serving Profile | **HOLD.** Require the same oracle and a separately approved integrity contract, plus the unchanged [predeclared serving screen](experiments/2026-11-24-conversation-durable-current-plan.md#decision-criteria-fixed-before-implementation). The frozen state-heavy fresh-process p95 exceeds 100 ms; repeated-page wins do not replace first-page acceptance. Keep the warm-page, pagination, synchronous write regression, read work, memory, live-space and written-byte gates unchanged. No production projection/checkpoint is selected. |
 | C. Public Conversation API | **OPEN.** Separate host-facing contract and implementation review. Require real create/open and admission/Correction/exact/history/Current semantics, ownership and shutdown, and matching optional-MDBX, installed and relocated C++17 consumers. Internal packaging checks do not install or qualify the private durable backend as a public implementation. |
 | D. Deployment and release qualification | **OPEN / not authorized.** Keep full P4-5 and the separate deployment/release gates: production configuration and capacity, failure/recovery evidence (including device/filesystem/power loss where claimed), compatibility and any migration/retention policy, and explicit release/activation approval. Process termination is not loss-of-power evidence. |
 
-Integration of A requires a qualified #717 runner correction, reconciliation
-against current `main` without rewriting historical refs, runtime/receipt
-provenance and independent final review of the prospective tree, and passing
-exact-head CI/Packaging. Do not include #708, #711 or #716; their projection and
-checkpoint research remains separate. Confirm the accepted tree, ancestry and
-post-main checks after integration. The intermittent MSVC importer failure
+Integration of A carried the qualified #717 runner correction, reconciled
+runtime receipts, independent review, and passing exact-head CI/Packaging.
+The accepted tree matches the reviewed tree and excludes #708, #711 and #716;
+their projection and checkpoint research remains separate. Post-main checks
+are recorded independently in the integration receipt. The intermittent MSVC importer failure
 [#691](https://github.com/LimiNode/agent-memory-cpp/issues/691) remains open
 with unknown root cause. Without evidence of a candidate regression it is a
 recorded internal residual risk, not an automatic veto; successful runs do not
