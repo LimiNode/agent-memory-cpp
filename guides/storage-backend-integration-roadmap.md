@@ -527,6 +527,23 @@ presence or integrity nor recover writer intents or acquire a publication
 lock. Existing schema, writes, recovery, retention and CAS behavior stay
 unchanged.
 
+#### Bounded Raw Markdown source verification
+
+The internal source step accepts a nonempty set of already-admitted Raw
+Markdown observations from the coordinator's T0. It uses the bounded join
+and catalog readers in that snapshot. The operation's remaining metadata
+budget is debited as reads occur. The plan reserves the entire batch's
+CAS-open attempts, physical verification bytes, and returned bytes before
+any CAS access. Refused preparation never grants a partial plan.
+
+After closing T0, the coordinator consumes that owning plan once using the
+existing Raw CAS reader. It checks catalog length against physical length
+and verifies the whole object digest and exact Chunk bytes. A failure at
+any range releases no bytes from the batch; reservations are conservative
+and not refunded. Limits account for work and output, not peak allocator
+bytes. A verified batch remains private until the coordinator's T1 and host
+release checks succeed; this seam is not current-universe or authority proof.
+
 ### 6.4 Cross-backend operation
 
 There is no implicit ACID transaction across:

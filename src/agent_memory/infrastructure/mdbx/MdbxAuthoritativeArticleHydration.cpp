@@ -5,11 +5,13 @@
 #include "MdbxArtifactCatalog.hpp"
 #include "MdbxKnowledgeUnitStore.hpp"
 #include "MdbxProjectionStore.hpp"
+#include "MdbxRawMarkdownSourceReadInternal.hpp"
 #include "MdbxResourceArtifactBindingStore.hpp"
 #include "MdbxResourceManifestStorage.hpp"
 #include "MdbxStorageErrors.hpp"
 #include "MdbxVerifiedArtifactHydration.hpp"
 
+#include <agent_memory/storage/FileRawBlobStoreInternal.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
@@ -490,6 +492,154 @@ MetadataCheck read_metadata(
 }
 
 } // namespace
+
+mdbx_detail::RawMarkdownSourcePreparation mdbx_detail::RawMarkdownSourceReadAccess::prepare(
+    const ScopeId& scope,
+    std::string_view physical_prefix,
+    const std::vector<RevisionBoundRetrievalResult>& admitted,
+    const MdbxResourceArtifactBindingStore& joins,
+    const MdbxArtifactCatalog& catalog,
+    const mdbxc::Transaction& transaction,
+    RawMarkdownSourceBudget& budget
+) {
+    using Status = RawMarkdownSourceStatus;
+    constexpr std::size_t kMaxSources = 64;
+    constexpr std::uint64_t kMaxRangeBytes = 64U * 1024U;
+    if(scope.empty() || admitted.empty()) return {Status::InvalidEvidence, {}};
+    if(!TypedArtifactJoinReadAccess::matches_namespace(joins, physical_prefix) ||
+       !ArtifactCatalogReadAccess::matches_namespace(catalog, physical_prefix)) {
+        return {Status::Incompatible, {}};
+    }
+    if(admitted.size() > kMaxSources || admitted.size() > budget.cas_opens)
+        return {Status::BudgetExceeded, {}};
+    const auto cas_range_limit = std::min(kMaxRangeBytes, catalog.raw_cas().max_read_range_bytes());
+
+    auto output_left = budget.returned_bytes;
+    for(const auto& hit : admitted) {
+        if(hit.scope_id != scope || hit.knowledge_unit_id.empty() || hit.unit_revision == 0 ||
+           hit.projection_kind != ProjectionKind::Original ||
+           hit.freshness != RevisionBoundFreshness::Current ||
+           hit.materialization != RevisionBoundMaterialization::SummaryOnly || !hit.source ||
+           !hit.source->resource_revision || !hit.root_digest) {
+            return {Status::InvalidEvidence, {}};
+        }
+        const auto& source = *hit.source;
+        const auto& revision = *source.resource_revision;
+        if(source.excerpt.length > cas_range_limit || source.excerpt.length > output_left)
+            return {Status::BudgetExceeded, {}};
+        if(!is_valid_source_ref_summary(source) ||
+           source.reference_mode != SourceReferenceMode::RevisionBoundQuote ||
+           source.text_origin != SourceTextOrigin::OriginalText ||
+           revision.body_digest.algorithm != ResourceBodyDigestAlgorithm::Sha256 ||
+           revision.resource_id != hit.root_resource_id || revision.generation != hit.root_generation ||
+           !same_digest(revision.body_digest, *hit.root_digest) ||
+           source.excerpt.length != hit.text.size() ||
+           source.preview.size() > hit.text.size() ||
+           hit.text.compare(0, source.preview.size(), source.preview) != 0 ||
+           !is_valid_utf8(hit.text)) {
+            return {Status::InvalidEvidence, {}};
+        }
+        output_left -= source.excerpt.length;
+    }
+
+    const auto map_metadata_failure = [](ArtifactMetadataReadStatus status) {
+        switch(status) {
+        case ArtifactMetadataReadStatus::Missing: return Status::Missing;
+        case ArtifactMetadataReadStatus::Incompatible: return Status::Incompatible;
+        case ArtifactMetadataReadStatus::BudgetExceeded: return Status::BudgetExceeded;
+        case ArtifactMetadataReadStatus::Unavailable: return Status::Unavailable;
+        case ArtifactMetadataReadStatus::Malformed:
+        case ArtifactMetadataReadStatus::Found: return Status::Corrupt;
+        }
+        return Status::Unavailable;
+    };
+    const auto metadata_limits = [&budget] {
+        return ArtifactMetadataReadLimits{
+            kMaxArtifactMetadataValueBytes, std::min(kMaxArtifactMetadataReadBytes, budget.metadata_bytes)};
+    };
+    RawMarkdownSourcePlan plan;
+    plan.cas_root = catalog.raw_cas().root();
+    plan.sources.reserve(admitted.size());
+    auto verification_left = budget.verification_bytes;
+    for(const auto& hit : admitted) {
+        const auto& source = *hit.source;
+        const auto& revision = *source.resource_revision;
+        const auto join = TypedArtifactJoinReadAccess::find(joins, revision, transaction, metadata_limits());
+        budget.metadata_bytes -= join.charge.bytes;
+        if(join.status != ArtifactMetadataReadStatus::Found || !join.record)
+            return {map_metadata_failure(join.status), {}};
+        auto artifact = ArtifactCatalogReadAccess::find(
+            catalog, join.record->artifact_binding_id, transaction, metadata_limits());
+        budget.metadata_bytes -= artifact.charge.bytes;
+        if(artifact.status != ArtifactMetadataReadStatus::Found || !artifact.record)
+            return {map_metadata_failure(artifact.status), {}};
+        const auto& record = *artifact.record;
+        if(record.binding.id != join.record->artifact_binding_id ||
+           record.binding.source_revision_id != join.record->source_revision_id ||
+           record.artifact.digest.algorithm != BlobDigestAlgorithm::Sha256 ||
+           revision.body_digest.bytes != record.artifact.digest.value ||
+           source.excerpt.offset > record.artifact.size_bytes ||
+           source.excerpt.length > record.artifact.size_bytes - source.excerpt.offset) {
+            return {Status::Corrupt, {}};
+        }
+        if(record.binding.role != kSourceOriginalRole ||
+           record.binding.retention != ArtifactRetentionClass::SourceOriginal ||
+           !is_supported_markdown_media_type(record.binding.media_type)) {
+            return {Status::Incompatible, {}};
+        }
+        if(!record.receipt_finalized || record.body_state != BindingBodyState::Materialized)
+            return {Status::Unavailable, {}};
+        if(record.artifact.size_bytes > verification_left) return {Status::BudgetExceeded, {}};
+        verification_left -= record.artifact.size_bytes;
+        plan.sources.push_back({std::move(artifact.record->artifact.id), record.artifact.size_bytes,
+                                source.excerpt, hit.text});
+    }
+    budget.cas_opens -= admitted.size();
+    budget.verification_bytes = verification_left;
+    budget.returned_bytes = output_left;
+    return {Status::Ready, std::move(plan)};
+}
+
+mdbx_detail::RawMarkdownSourceVerification mdbx_detail::RawMarkdownSourceReadAccess::verify(
+    const FileRawBlobStore& cas, RawMarkdownSourcePlan&& plan
+) {
+    using Status = RawMarkdownSourceStatus;
+    std::vector<RawMarkdownSourcePlan::Source> sources;
+    sources.swap(plan.sources);
+    if(sources.empty()) return {Status::InvalidEvidence, {}};
+    if(cas.root() != plan.cas_root) return {Status::Incompatible, {}};
+    std::vector<std::string> bytes;
+    bytes.reserve(sources.size());
+    RawMarkdownSourceVerification report;
+    const auto refuse = [&report](Status status) {
+        report.status = status;
+        return std::move(report);
+    };
+    for(auto& source : sources) {
+        detail::RawBlobVerificationWork work;
+        auto result = detail::RawBlobVerificationAccess::read_expected_size(
+            cas, source.artifact_id, source.range.offset, source.range.length, source.artifact_size, work);
+        report.opened_objects += work.opened;
+        report.object_bytes_read += work.bytes_read;
+        switch(result.status) {
+        case RawBlobStatus::Ok: break;
+        case RawBlobStatus::NotFound: return refuse(Status::Missing);
+        case RawBlobStatus::IoError: return refuse(Status::Unavailable);
+        case RawBlobStatus::VerificationBudgetExceeded: return refuse(Status::BudgetExceeded);
+        case RawBlobStatus::Corrupt:
+        case RawBlobStatus::InvalidArgument: return refuse(Status::Corrupt);
+        }
+        if(result.bytes.size() != source.expected_chunk.size() ||
+           !std::equal(result.bytes.begin(), result.bytes.end(), source.expected_chunk.begin(),
+               [](std::uint8_t raw, char text) { return raw == static_cast<unsigned char>(text); })) {
+            return refuse(Status::Corrupt);
+        }
+        bytes.push_back(std::move(source.expected_chunk));
+    }
+    report.status = Status::Ready;
+    report.bytes = std::move(bytes);
+    return report;
+}
 
 class MdbxAuthoritativeArticleHydrator::Impl final {
 public:

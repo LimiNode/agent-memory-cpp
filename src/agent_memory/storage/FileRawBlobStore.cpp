@@ -1,4 +1,5 @@
 #include "FileRawBlobStore.hpp"
+#include "FileRawBlobStoreInternal.hpp"
 
 #include <agent_memory/domain/Sha256.hpp>
 
@@ -433,7 +434,7 @@ RawBlobReadResult FileRawBlobStore::read_range_bounded(
     std::uint64_t verification_budget_bytes
 ) const {
     return read_verified_range<RawBlobReadResult>(
-        artifact_id, offset, length, verification_budget_bytes);
+        artifact_id, offset, length, verification_budget_bytes, std::nullopt);
 }
 
 RawBlobBytesReadResult FileRawBlobStore::read_range_bytes_bounded(
@@ -443,7 +444,7 @@ RawBlobBytesReadResult FileRawBlobStore::read_range_bytes_bounded(
     std::uint64_t verification_budget_bytes
 ) const {
     return read_verified_range<RawBlobBytesReadResult>(
-        artifact_id, offset, length, verification_budget_bytes);
+        artifact_id, offset, length, verification_budget_bytes, std::nullopt);
 }
 
 template <typename Result>
@@ -451,7 +452,9 @@ Result FileRawBlobStore::read_verified_range(
     const ArtifactId& artifact_id,
     std::uint64_t offset,
     std::uint64_t length,
-    std::uint64_t verification_budget_bytes
+    std::uint64_t verification_budget_bytes,
+    std::optional<std::uint64_t> expected_size,
+    detail::RawBlobVerificationWork* work
 ) const {
     const auto read_failure = [](RawBlobStatus status, std::string diagnostic) {
         return Result{status, {}, std::move(diagnostic)};
@@ -486,6 +489,9 @@ Result FileRawBlobStore::read_verified_range(
             RawBlobStatus::IoError,
             path_diagnostic("failed to inspect CAS body size", path, size_error));
     }
+    if(expected_size && physical_size != *expected_size) {
+        return read_failure(RawBlobStatus::Corrupt, "CAS body size does not match the catalog");
+    }
     if(verification_budget_bytes == 0 || physical_size > verification_budget_bytes) {
         return read_failure(
             RawBlobStatus::VerificationBudgetExceeded,
@@ -499,6 +505,7 @@ Result FileRawBlobStore::read_verified_range(
     if(!input) {
         return read_failure(RawBlobStatus::IoError, "failed to open CAS body");
     }
+    if(work) work->opened = true;
     std::array<char, 64U * 1024U> buffer{};
     Sha256Accumulator accumulator;
     decltype(Result{}.bytes) result_bytes;
@@ -515,6 +522,7 @@ Result FileRawBlobStore::read_verified_range(
                                 "CAS body changed before bounded verification completed");
         }
         const auto count_u64 = static_cast<std::uint64_t>(count);
+        if(work) work->bytes_read += count_u64;
         accumulator.update(std::string_view(buffer.data(), static_cast<std::size_t>(count)));
         const auto end = position + count_u64;
         const auto requested_end = offset + length;
@@ -560,6 +568,19 @@ Result FileRawBlobStore::read_verified_range(
     result.status = RawBlobStatus::Ok;
     result.bytes = std::move(result_bytes);
     return result;
+}
+
+RawBlobBytesReadResult detail::RawBlobVerificationAccess::read_expected_size(
+    const FileRawBlobStore& store,
+    const ArtifactId& artifact_id,
+    std::uint64_t offset,
+    std::uint64_t length,
+    std::uint64_t expected_size,
+    RawBlobVerificationWork& work
+) {
+    work = {};
+    return store.read_verified_range<RawBlobBytesReadResult>(
+        artifact_id, offset, length, expected_size, expected_size, &work);
 }
 
 } // namespace agent_memory

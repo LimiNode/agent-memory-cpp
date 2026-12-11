@@ -585,6 +585,12 @@ public:
 MdbxArtifactCatalog::MdbxArtifactCatalog(MdbxArtifactCatalogOptions options)
     : m_impl(std::make_unique<Impl>(std::move(options))) {}
 
+bool mdbx_detail::ArtifactCatalogReadAccess::matches_namespace(
+    const MdbxArtifactCatalog& store, std::string_view prefix
+) {
+    return store.m_impl->prefix == prefix;
+}
+
 mdbx_detail::ArtifactMetadataReadResult<ArtifactCatalogRecord>
 mdbx_detail::ArtifactCatalogReadAccess::find(
     const MdbxArtifactCatalog& store,

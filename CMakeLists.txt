@@ -2641,6 +2641,8 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "MdbxArtifactMetadataReadInternal.hpp" EXCLUDE
+        PATTERN "MdbxRawMarkdownSourceReadInternal.hpp" EXCLUDE
+        PATTERN "FileRawBlobStoreInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
