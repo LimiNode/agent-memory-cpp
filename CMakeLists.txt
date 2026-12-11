@@ -132,6 +132,7 @@ add_library(agent_memory STATIC
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     target_sources(agent_memory PRIVATE src/agent_memory/index/SharedInt8ScoringInternal.cpp)
+    target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4IntervalAdcInternal.cpp)
 endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
@@ -2649,6 +2650,7 @@ install(DIRECTORY src/agent_memory/
     FILES_MATCHING
         PATTERN "SharedInt8ScoringInternal.hpp" EXCLUDE
         PATTERN "PackedLsq32ScorerInternal.hpp" EXCLUDE
+        PATTERN "Thq4IntervalAdcInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE

@@ -27,6 +27,9 @@ list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/index/SharedInt8ScoringInternal.hpp"
     "agent_memory/index/PackedLsq32ScorerInternal.hpp"
+=======
+    "agent_memory/index/Thq4IntervalAdcInternal.hpp"
+>>>>>>> f04b30b8 (feat(research): extract a bounded THQ4 interval ADC scorer)
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -542,6 +545,7 @@ target_link_libraries(agent_memory_exact_vector_index_test
 add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_vector_index_test)
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+<<<<<<< HEAD
     add_executable(agent_memory_explicit_cosine_scorer_control
         index/explicit_cosine_scorer_control.cpp
         ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ExactCosineScoringInternal.cpp)
@@ -558,6 +562,9 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
     target_link_libraries(agent_memory_shared_int8_scoring_test PRIVATE agent_memory::agent_memory)
     add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
+    add_executable(agent_memory_thq4_interval_adc_test index/thq4_interval_adc_test.cpp)
+    target_link_libraries(agent_memory_thq4_interval_adc_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_thq4_interval_adc_test COMMAND agent_memory_thq4_interval_adc_test)
 endif()
 
 add_executable(agent_memory_retrieval_contracts_test
