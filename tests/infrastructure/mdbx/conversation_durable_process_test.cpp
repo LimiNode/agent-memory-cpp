@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include "conversation_process_harness.hpp"
@@ -195,6 +196,14 @@ cd::DurableOptions options(const std::shared_ptr<am::MdbxStorageContext>& contex
         result.descriptor.bucket_bytes = 2 * (body.size() + cd::kValueOverheadBytes);
     }
     return result;
+}
+am::ConversationDurableProfileOptions public_options(const std::shared_ptr<am::MdbxStorageContext>& context) {
+    const auto internal = options(context, "plain", false);
+    const auto& q = internal.quotas;
+    return {internal.allocation_namespace,
+        {q.conversations, q.entries, q.revisions_per_entry, q.canonical_bytes,
+            q.mapping_rows, q.mapping_bytes},
+        internal.map_policy.upper_bytes, internal.map_policy.growth_bytes};
 }
 cd::QualificationHooks hooks(const std::string& profile) {
     cd::QualificationHooks result;
@@ -421,6 +430,99 @@ void prove_writer_contention(const std::shared_ptr<am::MdbxStorageContext>& cont
     expect(code == MDBX_BUSY && !transaction, "Competing process did not encounter the native writer lock");
     ipc::send_event("CONTENDED");
 }
+
+bool strict_public_create(const std::shared_ptr<am::MdbxStorageContext>& context,
+    const am::ConversationDurableProfileOptions& profile) {
+    try {
+        const auto created = am::create_mdbx_conversation_import_sink(context, profile);
+        expect(static_cast<bool>(created), "Public create returned no sink");
+        return true;
+    } catch(const am::ConversationDurableProfileError& error) {
+        expect(error.code() == am::ConversationDurableProfileFailure::AlreadyExists,
+            "Public create did not classify an existing layout");
+        return false;
+    }
+}
+
+int public_factory_main(int argc, char** argv) {
+    expect(argc == 4, "Invalid public factory arguments");
+    const std::string mode = argv[3];
+    const auto context = open_context(std::filesystem::u8path(argv[2]));
+    const auto profile = public_options(context);
+    if(mode == "race") {
+        barrier();
+        prove_writer_contention(context);
+        ipc::send_event(strict_public_create(context, profile) ? "CREATED" : "ALREADY_EXISTS");
+    } else if(mode == "lost_ack") {
+        auto sink = am::create_mdbx_conversation_import_sink(context, profile);
+        expect(static_cast<bool>(sink), "Public create returned no sink");
+        // The public factory returned after commit. This test-only checkpoint
+        // is not the application acknowledgment; the parent kills the worker
+        // here, rather than allowing it to send CREATED to its caller.
+        barrier();
+        ipc::send_event("CREATED");
+    } else if(mode == "reconcile") {
+        const auto before = snapshot(context);
+        expect(std::all_of(before.tables.begin(), before.tables.end(), [](bool present) { return present; }) &&
+            before.rows.size() == 1, "Public bootstrap did not publish exactly three DBIs and one marker");
+        const auto persisted = cd::decode_profile_value(view(find_row(before, 0, cd::encode_profile_key()).value));
+        expect(persisted.generation == 0 && persisted.conversation_count == 0 &&
+            persisted.entry_count == 0 && persisted.mapping_count == 0, "Bootstrap produced unrelated records");
+        auto reopened = am::open_mdbx_conversation_import_sink(context, profile);
+        expect(static_cast<bool>(reopened), "Public open did not reconcile the committed profile");
+        expect(!strict_public_create(context, profile), "Public create retry silently opened the existing profile");
+        expect(snapshot(context) == before, "Public open/duplicate changed the initial marker or table state");
+        const auto created = reopened->create_conversation(access(), conversation(1));
+        expect(created.status == am::ConversationWriteStatus::Applied && created.commit_generation == 1,
+            "Reconciled public sink did not admit its first conversation");
+        ipc::send_event("RECONCILED");
+    } else {
+        throw std::runtime_error("Unknown public factory case");
+    }
+    return 0;
+}
+
+void public_factory_process_cases(const std::string& executable) {
+    const auto reconcile = [&](const Environment& environment) {
+        ipc::ChildProcess child(executable, {"--public-factory", environment.path.u8string(), "reconcile"});
+        expect(child.receive() == "RECONCILED", "Fresh-process public open failed");
+        child.wait_success();
+    };
+    {
+        Environment environment("public_schema_race");
+        ipc::ChildProcess left(executable, {"--public-factory", environment.path.u8string(), "race"});
+        ipc::ChildProcess right(executable, {"--public-factory", environment.path.u8string(), "race"});
+        expect(left.receive() == "BARRIER" && right.receive() == "BARRIER", "Public creators not ready");
+        // Both independently opened environments see a real occupied writer
+        // lock before racing the public factory against the same empty schema.
+        {
+            const auto context = open_context(environment.path);
+            auto hold = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            expect(snapshot(hold.handle()) == Snapshot{}, "Public race requires absent profile tables");
+            left.send("GO");
+            right.send("GO");
+            expect(left.receive() == "CONTENDED" && right.receive() == "CONTENDED",
+                "Public creators did not encounter the writer lock");
+            hold.rollback();
+        }
+        const auto a = left.receive();
+        const auto b = right.receive();
+        expect((a == "CREATED" && b == "ALREADY_EXISTS") || (b == "CREATED" && a == "ALREADY_EXISTS"),
+            "Exactly one public creator should commit");
+        left.wait_success();
+        right.wait_success();
+        reconcile(environment);
+    }
+    {
+        Environment environment("public_schema_lost_ack");
+        ipc::ChildProcess writer(executable, {"--public-factory", environment.path.u8string(), "lost_ack"});
+        expect(writer.receive() == "BARRIER", "Public profile did not commit before loss of acknowledgment");
+        writer.terminate_and_wait();
+        reconcile(environment);
+    }
+    std::cout << "Public strict create: independent processes, lost host acknowledgment and exact reopen\n";
+}
+
 const char* step_name(cd::WriteStep step) {
     switch(step) {
     case cd::WriteStep::BeforeTransaction: return "before_transaction";
@@ -733,6 +835,7 @@ int main(int argc, char** argv) {
             if(role == "--writer") return writer_main(argc, argv);
             if(role == "--verify") return verifier_main(argc, argv);
             if(role == "--reader") return reader_main(argc, argv);
+            if(role == "--public-factory") return public_factory_main(argc, argv);
             throw std::runtime_error("Unknown child role");
         }
         const auto executable = std::filesystem::absolute(std::filesystem::u8path(argv[0])).u8string();
@@ -747,6 +850,7 @@ int main(int argc, char** argv) {
         }
         initialization_race(executable);
         reader_race(executable);
+        public_factory_process_cases(executable);
         std::cout << "Process termination tests do not qualify storage-device power loss.\n";
         return 0;
     } catch(const std::exception& error) {
