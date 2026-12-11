@@ -120,8 +120,8 @@ records #715 as the Functional Internal Canonical Durable Store integration,
 including the opt-in 65,537-admission bounded read/reopen/replay fixture.
 Optimized Current Serving remains HOLD: state-heavy fresh-process latency
 exceeds the unchanged gate and the full screen is incomplete. This does not
-close full P4-5; public API and deployment/release remain separately gated,
-with no activation against existing data.
+close full P4-5. The public API separately integrated through #732; deployment
+and release remain gated, with no activation against existing data.
 Its concrete [P4-0 physical contract](conversation-durable-physical-contract.md)
 and optional three-DBI manifest delta have a private P4-1 implementation, not a
 deployed schema or complete installed API; the full profile remains Planned.
