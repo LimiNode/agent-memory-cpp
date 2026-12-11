@@ -80,8 +80,8 @@ struct ConversationMessageView final {
 class IConversationHistory;
 
 /// \brief Opaque instance-bound snapshot/seek handle; not a grant or persisted format.
-/// \note Copies retain the frontier. Store lifetime history is retained; a token
-/// from another/recreated instance is invalid even when namespace/IDs coincide.
+/// \note Copies retain the frontier. Tokens can be destroyed after their store;
+/// a token from another/recreated instance is invalid even when IDs coincide.
 class ConversationContinuation final {
 public:
     /// \brief Store-owned type-erased state; each backend validates its own state and instance.
@@ -113,8 +113,9 @@ struct ConversationReadResult final {
 };
 
 /// \brief Read-only canonical event history shared by stores and import sinks.
-/// \note Every operation reauthorizes the supplied host access and returns owning
-/// values. Continuations retain no backend transaction or borrowed storage view.
+/// \note The host authorizes each operation. The library validates the supplied
+/// scope, policy binding and continuation consistency and returns owning values.
+/// Continuations retain no backend transaction or borrowed storage view.
 class IConversationHistory {
 public:
     virtual ~IConversationHistory();

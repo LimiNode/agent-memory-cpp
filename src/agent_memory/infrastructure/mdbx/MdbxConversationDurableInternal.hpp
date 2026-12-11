@@ -59,9 +59,14 @@ struct QualificationHooks final {
     bool profile_current_phases = false;
 };
 
+// Private bootstrap choice; existing qualification callers retain their
+// create-or-open option, while the public factories never use that behavior.
+enum class ProfileBootstrap { Qualification, CreateOnly, OpenExisting };
+
 class MdbxConversationDurable final : public IConversationImportSink, public IConversationHistory {
 public:
     explicit MdbxConversationDurable(DurableOptions, QualificationHooks = {});
+    MdbxConversationDurable(DurableOptions, ProfileBootstrap);
     ~MdbxConversationDurable() override;
     MdbxConversationDurable(const MdbxConversationDurable&) = delete;
     MdbxConversationDurable& operator=(const MdbxConversationDurable&) = delete;
