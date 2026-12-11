@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 
 namespace am = agent_memory;
 namespace ex = am::experimental;
@@ -414,25 +415,30 @@ void reader_exhaustion(const std::filesystem::path& root) {
     require(max_readers > 0 && max_readers <= 128, "reader exhaustion geometry is not bounded");
     std::promise<void> release;
     const auto wait = release.get_future().share();
+    std::vector<std::thread> readers;
     std::vector<std::future<void>> tasks;
+    readers.reserve(max_readers);
     tasks.reserve(max_readers);
     try {
         for (unsigned i = 0; i < max_readers; ++i) {
             std::promise<int> opened;
             auto ready = opened.get_future();
-            tasks.push_back(std::async(std::launch::async, [env, wait, signal = std::move(opened)]() mutable {
+            std::packaged_task<void()> hold([env, wait, signal = std::move(opened)]() mutable {
                 MDBX_txn* tx = nullptr;
                 const auto rc = mdbx_txn_begin(env, nullptr, MDBX_TXN_RDONLY, &tx);
                 signal.set_value(rc);
                 if (rc == MDBX_SUCCESS) {
                     wait.wait();
                     check(mdbx_txn_abort(tx));
-                    // A pooled std::async worker can outlive its returned task.
                     // Abort ends the read but does not release a sticky slot.
                     const auto unregister = mdbx_thread_unregister(env);
                     if (unregister != MDBX_RESULT_TRUE) check(unregister);
                 }
-            }));
+            });
+            tasks.push_back(hold.get_future());
+            // Dedicated readers must coexist even on hosts where the async
+            // worker pool grows slowly in response to blocked tasks.
+            readers.emplace_back(std::move(hold));
             const auto open = ready.get();
             if (open == MDBX_READERS_FULL) break;
             check(open);
@@ -449,9 +455,11 @@ void reader_exhaustion(const std::filesystem::path& root) {
         independent.get();
     } catch (...) {
         release.set_value();
+        for (auto& reader : readers) reader.join();
         throw;
     }
     release.set_value();
+    for (auto& reader : readers) reader.join();
     for (auto& task : tasks) task.get();
     require(db.capture_frontier().status == Read::Found, "reader limit did not recover");
 }
