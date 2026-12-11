@@ -317,6 +317,18 @@ ADELIA integration is a reference adapter, not a core dependency. Core stores
 durable cognitive records; the external runtime owns live cognition,
 scheduling, authority and execution.
 
+### Early Opt-in Runtime Core (proposed 2026-12-10)
+
+The [Runtime R0 proposal](early-runtime-core.md#dependency-dag-and-release-profiles)
+defines a separate development path for neutral immutable records, expected-head
+CAS, atomic batches and bounded exact/frontier reads. Binary, scoped identity
+and digest primitives suffice to start a reference conformance implementation.
+It does not depend on Conversation Core, BM25, ANN, graph, bi-temporal reasoning,
+or the full A-lane. A0/A1/A2/W0's original projections and runtime-readiness
+claims retain their own prerequisites. Raw Markdown and Normalized-First
+release profiles retain their existing scope. A production physical profile
+or release requires independent acceptance; no implementation is claimed here.
+
 ## Cross-Cutting Invariants
 
 - One logical corpus may expose many domain views. Do not split physical
