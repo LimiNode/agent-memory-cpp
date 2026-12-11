@@ -1,0 +1,53 @@
+{
+  "experiment": "product-search-frontier-v1",
+  "date": "2026-12-06",
+  "main_baseline": "459244a44775453c73842c03fbe57db192a02b84",
+  "runner_commit": "e01befc9a62e4c4e4320ed7caea0a17f7510ad94",
+  "status": "EXECUTED_SYNTHETIC_RESEARCH",
+  "execution_host": "Windows 11 x64 build 26100",
+  "native_version": "0.14.2.239",
+  "native_embedded_commit": "f02137acbc04acd95f1acc9b20a0a3b8e4f71867",
+  "native_mdbx_gitlink": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+  "native_mdbx_c_sha256": "65ed235304b6d80e7f48774c5d5e0ba06fdecc48a43efcddbbfff78f4a6b5e1e",
+  "containers_gitlink": "b28ce3a969ccde427e699cbb3ece74d35acc08c5",
+  "local_evidence_root": "E:/_repoz/agent-memory-workspaces/product-search-frontier-v1",
+  "retention": "Preserve raw CSVs, detailed run receipts, and exact executable copies. Synthetic DB and source fixtures are reproducible; do not treat them as required evidence.",
+  "runs": [
+    {
+      "folder": "gnu-matrix",
+      "compiler": "GNU 15.2.0 Release x64",
+      "receipt_file": "receipt.json",
+      "receipt_sha256": "523d532a3b4df692b71a2089ca64f01ef2196db1f6962c01178deeedb5837a05",
+      "executable_sha256": "a501338f164d48a184a63db7c6e120327ce0dbf4ed8fc4897c615b6ea586e6d2",
+      "deterministic_controls_passed": 19,
+      "workload_cells": 78,
+      "raw_csv_count": 116,
+      "attempts": 35473,
+      "success": 25371,
+      "conservative_rejection": 5079,
+      "relevant_invalidation": 5023,
+      "erroneous_acceptance_observed": 0,
+      "other_failures_observed": 0
+    },
+    {
+      "folder": "msvc-controls",
+      "compiler": "MSVC 19.44.35228.0 Release x64",
+      "receipt_file": "receipt.json",
+      "receipt_sha256": "1cead0fe3a81bf68778613cd1929c74e0b5f613912760b6eee741f6acef6ae81",
+      "executable_sha256": "f70b3497a44abb2a051d21e519fcae765d9e3f6297c983640e1b4ae44f63a0d1",
+      "deterministic_controls_passed": 19,
+      "workload_cells": 0,
+      "raw_csv_count": 2
+    }
+  ],
+  "disposition": {
+    "F0_selected_only": "NO_GO",
+    "F1_native_mdbx_read_snapshot_id": "CONDITIONAL_REFERENCE",
+    "F2_scoped_lexical_sequence_only": "NO_GO",
+    "F3_tested_selected_and_lexical_composite": "NO_GO",
+    "F3_complete_composite_without_new_counters": "HOLD_NO_PROVEN_PRODUCER_COVERAGE",
+    "production_implementation": "HOLD",
+    "quality_qualified": false,
+    "release_eligible": false
+  }
+}
