@@ -249,6 +249,54 @@ canonical:
     migration_peak: 1
 
 profile_deltas:
+  - name: durable_record_experimental
+    dbis: 3
+    migration_peak: 3
+    default: false
+    activation: explicit_experimental_only
+    schema_status: proposal_not_deployed
+    schema_version: AMDR0001
+    schema_marker_key: 'D'
+    names_are_suffixes: true
+    names: [dr_meta_exp1, dr_records_exp1, dr_receipts_exp1]
+    note: Requires an explicit host prefix, exact compatible profile and 16 remaining DBI slots. No runtime default or migration.
+    dbi_entries:
+      - name: dr_meta_exp1
+        owner: durable_record_memory
+        table_type: KeyValueTable
+        opens: component_profile
+        wire_sync_support: kv_supported
+        replication_semantics: logical_adapter_required
+        physical_key: [RowKind, OptionalStreamName]
+        comparator: MDBX_BYTEWISE
+        flags: []
+        key_encoding: versioned_be_bytes
+        schema_version: AMDR0001
+        migration_peak: 1
+      - name: dr_records_exp1
+        owner: durable_record_memory
+        table_type: KeyValueTable
+        opens: component_profile
+        wire_sync_support: kv_supported
+        replication_semantics: logical_adapter_required
+        physical_key: [RowKind, StreamName, RecordSequence]
+        comparator: MDBX_BYTEWISE
+        flags: []
+        key_encoding: versioned_be_bytes
+        schema_version: AMDR0001
+        migration_peak: 1
+      - name: dr_receipts_exp1
+        owner: durable_record_memory
+        table_type: KeyValueTable
+        opens: component_profile
+        wire_sync_support: kv_supported
+        replication_semantics: logical_adapter_required
+        physical_key: [RowKind, BatchName]
+        comparator: MDBX_BYTEWISE
+        flags: []
+        key_encoding: versioned_be_bytes
+        schema_version: AMDR0001
+        migration_peak: 1
   - name: conversation_durable_v2
     dbis: 3
     migration_peak: 3

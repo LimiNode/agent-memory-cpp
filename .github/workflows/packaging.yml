@@ -201,6 +201,9 @@ jobs:
           cmake --build $consumerBuild --parallel
           & (Join-Path $consumerBuild 'agent_memory_mdbx_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'MDBX installed consumer failed' }
+          $recordFixture = New-Item -ItemType Directory -Path (Join-Path $consumerBuild 'durable-record-fixture')
+          & (Join-Path $consumerBuild 'agent_memory_mdbx_durable_record_installed_consumer') $recordFixture.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'MDBX durable record installed consumer failed' }
 
           # A new process opens the same DB using only relocated public headers and libraries.
           $durableConsumer = Join-Path $consumerBuild 'agent_memory_conversation_durable_installed_consumer'
