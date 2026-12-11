@@ -138,3 +138,63 @@ format for this end-to-end benchmark.
   paper wording even though final nDCG replayed exactly.
 - Production selection remains forbidden until review and an independent host
   replay; no PR in this stack is merged.
+
+## 2026-12-07 — live-query single-seed route control
+
+On baseline `aea038651054833d499c6dfe4208517ceb8cab1e`, the historical
+[materializer](../../tools/agent-memory-bench/materialize-neuroute-r4-native-end-to-end.py)
+binds the 76 replay queries to fixed rows. The C++ replay also reads frozen
+shortlists and feature rows. The new `--live-route-self-test` constructs
+immutable address/posting tables and representative records once, then
+executes two caller-supplied FP32 axis queries over them. It reuses the native
+K8 shortlist and feature builder, K32 packed representative scorer, scalar
+address model, and whole-posting prefix gather. None of its input is a stored
+query, frozen candidate list, or IVF cell assignment. The small weight matrix
+is a deterministic, nontrained control.
+
+The `axis-query-384-v1` fixture has 1,025 occupied addresses in descending
+physical order. It retains the historical 1,024-address shortlist width,
+using INT8 coarse and uniform INT4 fine representative records. For each
+query the bounded route scores 1,029 coarse records (399,252 bytes), scores
+1,028 fine records (201,488 bytes), and reads four posting entries. A duplicate
+still consumes work but appears only once in the sorted output.
+
+| Query | Coarse leader | Address read order | Unique IDs | Status |
+| --- | ---: | --- | --- | --- |
+| `[1, 0, ...]` | 10 | 20, 10 | 110, 111, 112 | `posting_budget_limited` |
+| `[0, 1, ...]` | 30 | 40, 30 | 210, 211, 212 | `posting_budget_limited` |
+
+The hand-derived expectations force the fine ordering to differ from the
+coarse leader and use a tied 1,024th place to exercise address-ID ordering.
+The eleven controls also cover repeat determinism, strict prefix (no split
+or skip to fit a smaller posting), successful route-prefix exhaustion, both
+representative budgets, and refusal of zero, nonfinite or unnormalized
+queries. A fully traversed bounded shortlist is only `routed_prefix`, not
+corpus completeness. The JSON transcript includes SHA-256 for the packed
+tables, postings and weight matrix.
+
+Local Windows x64 GNU 15.2 Release, portable route kernels:
+`f8adb4a1...` coarse records, `733451be...` fine records, `3593c39a...`
+postings and `e0c6e284...` weights. A separate little-endian fixture
+reconstruction matched all four hashes and both analytic routes. The new
+CTest and the existing native self-test passed. This is a deterministic
+contract check rather than a timed measurement.
+
+Replay in a build with JSON, benchmarks and tests enabled; no MDBX, SIMDComp,
+zstd, AVX2, historical corpus, or frozen route files are needed:
+
+```text
+cmake --build <build> --target agent-memory-neuroute-r4-layout-benchmark
+ctest --test-dir <build> -V -R ^agent_memory_neuroute_r4_live_route_self_test$
+```
+
+Disposition: **GO** for the single-seed route control; **PENDING_SOURCE_REPLAY**
+for canonical Modern R4. The latter uses three AoSoA32 K1-to-K16 streams
+and cross-seed score fusion under a 5,000-unique-candidate target with
+whole-posting overshoot, not this strict raw-entry budget. Its [fused
+materializer](../../tools/agent-memory-bench/run-r4-fused-candidate-materialization.py)
+consumes previously generated address orders. The native producer is on
+the historical `r4-k1-aosoa-cascade@880398e5` ref, outside this baseline.
+Extracting it with bound reusable sidecars and explicit fresh-query inputs is
+a separate step. No THQ4 or final scoring, quality, latency, persisted store,
+or product readiness claim follows from this control.

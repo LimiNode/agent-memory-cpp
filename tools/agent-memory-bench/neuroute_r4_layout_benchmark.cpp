@@ -1433,14 +1433,8 @@ void pack_lossless_int8_blocks(const std::filesystem::path& raw_path,
 #endif
 }
 
-std::vector<float> address_scores(const SeedContext& seed, std::size_t request,
-                                  const std::vector<float>& maximums,
-                                  const float* feature_override = nullptr) {
-    const auto& model = seed.model;
-    const float* query = seed.queries.data() + request * dimensions;
-    const float* features = feature_override != nullptr
-        ? feature_override
-        : seed.features.data() + request * addresses_per_query * scalar_features;
+std::vector<float> address_scores_values(const Model& model, const float* query,
+        const float* features, const std::vector<float>& maximums) {
     std::array<float, local_hidden> query_hidden{};
     for (std::size_t column = 0; column != local_hidden; ++column) {
         float value = model.query_bias[column];
@@ -1496,6 +1490,15 @@ std::vector<float> address_scores(const SeedContext& seed, std::size_t request,
         output[address] = score;
     }
     return output;
+}
+
+std::vector<float> address_scores(const SeedContext& seed, std::size_t request,
+                                  const std::vector<float>& maximums,
+                                  const float* feature_override = nullptr) {
+    return address_scores_values(seed.model, seed.queries.data() + request * dimensions,
+        feature_override != nullptr ? feature_override
+            : seed.features.data() + request * addresses_per_query * scalar_features,
+        maximums);
 }
 
 struct BatchedAddressScoreWorkspace final {
@@ -2117,6 +2120,48 @@ struct EndToEndWorkspace final {
     std::vector<float> final_scales;
 };
 
+std::size_t select_address_prefix(const SeedContext& seed,
+        const std::vector<float>& scores, const std::uint32_t* shortlist,
+        std::size_t posting_cap, EndToEndWorkspace& workspace) {
+    workspace.address_order.resize(addresses_per_query);
+    workspace.selected_rows.clear();
+    workspace.selected_addresses.clear();
+    std::iota(workspace.address_order.begin(), workspace.address_order.end(), 0);
+    std::sort(workspace.address_order.begin(), workspace.address_order.end(),
+              [&](std::size_t left, std::size_t right) {
+        if (scores[left] != scores[right])
+            return scores[left] > scores[right];
+        return seed.occupied_addresses[shortlist[left]] <
+               seed.occupied_addresses[shortlist[right]];
+    });
+    std::size_t visits = 0;
+    for (const auto local : workspace.address_order) {
+        const auto row = shortlist[local];
+        const auto count = static_cast<std::size_t>(seed.address_counts[row]);
+        if (count > posting_cap - visits) break;
+        visits += count;
+        workspace.selected_rows.push_back(row);
+        workspace.selected_addresses.push_back(seed.occupied_addresses[row]);
+    }
+    return visits;
+}
+
+void gather_address_postings(const SeedContext& seed, std::size_t visits,
+        EndToEndWorkspace& workspace) {
+    workspace.candidates.clear();
+    workspace.candidates.reserve(visits);
+    for (const auto row : workspace.selected_rows) {
+        const auto first = seed.address_offsets[row];
+        const auto count = seed.address_counts[row];
+        for (std::size_t offset = 0; offset != count; ++offset) {
+            const auto document = seed.physical_to_document[first + offset];
+            require(document >= 0, "R4 end-to-end physical document differs");
+            workspace.candidates.push_back(static_cast<std::uint32_t>(document));
+        }
+    }
+    std::sort(workspace.candidates.begin(), workspace.candidates.end());
+}
+
 RoutingValues end_to_end_route(const SeedContext& seed, const MappedFile& mapped,
                                const std::string& treatment,
                                std::size_t request) {
@@ -2253,10 +2298,6 @@ EndToEndResult finish_end_to_end_query(
     result.address_spans = route.address_spans;
     result.rss_delta = route.rss_delta;
     thread_local EndToEndWorkspace workspace;
-    workspace.address_order.resize(addresses_per_query);
-    workspace.selected_rows.clear();
-    workspace.selected_addresses.clear();
-    workspace.candidates.clear();
     workspace.hamming.clear();
     workspace.adc.clear();
     workspace.exact.clear();
@@ -2266,45 +2307,16 @@ EndToEndResult finish_end_to_end_query(
     workspace.final_records.clear();
     workspace.final_decoded.clear();
     workspace.final_scales.clear();
-    const auto shortlist_row = [&](std::size_t local) {
-        return shortlist_override != nullptr
-            ? shortlist_override[local]
-            : seed.shortlists[request * addresses_per_query + local];
-    };
+    const auto* shortlist = shortlist_override != nullptr ? shortlist_override
+        : seed.shortlists.data() + request * addresses_per_query;
 
     auto begin = Clock::now();
-    std::iota(workspace.address_order.begin(), workspace.address_order.end(), 0);
-    std::sort(workspace.address_order.begin(), workspace.address_order.end(),
-              [&](std::size_t left, std::size_t right) {
-        if (route.scores[left] != route.scores[right])
-            return route.scores[left] > route.scores[right];
-        const auto left_row = shortlist_row(left);
-        const auto right_row = shortlist_row(right);
-        return seed.occupied_addresses[left_row] < seed.occupied_addresses[right_row];
-    });
-    std::size_t candidate_count = 0;
-    for (const auto local : workspace.address_order) {
-        const auto row = shortlist_row(local);
-        const auto count = static_cast<std::size_t>(seed.address_counts[row]);
-        if (candidate_count + count > 5000) break;
-        candidate_count += count;
-        workspace.selected_rows.push_back(row);
-        workspace.selected_addresses.push_back(seed.occupied_addresses[row]);
-    }
+    const auto candidate_count = select_address_prefix(
+        seed, route.scores, shortlist, 5000, workspace);
     result.timing.address_order_and_boundary = milliseconds(begin, Clock::now());
 
     begin = Clock::now();
-    workspace.candidates.reserve(candidate_count);
-    for (const auto row : workspace.selected_rows) {
-        const auto first = seed.address_offsets[row];
-        const auto count = seed.address_counts[row];
-        for (std::size_t offset = 0; offset != count; ++offset) {
-            const auto document = seed.physical_to_document[first + offset];
-            require(document >= 0, "R4 end-to-end physical document differs");
-            workspace.candidates.push_back(static_cast<std::uint32_t>(document));
-        }
-    }
-    std::sort(workspace.candidates.begin(), workspace.candidates.end());
+    gather_address_postings(seed, candidate_count, workspace);
     result.timing.candidate_materialization = milliseconds(begin, Clock::now());
 
     begin = Clock::now();
@@ -3630,6 +3642,7 @@ struct CoarseK8Result {
     float next_score = 0.0F;
     float cutoff_margin = 0.0F;
     std::uint64_t logical_bytes = 0;
+    std::size_t records_scored = 0;
 };
 
 struct CoarseAddressShortlist {
@@ -4180,13 +4193,11 @@ float coarse_codec_dot(const CoarseK8Input& input, const std::uint8_t* record,
 #endif
 }
 
-CoarseK8Result coarse_k8_query(const SeedContext& seed,
-                               const CoarseK8Input& input,
-                               std::size_t request) {
-    require(request < 152 && input.record_offsets.size() ==
-                seed.address_counts.size() + 1,
+CoarseK8Result coarse_k8_route(const SeedContext& seed,
+        const CoarseK8Input& input, const float* query, const std::uint8_t* records) {
+    require(seed.address_counts.size() > addresses_per_query &&
+            input.record_offsets.size() == seed.address_counts.size() + 1,
             "R4 coarse K8 request differs");
-    const auto* query = seed.queries.data() + request * dimensions;
     std::array<std::int16_t, dimensions> query_int16{};
     std::array<std::int8_t, dimensions> query_int8{};
     float query_int16_scale = 1.0F;
@@ -4218,6 +4229,7 @@ CoarseK8Result coarse_k8_query(const SeedContext& seed,
     maximums.resize(seed.address_counts.size());
     auto begin = Clock::now();
     std::array<std::uint32_t, dimensions> unpacked{};
+    std::size_t records_scored = 0;
     for (std::size_t row = 0; row != seed.address_counts.size(); ++row) {
         const auto count = static_cast<std::size_t>(
             std::min<std::uint32_t>(seed.address_counts[row],
@@ -4225,16 +4237,17 @@ CoarseK8Result coarse_k8_query(const SeedContext& seed,
         const auto first = static_cast<std::size_t>(input.record_offsets[row]);
         maximums[row] = -std::numeric_limits<float>::infinity();
         for (std::size_t slot = 0; slot != count; ++slot) {
-            const auto* prototype = input.prototypes->data() +
-                (first + slot) * input.record_bytes;
+            const auto* prototype = records + (first + slot) * input.record_bytes;
             const auto score = coarse_codec_dot(input, prototype, query,
                 query_int16.data(), query_int16_scale, query_int8.data(),
                 query_int8_scale, unpacked);
             cosines[row * 8U + slot] = score;
             maximums[row] = std::max(maximums[row], score);
         }
+        records_scored += count;
     }
     CoarseK8Result result;
+    result.records_scored = records_scored;
     result.logical_bytes = input.bytes;
     result.dot_and_max_ms = milliseconds(begin, Clock::now());
     begin = Clock::now();
@@ -4299,6 +4312,16 @@ CoarseK8Result coarse_k8_query(const SeedContext& seed,
         features[20] = maximum * maximum;
         features[21] = deviation * deviation;
     }
+    result.order_and_features_ms = milliseconds(begin, Clock::now());
+    return result;
+}
+
+CoarseK8Result coarse_k8_query(const SeedContext& seed,
+        const CoarseK8Input& input, std::size_t request) {
+    require(request < 152, "R4 coarse K8 request differs");
+    auto result = coarse_k8_route(seed, input, seed.queries.data() + request * dimensions,
+        input.prototypes->data());
+    const auto begin = Clock::now();
     const auto* frozen = seed.shortlists.data() +
         request * addresses_per_query;
     result.frozen_shortlist_sequence_matches = std::equal(
@@ -4312,7 +4335,7 @@ CoarseK8Result coarse_k8_query(const SeedContext& seed,
     std::set_intersection(generated.begin(), generated.end(),
         expected.begin(), expected.end(), std::back_inserter(intersection));
     result.frozen_shortlist_overlap = intersection.size();
-    result.order_and_features_ms = milliseconds(begin, Clock::now());
+    result.order_and_features_ms += milliseconds(begin, Clock::now());
     return result;
 }
 
@@ -4687,11 +4710,10 @@ float representative_int4_nonlinear_dot(const CoarseK8Input& input,
 #endif
 }
 
-RoutingValues representative_codec_route(const SeedContext& seed,
-        const CoarseK8Input& input, std::size_t request,
-        const std::uint32_t* shortlist_override = nullptr,
-        const float* feature_override = nullptr) {
-    require(request < 152 && input.prototype_limit == 32 &&
+const Maximums& representative_codec_maximums(const SeedContext& seed,
+        const CoarseK8Input& input, const std::uint32_t* shortlist,
+        const std::uint8_t* records, const float* query, RoutingValues& result) {
+    require(input.prototype_limit == 32 &&
             (input.kind == "fp32" ||
                 (input.kind == "integer" && input.bits == 4)) &&
             input.query_arithmetic == "fp32" &&
@@ -4702,9 +4724,7 @@ RoutingValues representative_codec_route(const SeedContext& seed,
     spans.reserve(addresses_per_query);
     std::size_t representatives = 0;
     for (std::size_t local = 0; local != addresses_per_query; ++local) {
-        const auto row = shortlist_override == nullptr
-            ? seed.shortlists[request * addresses_per_query + local]
-            : shortlist_override[local];
+        const auto row = shortlist[local];
         const auto count = static_cast<std::size_t>(
             seed.representative_counts[row]);
         spans.push_back({local,
@@ -4717,11 +4737,9 @@ RoutingValues representative_codec_route(const SeedContext& seed,
                                              const auto& right) {
         return left.byte_offset < right.byte_offset;
     });
-    RoutingValues result;
     result.representatives = representatives;
     result.logical_bytes = representatives * input.record_bytes;
     result.address_spans = spans.size();
-    const auto* query = seed.queries.data() + request * dimensions;
     thread_local Maximums maximums;
     maximums.values.assign(addresses_per_query,
                            -std::numeric_limits<float>::infinity());
@@ -4730,8 +4748,7 @@ RoutingValues representative_codec_route(const SeedContext& seed,
     for (const auto& span : spans) {
         const auto count = span.byte_count / input.record_bytes;
         for (std::size_t slot = 0; slot != count; ++slot) {
-            const auto* record = input.prototypes->data() +
-                span.byte_offset + slot * input.record_bytes;
+            const auto* record = records + span.byte_offset + slot * input.record_bytes;
             const auto score = input.kind == "fp32"
                 ? fp32_dot_fast(reinterpret_cast<const float*>(record), query)
                 : input.compander == "uniform"
@@ -4745,12 +4762,207 @@ RoutingValues representative_codec_route(const SeedContext& seed,
         }
     }
     result.timing.representative_dot = milliseconds(begin, Clock::now());
-    begin = Clock::now();
+    return maximums;
+}
+
+RoutingValues representative_codec_route(const SeedContext& seed,
+        const CoarseK8Input& input, std::size_t request,
+        const std::uint32_t* shortlist_override = nullptr,
+        const float* feature_override = nullptr) {
+    require(request < 152, "R4 K32 codec request differs");
+    const auto* shortlist = shortlist_override != nullptr ? shortlist_override
+        : seed.shortlists.data() + request * addresses_per_query;
+    RoutingValues result;
+    const auto& maximums = representative_codec_maximums(seed, input, shortlist,
+        input.prototypes->data(), seed.queries.data() + request * dimensions, result);
+    auto begin = Clock::now();
     result.scores = address_scores_batched_avx2(seed, request,
                                                 maximums.values,
                                                 feature_override);
     result.timing.address_score = milliseconds(begin, Clock::now());
     return result;
+}
+
+// Route-only control over the existing single-seed K8/K32 kernels. The
+// caller-supplied query is never added to SeedContext's frozen replay fields.
+struct LiveR4Fixture final {
+    SeedContext seed;
+    CoarseK8Input coarse, fine;
+    std::vector<std::uint8_t> coarse_records, fine_records;
+
+    LiveR4Fixture() {
+        coarse.kind = fine.kind = "integer";
+        coarse.compander = fine.compander = "uniform";
+        coarse.bits = 8;
+        coarse.record_bytes = dimensions + sizeof(float);
+        coarse.prototype_limit = 8;
+        fine.bits = 4;
+        fine.record_bytes = dimensions / 2 + sizeof(float);
+        fine.prototype_limit = 32;
+        coarse.record_offsets.push_back(0);
+        fine.record_offsets.push_back(0);
+        for (auto remaining = addresses_per_query + 1; remaining > 0; --remaining) {
+            const auto address = remaining - 1;
+            std::uint8_t count = 1;
+            int coarse_x = 0, coarse_y = 0, fine_x = 0, fine_y = 0;
+            std::int32_t doc = 1000 + static_cast<std::int32_t>(address);
+            switch (address) {
+            case 10: count = 2; coarse_x = 3; fine_x = 4; doc = 111; break;
+            case 20: count = 2; coarse_x = 2; fine_x = 5; doc = 110; break;
+            case 30: count = 2; coarse_y = 3; fine_y = 4; doc = 211; break;
+            case 40: count = 2; coarse_y = 2; fine_y = 5; doc = 210; break;
+            }
+            seed.occupied_addresses.push_back(static_cast<std::uint32_t>(address));
+            seed.address_offsets.push_back(static_cast<std::uint32_t>(seed.physical_to_document.size()));
+            seed.address_counts.push_back(count);
+            seed.representative_counts.push_back(count);
+            for (std::uint8_t slot = 0; slot < count; ++slot) {
+                seed.physical_to_document.push_back(doc + slot);
+                const bool best = slot + 1 == count;
+                const auto coarse_offset = coarse_records.size();
+                const auto fine_offset = fine_records.size();
+                coarse_records.resize(coarse_offset + coarse.record_bytes, 127);
+                fine_records.resize(fine_offset + fine.record_bytes, 0x77);
+                if (best) {
+                    coarse_records[coarse_offset] = static_cast<std::uint8_t>(127 + coarse_x);
+                    coarse_records[coarse_offset + 1] = static_cast<std::uint8_t>(127 + coarse_y);
+                    fine_records[fine_offset] = static_cast<std::uint8_t>((7 + fine_x) | ((7 + fine_y) << 4));
+                }
+                const float amplitude8 = 127.0F, amplitude4 = 7.0F;
+                std::memcpy(coarse_records.data() + coarse_offset + dimensions, &amplitude8, sizeof(float));
+                std::memcpy(fine_records.data() + fine_offset + dimensions / 2, &amplitude4, sizeof(float));
+            }
+            coarse.record_offsets.push_back(coarse.record_offsets.back() + count);
+            fine.record_offsets.push_back(fine.record_offsets.back() + count);
+        }
+        coarse.bytes = coarse_records.size();
+        fine.bytes = fine_records.size();
+        // Fixed nontrained weights exercise both K8 features and K32 maxima.
+        auto& m = seed.model;
+        m.feature_mean.resize(scalar_features);
+        m.feature_deviation.resize(scalar_features, 1.0F);
+        m.aggregate_mean = {0.0F};
+        m.aggregate_deviation = {1.0F};
+        m.query_weight.resize(dimensions * local_hidden);
+        m.query_bias.resize(local_hidden);
+        m.local_weight.resize((scalar_features + 1) * local_hidden);
+        m.local_bias.resize(local_hidden);
+        m.score_weight1.resize(joined_dimensions * score_hidden);
+        m.score_bias1.resize(score_hidden);
+        m.score_weight2.resize(score_hidden);
+        m.score_bias2 = {0.0F};
+        m.local_weight[8 * local_hidden] = 0.0078125F;
+        m.local_weight[scalar_features * local_hidden] = 0.125F;
+        m.score_weight1[0] = m.score_weight2[0] = 1.0F;
+    }
+};
+
+nlohmann::json live_r4_route(const LiveR4Fixture& fixture,
+        const std::array<float, dimensions>& query, std::size_t coarse_cap,
+        std::size_t fine_cap, std::size_t posting_cap) {
+    const auto refused = [](const char* status) {
+        return nlohmann::json{{"status", status}, {"candidate_ids", nlohmann::json::array()}};
+    };
+    // Both codecs expect normalized source-embedding queries. Check the
+    // norm in double before entering any FP32 scoring kernel.
+    double norm_squared = 0.0;
+    for (const auto value : query) {
+        if (!std::isfinite(value)) return refused("invalid_query");
+        norm_squared += static_cast<double>(value) * value;
+    }
+    if (std::abs(norm_squared - 1.0) > 1e-5) return refused("invalid_query");
+    const auto coarse_visits = fixture.coarse.record_offsets.back();
+    if (coarse_visits > coarse_cap) return refused("coarse_budget_exceeded");
+    const auto& seed = fixture.seed;
+    const auto coarse = coarse_k8_route(seed, fixture.coarse, query.data(),
+        fixture.coarse_records.data());
+    std::size_t fine_visits = 0;
+    for (const auto row : coarse.rows) fine_visits += seed.representative_counts[row];
+    if (fine_visits > fine_cap) return refused("representative_budget_exceeded");
+    RoutingValues routed;
+    const auto& maximums = representative_codec_maximums(seed, fixture.fine,
+        coarse.rows.data(), fixture.fine_records.data(), query.data(), routed);
+    require(routed.representatives == fine_visits, "live R4 representative accounting differs");
+    const auto scores = address_scores_values(seed.model, query.data(),
+        coarse.features.data(), maximums.values);
+    require(std::all_of(scores.begin(), scores.end(), [](float v) { return std::isfinite(v); }),
+        "live R4 produced non-finite route scores");
+    EndToEndWorkspace workspace;
+    const auto visits = select_address_prefix(seed, scores, coarse.rows.data(), posting_cap, workspace);
+    gather_address_postings(seed, visits, workspace);
+    workspace.candidates.erase(std::unique(workspace.candidates.begin(), workspace.candidates.end()),
+        workspace.candidates.end());
+    return {{"status", workspace.selected_rows.size() == coarse.rows.size() ? "routed_prefix" : "posting_budget_limited"},
+        {"coarse_records_scored", coarse.records_scored}, {"coarse_record_bytes", coarse.logical_bytes},
+        {"representatives_scored", routed.representatives}, {"representative_record_bytes", routed.logical_bytes},
+        {"addresses_scored", scores.size()}, {"coarse_leader", seed.occupied_addresses[coarse.rows.front()]},
+        {"coarse_last", seed.occupied_addresses[coarse.rows.back()]},
+        {"addresses_read", workspace.selected_addresses}, {"posting_entries_read", visits},
+        {"duplicate_postings", visits - workspace.candidates.size()},
+        {"candidate_ids", workspace.candidates}};
+}
+
+void live_r4_route_self_test() {
+    const LiveR4Fixture fixture;
+    std::array<float, dimensions> x{}, y{}, bad{};
+    x[0] = y[1] = 1.0F;
+    bad[0] = std::numeric_limits<float>::quiet_NaN();
+    const auto x_result = live_r4_route(fixture, x, 1029, 1028, 4);
+    const auto y_result = live_r4_route(fixture, y, 1029, 1028, 4);
+    const auto verify = [](const nlohmann::json& result, std::uint32_t coarse_leader,
+            std::vector<std::uint32_t> reads, std::vector<std::uint32_t> hits) {
+        require(result.at("status") == "posting_budget_limited" &&
+            result.at("coarse_records_scored") == 1029 && result.at("representatives_scored") == 1028 &&
+            result.at("addresses_scored") == 1024 && result.at("coarse_last") == 1023 &&
+            result.at("coarse_leader") == coarse_leader && result.at("addresses_read") == reads &&
+            result.at("candidate_ids") == hits && result.at("posting_entries_read") == 4 &&
+            result.at("duplicate_postings") == 1, "live R4 golden route differs");
+    };
+    verify(x_result, 10, {20, 10}, {110, 111, 112});
+    verify(y_result, 30, {40, 30}, {210, 211, 212});
+    require(live_r4_route(fixture, x, 1029, 1028, 4) == x_result, "live R4 query order changed a route");
+    const auto tight = live_r4_route(fixture, x, 1029, 1028, 3);
+    require(tight.at("addresses_read") == nlohmann::json::array({20}) &&
+        tight.at("posting_entries_read") == 2, "live R4 split or skipped a posting");
+    const auto exhausted = live_r4_route(fixture, x, 1029, 1028, 1);
+    require(exhausted.at("status") == "posting_budget_limited" &&
+        exhausted.at("posting_entries_read") == 0 &&
+        exhausted.at("candidate_ids").empty(), "live R4 budget leaked posting entries");
+    const auto routed = live_r4_route(fixture, x, 1029, 1028, 1028);
+    require(routed.at("status") == "routed_prefix" && routed.at("posting_entries_read") == 1028 &&
+        routed.at("duplicate_postings") == 2, "live R4 full-prefix accounting differs");
+    const auto refusal = [&](const std::array<float, dimensions>& query, std::size_t coarse_cap,
+            std::size_t fine_cap, const char* status) {
+        const auto result = live_r4_route(fixture, query, coarse_cap, fine_cap, 4);
+        require(result.at("status") == status && result.at("candidate_ids").empty(),
+            "live R4 refused route exposed candidates");
+    };
+    refusal(x, 1028, 1028, "coarse_budget_exceeded");
+    refusal(x, 1029, 1027, "representative_budget_exceeded");
+    refusal(bad, 1029, 1028, "invalid_query");
+    refusal({}, 1029, 1028, "invalid_query");
+    bad[0] = std::numeric_limits<float>::max();
+    refusal(bad, 1029, 1028, "invalid_query");
+    const auto& seed = fixture.seed;
+    std::vector<std::uint32_t> postings = seed.occupied_addresses;
+    postings.insert(postings.end(), seed.address_offsets.begin(), seed.address_offsets.end());
+    postings.insert(postings.end(), seed.address_counts.begin(), seed.address_counts.end());
+    postings.insert(postings.end(), seed.physical_to_document.begin(), seed.physical_to_document.end());
+    const auto& m = seed.model;
+    std::vector<std::uint8_t> weights;
+    for (const auto* block : {&m.feature_mean, &m.feature_deviation, &m.aggregate_mean,
+         &m.aggregate_deviation, &m.query_weight, &m.query_bias, &m.local_weight,
+         &m.local_bias, &m.score_weight1, &m.score_bias1, &m.score_weight2, &m.score_bias2}) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(block->data());
+        weights.insert(weights.end(), bytes, bytes + block->size() * sizeof(float));
+    }
+    std::cout << nlohmann::json{{"family", "neuroute_r4_single_seed_live_route_control"},
+        {"coarse_records_sha256", agent_memory::sha256_bytes_hex(fixture.coarse_records)},
+        {"fine_records_sha256", agent_memory::sha256_bytes_hex(fixture.fine_records)},
+        {"postings_sha256", u32_sequence_sha256(postings)},
+        {"model_sha256", agent_memory::sha256_bytes_hex(weights)},
+        {"x_query", x_result}, {"y_query", y_result},
+        {"fixture", "axis-query-384-v1"}, {"controls", 11}}.dump() << '\n';
 }
 
 void validate_int5_integration_protocol(const nlohmann::json& protocol) {
@@ -6618,6 +6830,8 @@ void self_test() {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--self-test") self_test();
+        else if (argc == 2 && std::string(argv[1]) == "--live-route-self-test")
+            live_r4_route_self_test();
         else if (argc == 4 && std::string(argv[1]) == "--warm") warm(argv[2], argv[3]);
         else if (argc == 4 && std::string(argv[1]) == "--kernel-warm")
             kernel_warm(argv[2], argv[3]);

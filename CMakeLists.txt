@@ -391,6 +391,10 @@ if(AGENT_MEMORY_BUILD_TESTS)
     endif()
     if(AGENT_MEMORY_BUILD_BENCHMARKS)
         add_test(
+            NAME agent_memory_neuroute_r4_live_route_self_test
+            COMMAND agent-memory-neuroute-r4-layout-benchmark --live-route-self-test
+        )
+        add_test(
             NAME agent_memory_exact_vector_numerical_frontier_self_test
             COMMAND $<TARGET_FILE:agent-memory-exact-vector-numerical-frontier> --self-test
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
