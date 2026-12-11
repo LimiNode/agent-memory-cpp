@@ -108,6 +108,7 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/IDocumentStorage.cpp
     src/agent_memory/storage/CanonicalContentStore.cpp
     src/agent_memory/storage/ConversationStore.cpp
+    src/agent_memory/storage/DurableRecordStore.cpp
     src/agent_memory/storage/ConversationStoreInternal.cpp
     src/agent_memory/ingestion/ConversationSourceImporter.cpp
     src/agent_memory/ingestion/ConversationSourceImporterInternal.cpp
@@ -173,6 +174,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageContext.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationImportSink.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageIdentityMapping.cpp
             src/agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.cpp

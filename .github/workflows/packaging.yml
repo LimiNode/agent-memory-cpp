@@ -110,6 +110,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'conversation store installed consumer failed' }
           & (Join-Path $installedBuild 'agent_memory_conversation_import_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'conversation import installed consumer failed' }
+          & (Join-Path $installedBuild 'agent_memory_durable_record_memory_consumer')
+          if ($LASTEXITCODE -ne 0) { throw 'durable record memory installed consumer failed' }
 
           $relocatedPrefix = Join-Path $repo '.build/packaging-prefix-minimal-relocated'
           Copy-Item -Recurse -Force $packagePrefix $relocatedPrefix
@@ -129,6 +131,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'relocated conversation store consumer failed' }
           & (Join-Path $relocatedBuild 'agent_memory_conversation_import_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'relocated conversation import consumer failed' }
+          & (Join-Path $relocatedBuild 'agent_memory_durable_record_memory_consumer')
+          if ($LASTEXITCODE -ne 0) { throw 'relocated durable record memory consumer failed' }
 
           cmake "-DAGENT_MEMORY_SOURCE_DIR=$repo" `
             "-DAGENT_MEMORY_HEADER_FIXTURE_BUILD_ROOT=$(Join-Path $repo '.build/packaging-header-manifest')" `
@@ -197,6 +201,9 @@ jobs:
           cmake --build $consumerBuild --parallel
           & (Join-Path $consumerBuild 'agent_memory_mdbx_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'MDBX installed consumer failed' }
+          $recordFixture = New-Item -ItemType Directory -Path (Join-Path $consumerBuild 'durable-record-fixture')
+          & (Join-Path $consumerBuild 'agent_memory_mdbx_durable_record_installed_consumer') $recordFixture.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'MDBX durable record installed consumer failed' }
 
           # A new process opens the same DB using only relocated public headers and libraries.
           $durableConsumer = Join-Path $consumerBuild 'agent_memory_conversation_durable_installed_consumer'

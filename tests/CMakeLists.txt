@@ -136,6 +136,12 @@ target_link_libraries(agent_memory_conversation_store_test PRIVATE agent_memory:
 add_test(NAME agent_memory_conversation_store_test COMMAND agent_memory_conversation_store_test)
 set_tests_properties(agent_memory_conversation_store_test PROPERTIES TIMEOUT 60)
 
+find_package(Threads REQUIRED)
+add_executable(agent_memory_durable_record_store_test storage/durable_record_store_test.cpp)
+target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memory::agent_memory Threads::Threads)
+add_test(NAME agent_memory_durable_record_store_test COMMAND agent_memory_durable_record_store_test)
+set_tests_properties(agent_memory_durable_record_store_test PROPERTIES TIMEOUT 30)
+
 add_executable(agent_memory_conversation_store_revision_test storage/conversation_store_revision_test.cpp)
 target_link_libraries(agent_memory_conversation_store_revision_test PRIVATE agent_memory::agent_memory)
 add_test(NAME agent_memory_conversation_store_revision_test COMMAND agent_memory_conversation_store_revision_test)
@@ -891,6 +897,17 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_test(NAME agent_memory_conversation_durable_current_regression_test
         COMMAND agent_memory_conversation_durable_current_regression_test)
     set_tests_properties(agent_memory_conversation_durable_current_regression_test PROPERTIES TIMEOUT 180)
+
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(agent_memory_mdbx_durable_record_store_test
+        infrastructure/mdbx/mdbx_durable_record_store_test.cpp)
+    target_link_libraries(agent_memory_mdbx_durable_record_store_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_durable_record_store_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_mdbx_durable_record_store.py
+            $<TARGET_FILE:agent_memory_mdbx_durable_record_store_test>)
+    set_tests_properties(agent_memory_mdbx_durable_record_store_test PROPERTIES TIMEOUT 120)
 
     # The deterministic termination/IPC harness has Windows and Linux implementations.
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
