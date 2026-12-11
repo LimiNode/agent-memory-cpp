@@ -1,0 +1,63 @@
+# Native PR-IVF generation reference
+
+Date: 2026-12-11. Baseline: `aea038651054833d499c6dfe4208517ceb8cab1e`.
+This is the bounded follow-up to the [promotion audit in #742](https://github.com/LimiNode/agent-memory-cpp/pull/742).
+It asks whether a new query can use a frozen IVF model instead of replaying
+the historical per-query candidate lists.
+
+The [implementation](../../src/agent_memory/index/PrIvfReferenceInternal.cpp)
+receives prebuilt centroids and memberships; it neither trains nor imports
+FAISS. One framed byte sequence binds the generation, scope, model, recipe,
+dimension, centroid coordinates, posting ordinals, original FP32 values and
+the full Original projection version, resource generation and source SHA-256
+for every row. Reopen checks a trusted expected digest and descriptor,
+rejects malformed or incomplete sidecars, and verifies every revision binding
+via a caller-supplied canonical observation. The binding is not model
+attestation. The bytes are an internal fixture transport, not a released schema.
+
+The query scores centroids using explicit FP32-input, binary64 cosine, unions
+selected postings, checks the current bindings before scoring and reranks the
+unique rows using their original FP32 coordinates. A zero query or document
+has a positive zero score. Search orders computed scores descending, then
+cell index or numeric canonical ID ascending. This is neither historical
+FP32 normalization parity nor the existing durable raw-dot metric.
+
+Limits apply before costly work: reopen accepts at most 3 MiB, 384 dimensions,
+1024 rows, 256 centroids, and 8192 memberships; search independently limits
+centroid scoring, raw membership traversal (including duplicates), and
+distinct candidate scoring. This is not a process memory bound. Selected
+stale bindings and exhausted budgets refuse without hits. All-cell probing
+is exhaustive only over the checked generation, not over the current
+canonical universe. A partial probe can return a useful approximate top-K or
+an approximate empty; neither establishes publication coverage or authority.
+
+## Executable evidence
+
+The [control](../../tests/index/pr_ivf_reference_test.cpp) writes and reopens
+an isolated frozen file, then discards its source bytes and searches the owning
+generation. Its independent 2D reference computes exhaustive cosine from
+normalized coordinates without consulting centroids or memberships. Six
+queries at four K values must match it, including reversal, zeros, magnitude
+invariance, ties and overlap. Additional controls require a known missed
+leader and an empty cell to remain approximate; refuse insufficient bytes,
+centroid, posting and candidate work; reject wrong descriptors, profile
+versions, corrupt/truncated bytes, stale nonwinning rows, source-digest drift,
+and malformed memberships/bindings. A refused replacement cannot displace
+the retained generation; a valid replacement cannot change the prior pin.
+
+On Windows x64, GNU 15.2.0 Release passed the focused CTest; MSVC
+19.44.35228 passed the same control compiled with `/O2 /fp:strict`.
+The fixture's canonical observation is in memory; neither run opened MDBX.
+
+```powershell
+cmake -S . -B C:/tmp/am-search-pr-ivf-replay -DAGENT_MEMORY_ENABLE_MDBX=OFF -DAGENT_MEMORY_ENABLE_JSON=OFF -DAGENT_MEMORY_BUILD_TESTS=ON -DAGENT_MEMORY_BUILD_RESEARCH_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build C:/tmp/am-search-pr-ivf-replay --config Release --target agent_memory_pr_ivf_reference_test
+ctest --test-dir C:/tmp/am-search-pr-ivf-replay -C Release --output-on-failure -R '^agent_memory_pr_ivf_reference_test$'
+```
+
+Activation in this control is caller-owned selection of a fully validated
+value, not a durable active-pointer transaction. A production candidate still
+needs a real canonical corpus, owning operation snapshot, bounded
+authorization and CAS verification, a reviewed persistence owner, and
+interruption/reopen qualification. No production route, installed API,
+historical artifact, quality claim or default changes here.
