@@ -4,12 +4,14 @@
 #include <agent_memory/infrastructure/mdbx/MdbxResourceImporter.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxSnapshotRevisionBoundRetriever.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxStorageErrors.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <agent_memory/retrieval/OriginalProjection.hpp>
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <array>
@@ -184,6 +186,26 @@ void test_persistent_snapshot(
         input.normalized_tokens.push_back(token.text);
     index.upsert(std::move(input));
 
+    // Both namespaces have matching content and share the same environment.
+    // Content, durable revisions and the schema alone cannot separate them.
+    const auto manifest = manifests.find_manifest(revision.resource_id).value();
+    const auto wrong_prefix = table_prefix + "_other";
+    MdbxKnowledgeUnitStoreOptions other_unit_options;
+    other_unit_options.context = context;
+    other_unit_options.table_prefix = wrong_prefix;
+    MdbxKnowledgeUnitStore wrong_units{other_unit_options};
+    wrong_units.upsert(unit);
+    auto other_projection_options = projection_options;
+    other_projection_options.table_prefix = wrong_prefix;
+    MdbxProjectionStore wrong_projections{other_projection_options};
+    wrong_projections.put(original);
+    auto other_manifest_options = manifest_options;
+    other_manifest_options.table_prefix = wrong_prefix;
+    MdbxResourceManifestStorage wrong_manifests{other_manifest_options};
+    wrong_manifests.upsert_manifest(manifest);
+    mdbxc::KeyValueTable<std::string, std::string> unit_rows(
+        context->connection(), table_prefix + "_knowledge_units");
+
     ProjectionAwareLexicalRetrieverOptions admission;
     admission.expected_manifest_schema_id =
         "agent_memory.m0_resource_importer.raw_chunks_original@" + table_prefix;
@@ -196,9 +218,18 @@ void test_persistent_snapshot(
     expect(window.completeness == PersistentLexicalCandidateCompleteness::Complete &&
                window.candidates.size() == 1, "persistent fixture did not produce the bound candidate");
     const auto& candidate = window.candidates.front();
-    const auto admit = [&](const PersistentLexicalCandidate& observation, const mdbxc::Transaction& txn) {
+    const mdbx_detail::PersistentLexicalAdmissionLimits limits{
+        MdbxKnowledgeUnitStore::encode_envelope_payload(unit).size(), 16384, 16384,
+        manifest.records.size() + manifest.pending_reclaim_records.size()};
+    expect(limits.unit_payload_bytes > 0 && limits.manifest_records > 0, "missing admission control payloads");
+    const auto admit_with_limits = [&](const PersistentLexicalCandidate& observation, const mdbxc::Transaction& txn,
+                                       mdbx_detail::PersistentLexicalAdmissionLimits read_limits) {
         return admit_persistent_lexical_candidate_in_transaction(
-            observation, unit.scope_id, *context, units, projections, manifests, txn, admission);
+            observation, unit.scope_id, *context, table_prefix, units, projections, manifests, txn, admission,
+            read_limits);
+    };
+    const auto admit = [&](const PersistentLexicalCandidate& observation, const mdbxc::Transaction& txn) {
+        return admit_with_limits(observation, txn, limits);
     };
     const auto refuse = [&](auto mutate) {
         auto wrong = candidate;
@@ -215,6 +246,26 @@ void test_persistent_snapshot(
     refuse([](auto& wrong) { ++wrong.projection_version.projection_revision; });
     refuse([](auto& wrong) { ++wrong.projection_version.derivation_generation; });
     refuse([](auto& wrong) { wrong.projection_version.derivation_fingerprint += "-mismatch"; });
+    refuse([](auto& wrong) {
+        ++wrong.identity.unit_revision;
+        ++wrong.projection_version.unit_revision_at_build;
+        ++wrong.projection_version.projection_revision;
+    });
+    auto historical = candidate;
+    ++historical.projection_version.projection_revision;
+    expect(admit_with_limits(historical, read, {}).freshness == RevisionBoundFreshness::Stale,
+           "intrinsically stale Original revision consumed a read budget");
+
+    for(auto limited_budget : std::array<mdbx_detail::PersistentLexicalAdmissionLimits, 4>{{
+            {limits.unit_payload_bytes - 1, 16384, 16384, limits.manifest_records},
+            {limits.unit_payload_bytes, 0, 16384, limits.manifest_records},
+            {limits.unit_payload_bytes, 16384, 0, limits.manifest_records},
+            {limits.unit_payload_bytes, 16384, 16384, limits.manifest_records - 1}}}) {
+        bool refused = false;
+        try { static_cast<void>(admit_with_limits(candidate, read, limited_budget)); }
+        catch(const ProjectionAwareLexicalRetrievalBudgetExceeded&) { refused = true; }
+        expect(refused, "limited admission did not explicitly refuse an over-budget record");
+    }
 
     const auto expect_invalid_transaction = [&](const mdbxc::Transaction& txn) {
         bool rejected = false;
@@ -222,6 +273,22 @@ void test_persistent_snapshot(
         catch(const std::invalid_argument&) { rejected = true; }
         expect(rejected, "persistent admission accepted an invalid transaction");
     };
+    const auto expect_foreign_store = [&](const auto& unit_store, const auto& projection_store,
+                                          const auto& manifest_store) {
+        bool rejected = false;
+        try {
+            static_cast<void>(admit_persistent_lexical_candidate_in_transaction(
+                candidate, unit.scope_id, *context, table_prefix, unit_store, projection_store, manifest_store,
+                read, admission, limits));
+        } catch(const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, "persistent admission accepted a store outside its canonical namespace");
+    };
+    expect_foreign_store(wrong_units, projections, manifests);
+    expect_foreign_store(units, wrong_projections, manifests);
+    expect_foreign_store(units, projections, wrong_manifests);
+    expect_foreign_store(wrong_units, wrong_projections, wrong_manifests);
     {
         TestDatabase other;
         const auto foreign_context = MdbxStorageContext::open(other.path().string());
@@ -240,18 +307,6 @@ void test_persistent_snapshot(
 
         // A correctly owned transaction must also be rejected by each
         // foreign table before that table's native DBI is used.
-        const auto expect_foreign_store = [&](const auto& unit_store, const auto& projection_store,
-                                              const auto& manifest_store) {
-            bool rejected = false;
-            try {
-                static_cast<void>(admit_persistent_lexical_candidate_in_transaction(
-                    candidate, unit.scope_id, *context, unit_store, projection_store, manifest_store,
-                    read, admission));
-            } catch(const std::invalid_argument&) {
-                rejected = true;
-            }
-            expect(rejected, "persistent admission accepted a store from another environment");
-        };
         expect_foreign_store(foreign_units, projections, manifests);
         expect_foreign_store(units, foreign_projections, manifests);
         expect_foreign_store(units, projections, foreign_manifests);
@@ -281,6 +336,36 @@ void test_persistent_snapshot(
            "fresh snapshot accepted a deleted Original projection");
     read.commit();
     projections.put(original);
+    const auto unit_key = std::to_string(unit.id.value());
+    const auto unit_payload = unit_rows.find(unit_key).value();
+    auto inactive = unit;
+    inactive.lifecycle_state = KnowledgeUnitLifecycleState::Deprecated;
+    auto inactive_payload = MdbxKnowledgeUnitStore::encode_envelope_payload(inactive);
+    auto early_limits = limits;
+    early_limits.unit_payload_bytes = inactive_payload.size();
+    unit_rows.insert_or_assign(unit_key, std::move(inactive_payload));
+    read.begin();
+    early_limits.projection_payload_bytes = 0;
+    early_limits.manifest_payload_bytes = 0;
+    const auto deprecated = admit_with_limits(candidate, read, early_limits);
+    expect(deprecated.freshness == RevisionBoundFreshness::Stale && deprecated.text.empty() && !deprecated.source,
+           "inactive unit did not refuse before reading projection and manifest");
+    read.commit();
+
+    unit_rows.insert_or_assign(unit_key, std::string(limits.unit_payload_bytes + 1, 'x'));
+    read.begin();
+    bool budget_first = false;
+    try { static_cast<void>(admit(candidate, read)); }
+    catch(const ProjectionAwareLexicalRetrievalBudgetExceeded&) { budget_first = true; }
+    expect(budget_first, "over-budget malformed unit was decoded before its size was checked");
+    auto wide = limits;
+    ++wide.unit_payload_bytes;
+    bool corrupt = false;
+    try { static_cast<void>(admit_with_limits(candidate, read, wide)); }
+    catch(const MdbxPersistedMetadataError&) { corrupt = true; }
+    expect(corrupt, "malformed unit within budget did not report corrupt storage");
+    read.commit();
+    unit_rows.insert_or_assign(unit_key, unit_payload);
 }
 
 } // namespace

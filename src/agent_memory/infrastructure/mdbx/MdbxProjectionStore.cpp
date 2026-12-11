@@ -17,6 +17,7 @@ namespace agent_memory {
 namespace {
 
 constexpr std::string_view kPayloadVersion = "agent_memory.projection.v1";
+constexpr std::string_view kProjectionTableSuffix = "_unit_projections";
 
 std::string table_name(const std::string& prefix) {
     std::string value = prefix.empty() ? "agent_memory" : prefix;
@@ -25,7 +26,8 @@ std::string table_name(const std::string& prefix) {
             character = '_';
         }
     }
-    return value + "_unit_projections";
+    value += kProjectionTableSuffix;
+    return value;
 }
 
 void append_string(std::string& out, std::string_view value) {
@@ -212,6 +214,16 @@ MdbxProjectionStore::MdbxProjectionStore(MdbxProjectionStoreOptions options)
     : m_impl(std::make_unique<Impl>(std::move(options))) {}
 
 MdbxProjectionStore::~MdbxProjectionStore() = default;
+
+bool mdbx_detail::ProjectionReadAccess::matches_namespace(
+    const MdbxProjectionStore& store, const MdbxStorageContext& context,
+    std::string_view table_prefix
+) noexcept {
+    const std::string_view dbi = store.m_impl->projections.dbi_name();
+    return store.m_impl->context->connection().get() == context.connection().get() &&
+           table_prefix.size() <= dbi.size() && dbi.substr(0, table_prefix.size()) == table_prefix &&
+           dbi.substr(table_prefix.size()) == kProjectionTableSuffix;
+}
 
 std::optional<SearchProjection> mdbx_detail::ProjectionReadAccess::find_original(
     const MdbxProjectionStore& store,
