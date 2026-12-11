@@ -1209,6 +1209,8 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_resource_importer_test
         COMMAND agent_memory_mdbx_resource_importer_test
     )
+    # Bound native calls too; releasing a test barrier cannot wake a stuck backend call.
+    set_tests_properties(agent_memory_mdbx_resource_importer_test PROPERTIES TIMEOUT 120)
 
     add_executable(agent_memory_mdbx_knowledge_unit_store_test
         infrastructure/mdbx/mdbx_knowledge_unit_store_test.cpp
