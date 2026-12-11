@@ -17,6 +17,7 @@ namespace am = agent_memory;
 namespace ex = am::experimental;
 using Read = am::RecordReadStatus;
 using Write = am::RecordMutationStatus;
+using Recover = am::RecordRecoveryStatus;
 using Mode = ex::RecordProfileOpenMode;
 
 namespace agent_memory::experimental::detail {
@@ -270,6 +271,8 @@ void deleted_rows(const std::filesystem::path& root) {
     erase(opt, "fixture_dr_receipts_exp1", std::string{"B\0\x07" "missing", 10}, true);
     require(db.lookup_commit(batch.id).status == Read::Corrupt && db.head(workflow).status == Read::Corrupt,
         "missing receipt was treated as absent");
+    const auto recovery = db.recover_journal({opt.identity, {workflow, attempt, authority}});
+    require(recovery.status == Recover::Corrupt && !recovery.evidence, "audit accepted a missing receipt");
 }
 
 void malformed_rows(const std::filesystem::path& root) {
@@ -282,6 +285,8 @@ void malformed_rows(const std::filesystem::path& root) {
         require(db.read_exact(batch.appends[2].ref).status == Read::Corrupt &&
             db.read_exact({workflow, 1000}).status == Read::Corrupt,
             "missing earlier position resulted in a valid later row or false absence");
+        const auto recovery = db.recover_journal({opt.identity, {workflow, attempt, authority}});
+        require(recovery.status == Recover::Corrupt && !recovery.evidence, "audit accepted a missing record");
     }
     {
         auto opt = options(root / "head.mdbx");
@@ -369,6 +374,127 @@ void historical_guard_evidence(const std::filesystem::path& root) {
         base.lookup_commit(batch.id).status == Read::Corrupt &&
         base.resolve_frontier(historical).status == Read::Corrupt,
         "sealed receipt with wrong original guard was accepted");
+    const auto recovered = base.recover_journal({opt.identity, {workflow, attempt, authority}});
+    require(recovered.status == Recover::Corrupt && !recovered.evidence,
+        "whole-journal audit accepted wrong historical guard evidence");
+}
+
+void recovery_audit(const std::filesystem::path& root) {
+    const auto path = root / "recovery-audit.mdbx";
+    const am::RecordStreamId extra{scope, "outside-session"};
+    const am::RecordRecoveryRequest request{identity(), {workflow, attempt, authority}};
+    am::RecordFrontier admitted_cut;
+    {
+        auto opt = options(path);
+        opt.limits.identity = opt.identity;
+        am::InMemoryDurableRecordStore reference(opt.limits);
+        ex::MdbxDurableRecordStore durable(opt, Mode::CreateOnly);
+        const auto exercise = [&](auto& store) {
+            const auto empty = store.recover_journal(request);
+            require(empty.status == Recover::Complete && empty.evidence && !empty.evidence->anchor &&
+                empty.evidence->committed_records == 0 && empty.evidence->committed_batches == 0 &&
+                empty.evidence->stream_heads.size() == 3 && empty.evidence->stream_heads[2].next_sequence == 1,
+                "empty recovery shape mismatch");
+            const auto first = initial_batch("z-first");
+            require(store.append_batch(first) == Write::Committed, "first recovery fixture append failed");
+            const auto second = write_batch(store, "a-second");
+            require(store.append_batch(second) == Write::Committed, "second recovery fixture append failed");
+
+            const auto report = store.recover_journal(request);
+            require(report.status == Recover::Complete && report.evidence && report.evidence->anchor &&
+                report.evidence->store == opt.identity && report.evidence->committed_records == 6 &&
+                report.evidence->committed_batches == 2 && report.evidence->anchor->batch == second.id &&
+                report.evidence->anchor->publication_ordinal == 2 && report.evidence->stream_heads[0].next_sequence == 5 &&
+                report.evidence->stream_heads[1].next_sequence == 3 && report.evidence->stream_heads[2].next_sequence == 1,
+                "recovery audit did not establish ordered publication and exact coverage");
+            auto limited = request;
+            limited.max_records = 5;
+            const auto records_refused = store.recover_journal(limited);
+            require(records_refused.status == Recover::BudgetExhausted && !records_refused.evidence,
+                "record budget returned partial evidence");
+            limited = request;
+            limited.max_batches = 1;
+            require(store.recover_journal(limited).status == Recover::BudgetExhausted,
+                "batch budget ignored");
+            limited = request;
+            limited.max_work_bytes = 1;
+            const auto work_refused = store.recover_journal(limited);
+            require(work_refused.status == Recover::BudgetExhausted && !work_refused.evidence,
+                "work budget returned partial evidence");
+            limited = request;
+            limited.store = identity(2);
+            require(store.recover_journal(limited).status == Recover::ForeignStore,
+                "foreign incarnation admitted by recovery");
+            limited = request;
+            limited.allowed_streams.push_back(workflow);
+            require(store.recover_journal(limited).status == Recover::InvalidRequest,
+                "duplicate recovery stream request admitted");
+            limited = request;
+            limited.allowed_streams.pop_back();
+            require(store.recover_journal(limited).status == Recover::UnexpectedStream,
+                "guard-only stream must be part of the journal policy");
+
+            const am::RecordStreamHead extra_head{extra, 1, std::nullopt};
+            const am::RecordBatch third{{scope, "extra"}, {extra_head}, {make_record(extra_head, 12)}};
+            require(store.append_batch(third) == Write::Committed, "unrelated append control failed");
+            const auto wrong_population = store.recover_journal(request);
+            require(wrong_population.status == Recover::UnexpectedStream && !wrong_population.evidence,
+                "audit treated the requested population as a filter");
+            require(store.read_exact(third.appends[0].ref, {}, &report.evidence->frontier).status == Read::NotFound,
+                "old verified cut included a later publication");
+            return report.evidence->frontier;
+        };
+        static_cast<void>(exercise(reference));
+        admitted_cut = exercise(durable);
+    }
+    {
+        const auto opt = options(path);
+        ex::MdbxDurableRecordStore reopened(opt, Mode::ExistingOnly);
+        auto whole = request;
+        whole.allowed_streams.push_back(extra);
+        const auto report = reopened.recover_journal(whole);
+        require(report.status == Recover::Complete && report.evidence && report.evidence->committed_records == 7 &&
+            report.evidence->committed_batches == 3 && report.evidence->anchor &&
+            report.evidence->anchor->batch.name == "extra" && report.evidence->stream_heads.back().next_sequence == 2,
+            "reopened whole-journal evidence incomplete");
+        require(reopened.read_exact({workflow, 1}, {}, &admitted_cut).status == Read::InvalidFrontier,
+            "recovery pin escaped its original instance");
+    }
+}
+
+void recovery_orphan_and_ordinal_controls(const std::filesystem::path& root) {
+    const am::RecordRecoveryRequest request{identity(), {workflow, attempt, authority}};
+    {
+        const auto opt = options(root / "orphan-record.mdbx");
+        const auto other = options(root / "orphan-record-fork.mdbx");
+        ex::MdbxDurableRecordStore base(opt, Mode::CreateOnly), fork(other, Mode::CreateOnly);
+        const auto batch = initial_batch("seed");
+        auto bigger = batch;
+        bigger.appends.push_back(make_record({attempt, 2, batch.appends[1].content_digest}, 10));
+        require(base.append_batch(batch) == Write::Committed && fork.append_batch(bigger) == Write::Committed,
+            "orphan record control seed refused");
+        const auto key = std::string{"R\0\x07" "attempt", 10} + std::string(7, '\0') + '\x02';
+        copy_record_row(other, opt, key);
+        copy_record_row(other, opt, "S", "_dr_meta_exp1");
+        require(base.capture_frontier().status == Read::Found && base.read_exact({workflow, 1}).status == Read::Found,
+            "orphan control did not pass row counts and an unrelated point read");
+        const auto recovered = base.recover_journal(request);
+        require(recovered.status == Recover::Corrupt && !recovered.evidence,
+            "audit accepted an orphan row despite matching state counts");
+    }
+    {
+        const auto opt = options(root / "duplicate-ordinal.mdbx");
+        const auto other = options(root / "duplicate-ordinal-fork.mdbx");
+        ex::MdbxDurableRecordStore base(opt, Mode::CreateOnly), fork(other, Mode::CreateOnly);
+        require(base.append_batch(initial_batch("a")) == Write::Committed &&
+            base.append_batch(write_batch(base, "b")) == Write::Committed &&
+            fork.append_batch(initial_batch("b")) == Write::Committed, "ordinal control seed refused");
+        copy_record_row(other, opt, std::string{"B\0\x01" "b", 4}, "_dr_receipts_exp1");
+        require(base.capture_frontier().status == Read::Found, "ordinal control did not pass state counts");
+        const auto recovered = base.recover_journal(request);
+        require(recovered.status == Recover::Corrupt && !recovered.evidence,
+            "audit accepted duplicate ordinals or a non-covering receipt");
+    }
 }
 
 void indeterminate_acknowledgment(const std::filesystem::path& root) {
@@ -403,6 +529,12 @@ void concurrent_snapshot(const std::filesystem::path& root) {
         const auto live = db.lookup_commit(second.id);
         require(live.status == Read::NotFound ||
             (live.commit && live.commit->ordered_records.size() == 3), "reader saw a partial publication");
+        const auto recovery = db.recover_journal({opt.identity, {workflow, attempt, authority}});
+        require(recovery.status == Recover::Complete && recovery.evidence && recovery.evidence->anchor &&
+            ((recovery.evidence->committed_batches == 1 && recovery.evidence->committed_records == 3 &&
+                recovery.evidence->anchor->batch == first.id) ||
+             (recovery.evidence->committed_batches == 2 && recovery.evidence->committed_records == 6 &&
+                recovery.evidence->anchor->batch == second.id)), "audit returned a mixed concurrent cut");
     }
     require(writer.get() == Write::Committed && db.lookup_commit(second.id).status == Read::Found,
         "writer did not publish the concurrent batch");
@@ -453,6 +585,9 @@ void reader_exhaustion(const std::filesystem::path& root) {
             require(db.read_exact({workflow, 1}).status == Read::Unavailable &&
                 db.lookup_commit({scope, "unavailable"}).status == Read::Unavailable,
                 "reader exhaustion was converted to authoritative absence");
+            const auto recovery = db.recover_journal({opt.identity, {workflow, attempt, authority}});
+            require(recovery.status == Recover::Unavailable && !recovery.evidence,
+                "reader exhaustion produced complete recovery evidence");
         });
         independent.get();
     } catch (...) {
@@ -544,6 +679,10 @@ int child(const std::filesystem::path& root, std::string_view mode) {
         require(count <= 1, "two writers won same expected heads");
         const auto head = db.head(workflow);
         require(head.head && head.head->next_sequence == (count ? 3 : 1), "partial process mutation");
+        const auto report = db.recover_journal({opt.identity, {workflow, attempt, authority}});
+        require(report.status == Recover::Complete && report.evidence &&
+            report.evidence->committed_batches == count && report.evidence->committed_records == count * 3 &&
+            static_cast<bool>(report.evidence->anchor) == (count != 0), "fresh process recovery coverage differs");
         std::cout << count << '\n';
         return 0;
     }
@@ -591,6 +730,8 @@ int main(int argc, char** argv) try {
     malformed_rows(root);
     inconsistent_sealed_rows(root);
     historical_guard_evidence(root);
+    recovery_audit(root);
+    recovery_orphan_and_ordinal_controls(root);
     indeterminate_acknowledgment(root);
     bounded_refusals(root);
     concurrent_snapshot(root);

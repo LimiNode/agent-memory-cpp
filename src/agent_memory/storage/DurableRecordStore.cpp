@@ -1,4 +1,5 @@
 #include "DurableRecordStore.hpp"
+#include "DurableRecordRecoveryInternal.hpp"
 
 #include <agent_memory/domain/Sha256.hpp>
 
@@ -118,6 +119,107 @@ bool operator==(const QualifiedRecordDigest& a, const QualifiedRecordDigest& b) 
     return a.profile == b.profile && a.algorithm == b.algorithm && a.bytes == b.bytes;
 }
 
+namespace detail {
+
+RecordRecoveryStatus recover_status(RecordReadStatus status) noexcept {
+    switch(status) {
+    case RecordReadStatus::BudgetExhausted: return RecordRecoveryStatus::BudgetExhausted;
+    case RecordReadStatus::Corrupt: return RecordRecoveryStatus::Corrupt;
+    case RecordReadStatus::IncompatibleProfile: return RecordRecoveryStatus::IncompatibleProfile;
+    case RecordReadStatus::UnsupportedDigest: return RecordRecoveryStatus::UnsupportedDigest;
+    case RecordReadStatus::ForeignStore: return RecordRecoveryStatus::ForeignStore;
+    case RecordReadStatus::InvalidRequest: return RecordRecoveryStatus::InvalidRequest;
+    case RecordReadStatus::Unavailable: return RecordRecoveryStatus::Unavailable;
+    default: return RecordRecoveryStatus::Incomplete;
+    }
+}
+
+RecordRecoveryAudit::RecordRecoveryAudit(const RecordRecoveryRequest& request, const ScopeId& scope)
+    : m_request(request) {
+    if(!is_valid_record_store_identity(request.store) || request.allowed_streams.size() > 1024 ||
+        request.max_records > kMaxCount || request.max_batches > kMaxCount ||
+        request.max_work_items > kMaxCount || request.max_work_bytes > kMaxBytes)
+        throw RecordRecoveryFailure{RecordRecoveryStatus::InvalidRequest};
+    m_heads.reserve(request.allowed_streams.size());
+    m_last_guard_ordinal.resize(request.allowed_streams.size());
+    for(const auto& id : request.allowed_streams) {
+        if(id.scope.value() != scope.value() || !valid_name(id.name) ||
+            !m_stream_positions.emplace(id.name, m_heads.size()).second)
+            throw RecordRecoveryFailure{RecordRecoveryStatus::InvalidRequest};
+        m_heads.push_back({id, 1, std::nullopt});
+    }
+}
+
+std::size_t RecordRecoveryAudit::stream_position(const RecordStreamId& stream) const {
+    const auto position = m_stream_positions.find(stream.name);
+    if(position == m_stream_positions.end() || !(m_heads[position->second].stream == stream))
+        throw RecordRecoveryFailure{RecordRecoveryStatus::UnexpectedStream};
+    return position->second;
+}
+
+void RecordRecoveryAudit::begin_commit(const RecordCommit& commit) {
+    if(m_current || commit.publication_ordinal != m_batches + 1U || commit.ordered_records.empty())
+        throw RecordRecoveryFailure{RecordRecoveryStatus::Corrupt};
+    if(m_batches == m_request.max_batches || commit.ordered_records.size() > m_request.max_records - m_records)
+        throw RecordRecoveryFailure{RecordRecoveryStatus::BudgetExhausted};
+    for(const auto& guard : commit.expected_heads) {
+        const auto position = stream_position(guard.stream);
+        const auto& head = m_heads[position];
+        if(m_last_guard_ordinal[position] == commit.publication_ordinal || head.next_sequence != guard.next_sequence ||
+            !(head.last_digest == guard.last_digest))
+            throw RecordRecoveryFailure{RecordRecoveryStatus::Corrupt};
+        m_last_guard_ordinal[position] = commit.publication_ordinal;
+    }
+    m_current = &commit;
+    m_member_index = 0;
+}
+
+void RecordRecoveryAudit::accept_member(const StoredRecord& record) {
+    const auto& member = record.membership;
+    const auto& envelope = record.envelope;
+    const auto position = stream_position(envelope.ref.stream);
+    auto& head = m_heads[position];
+    if(!m_current || m_member_index >= m_current->ordered_records.size() ||
+        !(envelope.ref == m_current->ordered_records[m_member_index]) || !(member.batch == m_current->batch) ||
+        member.record_index != m_member_index || member.record_count != m_current->ordered_records.size() ||
+        m_last_guard_ordinal[position] != m_current->publication_ordinal || envelope.ref.sequence != head.next_sequence ||
+        envelope.ref.sequence == kMaxOrdinal || !(envelope.predecessor == head.last_digest))
+        throw RecordRecoveryFailure{RecordRecoveryStatus::Corrupt};
+    if(head.next_sequence == 1) ++m_nonempty_heads;
+    ++head.next_sequence;
+    head.last_digest = envelope.content_digest;
+    ++m_member_index;
+    ++m_records;
+}
+
+void RecordRecoveryAudit::finish_commit() {
+    if(!m_current || m_member_index != m_current->ordered_records.size())
+        throw RecordRecoveryFailure{RecordRecoveryStatus::Corrupt};
+    ++m_batches;
+    m_last = m_current;
+    m_current = nullptr;
+}
+
+void RecordRecoveryAudit::check_head(const RecordStreamHead& observed) const {
+    const auto& verified = m_heads[stream_position(observed.stream)];
+    if(observed.next_sequence != verified.next_sequence || !(observed.last_digest == verified.last_digest))
+        throw RecordRecoveryFailure{RecordRecoveryStatus::Corrupt};
+}
+
+void RecordRecoveryAudit::check_coverage(std::uint64_t frontier, std::size_t physical_records,
+                                         std::size_t physical_nonempty_heads) const {
+    if(m_current || m_batches != frontier || m_records != physical_records || m_nonempty_heads != physical_nonempty_heads)
+        throw RecordRecoveryFailure{RecordRecoveryStatus::Corrupt};
+}
+
+VerifiedRecordRecovery RecordRecoveryAudit::finish(RecordFrontier frontier) && {
+    auto anchor = m_last ? std::optional<RecordHistoricalFrontier>(
+        RecordHistoricalFrontier{m_request.store, m_last->batch, m_last->publication_ordinal}) : std::nullopt;
+    return {m_request.store, std::move(frontier), std::move(anchor), std::move(m_heads), m_records, m_batches};
+}
+
+} // namespace detail
+
 QualifiedRecordDigest digest_record_payload(RecordPayloadProfile profile, ByteView payload) {
     if(!valid_profile(profile) || (payload.size != 0 && !payload.data) || payload.size > kMaxBytes) {
         throw std::invalid_argument("invalid record payload digest input");
@@ -197,6 +299,65 @@ InMemoryDurableRecordStore::InMemoryDurableRecordStore(RecordStoreOptions option
 }
 
 InMemoryDurableRecordStore::~InMemoryDurableRecordStore() = default;
+
+RecordRecoveryResult InMemoryDurableRecordStore::recover_journal(const RecordRecoveryRequest& request) const {
+    using Status = RecordRecoveryStatus;
+    try {
+        detail::RecordRecoveryAudit audit(request, m_impl->m_options.scope);
+        const auto identity = m_impl->check_identity(request.store);
+        if(identity != RecordReadStatus::Found) return {detail::recover_status(identity), std::nullopt};
+        std::lock_guard<std::mutex> lock(m_impl->m_mutex);
+        auto items = request.max_work_items;
+        auto bytes = request.max_work_bytes;
+        const auto charge = [&](std::size_t amount) {
+            if(!items || amount > bytes) throw detail::RecordRecoveryFailure{Status::BudgetExhausted};
+            --items;
+            bytes -= amount;
+        };
+        charge(sizeof(m_impl->m_ordinal));
+        if(m_impl->m_commits.size() > request.max_batches || m_impl->m_record_count > request.max_records ||
+            m_impl->m_commits.size() > items)
+            return {Status::BudgetExhausted, std::nullopt};
+        std::vector<const RecordCommit*> ordered(m_impl->m_commits.size(), nullptr);
+        for(const auto& item : m_impl->m_commits) {
+            const auto& commit = item.second.commit;
+            charge(item.second.charge);
+            const auto ordinal = commit.publication_ordinal;
+            if(!ordinal || ordinal > ordered.size() || ordered[ordinal - 1U])
+                return {Status::Corrupt, std::nullopt};
+            ordered[ordinal - 1U] = &commit;
+        }
+        for(const auto* commit : ordered) {
+            audit.begin_commit(*commit);
+            for(const auto& ref : commit->ordered_records) {
+                const auto* stream = m_impl->find_stream(ref.stream.name);
+                if(!stream) return {Status::Corrupt, std::nullopt};
+                const auto member = stream->find(ref.sequence);
+                if(member == stream->end() || member->second.ordinal != commit->publication_ordinal)
+                    return {Status::Corrupt, std::nullopt};
+                charge(member->second.charge);
+                // R1 has immutable in-memory rows already digest-checked at admission.
+                audit.accept_member(member->second.record);
+            }
+            audit.finish_commit();
+        }
+        std::size_t records = 0;
+        for(const auto& item : m_impl->m_streams) {
+            const auto& tail = item.second.rbegin()->second.record.envelope;
+            const RecordStreamHead current{tail.ref.stream, tail.ref.sequence + 1U, tail.content_digest};
+            charge(target_charge(current));
+            records += item.second.size();
+            audit.check_head(current);
+        }
+        audit.check_coverage(m_impl->m_ordinal, records, m_impl->m_streams.size());
+        return {Status::Complete,
+            std::move(audit).finish(make_frontier(m_impl->m_identity, m_impl->m_ordinal))};
+    } catch(const detail::RecordRecoveryFailure& failure) {
+        return {failure.status, std::nullopt};
+    } catch(const std::bad_alloc&) {
+        return {Status::BudgetExhausted, std::nullopt};
+    }
+}
 
 RecordHeadResult InMemoryDurableRecordStore::head(const RecordStreamId& id,
     const RecordReadLimits& limits) const {
