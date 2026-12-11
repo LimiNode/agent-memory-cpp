@@ -3,6 +3,8 @@
 
 The OLD fixture uses the declared original flat-v1 physical schema, not an OLD
 library binary. No data migration or OLD-binary upgrade compatibility is claimed.
+Windows worktree markers on WSL require the default /mnt/<drive> layout;
+custom mount roots are outside this runner's supported profile.
 """
 from __future__ import annotations
 
@@ -10,8 +12,10 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +24,62 @@ import tempfile
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def running_under_wsl(environment=None) -> bool:
+    if os.name == "nt":
+        return False
+    environment = os.environ if environment is None else environment
+    if environment.get("WSL_INTEROP") or environment.get("WSL_DISTRO_NAME"):
+        return True
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8").lower()
+    except OSError:
+        return False
+
+
+def translate_gitdir(raw: str, *, wsl=None) -> str:
+    raw = raw.strip().replace("\\", "/")
+    if wsl is None:
+        wsl = running_under_wsl()
+    if wsl and re.match(r"^[A-Za-z]:/", raw):
+        return "/mnt/" + raw[0].lower() + raw[2:]
+    return raw
+
+
+def git_environment(source: Path) -> dict[str, str]:
+    """Resolve a worktree .git marker for native and WSL execution."""
+    environment = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        environment.pop(key, None)
+    marker = source / ".git"
+    if not marker.is_file():
+        return environment
+    line = marker.read_text(encoding="utf-8").strip()
+    prefix = "gitdir:"
+    if not line.lower().startswith(prefix):
+        return environment
+    wsl = running_under_wsl()
+    raw_source = line[len(prefix):]
+    raw = translate_gitdir(raw_source, wsl=wsl)
+    # A foreign drive marker must not be resolved as a relative POSIX path.
+    windows_marker = bool(re.match(r"^[A-Za-z]:/", raw_source.strip().replace("\\", "/")))
+    if windows_marker and not wsl and os.name != "nt":
+        raise ValueError("Windows worktree marker is unsupported on this host")
+    git_dir = Path(raw)
+    if not git_dir.is_absolute():
+        git_dir = (marker.parent / git_dir).resolve()
+    environment["GIT_DIR"] = str(git_dir)
+    environment["GIT_WORK_TREE"] = str(source)
+    return environment
+
+
+def git_output(source: Path, *arguments: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(source), *arguments],
+        text=True,
+        env=git_environment(source),
+    ).strip()
 
 
 def require_failure_diagnostic(stderr: str, expected: str) -> None:
@@ -51,9 +111,9 @@ def main() -> int:
         "old_schema_reference_commit": "3e21501be41c165a900bd203c494784d3d5bbcba",
         "old_schema": "canonical_flat_storage.v1",
         "new_schema": "canonical_flat_storage.v2.be64x2.envelope_sha256",
-        "source_commit": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip(),
-        "dependencies_tree": subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD:external"], text=True).strip(),
-        "source_dirty": bool(subprocess.check_output(["git", "-C", str(source), "status", "--porcelain"], text=True).strip()),
+        "source_commit": git_output(source, "rev-parse", "HEAD"),
+        "dependencies_tree": git_output(source, "rev-parse", "HEAD:external"),
+        "source_dirty": bool(git_output(source, "status", "--porcelain")),
         "platform": platform.platform(), "byte_order": sys.byteorder,
         "executable_sha256": digest(executable),
         "fixture_source_sha256": digest(source / "tests/infrastructure/mdbx/numeric_storage_conformance.cpp"),
