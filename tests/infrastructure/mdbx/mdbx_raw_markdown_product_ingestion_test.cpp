@@ -76,6 +76,9 @@ void check_operation_read(
         preflight_store_options<MdbxResourceManifestStorageOptions>(context));
     MdbxResourceArtifactBindingStore joins(
         preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
+    auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
+    catalog_options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog(catalog_options);
     auto index_options = preflight_store_options<MdbxPersistentLexicalIndexOptions>(context);
     std::array<std::uint8_t, 16> epoch{};
     epoch[0] = 81;
@@ -92,13 +95,9 @@ void check_operation_read(
         revision.generation, unit.revision, original.version, std::move(indexed_terms)};
     const std::map<KnowledgeUnitId, FlatLexicalUnitInput> expected_publication{{id, publication}};
     lexical.upsert(publication);
-    auto hydration = preflight_store_options<MdbxAuthoritativeArticleHydrationOptions>(context);
-    hydration.raw_cas_root = cas;
-    hydration.expected_manifest_schema_id =
-        "agent_memory.m0_resource_importer.raw_chunks_original@raw_catalog_test";
-    MdbxAuthoritativeArticleHydrator hydrator(hydration);
     ProjectionAwareLexicalRetrieverOptions admission;
-    admission.expected_manifest_schema_id = hydration.expected_manifest_schema_id;
+    admission.expected_manifest_schema_id =
+        "agent_memory.m0_resource_importer.raw_chunks_original@raw_catalog_test";
     PersistentLexicalCandidateOptions rank;
     rank.scoring = PersistentLexicalScoring::Bm25;
 
@@ -113,8 +112,17 @@ void check_operation_read(
     expect(point && point->body == expected_bytes, "same-T0 point read did not return Original");
     const auto matching = PersistentLexicalReadAccess::capture_matching_publication(
         lexical, read, expected_publication, 16384);
+    const auto wanted = tokenizer.tokenize("authoritative").tokens;
+    const auto matching_selected = PersistentLexicalReadAccess::capture_matching_selected_publication(
+        lexical, read, expected_publication, wanted, 16384);
     expect(matching && matching->index.find_unit_stats(id),
            "reference capture did not accept the independently rebuilt publication");
+    expect(matching_selected && matching_selected->find_unit_stats(id) &&
+               matching_selected->collection_stats().total_token_count ==
+                   matching->index.collection_stats().total_token_count &&
+               matching_selected->work.postings_constructed == 1 &&
+               matching_selected->work.decoded_rows == 1,
+           "strict B1 did not preserve collection statistics and only requested postings");
     bool budget_refused = false;
     try {
         static_cast<void>(PersistentLexicalReadAccess::capture_matching_publication(
@@ -123,14 +131,23 @@ void check_operation_read(
         budget_refused = true;
     }
     expect(budget_refused, "zero lexical payload budget must refuse before replay");
+    bool construction_refused = false;
+    try {
+        static_cast<void>(PersistentLexicalReadAccess::capture_matching_selected_publication(
+            lexical, read, expected_publication, wanted, 16384, 0));
+    } catch(const ProjectionAwareLexicalRetrievalBudgetExceeded&) {
+        construction_refused = true;
+    }
+    expect(construction_refused, "zero construction budget accepted matching postings");
     const auto manifest = ResourceManifestReadAccess::find_bounded(
         manifests, revision.resource_id, read, 16384, 16);
     expect(manifest && manifest->revision.generation == revision.generation &&
                manifest->revision.body_digest &&
                manifest->revision.body_digest->bytes == revision.body_digest.bytes,
            "same-T0 manifest did not bind the exact resource revision");
-    const auto window = score_selected_persistent_lexical_window(
-        lexical, read, RetrievalQuery{"authoritative", std::nullopt, 1, {}}, tokenizer, rank);
+    const auto window = score_authorized_selected_reference_window(
+        lexical, read, expected_publication, 16384,
+        RetrievalQuery{"authoritative", std::nullopt, 1, {}}, tokenizer, rank, {id}, {64, 4});
     expect(window.completeness == PersistentLexicalCandidateCompleteness::Complete &&
                window.candidates.size() == 1,
            "same-T0 persistent candidate window was not complete");
@@ -141,20 +158,20 @@ void check_operation_read(
     expect(admitted.freshness == RevisionBoundFreshness::Current && admitted.knowledge_unit_id == id &&
                admitted.source && admitted.source->resource_revision,
            "same-T0 canonical admission lost the persistent source");
-    const auto join = joins.find_in_transaction(*admitted.source->resource_revision, read);
-    expect(join.has_value(), "same-T0 proof did not find the typed join");
+    RawMarkdownSourceBudget source_budget{16384, 1, expected_bytes.size(), expected_bytes.size()};
+    auto source_plan = RawMarkdownSourceReadAccess::prepare(
+        scope, "raw_catalog_test", {admitted}, joins, catalog, read, source_budget);
+    expect(source_plan.status == RawMarkdownSourceStatus::Ready && source_plan.plan,
+           "same-T0 bounded join/catalog did not prepare exact source evidence");
     read.commit();
 
-    // The existing hydrator runs its own metadata checks around the CAS read.
-    // Successful bytes remain private until the same-environment comparison.
-    const auto verified = hydrator.hydrate({hit.identity, scope, admitted.source->excerpt,
-                                          admitted.source->resource_revision, std::nullopt, 16384});
+    const auto verified = RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*source_plan.plan));
+    // Test the conservative T1 witness before observing the verified output.
     auto final_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     expect(t0 != 0 && t0 == mdbx_txn_id(final_read.handle()) &&
-               verified.status == AuthoritativeArticleHydrationStatus::Hydrated &&
-               verified.artifact_binding_id == join->artifact_binding_id &&
-               verified.source_revision_id == join->source_revision_id &&
-               verified.bytes == expected_bytes,
+               verified.status == RawMarkdownSourceStatus::Ready &&
+               verified.opened_objects == 1 && verified.object_bytes_read == expected_bytes.size() &&
+               verified.bytes == std::vector<std::string>{expected_bytes},
            "stable composition did not retain the exact typed source evidence");
     final_read.commit();
 
@@ -168,7 +185,9 @@ void check_operation_read(
     const auto wrong_token_window = PersistentLexicalReadAccess::capture(lexical, wrong_token_read);
     expect(wrong_token_window.index.find_unit_stats(id) &&
                !PersistentLexicalReadAccess::capture_matching_publication(
-                   lexical, wrong_token_read, expected_publication, 16384),
+                   lexical, wrong_token_read, expected_publication, 16384) &&
+               !PersistentLexicalReadAccess::capture_matching_selected_publication(
+                   lexical, wrong_token_read, expected_publication, wanted, 16384),
            "correct membership and length cannot qualify a wrong term frequency");
     wrong_token_read.commit();
     expect(lexical.erase(id), "version control did not clear the lexical row");
@@ -177,7 +196,9 @@ void check_operation_read(
     lexical.upsert(wrong_version);
     auto wrong_version_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     expect(!PersistentLexicalReadAccess::capture_matching_publication(
-               lexical, wrong_version_read, expected_publication, 16384),
+               lexical, wrong_version_read, expected_publication, 16384) &&
+           !PersistentLexicalReadAccess::capture_matching_selected_publication(
+               lexical, wrong_version_read, expected_publication, wanted, 16384),
            "same unit ID and tokens cannot qualify a different Original version");
     wrong_version_read.commit();
     expect(lexical.erase(id), "publication gap control did not clear the version mutant");
