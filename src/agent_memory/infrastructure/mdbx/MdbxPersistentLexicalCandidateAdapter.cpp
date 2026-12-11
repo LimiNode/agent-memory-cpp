@@ -83,8 +83,14 @@ std::vector<Token> query_tokens(
     const RetrievalQuery& query,
     ITokenizer& tokenizer,
     std::size_t max_query_terms,
-    PersistentLexicalCandidateResponse& response
+    PersistentLexicalCandidateResponse& response,
+    std::size_t max_query_bytes = std::numeric_limits<std::size_t>::max()
 ) {
+    if(query.text.size() > max_query_bytes) {
+        response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
+        response.diagnostic = "persistent lexical raw query budget exceeded";
+        return {};
+    }
     if(query.limit == 0 || !query.has_text() || !query.metadata_filters.empty()) {
         response.completeness = PersistentLexicalCandidateCompleteness::UnsupportedQuery;
         response.diagnostic = query.metadata_filters.empty()
@@ -328,18 +334,45 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_reference_lexic
 ) {
     validate_options(options);
     PersistentLexicalCandidateResponse response;
-    if(query.text.size() > limits.max_query_bytes) {
-        response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
-        response.diagnostic = "persistent lexical raw query budget exceeded";
-        return response;
-    }
-    const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response);
+    const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response,
+                                    limits.max_query_bytes);
     if(terms.empty()) return response;
     auto scored = score_terms(view.index, view.frontier, terms, options,
                               &eligible_ids, limits.max_posting_visits);
     if(scored.completeness != PersistentLexicalCandidateCompleteness::Complete)
         scored.candidates.clear();
     return scored;
+}
+
+PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_reference_window(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits
+) {
+    validate_options(options);
+    PersistentLexicalCandidateResponse response;
+    const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response,
+                                    limits.max_query_bytes);
+    if(terms.empty()) return response;
+    const auto view = PersistentLexicalReadAccess::capture_matching_selected_publication(
+        source, transaction, expected_publication, terms, max_lexical_payload_bytes,
+        limits.max_posting_visits);
+    if(!view) {
+        response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
+        response.diagnostic = "persistent lexical publication does not match the reference population";
+        return response;
+    }
+    response = score_terms(*view, view->frontier, terms, options,
+                           &eligible_ids, limits.max_posting_visits);
+    if(response.completeness != PersistentLexicalCandidateCompleteness::Complete)
+        response.candidates.clear();
+    return response;
 }
 
 std::optional<TokenId> mdbx_detail::SelectedPersistentLexicalView::find_token_id(

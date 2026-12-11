@@ -818,10 +818,16 @@ void test_selective_materialization(const std::filesystem::path& path) {
         MdbxPersistentLexicalIndex index{config};
         // Insertion order differs from posting order. Units 10 and 30 tie;
         // unit 40 contributes to N and average length but never matches rare.
-        index.upsert(unit(scope, 30, 1, "doc-thirty", {"common", "rare", "common", "rare"}));
-        index.upsert(unit(scope, 10, 1, "doc-ten", {"common", "rare", "common", "rare"}));
-        index.upsert(unit(scope, 20, 1, "doc-twenty", {"common", "background", "common", "background"}));
-        index.upsert(unit(scope, 40, 1, "doc-forty", {"background", "other", "background", "other", "background"}));
+        std::map<KnowledgeUnitId, FlatLexicalUnitInput> publication;
+        for(const auto& row : {
+            unit(scope, 30, 1, "doc-thirty", {"common", "rare", "common", "rare"}),
+            unit(scope, 10, 1, "doc-ten", {"common", "rare", "common", "rare"}),
+            unit(scope, 20, 1, "doc-twenty", {"common", "background", "common", "background"}),
+            unit(scope, 40, 1, "doc-forty", {"background", "other", "background", "other", "background"})
+        }) {
+            publication.emplace(row.unit_id, row);
+            index.upsert(row);
+        }
 
         const auto rare = compare(index, context, "rare", bm25);
         // Independent formula: N=4, DF=2, TF=2, length=4, total length=17.
@@ -887,6 +893,12 @@ void test_selective_materialization(const std::filesystem::path& path) {
                     "selective view omitted decoded work or materialized off-query postings");
         };
         inspect_rare(4, 17, original.size());
+        const auto strict_accepts = [&] {
+            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            return PersistentLexicalReadAccess::capture_matching_selected_publication(
+                index, read, publication, tokenizer.tokenize("rare").tokens, 16384).has_value();
+        };
+        require(strict_accepts(), "strict B1 refused one row per canonical unit");
 
         const auto off_query_row = [](std::string_view revision,
                                       std::initializer_list<std::string_view> tokens) {
@@ -904,6 +916,7 @@ void test_selective_materialization(const std::filesystem::path& path) {
         raw.insert_or_assign(key, identical);
         inspect_rare(5, 22, identical.size());
         require_same_window(rare, compare(index, context, "rare", bm25));
+        require(!strict_accepts(), "strict B1 accepted a repeated canonical publication");
 
         const auto rejected_by_both = [&](const std::string& bytes, const char* message) {
             raw.insert_or_assign(key, bytes);

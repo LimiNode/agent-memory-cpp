@@ -7,6 +7,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <map>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -80,12 +81,25 @@ struct PersistentLexicalReadAccess final {
     // publication set from this T0. The caller must bound and validate that set
     // against canonical population and exact Original source evidence. Empty
     // means absent/mismatched publication, not successful empty retrieval.
+    // Strict publication requires one persisted row per canonical member,
+    // even though historical compatible replay tolerates identical repeats.
     // max_payload_bytes is literal and checked before any lexical decode.
     [[nodiscard]] static std::optional<OwnedPersistentLexicalView> capture_matching_publication(
         const MdbxPersistentLexicalIndex& source,
         const mdbxc::Transaction& transaction,
         const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
         std::size_t max_payload_bytes);
+
+    // Same strict publication rule with B1: one admitted payload decode,
+    // then requested-term construction. There is no full replay first.
+    [[nodiscard]] static std::optional<SelectedPersistentLexicalView>
+    capture_matching_selected_publication(
+        const MdbxPersistentLexicalIndex& source,
+        const mdbxc::Transaction& transaction,
+        const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+        const std::vector<Token>& query_terms,
+        std::size_t max_payload_bytes,
+        std::uint64_t max_postings_constructed = std::numeric_limits<std::uint64_t>::max());
 
     [[nodiscard]] static SelectedPersistentLexicalView capture_selected(
         const MdbxPersistentLexicalIndex& source,
@@ -126,6 +140,19 @@ struct ReferenceLexicalScoringLimits final {
 // The response is private: diagnostics/scores are not safe to release.
 [[nodiscard]] PersistentLexicalCandidateResponse score_authorized_reference_lexical_window(
     const OwnedPersistentLexicalView& view,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
+
+// Product-reference composition of strict publication matching and B1 scoring.
+// The same admitted query terms restrict construction and drive scoring.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_reference_window(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
     const RetrievalQuery& query,
     ITokenizer& tokenizer,
     const PersistentLexicalCandidateOptions& options,
