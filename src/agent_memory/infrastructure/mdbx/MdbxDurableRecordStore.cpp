@@ -256,7 +256,7 @@ std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id)
         record.canonical_payload.size() + id_charge(id.scope, id.name) + 32;
 }
 std::size_t receipt_charge(const RecordCommit& receipt) noexcept {
-    auto result = id_charge(receipt.batch.scope, receipt.batch.name);
+    auto result = id_charge(receipt.batch.scope, receipt.batch.name) + sizeof(std::uint64_t);
     for (const auto& guard : receipt.expected_heads) result += head_charge(guard);
     for (const auto& record : receipt.ordered_records) result += ref_charge(record);
     return result;
