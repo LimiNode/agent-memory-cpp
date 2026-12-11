@@ -120,8 +120,8 @@ records #715 as the Functional Internal Canonical Durable Store integration,
 including the opt-in 65,537-admission bounded read/reopen/replay fixture.
 Optimized Current Serving remains HOLD: state-heavy fresh-process latency
 exceeds the unchanged gate and the full screen is incomplete. This does not
-close full P4-5; public API and deployment/release remain separately gated,
-with no activation against existing data.
+close full P4-5. The public API separately integrated through #732; deployment
+and release remain gated, with no activation against existing data.
 Its concrete [P4-0 physical contract](conversation-durable-physical-contract.md)
 and optional three-DBI manifest delta have a private P4-1 implementation, not a
 deployed schema or complete installed API; the full profile remains Planned.
@@ -316,6 +316,18 @@ memory profiles.
 ADELIA integration is a reference adapter, not a core dependency. Core stores
 durable cognitive records; the external runtime owns live cognition,
 scheduling, authority and execution.
+
+### Early Opt-in Runtime Core (proposed 2026-12-10)
+
+The [Runtime R0 proposal](early-runtime-core.md#dependency-dag-and-release-profiles)
+defines a separate development path for neutral immutable records, expected-head
+CAS, atomic batches and bounded exact/frontier reads. Binary, scoped identity
+and digest primitives suffice to start a reference conformance implementation.
+It does not depend on Conversation Core, BM25, ANN, graph, bi-temporal reasoning,
+or the full A-lane. A0/A1/A2/W0's original projections and runtime-readiness
+claims retain their own prerequisites. Raw Markdown and Normalized-First
+release profiles retain their existing scope. A production physical profile
+or release requires independent acceptance; no implementation is claimed here.
 
 ## Cross-Cutting Invariants
 

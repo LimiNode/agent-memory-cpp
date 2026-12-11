@@ -31,6 +31,20 @@ does not pass the Optimized Current gates, close formal P4-5, publish the
 durable API, authorize existing-data activation, migration or release, or
 resolve [#691](https://github.com/LimiNode/agent-memory-cpp/issues/691).
 
+## 2026-12-11 public API integration receipt
+
+The separate host adapter #732 merged as
+`27e3d241f139bac788809c0a0c2ebdba35a4b3cd`. The tree
+`c24d2552afb6e1d30e027d7eb462a327ee255fe7` is identical to the exact reviewed
+head `c9c31d181c558cac5f791192d14e2e999b12ff92`. [Source CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48672654403),
+[source Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48672654333),
+[main CI](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48688769756)
+and [main Packaging](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48688769583)
+passed. The proposal #718 was closed as implemented. The host lost-ack test
+terminates after the factory returns, not within the native commit. The
+three DBIs, witness2 and AMCE/AMXR remain unchanged. The public adapter is
+opt-in; this does not accept Optimized Current, P4-5, deployment or release.
+
 ## Historical proposal and evidence
 
 Owners: [Phase 4 plan](../conversation-durable-store-phase4-plan.md#ordered-slices-and-concrete-acceptance-fixtures),

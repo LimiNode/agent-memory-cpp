@@ -736,12 +736,12 @@ See the [foundation gate](audits/2026-11-foundation-closure.md).
 | NEW proposed | Three DBIs, private versioned witness/value/key framing, durable allocator/generation and collision-verifying source buckets |
 | DEFER | Portable cursor/export API, selected Current projection/checkpoints, migration/retention/erase, sync, SQLite, provider SDKs, runtime execution, generic knowledge/Managed Memory Blocks |
 
-The [separate public adapter candidate](conversation-durable-admission-v2-proposal.md#7-proposed-c17-public-factories)
+The [separate public adapter](conversation-durable-admission-v2-proposal.md#7-proposed-c17-public-factories), integrated in #732,
 provides a host-facing construction boundary over `IConversationImportSink`
 and the existing shared `MdbxStorageContext`, with bounded options and a
 borrowed `const IConversationHistory&` via the sink. Its strict create and
-compatible open do not change this physical grammar. Public qualification
-and release eligibility remain separate from the internal functional gate.
+compatible open do not change this physical grammar. The public integration
+is separate from internal functional, serving and release acceptance.
 Do not expose handles, DBI names or transactions through ingestion/domain APIs;
 do not allow public mutable append to bypass the source allocator/map.
 
