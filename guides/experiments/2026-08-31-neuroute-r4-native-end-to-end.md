@@ -139,7 +139,7 @@ format for this end-to-end benchmark.
 - Production selection remains forbidden until review and an independent host
   replay; no PR in this stack is merged.
 
-## 2026-12-07 — live-query single-seed route control
+## 2026-12-11 — live-query single-seed route control
 
 On baseline `aea038651054833d499c6dfe4208517ceb8cab1e`, the historical
 [materializer](../../tools/agent-memory-bench/materialize-neuroute-r4-native-end-to-end.py)
