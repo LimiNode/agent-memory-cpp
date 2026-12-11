@@ -1,4 +1,5 @@
 #include "ExactVectorIndex.hpp"
+#include "ExactNumericalPrimitivesInternal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,50 +28,11 @@ namespace agent_memory {
         }
 
         [[nodiscard]] double stable_inverse_norm(const Embedding& embedding) {
-            double scale = 0.0;
-            double scaled_sum = 1.0;
-            for(const auto value : embedding.values) {
-                const auto magnitude = std::abs(static_cast<double>(value));
-                if(magnitude == 0.0) {
-                    continue;
-                }
-                if(scale < magnitude) {
-                    const auto ratio = scale == 0.0 ? 0.0 : scale / magnitude;
-                    scaled_sum = 1.0 + scaled_sum * ratio * ratio;
-                    scale = magnitude;
-                } else {
-                    const auto ratio = magnitude / scale;
-                    scaled_sum += ratio * ratio;
-                }
-            }
-            if(scale == 0.0) {
-                return 0.0;
-            }
-            const auto norm = scale * std::sqrt(scaled_sum);
-            if(!std::isfinite(norm) || norm == 0.0) {
+            const auto norm = index_detail::stable_l2_norm(embedding);
+            if(!std::isfinite(norm)) {
                 throw std::overflow_error("ExactVectorIndex vector norm is not finite");
             }
-            return 1.0 / norm;
-        }
-
-        [[nodiscard]] double compensated_dot_product(
-            const Embedding& lhs,
-            const Embedding& rhs
-        ) noexcept {
-            double result = 0.0;
-            double compensation = 0.0;
-            for(std::size_t index = 0; index < lhs.values.size(); ++index) {
-                const auto product = static_cast<double>(lhs.values[index])
-                    * static_cast<double>(rhs.values[index]);
-                const auto next = result + product;
-                if(std::abs(result) >= std::abs(product)) {
-                    compensation += (result - next) + product;
-                } else {
-                    compensation += (product - next) + result;
-                }
-                result = next;
-            }
-            return result + compensation;
+            return norm == 0.0 ? 0.0 : 1.0 / norm;
         }
 
         [[nodiscard]] double wide_negative_squared_distance(
@@ -175,10 +137,9 @@ namespace agent_memory {
                         // The SIMD/scalar float dot product is not a safe
                         // cosine numerator: finite products can underflow to
                         // zero before the double inverse norms are applied.
-                        // Accumulate the cosine numerator in double for every
-                        // cosine query so tiny, mixed-scale and cancellation-
-                        // sensitive inputs retain their mathematical ordering.
-                        const auto dot = compensated_dot_product(
+                        // Keep the numerator in double until normalization.
+                        // Rounding to the public float score can still create ties.
+                        const auto dot = index_detail::compensated_dot_product(
                             query.embedding,
                             record.embedding
                         );
@@ -192,7 +153,7 @@ namespace agent_memory {
                         m_similarity.dot_product(query.embedding, record.embedding)
                     );
                     if(!std::isfinite(dot)) {
-                        dot = compensated_dot_product(query.embedding, record.embedding);
+                        dot = index_detail::compensated_dot_product(query.embedding, record.embedding);
                     }
                     score = checked_score(dot);
                     break;

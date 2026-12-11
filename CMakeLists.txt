@@ -2652,6 +2652,8 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE
         PATTERN "MdbxEpisodeDestinationInternal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
+        PATTERN "ExactCosineScoringInternal.hpp" EXCLUDE
+        PATTERN "ExactNumericalPrimitivesInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
