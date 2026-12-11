@@ -1407,6 +1407,13 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_recovery_artifact_holds_test
         COMMAND agent_memory_mdbx_recovery_artifact_holds_test
     )
+    add_executable(agent_memory_mdbx_recovery_storage_cohabitation_test
+        infrastructure/mdbx/mdbx_recovery_storage_cohabitation_test.cpp)
+    target_link_libraries(agent_memory_mdbx_recovery_storage_cohabitation_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_recovery_storage_cohabitation_test
+        COMMAND agent_memory_mdbx_recovery_storage_cohabitation_test)
+    set_tests_properties(agent_memory_mdbx_recovery_storage_cohabitation_test PROPERTIES TIMEOUT 90)
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME agent_memory_mdbx_recovery_artifact_holds_restart_test
             COMMAND ${Python3_EXECUTABLE}
