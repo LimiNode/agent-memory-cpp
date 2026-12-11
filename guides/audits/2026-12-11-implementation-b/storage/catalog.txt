@@ -1,0 +1,23 @@
+owned page=256 native_max_key=102
+short=Ok
+composite=144 ingest threw MDBXC error: Failed to insert or assign key-value pair: (-30781) MDBX_BAD_VALSIZE: Invalid size or alignment of key or data for target database, either invalid table name
+reopen threw MDBXC error: Failed to insert or assign key-value pair: (-30781) MDBX_BAD_VALSIZE: Invalid size or alignment of key or data for target database, either invalid table name
+attached page=4096 native_max_key=2022
+short=Ok
+composite=144 ingest=0
+reopened=Ok
+documents=64 matching_blocks=0 largest_new=4096 row_size=64
+documents=1024 matching_blocks=0 largest_new=65536 row_size=64
+documents=8192 matching_blocks=0 largest_new=524288 row_size=64
+first_intent_committed=1 stale_contender_accepted=1 original_replay_conflict=1 stored=second
+one length=254 point=Ok expected=1 got=1 enumeration=Ok single=Ok matches=1
+two length=254 point=Ok expected=2 got=2 enumeration=Ok single=Conflict matches=1
+one length=255 point=Ok expected=1 got=0 enumeration=NotFound single=NotFound matches=0
+two length=255 point=Ok expected=2 got=1 enumeration=Ok single=Ok matches=0
+one length=256 point=Ok expected=1 got=1 enumeration=Ok single=Ok matches=1
+two length=256 point=Ok expected=2 got=2 enumeration=Ok single=Conflict matches=1
+reopen length=254 point=Ok expected=2 got=2 enumeration=Ok single=Conflict matches=1
+reopen length=255 point=Ok expected=2 got=1 enumeration=Ok single=Ok matches=0
+reopen length=256 point=Ok expected=2 got=2 enumeration=Ok single=Conflict matches=1
+read_body streamed=2097152
+read_body_range streamed=1048576
