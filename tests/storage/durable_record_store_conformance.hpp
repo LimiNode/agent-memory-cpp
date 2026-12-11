@@ -76,19 +76,28 @@ inline void check_record_store_conformance(IDurableRecordStore& store, const Sco
         require(captured.status == Read::BudgetExhausted && !captured.frontier &&
             resolved.status == Read::BudgetExhausted && !resolved.frontier, "frontier output budget not enforced");
     }
+    auto invalid_limits = RecordReadLimits{};
+    invalid_limits.max_items = (std::numeric_limits<std::size_t>::max)();
+    require(store.capture_frontier(invalid_limits).status == Read::InvalidRequest &&
+        store.resolve_frontier(anchor, invalid_limits).status == Read::InvalidRequest,
+        "malformed limits were confused with budget exhaustion");
     require(store.capture_frontier({1, 8}).status == Read::Found, "frontier exact output budget refused");
     const auto historical = store.resolve_frontier(anchor, {1, 8});
     require(historical.status == Read::Found && historical.frontier &&
         store.read_exact(guard_update.appends.front().ref, {}, &*historical.frontier).status == Read::NotFound,
         "resolved anchor must identify an exact publication cut");
     auto wrong_anchor = anchor;
+    wrong_anchor.publication_ordinal = 0;
+    require(store.resolve_frontier(wrong_anchor, {0, 0}).status == Read::InvalidRequest,
+        "malformed anchor was masked by an insufficient output budget");
     wrong_anchor.publication_ordinal = 2;
     require(store.resolve_frontier(wrong_anchor).status == Read::InvalidFrontier,
         "known batch with wrong ordinal was accepted");
     wrong_anchor.store.incarnation.front() ^= 0x80;
     const QualifiedRecordRef foreign{wrong_anchor.store, original.ref};
     require(store.read_qualified(foreign).status == Read::ForeignStore &&
-        store.resolve_frontier(wrong_anchor).status == Read::ForeignStore, "another incarnation aliased the local history");
+        store.resolve_frontier(wrong_anchor, {0, 0}).status == Read::ForeignStore,
+        "another incarnation aliased the local history or was masked by output refusal");
     const auto read = store.read_qualified({identity, original.ref}, {}, &*historical.frontier);
     require(read.status == Read::Found && read.record &&
         read.record->envelope.canonical_payload == original.canonical_payload &&
