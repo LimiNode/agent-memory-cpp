@@ -37,7 +37,11 @@ int main(int argc, char** argv) try {
     ex::MdbxDurableRecordStore reopened(options, ex::RecordProfileOpenMode::ExistingOnly);
     const auto frontier = reopened.resolve_frontier({options.identity, batch_id, 1});
     if (!frontier.frontier) return 1;
-    const auto read = reopened.read_qualified({options.identity, ref}, {}, &*frontier.frontier);
+    const auto audit = reopened.recover_journal({options.identity, {stream}});
+    if (audit.status != am::RecordRecoveryStatus::Complete || !audit.evidence || !audit.evidence->anchor ||
+        !(*audit.evidence->anchor == am::RecordHistoricalFrontier{options.identity, batch_id, 1}) ||
+        audit.evidence->committed_records != 1 || audit.evidence->committed_batches != 1) return 1;
+    const auto read = reopened.read_qualified({options.identity, ref}, {}, &audit.evidence->frontier);
     return read.record && read.record->envelope.canonical_payload == payload ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

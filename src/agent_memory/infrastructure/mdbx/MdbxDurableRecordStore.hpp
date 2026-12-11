@@ -57,6 +57,8 @@ public:
         const RecordReadLimits& = {}) const override;
     [[nodiscard]] RecordRangeResult read_range(const RecordStreamId&, std::uint64_t,
         const RecordFrontier&, const RecordReadLimits& = {}) const override;
+    /// Audits one native read snapshot. The host owns exclusion/fencing for handoff.
+    [[nodiscard]] RecordRecoveryResult recover_journal(const RecordRecoveryRequest&) const;
 
 private:
     friend struct detail::MdbxRecordTestAccess;

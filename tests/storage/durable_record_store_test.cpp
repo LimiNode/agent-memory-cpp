@@ -485,10 +485,39 @@ void test_digest_primitive() {
     check(invalid, "null nonempty borrowed view rejected");
 }
 
+void test_complete_recovery_reference() {
+    using Recovery = am::RecordRecoveryStatus;
+    const am::RecordStoreIdentity identity{
+        {"reference", "local", "tests", "recovery", std::nullopt, am::ExternalObjectKey{"journal"}}, {2}};
+    am::RecordStoreOptions options{kScope};
+    options.identity = identity;
+    am::InMemoryDurableRecordStore store(options);
+    const am::RecordRecoveryRequest request{identity, {kAttempts, kAuthority, kWorkflow}};
+    const auto empty = store.recover_journal(request);
+    check(empty.status == Recovery::Complete && empty.evidence && !empty.evidence->anchor &&
+        empty.evidence->committed_records == 0 && empty.evidence->committed_batches == 0,
+        "empty audit was not a verified empty journal");
+    const auto proposal = start_batch(store, "opaque-batch");
+    check(store.append_batch(proposal) == Status::Committed, "recovery seed");
+    const auto result = store.recover_journal(request);
+    check(result.status == Recovery::Complete && result.evidence && result.evidence->anchor &&
+        result.evidence->anchor->batch == proposal.id && result.evidence->committed_records == 2 &&
+        result.evidence->committed_batches == 1 && result.evidence->stream_heads[1].stream == kAuthority &&
+        result.evidence->stream_heads[1].next_sequence == 1, "audit lost known original member or guard");
+    auto refused = request;
+    refused.max_work_items = 1;
+    const auto limited = store.recover_journal(refused);
+    check(limited.status == Recovery::BudgetExhausted && !limited.evidence, "truncated audit claimed evidence");
+    am::InMemoryDurableRecordStore unbound({kScope});
+    check(unbound.recover_journal(request).status == Recovery::IncompatibleProfile,
+        "unbound R1 produced qualified recovery evidence");
+}
+
 } // namespace
 
 int main() try {
     test_digest_primitive();
+    test_complete_recovery_reference();
     test_batch_membership_and_historical_reads();
     test_refusals_do_not_publish();
     test_quotas_and_concurrent_writers();

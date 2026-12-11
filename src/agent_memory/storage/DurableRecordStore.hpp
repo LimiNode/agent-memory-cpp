@@ -195,6 +195,39 @@ struct RecordFrontierResult final {
     std::optional<RecordFrontier> frontier;
 };
 
+enum class RecordRecoveryStatus {
+    Complete, Incomplete, BudgetExhausted, Corrupt, Unavailable,
+    InvalidRequest, ForeignStore, IncompatibleProfile, UnsupportedDigest, UnexpectedStream
+};
+
+/// A bounded audit of the entire logical journal, not a filter over these streams.
+/// Absence of an allowed stream is valid; the evidence then reports its empty head.
+struct RecordRecoveryRequest final {
+    RecordStoreIdentity store;
+    std::vector<RecordStreamId> allowed_streams;
+    std::size_t max_records = 1024;
+    std::size_t max_batches = 1024;
+    std::size_t max_work_items = 16384;
+    std::size_t max_work_bytes = 128U * 1024U * 1024U;
+};
+
+struct VerifiedRecordRecovery final {
+    RecordStoreIdentity store;
+    RecordFrontier frontier;
+    /// Only a nonempty verified history has a durable anchor.
+    std::optional<RecordHistoricalFrontier> anchor;
+    /// Includes empty heads, in the request's allowed_streams order.
+    std::vector<RecordStreamHead> stream_heads;
+    std::size_t committed_records = 0;
+    std::size_t committed_batches = 0;
+};
+
+struct RecordRecoveryResult final {
+    RecordRecoveryStatus status = RecordRecoveryStatus::InvalidRequest;
+    /// All-or-nothing evidence. The first audit profile has no continuation.
+    std::optional<VerifiedRecordRecovery> evidence;
+};
+
 /// \brief Neutral record operations. Scope/authority and semantic interpretation are host responsibilities.
 /// \note Buffer and limit ownership are explicit; results do not borrow store memory.
 /// Unknown payload schemas remain opaque. A valid digest is not evidence of authority,
@@ -275,6 +308,8 @@ public:
     [[nodiscard]] RecordRangeResult read_range(
         const RecordStreamId&, std::uint64_t first_sequence, const RecordFrontier&,
         const RecordReadLimits& = {}) const override;
+    /// Audits one in-memory cut. Does not confer a writer lease or allow effects.
+    [[nodiscard]] RecordRecoveryResult recover_journal(const RecordRecoveryRequest&) const;
 
 private:
     friend struct detail::RecordStoreTestAccess;
