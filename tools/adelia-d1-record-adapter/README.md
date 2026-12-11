@@ -66,7 +66,7 @@ cmake --build /path/to/build --config Release
 ctest --test-dir /path/to/build -C Release --output-on-failure
 ```
 
-The standalone CTest passed (1/1) in Windows x64 MinGW GCC 15.2.0 Release
+The first standalone CTest passed (1/1) in Windows x64 MinGW GCC 15.2.0 Release
 with Python 3.14.3, the relocated `49f6c7497e824394f0db337c06e63f8d7896c6f6`
 R2 package and the pinned ADELIA. The comparative fixture:
 
@@ -84,6 +84,23 @@ R2 package and the pinned ADELIA. The comparative fixture:
   acknowledgement. Independent reopen processes reconcile the retained fixed
   proposal (no append, provider, or tool on the recovery path). It also injects
   a returned uncertain outcome and verifies its adapter refuses to re-append.
+
+A separate MinGW Release replay passed 1/1 with adapter source
+`f1cdda58271c683b0b38829b7bf77a8b0e36cc8c`, relocated R2
+`79e80fa2f339e8d9ff43f495428aaaac7e7e7d20` (tree
+`f8fa783c64fba8e8e967b807efcf2e4229e1c5e5`), libmdbx `fc8b8e4`,
+mdbx-containers `b28ce3a` and the same ADELIA pin. SHA-256 of the installed
+static archive: `a76f6a11abfc10fc8dec448ee6957e4484d252f509c7069b8d2e0c73b03670e6`;
+fixture executable: `f2c3b5d587dcad43931d0156c7b4bb5ac3230db4b2f783b9a738b594a0cb6d61`.
+This is a new receipt, not a relabeling of the original run.
+
+At 256 members the current per-call ceilings compose to at most 258 calls:
+one capture, one receipt lookup and 256 exact reads. The default 16,384
+items and 128 MiB of work per call therefore permit up to 4,227,072 charged
+items and 32.25 GiB of charged work across a single reconciliation, not
+necessarily distinct physical bytes. A smaller meaningful end-to-end ceiling
+needs shared verified accounting or a batch read in one snapshot; do not
+report the per-call numbers as an aggregate service budget.
 
 Separately, on the unmodified ADELIA checkout and the same compiler,
 `adelia.d1_durable_protocol` and `adelia.fixed_workflow_recovery` passed (2/2).
