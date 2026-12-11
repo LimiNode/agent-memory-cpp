@@ -1,6 +1,8 @@
 #include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
 #include <mdbx_containers/common.hpp>
 
+#include "../../storage/durable_record_store_conformance.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -571,6 +573,11 @@ int main(int argc, char** argv) try {
     require(static_cast<bool>(std::getline(marker, label)) && label == "temporary mdbx record store test",
         "a fixture-owned directory is required");
     if (mode != "parity") return child(root, mode);
+    {
+        const auto conformance_options = options(root / "conformance.mdbx");
+        ex::MdbxDurableRecordStore conformance(conformance_options, Mode::CreateOnly);
+        am::test::check_record_store_conformance(conformance, scope, conformance_options.identity);
+    }
     parity(root);
     deleted_rows(root);
     malformed_rows(root);

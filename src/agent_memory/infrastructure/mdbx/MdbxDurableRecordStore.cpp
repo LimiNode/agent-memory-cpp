@@ -19,6 +19,7 @@ constexpr std::size_t kMaxCount = 1U << 20;
 constexpr std::size_t kMaxBytes = 512U * 1024U * 1024U;
 constexpr int kMaxKey = 1 + 2 + kMaxName + 8;
 constexpr auto kMaxOrdinal = (std::numeric_limits<std::uint64_t>::max)();
+constexpr std::size_t kFrontierOutputCharge = sizeof(std::uint64_t);
 using Digest = std::array<std::uint8_t, 32>;
 
 struct ReadFailure final { RecordReadStatus status; };
@@ -318,12 +319,9 @@ bool valid_limits(const RecordReadLimits& limits) noexcept {
         limits.max_output_bytes <= kMaxBytes && limits.max_work_bytes <= kMaxBytes;
 }
 
-constexpr std::size_t kFrontierWorkCharge = sizeof(std::uint64_t);
-
-bool valid_frontier_limits(const RecordReadLimits& limits) noexcept {
-    return valid_limits(limits) && limits.max_items != 0 &&
-        limits.max_output_bytes >= kFrontierWorkCharge && limits.max_work_items != 0 &&
-        limits.max_work_bytes >= kFrontierWorkCharge;
+bool allows_frontier_verification(const RecordReadLimits& limits) noexcept {
+    return limits.max_items != 0 && limits.max_output_bytes >= kFrontierOutputCharge &&
+        limits.max_work_items != 0 && limits.max_work_bytes != 0;
 }
 
 } // namespace
@@ -732,7 +730,7 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
             if (!store.accepts(record.ref.stream) || !record.ref.sequence || !valid_digest(record.content_digest) ||
                 (record.predecessor && !valid_digest(*record.predecessor)) || !guards.count(record.ref.stream.name))
                 return Status::InvalidRequest;
-            if (record.canonical_payload.size() > limits.max_record_bytes ||
+            if (record.ref.sequence == kMaxOrdinal || record.canonical_payload.size() > limits.max_record_bytes ||
                 !add_charge(charge, ref_charge(record.ref), limits.max_batch_bytes) ||
                 !add_charge(charge, record_charge(record, batch.id), limits.max_batch_bytes))
                 return Status::ResourceLimit;
@@ -900,7 +898,9 @@ ExactRecordResult MdbxDurableRecordStore::read_qualified(const QualifiedRecordRe
 
 RecordFrontierResult MdbxDurableRecordStore::capture_frontier(const RecordReadLimits& limits) const {
     const auto& store = *m_impl;
-    if (!valid_frontier_limits(limits)) return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
+    if (!valid_limits(limits)) return {};
+    if (!allows_frontier_verification(limits))
+        return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         Work work{limits.max_work_items, limits.max_work_bytes};
@@ -913,9 +913,10 @@ RecordFrontierResult MdbxDurableRecordStore::resolve_frontier(const RecordHistor
     const RecordReadLimits& limits) const {
     const auto& store = *m_impl;
     if (!is_valid_record_store_identity(ref.store) || !ref.publication_ordinal || !store.accepts(ref.batch) ||
-        !valid_frontier_limits(limits))
-        return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
+        !valid_limits(limits)) return {};
     if (!(ref.store == store.options.identity)) return refusal<RecordFrontierResult>(RecordReadStatus::ForeignStore);
+    if (!allows_frontier_verification(limits))
+        return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         Work work{limits.max_work_items, limits.max_work_bytes};
@@ -932,7 +933,7 @@ RecordFrontierResult MdbxDurableRecordStore::resolve_frontier(const RecordHistor
 RecordRangeResult MdbxDurableRecordStore::read_range(const RecordStreamId& stream, std::uint64_t first,
     const RecordFrontier& frontier, const RecordReadLimits& limits) const {
     const auto& store = *m_impl;
-    if (!store.accepts(stream) || !first || !valid_limits(limits)) return {};
+    if (!store.accepts(stream) || !first || first == kMaxOrdinal || !valid_limits(limits)) return {};
     const auto pin = match_frontier(frontier, store.instance);
     if (!pin) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
     return read_call<RecordRangeResult>([&] {

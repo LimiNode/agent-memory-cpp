@@ -125,6 +125,10 @@ refusal; a pin does not bypass current storage-integrity checks.
 
 Independent work operands bound visited rows and physical key/value bytes
 before copying or decoding. The output count/byte limits remain separate.
+Returning a frontier pin consumes one item and eight logical output bytes,
+matching the reference backend. Smaller output ceilings refuse without a pin;
+the actual work needed to verify that cut is backend-specific. Exact and range
+requests reject zero and `UINT64_MAX` positions before reading store state.
 Read range returns only owning results and can resume on the same pin;
 incomplete verification reports explicit exhaustion rather than tentative
 output. Temporary memory is bounded by the admitted single-row/receipt
