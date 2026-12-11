@@ -508,6 +508,14 @@ MdbxArtifactCatalog::MdbxArtifactCatalog(MdbxArtifactCatalogOptions options)
 
 MdbxArtifactCatalog::~MdbxArtifactCatalog() = default;
 
+const std::shared_ptr<MdbxStorageContext>& MdbxArtifactCatalog::storage_context() const noexcept {
+    return m_impl->context;
+}
+
+const std::string& MdbxArtifactCatalog::table_prefix() const noexcept {
+    return m_impl->prefix;
+}
+
 ArtifactCatalogResult MdbxArtifactCatalog::ingest(
     const ArtifactCatalogIngestRequest& request) {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
@@ -659,6 +667,15 @@ ArtifactCatalogResult MdbxArtifactCatalog::read_binding_in_transaction(
         return failure(ArtifactCatalogStatus::InvalidArgument,
                        "empty artifact binding id");
     std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return read_binding_for_hold(binding_id, transaction);
+}
+
+ArtifactCatalogResult MdbxArtifactCatalog::read_binding_for_hold(
+    const ArtifactBindingId& binding_id,
+    const mdbxc::Transaction& transaction
+) const {
+    // The overlay already owns a shared-context transaction. It must not take
+    // the catalog operation mutex while holding the MDBX writer lock.
     try {
         const auto record = m_impl->load_binding(binding_id, transaction);
         if(!record)
