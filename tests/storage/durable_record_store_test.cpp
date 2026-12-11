@@ -1,5 +1,7 @@
 #include <agent_memory/storage/DurableRecordStore.hpp>
 
+#include "durable_record_store_conformance.hpp"
+
 #include <array>
 #include <future>
 #include <iostream>
@@ -516,6 +518,10 @@ void test_complete_recovery_reference() {
 } // namespace
 
 int main() try {
+    am::RecordStoreOptions options{kScope};
+    options.identity = store_identity("conformance", 1);
+    am::InMemoryDurableRecordStore conformance(options);
+    am::test::check_record_store_conformance(conformance, kScope, *options.identity);
     test_digest_primitive();
     test_complete_recovery_reference();
     test_batch_membership_and_historical_reads();
