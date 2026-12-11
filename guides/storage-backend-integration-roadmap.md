@@ -136,6 +136,12 @@ SQLite look alike. SQLite is an alternative implementation of the same
 semantic contracts, not a reason to erase each backend's useful transaction and
 session model.
 
+The [Early Opt-in Runtime Core](early-runtime-core.md#r2-physical-feasibility-and-r4-boundary)
+adds a candidate coarse immutable-record batch operation, not a caller-owned
+transaction interface. Its optional MDBX feasibility slice reuses the existing
+context and owns one write transaction. No generic cross-DB/file atomicity, new
+production DBI allocation, or change to a specialized store follows from it.
+
 The storage backend integration layer is allowed to have backend-specific
 types. They live under optional infrastructure headers and factories, not under
 src/agent_memory/storage/ or the domain headers.

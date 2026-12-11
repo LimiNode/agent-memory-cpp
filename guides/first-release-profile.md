@@ -20,6 +20,10 @@ connectors. HTML, video and other acquisition artifacts may be retained or
 discarded according to the selected retention policy; they are not silently
 replaced by a synthetic search projection.
 
+The [Early Opt-in Runtime Core proposal](early-runtime-core.md#dependency-dag-and-release-profiles)
+has its own development and acceptance gates. It is not required by this
+Normalized-First profile or the Raw Markdown Technical Preview.
+
 The external capability comparison and the corresponding release/post-release
 decisions are recorded in
 [`ragflow-capability-and-release-roadmap.md`](ragflow-capability-and-release-roadmap.md).
