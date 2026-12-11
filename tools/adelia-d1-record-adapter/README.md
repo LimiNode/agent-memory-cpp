@@ -106,11 +106,49 @@ Separately, on the unmodified ADELIA checkout and the same compiler,
 `adelia.d1_durable_protocol` and `adelia.fixed_workflow_recovery` passed (2/2).
 Those tests used upstream backends, not this adapter.
 
-**Not qualified:** runtime/provider effect recovery, full upstream conformance
-suite over the adapter, ADELIA sessions with a pluggable store, general D1
-inputs, Linux/MSVC/sanitizers, power loss, production or release. At this pin,
+The upstream main pin above does not qualify pluggable ADELIA sessions. At that pin,
 `BoundedWorkflowSession` owns `LocalFileDurableStore` concretely and relies on
 its recovered record/batch counts. Substituting R3/B requires an ADELIA-owned
-injection seam for `head/read/append` **and** verified recovery/coverage
-evidence. Returning synthetic counts or pretending `reconcile` is full session
-recovery would not meet that contract.
+injection seam and verified recovery coverage. Returning synthetic counts or
+pretending `reconcile` is full session recovery would not meet that contract.
+
+## Opt-in bounded session restart candidate
+
+Enable `AGENT_MEMORY_EXPERIMENTAL_ADELIA_SESSION_STORAGE` and supply a clean
+checkout of the local ADELIA candidate `cce89143365adfeb375403c441394b9ff03afc70`
+(tree `b91fc250a40a510c63c1a2d9b9149b0b0885aedb`), not the upstream main pin.
+Use the relocated recovery package of Agent Memory `cb406f7c15bb528ef2fff4a02ffee09d5137dcb1`
+(tree `8a96466dbd103d04131cde656656ad5b95ae3bef`). The same build command above
+then runs the existing adapter fixture and a new process-level session fixture.
+The ADELIA candidate has not been published or merged; the default standalone
+build continues to use upstream ADELIA unchanged.
+
+`make_session_storage` owns one exact logical R2 journal. It translates the
+session's requested owner streams and count bounds into `recover_journal`.
+Both returned heads and the actual batch/record counts come from that one
+bounded audit, not from metadata totals or separate stream reads. Incomplete,
+corrupt, foreign or over-budget journals do not yield a ready storage owner.
+ADELIA still verifies paired native owner cuts and original D1 membership.
+The host must exclude all other writers to this logical journal during recovery
+and until session destruction; the adapter does not claim an expiring or
+cross-process fencing lease. Physical MDBX environment sharing is unrelated
+to that logical requirement.
+
+Windows x64 MinGW GCC 15.2.0 Release, Python 3.14.3, libmdbx `fc8b8e4`,
+mdbx-containers `b28ce3a`: targeted CTest **2/2** on these exact inputs. The
+relocated static archive SHA-256 was
+`98ee3be481af652b450cacc5600b9431fb68fba35a81216092a8c9b4d84d45a4`;
+session fixture executable SHA-256 was
+`2cb9a10c31b2644e45bfb86a0835f0eebd19d46a2fc6b03aead75ada0d461882`.
+The fixture runs the real `BoundedWorkflowSession` with an effect-free
+behavior and opaque binary input. Process exit immediately before the R2
+commit retains the exact InFlight cut; only an explicit Continue in a fresh
+process resumes the pure computation. Exit after commit but before the
+acknowledgement recovers Completed without running the behavior. Both paths
+match LocalFile owner bytes, digests and original membership: three verified
+batches, five records. A valid foreign-owner write makes session reopen refuse.
+
+**Not qualified:** external/provider effects or retries, full upstream D1
+conformance over the adapter, shared-writer recovery, a general aggregate
+reconciliation budget, Linux/MSVC/sanitizers for this session fixture, power
+loss, production or release. Process termination is not device failure evidence.

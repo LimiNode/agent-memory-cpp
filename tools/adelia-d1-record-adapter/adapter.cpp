@@ -1,5 +1,9 @@
 #include "adapter.hpp"
 
+#if defined(AGENT_MEMORY_EXPERIMENTAL_ADELIA_SESSION_STORAGE)
+#include "session_storage.hpp"
+#endif
+
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -301,5 +305,94 @@ Reconciliation Adapter::reconcile(const d1::DurableBatch& proposal) const try {
 } catch (const Refusal&) {
     return Reconciliation::EvidenceUnavailable;
 }
+
+#if defined(AGENT_MEMORY_EXPERIMENTAL_ADELIA_SESSION_STORAGE)
+namespace {
+
+namespace integration = adelia::integration;
+
+class VerifiedSessionStorage final : public integration::SessionStorage {
+public:
+    VerifiedSessionStorage(std::unique_ptr<am::experimental::MdbxDurableRecordStore> store,
+        am::ScopeId scope, am::RecordStoreIdentity identity, am::RecordReadLimits limits)
+        : m_store(std::move(store)), m_scope(std::move(scope)), m_identity(std::move(identity)),
+          m_limits(limits), m_adapter(*m_store, m_scope, m_identity, limits) {}
+
+    Result<integration::SessionStorageRecoveryEvidence> recover(
+        const integration::SessionStorageRecoveryRequest& request) override try {
+        using Evidence = integration::SessionStorageRecoveryEvidence;
+        using S = am::RecordRecoveryStatus;
+        if (m_adapter.requires_reconciliation())
+            return fail<Evidence>(FailureCode::backend_unavailable, "reopen the exact journal after uncertainty");
+        m_ready = false;
+        check_name(request.runtime_stream.value());
+        check_name(request.workflow_stream.value());
+        if (request.maximum_records > std::numeric_limits<std::size_t>::max() ||
+            request.maximum_batches > std::numeric_limits<std::size_t>::max())
+            return fail<Evidence>(FailureCode::budget_exceeded, "session population exceeds adapter domain");
+        const am::RecordStreamId runtime{m_scope, request.runtime_stream.value()};
+        const am::RecordStreamId workflow{m_scope, request.workflow_stream.value()};
+        const auto verified = m_store->recover_journal({m_identity, {runtime, workflow},
+            static_cast<std::size_t>(request.maximum_records), static_cast<std::size_t>(request.maximum_batches),
+            m_limits.max_work_items, m_limits.max_work_bytes});
+        switch (verified.status) {
+            case S::Complete: break;
+            case S::Incomplete: return Result<Evidence>::success({});
+            case S::BudgetExhausted: return fail<Evidence>(FailureCode::budget_exceeded, "journal recovery budget exhausted");
+            case S::Unavailable: return fail<Evidence>(FailureCode::backend_unavailable, "journal recovery unavailable");
+            case S::InvalidRequest: return fail<Evidence>(FailureCode::invalid_argument, "invalid recovery request");
+            case S::UnsupportedDigest: case S::IncompatibleProfile:
+                return fail<Evidence>(FailureCode::schema_mismatch, "incompatible journal recovery profile");
+            case S::Corrupt: case S::ForeignStore: case S::UnexpectedStream:
+                return fail<Evidence>(FailureCode::validation_failed, "journal recovery evidence conflicts with session");
+        }
+        const auto& evidence = verified.evidence;
+        if (!evidence || !(evidence->store == m_identity) || evidence->stream_heads.size() != 2 ||
+            !(evidence->stream_heads[0].stream == runtime) || !(evidence->stream_heads[1].stream == workflow))
+            return fail<Evidence>(FailureCode::validation_failed, "recovery did not prove both exact session owner heads");
+        const auto make_head = [](const am::RecordStreamHead& source) {
+            return d1::DurableStreamHead{d1::DurableStreamId{source.stream.name},
+                source.next_sequence, to_d1(source.last_digest)};
+        };
+        auto result = Result<Evidence>::success({d1::RecoveryStatus::Complete,
+            make_head(evidence->stream_heads[0]), make_head(evidence->stream_heads[1]),
+            static_cast<std::uint64_t>(evidence->committed_batches),
+            static_cast<std::uint64_t>(evidence->committed_records)});
+        // The adapter does not independently refresh either head. The host's
+        // exclusive journal ownership keeps these reads on the verified cut.
+        m_ready = true;
+        return result;
+    } catch (const Refusal& failure) {
+        return fail<integration::SessionStorageRecoveryEvidence>(failure.code, failure.message);
+    }
+
+    Result<d1::ReadResult> read(const d1::ReadRequest& request) const override {
+        if (!m_ready) return fail<d1::ReadResult>(FailureCode::backend_unavailable, "session storage has not recovered");
+        return m_adapter.read(request);
+    }
+
+    Result<d1::MutationReceipt> append(const d1::DurableBatch& batch) override {
+        if (!m_ready) return fail<d1::MutationReceipt>(FailureCode::backend_unavailable, "session storage has not recovered");
+        return m_adapter.append(batch);
+    }
+
+private:
+    const std::unique_ptr<am::experimental::MdbxDurableRecordStore> m_store;
+    const am::ScopeId m_scope;
+    const am::RecordStoreIdentity m_identity;
+    const am::RecordReadLimits m_limits;
+    Adapter m_adapter;
+    bool m_ready = false;
+};
+
+} // namespace
+
+std::unique_ptr<adelia::integration::SessionStorage> make_session_storage(
+    std::unique_ptr<am::experimental::MdbxDurableRecordStore> store, am::ScopeId scope,
+    am::RecordStoreIdentity identity, am::RecordReadLimits limits) {
+    if (!store) throw std::invalid_argument("session storage requires an owned record store");
+    return std::make_unique<VerifiedSessionStorage>(std::move(store), std::move(scope), std::move(identity), limits);
+}
+#endif
 
 } // namespace adelia_d1_record_adapter
