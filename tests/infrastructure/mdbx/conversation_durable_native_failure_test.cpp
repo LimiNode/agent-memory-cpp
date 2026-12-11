@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <chrono>
@@ -75,6 +76,15 @@ void unsupported(Function operation, const char* message) {
     }
     throw std::runtime_error(message);
 }
+template<typename Function>
+void public_capacity_refusal(Function operation, const char* message) {
+    try { operation(); }
+    catch(const am::ConversationDurableProfileError& error) {
+        expect(error.code() == am::ConversationDurableProfileFailure::Incompatible, message);
+        return;
+    }
+    throw std::runtime_error(message);
+}
 
 class Cursor final {
 public:
@@ -127,6 +137,16 @@ struct Fixture final {
         cd::DurableOptions result(context, conversation().allocation_namespace, quotas(),
             {info.mi_geo.upper, info.mi_geo.grow});
         result.allow_initialize = initialize; result.other_profile_peak_dbis = host_dbis;
+        return result;
+    }
+    am::ConversationDurableProfileOptions public_options(std::uint64_t host_dbis = 0) const {
+        const auto internal = options(false, host_dbis);
+        const auto& q = internal.quotas;
+        am::ConversationDurableProfileOptions result{internal.allocation_namespace,
+            {q.conversations, q.entries, q.revisions_per_entry, q.canonical_bytes,
+                q.mapping_rows, q.mapping_bytes},
+            internal.map_policy.upper_bytes, internal.map_policy.growth_bytes};
+        result.other_profile_peak_dbis = host_dbis;
         return result;
     }
     Snapshot snapshot() const {
@@ -268,6 +288,8 @@ void readers_full_is_a_transaction_start_failure() {
     {
         const auto read_options = fixture.options();
         cd::MdbxConversationDurable store(read_options);
+        const auto profile = fixture.public_options();
+        const auto public_sink = am::open_mdbx_conversation_import_sink(fixture.context, profile);
         // Sticky TLS slots would let the calling thread reuse its old slot and
         // conceal exhaustion. Release it before independent native readers fill.
         const auto unregistered = mdbx_thread_unregister(fixture.env());
@@ -282,6 +304,10 @@ void readers_full_is_a_transaction_start_failure() {
                 "History read concealed reader-slot transaction-start failure");
             backend_failure([&] { cd::MdbxConversationDurable reopened(read_options); }, MDBX_READERS_FULL,
                 "Read-only profile open concealed reader-slot failure");
+            backend_failure([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, profile); },
+                MDBX_READERS_FULL, "Public open mislabeled native reader exhaustion");
+            backend_failure([&] { (void)public_sink->history().read_exact(access(), *original.ref); },
+                MDBX_READERS_FULL, "Public history mislabeled native reader exhaustion");
         }
         expect(fixture.snapshot() == before, "Reader-slot refusal changed rows/counters");
     }
@@ -294,6 +320,18 @@ void readers_full_is_a_transaction_start_failure() {
 }
 
 void dbi_exhaustion_and_reserved_capacity_refusal_are_distinct() {
+    {
+        Fixture insufficient("public_dbi_reserve", kNormalMapBytes, 18);
+        const auto before = insufficient.snapshot();
+        const auto profile = insufficient.public_options();
+        // Even an empty environment must fit the three profile tables and
+        // the sixteen-slot reserve; refusal precedes profile initialization.
+        public_capacity_refusal([&] {
+            (void)am::create_mdbx_conversation_import_sink(insufficient.context, profile);
+        }, "Public create did not classify an insufficient DBI reserve");
+        insufficient.reopen();
+        expect(insufficient.snapshot() == before, "Public capacity refusal created DBIs");
+    }
     Fixture fixture("dbis_full", kNormalMapBytes, 19); const auto original = populate(fixture);
     const auto before = fixture.snapshot();
     MDBX_dbi maximum = 0;
@@ -327,6 +365,9 @@ void dbi_exhaustion_and_reserved_capacity_refusal_are_distinct() {
     const auto full = fixture.snapshot();
     unsupported([&] { cd::MdbxConversationDurable store(fixture.options(false, maximum - 3)); },
         "Full composition failed to preserve the mandatory sixteen-slot reserve");
+    const auto profile = fixture.public_options(maximum - 3);
+    public_capacity_refusal([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, profile); },
+        "Public open did not classify an insufficient DBI reserve");
     {
         auto initializing = fixture.options(true, maximum); initializing.table_prefix = "another";
         // A missing table also needs a DBI handle during open, before the
@@ -334,6 +375,9 @@ void dbi_exhaustion_and_reserved_capacity_refusal_are_distinct() {
         // unlike validation of the already-open existing profile above.
         backend_failure([&] { cd::MdbxConversationDurable store(initializing); }, MDBX_DBS_FULL,
             "Missing profile open concealed native DBI-handle exhaustion");
+        auto another = fixture.public_options(maximum); another.table_prefix = "another";
+        backend_failure([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, another); },
+            MDBX_DBS_FULL, "Public create mislabeled native DBI-handle exhaustion");
     }
     expect(fixture.snapshot() == full, "Capacity validation changed journal/host tables");
     fixture.context.reset(); fixture.max_dbs = 64; fixture.open();

@@ -4,13 +4,15 @@
 
 // Private physical grammar. Owner: guides/conversation-durable-physical-contract.md.
 #include <agent_memory/ingestion/ConversationSourceImporter.hpp>
+#include <agent_memory/domain/Sha256.hpp>
+#include "ConversationReadDiagnosticsInternal.hpp"
 
 #include <array>
 #include <stdexcept>
 
 namespace agent_memory::detail::conversation_durable {
 
-inline constexpr const char* kSchemaMarker = "conversation_durable.v1.be.keys.sha256.values.witness1";
+inline constexpr const char* kSchemaMarker = "conversation_durable.v2.be.keys.sha256.values.witness2";
 inline constexpr std::size_t kMaxPhysicalBytes = 256U * 1024U * 1024U;
 inline constexpr std::size_t kValueOverheadBytes = 2 + 4 + 32;
 inline constexpr std::size_t kMaxProfileBytes = 4096;
@@ -78,6 +80,13 @@ struct RevisionRow final {
     std::optional<CorrectionReceipt> receipt;
     ByteBuffer frame;
 };
+// Private transaction-scoped input. Only the frame borrows; no instance of
+// this type may escape the active MDBX read transaction into a public result.
+struct RevisionRowView final {
+    std::uint64_t generation = 0;
+    std::optional<CorrectionReceipt> receipt;
+    ByteView frame;
+};
 struct SourceRow final {
     ByteBuffer key;
     ByteBuffer witness;
@@ -96,6 +105,8 @@ struct SourceKey final { ConversationId conversation; Digest digest{}; std::uint
 [[nodiscard]] ByteBuffer encode_conversation_key(ConversationId);
 [[nodiscard]] ByteBuffer encode_revision_key(const RevisionKey&);
 [[nodiscard]] ByteBuffer encode_generation_key(std::uint64_t);
+[[nodiscard]] std::array<std::uint8_t, 26> revision_key_bytes(const RevisionKey&);
+[[nodiscard]] std::array<std::uint8_t, 10> generation_key_bytes(std::uint64_t);
 [[nodiscard]] ByteBuffer encode_source_key(const SourceKey&);
 void decode_profile_key(ByteView);
 [[nodiscard]] ConversationId decode_conversation_key(ByteView);
@@ -110,17 +121,23 @@ void decode_profile_key(ByteView);
 [[nodiscard]] ByteBuffer encode_conversation_row(const ConversationRow&, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ConversationRow decode_conversation_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_revision_row(const RevisionRow&, std::size_t max_bytes = kMaxPhysicalBytes);
-[[nodiscard]] RevisionRow decode_revision_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
+[[nodiscard]] RevisionRow decode_revision_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes,
+    CurrentPhaseProfile* phases = nullptr);
+[[nodiscard]] RevisionRowView decode_revision_row_view(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_source_row(const SourceRow&, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] SourceRow decode_source_row(ByteView, std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteBuffer encode_generation_row(const GenerationRow&);
 [[nodiscard]] GenerationRow decode_generation_row(ByteView);
 
 // Integrity is checked before returning a view. The returned body borrows input.
+// Prefix is private transaction-local scratch bound to this exact immutable
+// profile namespace/incarnation and table. Never reuse across profiles/tables.
+[[nodiscard]] Sha256Accumulator value_digest_prefix(const Profile&, TableKind);
 [[nodiscard]] ByteBuffer wrap_value(const Profile&, TableKind, ByteView key, ByteView body,
     std::size_t max_bytes = kMaxPhysicalBytes);
 [[nodiscard]] ByteView unwrap_value(const Profile&, TableKind, ByteView key, ByteView value,
-    std::size_t max_bytes = kMaxPhysicalBytes);
+    std::size_t max_bytes = kMaxPhysicalBytes, CurrentPhaseProfile* phases = nullptr,
+    const Sha256Accumulator* prefix = nullptr);
 // Bootstrap only: bounded profile decoding followed by its complete integrity check.
 [[nodiscard]] Profile decode_profile_value(ByteView value);
 
