@@ -506,8 +506,8 @@ mdbx_detail::RawMarkdownSourcePreparation mdbx_detail::RawMarkdownSourceReadAcce
     constexpr std::size_t kMaxSources = 64;
     constexpr std::uint64_t kMaxRangeBytes = 64U * 1024U;
     if(scope.empty() || admitted.empty()) return {Status::InvalidEvidence, {}};
-    if(!TypedArtifactJoinReadAccess::matches_namespace(joins, physical_prefix) ||
-       !ArtifactCatalogReadAccess::matches_namespace(catalog, physical_prefix)) {
+    if(!TypedArtifactJoinReadAccess::matches_namespace(joins, physical_prefix, transaction) ||
+       !ArtifactCatalogReadAccess::matches_namespace(catalog, physical_prefix, transaction)) {
         return {Status::Incompatible, {}};
     }
     if(admitted.size() > kMaxSources || admitted.size() > budget.cas_opens)
@@ -607,7 +607,10 @@ mdbx_detail::RawMarkdownSourceVerification mdbx_detail::RawMarkdownSourceReadAcc
     std::vector<RawMarkdownSourcePlan::Source> sources;
     sources.swap(plan.sources);
     if(sources.empty()) return {Status::InvalidEvidence, {}};
-    if(cas.root() != plan.cas_root) return {Status::Incompatible, {}};
+    if(cas.root() != plan.cas_root ||
+       std::any_of(sources.begin(), sources.end(), [&cas](const auto& source) {
+           return source.range.length > cas.max_read_range_bytes();
+       })) return {Status::Incompatible, {}};
     std::vector<std::string> bytes;
     bytes.reserve(sources.size());
     RawMarkdownSourceVerification report;
