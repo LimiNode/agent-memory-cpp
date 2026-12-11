@@ -168,8 +168,13 @@ C++17 consumer built against packaged dependencies and passed qualified
 round-trip through reopen. A private injected failure after successful native
 commit returns `Indeterminate` while a lookup still finds the original receipt.
 
-Manifest validation passed locally. Native failure injection at the commit
-call itself, other I/O failure coverage, retained-history scale, Linux and
+Manifest validation passed locally. A private fixture marks an admitted
+transaction broken with `mdbx_txn_break()` before calling the real native
+commit through the ordinary wrapper. The backend reports `Indeterminate`;
+reopen proves this deliberately broken transaction left no receipt or member.
+A separate exception before calling commit yields `Unavailable` with no
+receipt. Neither control injects filesystem I/O failure in native commit.
+That I/O failure coverage, retained-history scale, Linux and
 sanitizer qualification, D1 parity beyond the R1 profile, and
 device/power-loss testing remain separate promotion gates.
 
