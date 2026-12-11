@@ -2,6 +2,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 #include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/storage/DurableRecordRecoveryInternal.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
@@ -284,6 +285,22 @@ std::optional<std::string_view> get(MDBX_txn* tx, MDBX_dbi table, std::string_vi
     return bytes(value);
 }
 
+template<typename Visitor>
+void for_each_row(MDBX_txn* tx, MDBX_dbi table, Work& work, Visitor&& visit) {
+    MDBX_cursor* opened = nullptr;
+    check(mdbx_cursor_open(tx, table, &opened));
+    std::unique_ptr<MDBX_cursor, decltype(&mdbx_cursor_close)> cursor(opened, mdbx_cursor_close);
+    MDBX_val key{};
+    MDBX_val value{};
+    auto rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_FIRST);
+    while (rc != MDBX_NOTFOUND) {
+        check(rc);
+        work.consume(key.iov_len, value.iov_len);
+        visit(bytes(key), bytes(value));
+        rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_NEXT);
+    }
+}
+
 void put(MDBX_txn* tx, MDBX_dbi table, std::string_view key, const Writer& writer,
          MDBX_put_flags_t flags = MDBX_NOOVERWRITE) {
     auto k = raw(key);
@@ -343,6 +360,8 @@ struct MdbxDurableRecordStore::Impl final {
         StoredRecord record;
         std::uint64_t ordinal;
     };
+
+    enum class RowPayload { Owning, VerifyOnly };
 
     MdbxDurableRecordOptions options;
     std::array<MDBX_dbi, 3> tables{};
@@ -518,7 +537,12 @@ struct MdbxDurableRecordStore::Impl final {
         const auto key = name_key('B', id.name);
         const auto value = get(tx, tables[2], bytes(key.data), work);
         if (!value) return std::nullopt;
-        auto row = unseal(bytes(binding), 'B', bytes(key.data), *value);
+        return decode_receipt(id, bytes(key.data), *value, state);
+    }
+
+    RecordCommit decode_receipt(const RecordBatchId& id, std::string_view key, std::string_view value,
+                                 const State& state) const {
+        auto row = unseal(bytes(binding), 'B', key, value);
         RecordCommit result;
         result.publication_ordinal = row.u64();
         result.batch = {scope(), row.name()};
@@ -561,7 +585,7 @@ struct MdbxDurableRecordStore::Impl final {
     }
 
     Row read_row(MDBX_txn* tx, const RecordRef& expected, const State& state, Work& work,
-                 const RecordCommit* known_receipt = nullptr) const {
+                 const RecordCommit* known_receipt = nullptr, RowPayload payload_mode = RowPayload::Owning) const {
         const auto key = name_key('R', expected.stream.name, expected.sequence);
         const auto value = get(tx, tables[1], bytes(key.data), work);
         if (!value) corrupt();
@@ -588,7 +612,8 @@ struct MdbxDurableRecordStore::Impl final {
         if (!(known_receipt->batch == batch) || known_receipt->publication_ordinal != ordinal ||
             known_receipt->ordered_records.size() != count ||
             !(known_receipt->ordered_records[static_cast<std::size_t>(index)] == ref)) corrupt();
-        return {{{std::move(ref), std::move(digest), copy_bytes(payload), std::move(predecessor)},
+        return {{{std::move(ref), std::move(digest), payload_mode == RowPayload::Owning ? copy_bytes(payload) : ByteBuffer{},
+                  std::move(predecessor)},
                  {std::move(batch), static_cast<std::size_t>(index), static_cast<std::size_t>(count)}}, ordinal};
     }
 
@@ -958,6 +983,74 @@ RecordRangeResult MdbxDurableRecordStore::read_range(const RecordStreamId& strea
         });
         return result;
     });
+}
+
+RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecoveryRequest& request) const {
+    using Status = RecordRecoveryStatus;
+    const auto& store = *m_impl;
+    try {
+        agent_memory::detail::RecordRecoveryAudit audit(request, store.scope());
+        if (!(request.store == store.options.identity)) return {Status::ForeignStore, std::nullopt};
+        auto transaction = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto tx = transaction.handle();
+        Work work{request.max_work_items, request.max_work_bytes};
+        const auto state = store.snapshot(tx, work);
+        if (state.frontier > request.max_batches || state.record_count > request.max_records ||
+            state.frontier > work.rows) return {Status::BudgetExhausted, std::nullopt};
+
+        // Physical keys are ordered by exact batch ID, not publication ordinal.
+        // The bounded slot vector proves unique, gap-free publication ordinals.
+        std::vector<std::optional<RecordCommit>> ordered(static_cast<std::size_t>(state.frontier));
+        for_each_row(tx, store.tables[2], work, [&](std::string_view key, std::string_view value) {
+            Reader identity{key};
+            if (identity.u8() != 'B') corrupt();
+            const RecordBatchId id{store.scope(), identity.name()};
+            identity.end();
+            auto receipt = store.decode_receipt(id, key, value, state);
+            auto& slot = ordered[static_cast<std::size_t>(receipt.publication_ordinal - 1U)];
+            if (slot) corrupt();
+            slot = std::move(receipt);
+        });
+        for (const auto& receipt : ordered) {
+            if (!receipt) corrupt();
+            audit.begin_commit(*receipt);
+            for (const auto& ref : receipt->ordered_records) {
+                audit.accept_member(store.read_row(tx, ref, state, work, &*receipt, Impl::RowPayload::VerifyOnly).record);
+            }
+            audit.finish_commit();
+        }
+
+        std::size_t heads = 0;
+        for_each_row(tx, store.tables[0], work, [&](std::string_view key, std::string_view value) {
+            if (key == Impl::kDescriptorKey || key == Impl::kStateKey) return;
+            Reader identity{key};
+            if (identity.u8() != 'H') corrupt();
+            const auto name = identity.name();
+            identity.end();
+            auto body = unseal(bytes(store.binding), 'H', key, value);
+            const auto head = get_head(body, store.scope());
+            body.end();
+            if (head.stream.name != name || head.next_sequence == 1) corrupt();
+            audit.check_head(head);
+            ++heads;
+        });
+        if (heads != state.stream_count) corrupt();
+        // The audit visited one unique physical row for every verified member.
+        // snapshot() checked State's row counts against the actual MDBX DBI
+        // statistics. Equality here rules out orphan record rows, not just gaps.
+        audit.check_coverage(state.frontier, static_cast<std::size_t>(state.record_count), heads);
+        return {Status::Complete, std::move(audit).finish(make_frontier(store.instance, state.frontier))};
+    } catch (const agent_memory::detail::RecordRecoveryFailure& failure) {
+        return {failure.status, std::nullopt};
+    } catch (ReadFailure failure) {
+        return {agent_memory::detail::recover_status(failure.status), std::nullopt};
+    } catch (NativeFailure failure) {
+        return {agent_memory::detail::recover_status(native_read_status(failure.code)), std::nullopt};
+    } catch (const std::bad_alloc&) {
+        return {Status::BudgetExhausted, std::nullopt};
+    } catch (const std::runtime_error&) {
+        return {Status::Unavailable, std::nullopt};
+    }
 }
 
 } // namespace agent_memory::experimental
