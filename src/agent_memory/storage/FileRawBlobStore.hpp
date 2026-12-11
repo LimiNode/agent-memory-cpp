@@ -16,6 +16,11 @@
 
 namespace agent_memory {
 
+namespace detail {
+struct RawBlobVerificationAccess;
+struct RawBlobVerificationWork;
+}
+
 enum class RawBlobStatus : std::uint8_t {
     Ok,
     InvalidArgument,
@@ -117,12 +122,15 @@ public:
     }
 
 private:
+    friend struct detail::RawBlobVerificationAccess;
     [[nodiscard]] RawBlobResult put_impl(
         std::string_view bytes, std::optional<std::uint64_t> expected_size) const;
     template <typename Result>
     [[nodiscard]] Result read_verified_range(
         const ArtifactId&, std::uint64_t offset, std::uint64_t length,
-        std::uint64_t verification_budget_bytes) const;
+        std::uint64_t verification_budget_bytes,
+        std::optional<std::uint64_t> expected_size = std::nullopt,
+        detail::RawBlobVerificationWork* work = nullptr) const;
     [[nodiscard]] std::filesystem::path path_for(const ArtifactId& id) const;
     [[nodiscard]] RawBlobResult verify_file(
         const ArtifactId& artifact_id,
