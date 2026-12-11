@@ -289,6 +289,9 @@ void test_aggregate_source_budget(
     auto other_join_options = join_options;
     other_join_options.table_prefix = "source_budget_foreign_namespace";
     MdbxResourceArtifactBindingStore other_joins(other_join_options);
+    auto other_catalog_options = catalog_options;
+    other_catalog_options.context = MdbxStorageContext::open((cas / "foreign-budget.mdbx").string());
+    MdbxArtifactCatalog other_catalog(other_catalog_options);
     mdbxc::KeyValueTable<std::string, std::string> raw_artifacts{
         context->connection(), prefix + "_artifact_artifacts"};
     const auto full = bodies[0].size() + bodies[1].size();
@@ -315,9 +318,17 @@ void test_aggregate_source_budget(
     expect(wrong_namespace.status == Status::Incompatible && !wrong_namespace.plan &&
                unauthorized_namespace.metadata_bytes == generous.metadata_bytes,
            "same MDBX environment was mistaken for a shared logical namespace");
+    const auto wrong_env = RawMarkdownSourceReadAccess::prepare(
+        scope, prefix, admitted, joins, other_catalog, read, unauthorized_namespace);
+    expect(wrong_env.status == Status::Incompatible && !wrong_env.plan &&
+               unauthorized_namespace.metadata_bytes == generous.metadata_bytes,
+           "same catalog prefix in a foreign environment consumed the read budget");
     auto root_budget = generous;
     auto wrong_root_plan = prepare(root_budget);
     expect(wrong_root_plan.plan.has_value(), "wrong-root control needs a valid plan");
+    auto policy_budget = generous;
+    auto wrong_policy_plan = prepare(policy_budget);
+    expect(wrong_policy_plan.plan.has_value(), "changed-policy control needs a valid plan");
     auto limited_budget = generous;
     limited_budget.verification_bytes = single;
     const auto aggregate_refusal = prepare(limited_budget);
@@ -367,6 +378,12 @@ void test_aggregate_source_budget(
     expect(wrong_root.status == Status::Incompatible && wrong_root.opened_objects == 0 &&
                wrong_root.object_bytes_read == 0 && wrong_root.bytes.empty(),
            "unselected CAS root was consulted");
+    const auto wrong_range_policy = RawMarkdownSourceReadAccess::verify(
+        FileRawBlobStore{cas, FileRawBlobStoreOptions{bodies[0].size()}},
+        std::move(*wrong_policy_plan.plan));
+    expect(wrong_range_policy.status == Status::Incompatible &&
+               wrong_range_policy.opened_objects == 0 && wrong_range_policy.object_bytes_read == 0 &&
+               wrong_range_policy.bytes.empty(), "changed range policy opened a prefix of the batch");
     expect(RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*first.plan)).bytes ==
                std::vector<std::string>{bodies[0]} &&
                RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*second.plan)).bytes ==
