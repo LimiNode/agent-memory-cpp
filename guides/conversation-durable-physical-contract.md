@@ -1,7 +1,7 @@
 # Conversation Phase 4: approved MDBX physical contract (P4-0)
 
-- Status: **P4-1/P4-2/P4-3 INTERNAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
-  #715 is the witness2 functional integration candidate. Optimized serving is
+- Status: **PRIVATE WITNESS2 FUNCTIONAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
+  #715 integrated the internal canonical store at `69bab513`. Optimized serving is
   HOLD; no published durable API or deployed-schema freeze.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
 - Base: integrated Phase 2/3 tree `00cbb85105cb57a5a455dbb0e380238edef74cfa`,
@@ -736,10 +736,12 @@ See the [foundation gate](audits/2026-11-foundation-closure.md).
 | NEW proposed | Three DBIs, private versioned witness/value/key framing, durable allocator/generation and collision-verifying source buckets |
 | DEFER | Portable cursor/export API, selected Current projection/checkpoints, migration/retention/erase, sync, SQLite, provider SDKs, runtime execution, generic knowledge/Managed Memory Blocks |
 
-Deferred public direction: a host-facing construction boundary over
-`IConversationImportSink` and the existing shared `MdbxStorageContext`, with
-bounded options and a borrowed `const IConversationHistory&` via the sink.
-This is a direction, **not a published construction signature**.
+The [separate public adapter](conversation-durable-admission-v2-proposal.md#7-proposed-c17-public-factories), integrated in #732,
+provides a host-facing construction boundary over `IConversationImportSink`
+and the existing shared `MdbxStorageContext`, with bounded options and a
+borrowed `const IConversationHistory&` via the sink. Its strict create and
+compatible open do not change this physical grammar. The public integration
+is separate from internal functional, serving and release acceptance.
 Do not expose handles, DBI names or transactions through ingestion/domain APIs;
 do not allow public mutable append to bypass the source allocator/map.
 
