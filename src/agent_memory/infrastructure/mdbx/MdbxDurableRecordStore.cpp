@@ -318,6 +318,14 @@ bool valid_limits(const RecordReadLimits& limits) noexcept {
         limits.max_output_bytes <= kMaxBytes && limits.max_work_bytes <= kMaxBytes;
 }
 
+constexpr std::size_t kFrontierWorkCharge = sizeof(std::uint64_t);
+
+bool valid_frontier_limits(const RecordReadLimits& limits) noexcept {
+    return valid_limits(limits) && limits.max_items != 0 &&
+        limits.max_output_bytes >= kFrontierWorkCharge && limits.max_work_items != 0 &&
+        limits.max_work_bytes >= kFrontierWorkCharge;
+}
+
 } // namespace
 
 RecordProfileError::RecordProfileError(RecordProfileRefusal status, const char* message)
@@ -862,7 +870,7 @@ RecordCommitResult MdbxDurableRecordStore::lookup_commit(const RecordBatchId& id
 ExactRecordResult MdbxDurableRecordStore::read_exact(const RecordRef& ref, const RecordReadLimits& limits,
     const RecordFrontier* frontier) const {
     const auto& store = *m_impl;
-    if (!store.accepts(ref.stream) || !ref.sequence || !valid_limits(limits)) return {};
+    if (!store.accepts(ref.stream) || !ref.sequence || ref.sequence == kMaxOrdinal || !valid_limits(limits)) return {};
     const auto pin = frontier ? match_frontier(*frontier, store.instance) : std::nullopt;
     if (frontier && !pin) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
     return read_call<ExactRecordResult>([&] {
@@ -892,7 +900,7 @@ ExactRecordResult MdbxDurableRecordStore::read_qualified(const QualifiedRecordRe
 
 RecordFrontierResult MdbxDurableRecordStore::capture_frontier(const RecordReadLimits& limits) const {
     const auto& store = *m_impl;
-    if (!valid_limits(limits)) return {};
+    if (!valid_frontier_limits(limits)) return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         Work work{limits.max_work_items, limits.max_work_bytes};
@@ -905,7 +913,8 @@ RecordFrontierResult MdbxDurableRecordStore::resolve_frontier(const RecordHistor
     const RecordReadLimits& limits) const {
     const auto& store = *m_impl;
     if (!is_valid_record_store_identity(ref.store) || !ref.publication_ordinal || !store.accepts(ref.batch) ||
-        !valid_limits(limits)) return {};
+        !valid_frontier_limits(limits))
+        return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     if (!(ref.store == store.options.identity)) return refusal<RecordFrontierResult>(RecordReadStatus::ForeignStore);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
