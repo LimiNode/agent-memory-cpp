@@ -256,13 +256,13 @@ void test_persistent_snapshot(
     expect(admit_with_limits(historical, read, {}).freshness == RevisionBoundFreshness::Stale,
            "intrinsically stale Original revision consumed a read budget");
 
-    for(auto small : std::array<mdbx_detail::PersistentLexicalAdmissionLimits, 4>{{
+    for(auto limited_budget : std::array<mdbx_detail::PersistentLexicalAdmissionLimits, 4>{{
             {limits.unit_payload_bytes - 1, 16384, 16384, limits.manifest_records},
             {limits.unit_payload_bytes, 0, 16384, limits.manifest_records},
             {limits.unit_payload_bytes, 16384, 0, limits.manifest_records},
             {limits.unit_payload_bytes, 16384, 16384, limits.manifest_records - 1}}}) {
         bool refused = false;
-        try { static_cast<void>(admit_with_limits(candidate, read, small)); }
+        try { static_cast<void>(admit_with_limits(candidate, read, limited_budget)); }
         catch(const ProjectionAwareLexicalRetrievalBudgetExceeded&) { refused = true; }
         expect(refused, "limited admission did not explicitly refuse an over-budget record");
     }
