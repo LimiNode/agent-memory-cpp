@@ -205,6 +205,27 @@ jobs:
           & (Join-Path $consumerBuild 'agent_memory_mdbx_durable_record_installed_consumer') $recordFixture.FullName
           if ($LASTEXITCODE -ne 0) { throw 'MDBX durable record installed consumer failed' }
 
+          # A new process opens the same DB using only relocated public headers and libraries.
+          $durableConsumer = Join-Path $consumerBuild 'agent_memory_conversation_durable_installed_consumer'
+          $durableDatabase = Join-Path $consumerBuild 'public-conversation.mdbx'
+          & $durableConsumer create $durableDatabase
+          if ($LASTEXITCODE -ne 0) { throw 'Public durable Conversation create failed' }
+          $relocatedPrefix = Join-Path $repo '.build/packaging-prefix-mdbx-relocated'
+          $relocatedBuild = Join-Path $repo '.build/packaging-consumer-mdbx-relocated'
+          Move-Item -LiteralPath $packagePrefix -Destination $relocatedPrefix
+          try {
+            $relocatedPath = "$relocatedPrefix`;$repo/.build/mdbx-containers-prefix`;$repo/.build/mdbx-provider-prefix"
+            cmake -S (Join-Path $repo 'packaging/consumers/mdbx-installed') -B $relocatedBuild -G Ninja `
+              -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath"
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated MDBX configure failed' }
+            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer --parallel
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation build failed' }
+            & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
+          } finally {
+            Move-Item -LiteralPath $relocatedPrefix -Destination $packagePrefix
+          }
+
           $hydrationBuild = Join-Path $repo '.build/packaging-consumer-mdbx-hydration'
           cmake -S (Join-Path $repo 'packaging/consumers/mdbx-hydration-installed') -B $hydrationBuild -G Ninja `
             -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefixPath"
