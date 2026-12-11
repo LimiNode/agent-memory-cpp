@@ -54,6 +54,7 @@ ALLOWED_SELECTORS = {
     "SequenceReplay",
     "UpstreamSync",
     "RawArtifactCatalog",
+    "RecoveryArtifactHolds",
     "ExactIndexGenerationStore",
     "NumericKnowledgeUnitPilot",
     "StorageIdentityMapping",

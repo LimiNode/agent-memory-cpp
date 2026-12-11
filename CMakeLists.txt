@@ -184,6 +184,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxProjectionStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxRecoveryArtifactHolds.cpp
             src/agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxVerifiedArtifactHydration.cpp
             src/agent_memory/infrastructure/mdbx/MdbxAuthoritativeArticleHydration.cpp

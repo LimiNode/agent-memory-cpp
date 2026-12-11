@@ -29,6 +29,7 @@
 #include "mdbx/MdbxProjectionStore.hpp"
 #include "mdbx/MdbxDerivedPublicationStore.hpp"
 #include "mdbx/MdbxArtifactCatalog.hpp"
+#include "mdbx/MdbxRecoveryArtifactHolds.hpp"
 #include "mdbx/MdbxResourceArtifactBindingStore.hpp"
 #include "mdbx/MdbxVerifiedArtifactHydration.hpp"
 #include "mdbx/MdbxAuthoritativeArticleHydration.hpp"
