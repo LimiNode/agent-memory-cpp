@@ -445,7 +445,8 @@ ExactRecordResult InMemoryDurableRecordStore::read_qualified(const QualifiedReco
 
 RecordRangeResult InMemoryDurableRecordStore::read_range(const RecordStreamId& id,
     std::uint64_t first_sequence, const RecordFrontier& frontier, const RecordReadLimits& limits) const {
-    if(!m_impl->accepts_id(id) || !first_sequence || !valid_read_limits(limits)) {
+    if(!m_impl->accepts_id(id) || !first_sequence || first_sequence == kMaxOrdinal ||
+        !valid_read_limits(limits)) {
         return {RecordReadStatus::InvalidRequest, {}, std::nullopt};
     }
     if(!limits.max_work_items || !limits.max_work_bytes) {

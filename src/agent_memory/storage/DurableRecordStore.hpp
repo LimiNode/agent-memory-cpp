@@ -33,6 +33,7 @@ struct RecordBatchId final {
 };
 
 /// Immutable position; sequence is one based and local to the stream.
+/// UINT64_MAX is reserved for an exhausted next-sequence head, not a record.
 struct RecordRef final {
     RecordStreamId stream;
     std::uint64_t sequence = 0;
@@ -144,6 +145,8 @@ enum class RecordReadStatus {
     ForeignStore, IncompatibleProfile
 };
 
+/// An instance-local frontier pin costs one item and eight logical output bytes,
+/// independent of the backend's verification work or the token's allocation size.
 struct RecordReadLimits final {
     std::size_t max_items = 64;
     std::size_t max_output_bytes = 4U * 1024U * 1024U;
@@ -221,6 +224,7 @@ public:
     [[nodiscard]] virtual RecordFrontierResult resolve_frontier(
         const RecordHistoricalFrontier&, const RecordReadLimits& = {}) const = 0;
     /// Bounded ordered read at the same pin across pages. A pin is not a causal order.
+    /// Start positions follow the RecordRef sequence domain.
     [[nodiscard]] virtual RecordRangeResult read_range(
         const RecordStreamId&, std::uint64_t first_sequence, const RecordFrontier&,
         const RecordReadLimits& = {}) const = 0;
