@@ -124,6 +124,7 @@ public:
 private:
     class Impl;
     std::unique_ptr<Impl> m_impl;
+    friend struct MdbxExactDotReadAccess;
 };
 
 } // namespace agent_memory

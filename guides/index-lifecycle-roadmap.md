@@ -256,6 +256,15 @@ host predicate applies to the next call. That callback does not make an
 external policy store transactionally consistent with MDBX. Results are
 admitted envelopes, not verified source-byte hydration.
 
+A non-installed exact-dot read seam lets an internal coordinator borrow an
+active same-environment MDBX read transaction. Generation selection,
+descriptor and completion checks, and canonical admission share that read
+snapshot. The capture owns its generation identity, frontier and admitted
+hits after the transaction ends. It does not invoke host authority or read
+CAS, and applies no early top-K. Retention and admission describe only the
+selected generation: declared semantic population, coverage, authorization,
+verified bytes and final release validation remain separate obligations.
+
 Current-to-current reopen/interruption evidence is separate from the historical
 OLD-to-NEW replay above. It cannot prove old-layout migration, model quality,
 production R4 activation, a stable p99, or capacity. Metadata/access/shared
