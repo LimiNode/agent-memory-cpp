@@ -127,6 +127,10 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/IPromptAssemblyProfileStorage.cpp
     src/agent_memory/storage/StorageIdentityMapping.cpp
 )
+
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4IntervalAdcInternal.cpp)
+endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
 target_compile_features(agent_memory PUBLIC cxx_std_17)
@@ -2634,6 +2638,7 @@ install(TARGETS agent_memory
 install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
+        PATTERN "Thq4IntervalAdcInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE

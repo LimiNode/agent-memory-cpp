@@ -917,6 +917,8 @@ agent_memory_set_evaluator_build_environment(agent-memory-native-rslm1-benchmark
 add_executable(agent-memory-native-packed-thq-adc-benchmark
     native_packed_thq_adc_benchmark.cpp)
 target_compile_features(agent-memory-native-packed-thq-adc-benchmark PRIVATE cxx_std_17)
+target_include_directories(agent-memory-native-packed-thq-adc-benchmark
+    PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(agent-memory-native-packed-thq-adc-benchmark PRIVATE
     agent_memory::json)
 
