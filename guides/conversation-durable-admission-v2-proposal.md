@@ -1,6 +1,6 @@
 # P4-4 typed admission, witness2 and read-only API delta
 
-- Status: **EXACT CONTRACT OWNER-APPROVED; IMPLEMENTATION NOT QUALIFIED**.
+- Status: **EXACT CONTRACT OWNER-APPROVED; PUBLIC DURABLE API NOT QUALIFIED**.
 - Date: 2026-11-26. Owner: conversation storage/ingestion.
 - Base: `main@8a092d515f99ed34e50ffbc7642cd2fb80e4ef8d`, tree
   `ffe987701da42600079c36d54b69537d75532c6c`.
@@ -12,6 +12,11 @@
   implementation on fresh experimental environments. This documentation changes
   no executable API or persisted bytes. Existing-data activation, migration,
   release and automatic merge of new implementation Drafts remain unauthorized.
+
+Internal functional qualification evidence is tracked in #715 and its
+dependent qualification-harness correction #717. The public factory candidate
+in section 7 is separately under review. Internal acceptance does not
+authorize public activation, release or production deployment.
 
 Owners remain [source import](conversation-source-import.md),
 [reference semantics](conversation-reference-store.md),
@@ -198,10 +203,21 @@ definitions stay in compiled storage code, and the private durable helper-only
 format, access rule, budget, lifetime or owning-result semantics change.
 
 The sink owns the reader for its lifetime and returns a borrowed const ref;
-reads/continuations reauthorize each call, own results and retain no MDBX txn/view.
+reads/continuations validate scope, policy binding and continuation consistency
+on each call, own results and retain no MDBX txn/view. `ConversationStoreAccess`
+is trusted host input, not an authentication token or ACL engine; the host
+obtains current permissions before calling the library.
 No cast/mutable escape or artificial `append()` implementation is introduced.
-Durable exposure stays internal until all three reads, especially Current, are
-real and qualified; no fake empty/Complete/NotFound/Unsupported read result.
+Durable exposure remains subject to review of the public implementation
+candidate in section 7. The private functional candidate already implements
+all three reads. Serving qualification is a separate gate; no fake
+empty/Complete/NotFound/Unsupported read result or latency promise.
+
+Continuations are owning, instance-bound values. They contain no MDBX
+transaction, connection or borrowed view, so destroying one after its
+originating store is closed is safe. Using that token with a new store instance
+is rejected as invalid/foreign; a continuation never grants access and never
+bypasses a fresh access or policy-binding check.
 
 This intentionally changes pre-release source/ABI surface: explicit bindings of
 `sink.history()` to `const IConversationStore&`, exhaustive variant visitors and
@@ -211,7 +227,29 @@ retain their operations. Update forward declarations, friendship, sink signature
 umbrellas/header probes and installed/relocated consumers; promise no stable ABI
 or deprecated parallel API solely for this intermediate contract.
 
-## 5. Usage and acceptance gate
+## 5. Host-facing boundary: REUSE / EXTEND / NEW
+
+The host-facing proposal reuses the existing domain and read/write seams. It
+does not add a second conversation model or expose the MDBX implementation.
+
+| Concern | Decision | Contract boundary |
+| --- | --- | --- |
+| Create/open a profile | EXTEND | [Section 7](#7-proposed-c17-public-factories) implements two candidate factories over the existing shared context in the optional adapter. |
+| Admission/import | REUSE | `IConversationImportSink::create_conversation()` and `import_observation()` remain the atomic observation boundary; one call is one transaction. |
+| Exact/history/current reads | REUSE | `IConversationHistory::read_exact()`, `read_history()` and `read_current()` return owning bounded results and validate scope, binding and continuation consistency on every call. |
+| Correction | REUSE | `IConversationStore::correct()` and the sink correction seam retain CAS, exact targets and representation-correction semantics. |
+| Read-only access | REUSE | `IConversationImportSink::history()` returns a borrowed `const IConversationHistory&`; no mutable cast or artificial `append()` implementation. |
+| Ownership/shutdown | EXTEND later | The host owns the sink; the sink retains the shared context. Calls and uses of borrowed history must finish before sink destruction. Owning results and continuations may outlive the sink; they hold no transaction, connection or borrowed MDBX view. |
+| Configuration/quotas | REUSE + EXTEND later | Existing bounded options and refusal statuses remain authoritative; public construction must expose the selected limits without silently widening them. |
+| Concurrency | REUSE | The concrete implementation documents its serialization/reader guarantees; callers do not assume a continuation is a lock or an authorization token. |
+| Error model | REUSE | Existing `ConversationWriteStatus`, `ConversationReadStatus` and bounded refusal semantics are preserved; no exception-only public protocol is introduced. |
+
+The host-facing factory is a separate implementation decision with
+installed-consumer, ownership, concurrency and shutdown tests. No private
+MDBX header becomes public merely because the internal qualification
+executable passes.
+
+## 6. Usage and acceptance gate
 
 Given fully host-prepared observations with distinct source occurrence keys,
 retained evidence and matching access/conversation, a host function returning
@@ -254,9 +292,139 @@ retain the committed prefix/retry position. The snippet is proposed API usage,
 | Corrections between pinned pages, wrong-view/foreign/reopened tokens, policy changes | Frozen frontier/exact content and current authorization; no MDBX handles across calls |
 | GNU/MSVC/Linux, MDBX-off, header probes, installed/relocated C++17 read-only consumers | Intended source changes verified; no optional dependency leaks or synthetic append |
 
-All new implementation/grammar/consumer checks above are **NOT RUN** in this
-documentation-only PR. Under the recorded owner approval, implement coordinated
-admission and bounded Current in P4-4, then run
-the unchanged [Current screen](experiments/2026-11-24-conversation-durable-current-plan.md).
-Only after its semantic gate proceed to separate P4-5 scale/full qualification.
-No automatic merge, migration, release or new DBI is authorized by this draft.
+This matrix describes the original coordinated admission and bounded Current
+contract; results are tracked in the separate internal qualification. The
+[Current screen](experiments/2026-11-24-conversation-durable-current-plan.md)
+and P4-5 are still independent of the public interface; this Draft changes
+neither their gates nor the physical profile. No migration, release or new
+DBI is authorized by this Draft.
+
+## 7. Proposed C++17 public factories
+
+The accepted public API direction from #718 is implemented in this separate
+Draft as an optional C++17 adapter, not a released capability. It reuses the
+private #715 candidate's canonical fold, source admission and persistence.
+The host obtains its environment separately through
+the existing `MdbxStorageContext::open(path, relative_to_exe, max_dbs)` or
+`MdbxStorageContext::attach(shared_ptr<Connection>)`. Either context can be
+used to create or open a profile. No path, mode enum, initialization flag, or
+second storage context is part of the factory options.
+
+See [the public declarations](../src/agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp)
+and [the compiled C++17 example](../examples/conversation_durable.cpp).
+With MDBX enabled, the example takes `create <environment-file>` for explicit
+profile creation and `verify <environment-file>` for compatible reopen and
+original-source reconciliation in a separate process. The optional header
+declares no factory or dependency types when MDBX is disabled.
+
+**Create** requires all three selected DBIs to be absent in an otherwise valid,
+writable environment. The no-CREATE probe and creation of all three DBIs plus
+the witness2 marker/profile are in the same writer transaction; a duplicate
+or partial namespace is refused. Concurrent creates of the same prefix can
+produce at most one successful creation. #715's internal `allow_initialize=true`
+also opens compatible existing profiles; that behavior alone cannot implement
+strict create. Do not substitute a preflight in a separate transaction.
+
+**Open** requires an existing complete, compatible witness2 profile. It never
+initializes, stamps, migrates, rehashes, or deletes anything. It refuses missing
+or partial layouts, witness1, descriptor/quota/namespace mismatches, and
+unsupported environment configurations without changing profile data or DBIs.
+A read-only verification transaction during open is not a read-only sink; the
+result still supports the normal importer operations on the writable context.
+As in section 3, logical non-mutation does not rule out MDBX bookkeeping I/O.
+
+### Options mapped to the internal candidate
+
+Do not reuse the in-memory `ConversationStoreOptions` or its nested copy in
+`ConversationImportOptions`. The private types are mapping targets, not
+public headers. Defaults here match #715; `required` means explicit input, not
+an implicit zero or unlimited default.
+
+| Proposed input | #715 owner and nature | Default; open rule |
+| --- | --- | --- |
+| Shared `context` argument | `DurableOptions::context`; host environment handle, runtime | Required, non-null, already configured; retained by the sink |
+| `allocation_namespace` | `DurableOptions::allocation_namespace` and `Profile` field; persisted logical identity | Required; exact match against the selected profile |
+| `table_prefix` | `DurableOptions::table_prefix`; physical DBI selector, not a persisted descriptor field or logical identity | `agent_memory`; exact ASCII `[a-z][a-z0-9_]*`, 1–64 bytes, no sanitization or fallback search |
+| `descriptor.codec` | `StorageDescriptor::codec`; persisted immutable codec field/frame/object policy | Existing `ConversationCodecLimits{}`; all fields must match |
+| `descriptor.max_observation_bytes`, `descriptor.max_transaction_bytes` | `StorageDescriptor` source preflight and changed-key/value byte bounds; persisted | 2 MiB / 32 MiB respectively (caps 32 MiB / 256 MiB); exact descriptor match |
+| `descriptor.bucket_rows`, `descriptor.bucket_bytes` | `StorageDescriptor` collision-bucket bounds; persisted | 16 rows / 8 MiB (caps 256 / 32 MiB); exact descriptor match |
+| `quotas.conversations`, `quotas.entries`, `quotas.revisions_per_entry`, `quotas.canonical_bytes`, `quotas.mapping_rows`, `quotas.mapping_bytes` | `DurableOptions::quotas` (`Quotas`); persisted admission policy | All six required; exact match under quota-policy v1, no override on open. Zero forbids new consumption; `UINT64_MAX` is reserved |
+| `map_upper_bytes`, `map_growth_bytes` | `DurableOptions::map_policy` (`MapPolicy`); expected environment geometry, not conversation profile bytes | Both required; upper > 0, growth ≤ upper, and actual upper/growth must match on create and open. Neither factory applies or resizes geometry |
+| `other_profile_peak_dbis` | `DurableOptions::other_profile_peak_dbis`; host-declared runtime environment capacity budget | `0` for an otherwise empty environment with no companion reserves. Count all companion/host occupancy and simultaneous reserves. Declared peak + 3 + 16 must fit environment capacity; conservatively counted main-table rows plus missing profile DBIs must not exceed declared peak + 3 |
+| `max_live_bytes` | `DurableOptions::max_live_bytes`; local charged live-buffer budget, not RSS | 128 MiB (cap 512 MiB); local override does not change profile compatibility |
+| `max_read_raw_bytes`, `max_read_rows` | Same `DurableOptions` fields; local physical read/lookup work | 32 MiB / 262144 rows (caps 256 MiB / 262144); local override does not change profile compatibility |
+| `max_current_cache_bytes` | Same `DurableOptions` field; runtime instance-local completed Current fold | `0` disables; cap 64 MiB. Retained cache and per-call scratch/output must also fit `max_live_bytes`; capacity miss uses the bounded canonical path |
+| `ConversationReadLimits` on history calls | Existing per-call logical output/decode/visit limits; runtime, not factory options | 64 items, 1 MiB output, 4096 visits, 32 MiB decoded by default; caps 65536 items, 262144 visits, 256 MiB per byte budget; applied in addition to local backend limits |
+
+The host configures the environment, including map geometry and DBI capacity,
+before calling a factory. The simple `MdbxStorageContext::open` overload
+defaults `relative_to_exe` to `false` and `max_dbs` to 96 but has no explicit
+map geometry arguments. If its environment does not match the selected
+geometry, use a configured host connection via the existing `attach` path;
+neither factory alters geometry, flags or host lifecycle. A lower local work
+limit may refuse a call without invalidating persisted history; zero is never
+unlimited. The fixed, bounded #715 schema bootstrap is separate from those
+operation budgets. Current returns no unverified state on `BudgetExhausted`
+and does not substitute History.
+
+The sink retains the context without explicitly shutting it down. Releasing
+the sink releases its reference; it does not shut down a host-owned attached
+connection. The host must not disconnect an attached environment while sinks
+or other adapters use it. Transactions remain call- and thread-bound. Public
+Doxygen in the implementation PR must distinguish the borrowed history from
+owning values, and say that the host authorizes each operation while the
+library validates supplied scope, binding and token consistency. A token can
+be destroyed after sink shutdown and cannot be resumed on a reopened sink.
+
+Expected operation refusals keep the existing read/write statuses.
+Construction throws `std::invalid_argument` for invalid configuration
+values. `ConversationDurableProfileError::code()` classifies absent or
+already-existing tables, well-framed incompatible layout, corrupt profile
+metadata, and bounded bootstrap refusal. Native MDBX errors and allocation
+failures propagate; do not infer a storage decision from diagnostic text. A
+thrown operation or a lost acknowledgement is not proof of rollback.
+The reserve/composition check is an `Incompatible` environment refusal, not
+an admission quota result. If MDBX itself cannot obtain a DBI handle or
+start a read transaction (for example, `MDBX_DBS_FULL` or
+`MDBX_READERS_FULL`), its operational exception is not reclassified as
+`Missing`, `Incompatible` or a read status. A recognized, supported profile
+marker with a bad checksum is `Corrupt`.
+For uncertain profile creation, explicitly verify an existing profile with
+`open`; do not turn `create` into an implicit open. Retain the original
+source occurrence key and payload and reconcile/replay through the normal
+importer. For representation Correction, read the exact revision and
+history before deciding whether to retry the CAS. No public raw append,
+`read_history_at`/`read_current_at`, private MDBX headers, new persisted
+format or 100 ms SLA is offered.
+
+Separate operations may use the same sink from distinct threads; each
+operation owns its transaction, and the optional Current cache serializes
+its instance-local state. The host synchronizes environment shutdown and
+sink destruction with all operations and releases borrowed history before
+destroying its sink. Owning results and continuations retain no MDBX handle.
+
+### Public implementation acceptance
+
+The Draft does not close any gate besides making the public candidate
+available to qualify. Follow the [A/B/C/D boundary](conversation-durable-store-phase4-plan.md#2026-12-10-acceptance-boundary):
+functional internal integration, optimized serving, public API qualification,
+and deployment/release remain distinct. The following acceptance cases still
+apply to this Draft and its compiled example:
+
+| Case | Required observation |
+| --- | --- |
+| Strict create; duplicate and concurrent create | Three canonical DBIs and witness2 profile appear atomically. Duplicate, losing concurrent create, and partial-layout attempts do not change logical data or DBIs |
+| Open compatible; absent/partial/witness1/mismatched profile; unsupported environment | Only the compatible profile opens. No implicit initialization, migration or mutation on refusal |
+| Shared environment, owned and attached contexts | Profile create/open do not reconfigure the environment, affect companion profiles, or shut down the attached connection; verify independent adapter lifetime and shutdown ordering |
+| Admission, replay, correction; Exact, History and Current | Existing reference semantics, bounded budgets, CAS and original replay receipt; default-disabled cache and no unchecked Current fallback |
+| Fresh-process reopen; post-close owner lifetimes | Verify persisted reads and replay, `InvalidContinuation` across instances, and safe destruction of owning results/tokens after sink teardown |
+| Concurrent reads/writes; operational errors | Document concurrency and exception guarantees; verify refused/rolled-back writes versus uncertain commit outcomes |
+| C++17 packaging | Installed and relocated consumers; MDBX-off build and header isolation; no private backend, raw append or MDBX implementation headers exposed |
+
+The Windows/Linux process control races two independently opened public
+creators against a real held writer lock. Its lost-acknowledgement control
+terminates the worker after the factory returns, before application
+acknowledgement. A fresh process verifies the initial marker, opens the
+compatible profile, and observes `AlreadyExists` from strict retry without
+changing any rows. This controls process restart and lost host
+acknowledgement, not a native commit error, device fault, or power loss.

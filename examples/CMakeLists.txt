@@ -47,6 +47,10 @@ target_link_libraries(agent_memory_prompt_composition
 )
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    add_executable(agent_memory_conversation_durable conversation_durable.cpp)
+    target_link_libraries(agent_memory_conversation_durable PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+
     add_executable(agent_memory_durable_lexical_document_memory
         durable_lexical_document_memory.cpp
     )
