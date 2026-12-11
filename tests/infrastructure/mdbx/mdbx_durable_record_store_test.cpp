@@ -223,6 +223,12 @@ void parity(const std::filesystem::path& root) {
         "historical final page inconsistent");
     const auto refused = db->head(workflow, {64, 4096, 2, 4096});
     require(refused.status == Read::BudgetExhausted && !refused.head, "strict head exceeded work budget");
+    require(db->capture_frontier({0, 4096, 1, 4096}).status == Read::BudgetExhausted &&
+        db->capture_frontier({1, 0, 1, 4096}).status == Read::BudgetExhausted &&
+        db->resolve_frontier({opt.identity, first.id, 2}, {1, 0, 1, 4096}).status == Read::BudgetExhausted,
+        "frontier output budget was not enforced");
+    require(db->read_exact({workflow, (std::numeric_limits<std::uint64_t>::max)()}).status ==
+        Read::InvalidRequest, "reserved sequence was accepted as an ordinary lookup");
     require(isolated.read_qualified({opt.identity, first.appends[0].ref}).status == Read::ForeignStore,
         "profile replacement aliased qualified identities");
     require(isolated.read_range(workflow, 1, *pinned.frontier).status == Read::InvalidFrontier,
@@ -421,6 +427,10 @@ void reader_exhaustion(const std::filesystem::path& root) {
                 if (rc == MDBX_SUCCESS) {
                     wait.wait();
                     check(mdbx_txn_abort(tx));
+                    // A pooled std::async worker can outlive its returned task.
+                    // Abort ends the read but does not release a sticky slot.
+                    const auto unregister = mdbx_thread_unregister(env);
+                    if (unregister != MDBX_RESULT_TRUE) check(unregister);
                 }
             }));
             const auto open = ready.get();
