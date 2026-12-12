@@ -33,7 +33,7 @@ remain tied to the audit base and original candidate trees.
 | CODE-101 — Raw Catalog prefix enumeration | **TESTED; not integrated** | [#776](https://github.com/LimiNode/agent-memory-cpp/pull/776) `ef2341ee` replaces the range bound without changing key bytes. The original Audit B probe loses the 255-byte row on the baseline and passes on the corrected candidate, including reopen and ambiguous binding refusal. |
 | CODE-103 — physical key geometry after intent | **TESTED; not integrated** | The original geometry probe hits `MDBX_BAD_VALSIZE` on ingest and reopen on the baseline (144-byte key, 102-byte native limit). The corrected candidate refuses before intent/CAS publication and reopens cleanly. The legacy impossible intent is diagnosed and retained; no repair is performed. |
 | CODE-104 — competing Catalog reservation | **TESTED; acceptance open** | #765 (`bd24cfb6`) is characterization, not another finding. #776 `ef2341ee` documents non-reentry and the native writer held at `BeforeIntent`. The baseline fails the separate-process writer witness; the corrected candidate passes reserved/published/recovery stages for both proposal orders with exact inventory and no competing CAS body. Recovery Holds compatibility remains open. |
-| CODE-202 — R1/R2 logical accounting | **OPEN for R2; R1 extraction tested** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) `e03b8e5a` adds shared accounting plus independent 310/311/318/319 and 950-byte controls. R1 CTest 1/1; the isolated arithmetic-only trial passed 2/2 on fresh disposable R1/R2 fixtures and audited R2 failed at 311. #777 itself does not change R2. The follow-up work order selects a fresh-only `AMDR0002` candidate; incompatible opens and recovery recount still require exact-tree qualification. |
+| CODE-202 — R1/R2 logical accounting | **TESTED in fresh-only Draft; not integrated** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) `e03b8e5a` adds shared accounting. [#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) applies it to fresh-only `AMDR0002`, including the verified borrowed payload length. R1/R2 passed 2/2 each in MinGW and MSVC on implementation `cc86d19a`, with 310/311/318/319 and 950-byte controls. Historical `AMDR0001` remains intact. |
 | CODE-301 — retired lexical term | **FIX_IMPLEMENTED** | #735 (`b54c1eb0`) contains the targeted retired-token fix and remains Draft, behind `main`. Search owns exact integration-tree review and the retired-term/corrupt-statistics controls. |
 
 ## P2/P3 findings with actionable status
@@ -239,6 +239,51 @@ that the historical deltas compose without text conflicts; R2 in that tree
 still writes `AMDR0001` with the old arithmetic. It is not a corrected R2
 candidate and was not promoted or used to qualify `AMDR0002`.
 
+[#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) is the distinct
+fresh-only implementation candidate, currently `aac19863ed44daf49e0c69d90331183abf4c407f`
+(tree `dfd4eb141290d4b9d19e80af7b698c9beb5a75b8`). It includes #780,
+#777 and the scoped native-commit control from #766. The original implementation
+cut `cc86d19a` passed the two-binary `AMDR0001`/`AMDR0002` rejection checks:
+snapshots of the three DBIs were unchanged and each correct backend reopened
+its nonempty journal. Using the full verified history, recovery rejects sealed
+counters 311, 318 and 320 at the known 319-byte charge despite successful
+profile/frontier/receipt checks; 319 yields recovery evidence. Current head
+differs only in the seven guide files from the documentation-only main update.
+
+On that exact head, the two focused durable-record CTests passed under
+Linux x86-64 (WSL) ASan/UBSan in 8.74 s, with `ENABLE_ASAN=ON` and
+`ENABLE_UBSAN=ON` in the bundled libmdbx CMake configuration. An earlier
+attempt using only global sanitizer flags reported a misaligned 64-bit store
+in libmdbx (`mdbx.c:694`). That attempt lacked the native `ENABLE_UBSAN`
+setting, which selects the alignment-safe path. The pass is limited to the
+correctly configured focused tests; it is not a full sanitizer matrix.
+
+The installed, relocated MinGW package from `cc86d19a` (archive SHA-256
+`cbe82047a2c5ee95cff0faa14b50874bbadd6142a804e609c845494b0b0f6173`) passed
+the unchanged #779 `1d669d02` standalone adapter fixture with ADELIA
+`30a27a22` (1/1) and the separate #764 `df1f1e84` adapter and session fixtures
+with local-only ADELIA `cce89143` (2/2). The latter exercised a real
+`BoundedWorkflowSession` restart but is not a reproducible hosted build or an
+end-to-end writer-fence test. The first fixture checks the 64/65 item guard;
+neither fixture qualifies aggregate D1 bytes or physical work.
+
+A synthetic control on the same installed package confirmed the D1 byte
+admission gap: with one guard and one member and an 8-byte output cap, #779
+commits the batch, then reports reconciliation evidence unavailable. The
+original receipt needs 184 output bytes; ordinary limits resolve the same
+proposal at ordinal 1 without appending again. Use this control to qualify a
+future supported receipt-cost preflight, independently of aggregate work.
+
+[Draft #800](https://github.com/LimiNode/agent-memory-cpp/pull/800) publishes
+the exact opt-in cohabitation evidence tree: head `44baf2b0`, tree
+`0dfef9ee2f0b0811846f62a095d5ddfd13235295`, with #799, Catalog #776 and scoped
+#758/#760 changes. Six focused tests passed on MinGW Release, MSVC Debug and
+Release, and Linux x86-64 GCC Release (WSL). The fixture adds whole-journal
+recovery before and after reopen in the actual shared environment, including
+the empty guard-only head. It observed 18/34 named DBIs, 16 free, and a 2022-byte
+native key limit on 4 KiB pages. This is not qualification of the expanded
+cohabitation profile, writer fencing or any destructive GC path.
+
 The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
 `mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
 `f8745da6ff1ad1e7bab384bd1f9d742439278e99`. The ADELIA seam commit
@@ -252,9 +297,9 @@ qualify a fresh cross-project checkout.
 | --- | --- | --- |
 | Integrated Conversation API, R1, Binary CAS | **INTEGRATED** | Preserve scoped fixes and existing profiles. No automatic release decision. |
 | General Raw Catalog writer/recovery | **TESTED; not integrated** | Exact-head and cumulative checks cover the corrective path. Owner disposition and separate Recovery Holds cohabitation remain required. |
-| Bounded experimental R2 | **HOLD** | Follow-up work order selects fresh-only `AMDR0002` for the corrective candidate. Apply the shared accounting, carry #766/#780 and conformance controls onto current main, and qualify mutually incompatible opens and the resulting exact tree without migrating existing journals. |
-| Verified Recovery / D1 / ADELIA session | **HOLD** | Retained-charge verification, byte/work reconciliation bounds and a reproducible ADELIA seam. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
-| Recovery Holds / cohabitation | **HOLD** | Corrected Catalog + reconciled R2 + real shared-context rerun; explicit release of individual holds and report-only GC. |
+| Bounded experimental R2 / Verified Recovery | **TESTED in #799; not integrated** | Shared accounting, refusal of incompatible profiles and retained-charge recount are exercised. Hosted exact-head qualification and owner integration decision remain; no migration or default activation. |
+| D1 / ADELIA session | **HOLD** | Local install/restart compatibility passed. D1 byte admission and aggregate reconciliation work remain open; the ADELIA seam is not published. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
+| Recovery Holds / cohabitation | **TESTED in #800 subset; not integrated** | Exact shared-context and restart checks on corrected Catalog/R2. Expanded profile, full writer ownership and integration still separate; no destructive GC. |
 | Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
 | Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Canonical unit, retrievable projection and selected-source eligibility are exercised. RuntimeEpisode, mixed inputs, production frontier fencing and a complete search index remain open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
@@ -263,10 +308,11 @@ qualify a fresh cross-project checkout.
 
 1. Promote the narrow corrective slices in the rehearsed order after the
    owner reviews the exact tree and checks; keep CODE-106 in #776.
-2. Apply the shared accounting on the fresh-only AMDR0002 candidate, carry over
-   #766 and #780, and verify retained bytes independently in #762.
-3. Qualify Holds/cohabitation and carry the bounded D1 delta to a reproducible
-   ADELIA consumer on that stack. Keep writer fencing separate from recovery.
+2. Review the fresh-only #799 candidate and the bounded #800 cohabitation
+   evidence against their exact heads; do not promote the historical stack wholesale.
+3. Qualify D1 receipt-byte admission and aggregate work independently, then
+   reproduce the ADELIA session with published sources. Keep writer fencing
+   separate from recovery.
 4. Continue CODE-102 and searchable derived-memory qualification independently.
 5. Prepare #735 for owner disposition after the exact integration-tree checks
    and scoped review; do not reimplement its search fix in this repository line.
