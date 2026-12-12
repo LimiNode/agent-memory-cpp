@@ -2,6 +2,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxPersistentLexicalReadInternal.hpp"
+
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
@@ -412,10 +414,7 @@ FlatLexicalIndex rebuild_index(const StoredState& state) {
     return index;
 }
 
-LexicalReadFrontier make_frontier(
-    const StoredState& state,
-    const FlatLexicalIndex& index
-) {
+LexicalReadFrontier make_frontier(const StoredState& state) {
     LexicalReadFrontier frontier;
     frontier.publication_sequence = state.publication_sequence;
     frontier.active_snapshot = state.snapshot;
@@ -428,7 +427,6 @@ LexicalReadFrontier make_frontier(
     if(!is_valid_lexical_read_frontier(frontier)) {
         throw std::runtime_error("persistent lexical frontier failed admission");
     }
-    static_cast<void>(index);
     return frontier;
 }
 
@@ -459,12 +457,7 @@ public:
         auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto stored = table.find(key, txn);
         if(stored) {
-            if(stored->size() > max_payload_bytes) {
-                throw std::runtime_error("persistent lexical payload exceeds configured limit");
-            }
-            const auto state = deserialize_state(*stored, decode_limits());
-            validate_descriptor_match(descriptor, state.descriptor);
-            validate_state_limits(state);
+            (void)decode_state(*stored);
         } else if(table.find(legacy_key, txn)) {
             throw std::runtime_error(
                 "legacy flat-v1 lexical state requires quiesced rebuild");
@@ -477,13 +470,42 @@ public:
         if(!stored) {
             return empty_state(descriptor);
         }
-        if(stored->size() > max_payload_bytes) {
+        return decode_state(*stored);
+    }
+
+    StoredState decode_state(std::string_view bytes) const {
+        if(bytes.size() > max_payload_bytes) {
             throw std::runtime_error("persistent lexical payload exceeds configured limit");
         }
-        auto state = deserialize_state(*stored, decode_limits());
+        auto state = deserialize_state(bytes, decode_limits());
         validate_descriptor_match(descriptor, state.descriptor);
         validate_state_limits(state);
         return state;
+    }
+
+    StoredState read_state_bounded(MDBX_txn* transaction) const {
+        MDBX_dbi dbi;
+        mdbxc::check_mdbx(mdbx_dbi_open(transaction, table.dbi_name().c_str(),
+                                       MDBX_DB_DEFAULTS, &dbi),
+                         "Failed to open persistent lexical table");
+        mdbxc::SerializeScratch scratch;
+        const auto persisted_key = mdbxc::serialize_key(key, scratch);
+        MDBX_val value{};
+        const auto status = mdbx_get(transaction, dbi, &persisted_key, &value);
+        if(status == MDBX_NOTFOUND) return empty_state(descriptor);
+        mdbxc::check_mdbx(status, "Failed to retrieve persistent lexical state");
+        // Check the mapped value size before decoding or allocating its rows.
+        // No view into MDBX escapes this call.
+        return decode_state({static_cast<const char*>(value.iov_base), value.iov_len});
+    }
+
+    mdbx_detail::OwnedPersistentLexicalView materialize(const StoredState& state) {
+        auto index = rebuild_index(state);
+        if(statistics_fault != FlatLexicalStatisticsFaultPoint::None) {
+            index.apply_statistics_fault_for_testing(statistics_fault_token, statistics_fault);
+            statistics_fault = FlatLexicalStatisticsFaultPoint::None;
+        }
+        return {std::move(index), make_frontier(state)};
     }
 
     void validate_state_limits(const StoredState& state) const {
@@ -744,17 +766,27 @@ void MdbxPersistentLexicalIndex::clear() {
 MdbxPersistentLexicalIndexSnapshot MdbxPersistentLexicalIndex::read_snapshot() const {
     auto transaction = std::make_shared<mdbxc::Transaction>(
         m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY));
-    const auto state = m_impl->read_state(*transaction);
-    auto index = rebuild_index(state);
-    if(m_impl->statistics_fault != FlatLexicalStatisticsFaultPoint::None) {
-        index.apply_statistics_fault_for_testing(
-            m_impl->statistics_fault_token, m_impl->statistics_fault);
-        m_impl->statistics_fault = FlatLexicalStatisticsFaultPoint::None;
-    }
-    auto frontier = make_frontier(state, index);
+    auto view = m_impl->materialize(m_impl->read_state(*transaction));
     std::shared_ptr<void> transaction_owner{std::move(transaction)};
     return MdbxPersistentLexicalIndexSnapshot{
-        std::move(index), std::move(frontier), std::move(transaction_owner)};
+        std::move(view.index), std::move(view.frontier), std::move(transaction_owner)};
+}
+
+mdbx_detail::OwnedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess::capture(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction
+) {
+    auto& impl = *source.m_impl;
+    auto* handle = transaction.handle();
+    if(!handle || mdbx_txn_env(handle) != impl.context->connection()->env_handle()) {
+        throw std::invalid_argument("lexical read transaction is inactive or belongs to another environment");
+    }
+    const auto flags = mdbx_txn_flags(handle);
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
+       (flags & MDBX_TXN_RDONLY) == 0) {
+        throw std::invalid_argument("lexical capture requires an active read-only transaction");
+    }
+    return impl.materialize(impl.read_state_bounded(handle));
 }
 
 void MdbxPersistentLexicalIndex::set_failure_injection_for_testing(
