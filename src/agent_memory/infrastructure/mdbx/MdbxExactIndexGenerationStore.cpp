@@ -393,6 +393,10 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
     validate_vector(vector, data.descriptor);
     if(limit == 0) return {};
     std::vector<ExactIndexHit> result;
+    result.reserve(std::min(limit, data.rows.size()));
+    const auto better = [](const ExactIndexHit& a, const ExactIndexHit& b) {
+        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
+    };
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     for(const auto& row : data.rows) {
         auto current = m_impl->current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
@@ -402,13 +406,19 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
             const double a = vector[i], b = row.input.values[i];
             score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
         }
-        result.push_back(ExactIndexHit{std::move(current->first), score});
+        ExactIndexHit hit{std::move(current->first), score};
+        if(result.size() < limit) {
+            result.push_back(std::move(hit));
+        } else {
+            // The heap root is the worst retained hit under the final order.
+            if(!better(hit, result.front())) continue;
+            std::pop_heap(result.begin(), result.end(), better);
+            result.back() = std::move(hit);
+        }
+        std::push_heap(result.begin(), result.end(), better);
     }
     txn.commit();
-    std::sort(result.begin(), result.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
-        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
-    });
-    if(result.size() > limit) result.resize(limit);
+    std::sort_heap(result.begin(), result.end(), better);
     return result;
 }
 void MdbxExactIndexGenerationStore::set_before_activation_commit_hook_for_testing(std::function<void()> hook) {

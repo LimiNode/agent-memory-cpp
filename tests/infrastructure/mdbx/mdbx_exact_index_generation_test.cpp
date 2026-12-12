@@ -196,6 +196,17 @@ int main() try {
                "zero-score ties are not ordered by canonical unit identity");
         expect(store.query(*pinned, d.scope_id, {-1, 0}, 1, allow).front().unit.id == b,
                "negative dot golden mismatch");
+        const auto winner = (std::min)(a, b), loser = (std::max)(a, b);
+        store.begin("reverse-ties", d, 2);
+        store.append("reverse-ties", {{loser, 1, {1, 0}}, {winner, 1, {1, 0}}});
+        store.complete("reverse-ties"); store.activate("reverse-ties", d);
+        const auto reverse = store.pin(d);
+        std::size_t visited = 0;
+        const auto top_tie = store.query(reverse, d.scope_id, {1, 0}, 1,
+            [&visited](const KnowledgeUnitEnvelope&) { ++visited; return true; });
+        expect(top_tie.size() == 1 && top_tie[0].unit.id == winner && top_tie[0].score == 1 && visited == 2,
+               "bounded retention lost a tie by ID or stopped visiting eligible rows");
+        store.activate(pinned->generation_id(), d);
         std::size_t zero_limit_authorize_calls = 0;
         const auto zero_limit_allow = [&zero_limit_authorize_calls](const KnowledgeUnitEnvelope&) {
             ++zero_limit_authorize_calls;
