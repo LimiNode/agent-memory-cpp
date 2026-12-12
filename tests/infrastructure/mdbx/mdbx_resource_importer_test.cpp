@@ -16,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -23,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -727,8 +729,13 @@ void run_diagnostics_negative_checks() {
         options.max_raw_body_bytes = 1024;
         options.max_raw_chunks = 2;
         options.diagnostics = diagnostics;
-        options.fault_injector = [context, erase_intent](ResourceImporterFaultPoint point) {
+        std::optional<std::uint64_t> checks_before_mutation;
+        options.fault_injector = [context, erase_intent, &diagnostics, &checks_before_mutation](
+            ResourceImporterFaultPoint point
+        ) {
             if(point != ResourceImporterFaultPoint::AfterRawUnitPublication) return;
+            expect(!checks_before_mutation.has_value(), "diagnostic fixture expected one raw batch");
+            checks_before_mutation = diagnostics->ownership_checks.load();
             mdbxc::KeyValueTable<std::string, std::string> intents(
                 context->connection(), "agent_memory_resource_import_intents"
             );
@@ -771,8 +778,11 @@ void run_diagnostics_negative_checks() {
                 "mismatched intent materialization count is inconsistent"
             );
         }
-        expect(diagnostics->ownership_compare_ns.load() > 0,
-               "diagnostic compare timer did not record a comparison");
+        // A comparison can complete within one clock tick.  Count the check
+        // that made the fencing decision after the fixture mutated ownership.
+        expect(checks_before_mutation &&
+                   diagnostics->ownership_checks.load() == *checks_before_mutation + 1,
+               "diagnostic comparison after the ownership mutation was not counted");
         expect(
             diagnostics->ownership_total_ns.load() >=
                 diagnostics->ownership_lookup_ns.load() +
