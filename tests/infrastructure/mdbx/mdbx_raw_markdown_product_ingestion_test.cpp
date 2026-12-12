@@ -4,6 +4,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp>
@@ -19,10 +20,13 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -416,6 +420,252 @@ void test_aggregate_source_budget(
     raw_artifacts.insert_or_assign(tail_artifact.value(), correct_size);
 }
 
+void test_product_bm25(
+    MdbxRawMarkdownProductIngestion& ingestion,
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const std::filesystem::path& cas
+) {
+    using Status = MdbxKb0ProductStatus;
+    const ScopeId scope{"kb0-product-scope"};
+    const RetrievalQuery query{"needles", std::nullopt, 1, {}};
+    const std::array<std::string, 2> bodies{
+        "# Needles\n\nNeedles needles needles needles.\n",
+        "# Evidence\n\nNeedles with verified bytes.\n"
+    };
+    auto index_options = preflight_store_options<MdbxPersistentLexicalIndexOptions>(context);
+    std::array<std::uint8_t, 16> epoch{};
+    epoch[0] = 82;
+    index_options.descriptor = {{scope, ProjectionKind::Original, LexicalStatisticsEpoch{epoch}},
+                                "original", 1, "standard-v1", "lowercase-v1", {1}};
+    MdbxPersistentLexicalIndex lexical(index_options);
+    MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
+    MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
+    MdbxResourceManifestStorage manifests(
+        preflight_store_options<MdbxResourceManifestStorageOptions>(context));
+    MdbxResourceArtifactBindingStore joins(
+        preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
+    auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
+    catalog_options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog(catalog_options);
+    const MdbxKb0ProductSources sources{lexical, units, projections, manifests, joins, catalog};
+    mdbxc::KeyValueTable<std::string, std::string> unrelated{
+        context->connection(), "raw_catalog_test_product_unrelated"};
+    StandardTokenizer tokenizer;
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id =
+        "agent_memory.m0_resource_importer.raw_chunks_original@raw_catalog_test";
+    MdbxKb0RetrievalFacade facade(context, scope, tokenizer, admission, index_options.table_prefix);
+    MdbxKb0TrustedLocalGrant grant{
+        "authenticated-reader", "local-consumer", index_options.table_prefix,
+        index_options.descriptor.ref, query.text, query.limit,
+        std::chrono::steady_clock::time_point::max(), true, true, {}
+    };
+
+    std::vector<FlatLexicalUnitInput> publication;
+    for(std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto suffix = std::to_string(i + 1);
+        const auto imported = ingestion.import(ObservedResource{
+            scope, ResourceId{"kb0-product:" + suffix}, "https://example.test/kb0-" + suffix + ".md",
+            bodies[i], SourceTextOrigin::OriginalText, std::nullopt, 1
+        });
+        expect(imported.status == RawMarkdownProductImportStatus::Published &&
+                   imported.resource && imported.resource->raw_units.size() == 1,
+               "KB0 fixture did not publish its real Markdown Chunk");
+        const auto id = imported.resource->raw_units.front();
+        const auto unit = units.find(id).value();
+        const auto projection = projections.list(scope, id, ProjectionKind::Original).at(0);
+        const auto& source = unit.sources.at(0);
+        const auto& revision = source.resource_revision.value();
+        std::vector<std::string> terms;
+        for(const auto& token : tokenizer.tokenize(projection.body).tokens) terms.push_back(token.text);
+        publication.push_back({scope, id, ProjectionKind::Original, revision.resource_id,
+            revision.generation, unit.revision, projection.version, std::move(terms)});
+        lexical.upsert(publication.back());
+        grant.targets.push_back({id, projection.version, revision, source.excerpt});
+    }
+
+    const auto run = [&](const MdbxKb0TrustedLocalGrant* evidence,
+                         const MdbxKb0ProductLimits& limits = {}) {
+        return facade.retrieve_product_bm25(query, sources, evidence, limits);
+    };
+    const auto expect_hit = [&](const MdbxKb0ProductResponse& response, std::size_t i) {
+        expect(response.status == Status::Complete && response.hits.size() == 1 &&
+                   response.hits.front().unit == grant.targets.at(i).unit &&
+                   response.hits.front().source_bytes == bodies.at(i),
+               "KB0 query did not return the expected verified Markdown bytes");
+    };
+    const auto expect_refusal = [](const MdbxKb0ProductResponse& response,
+                                    Status status, const char* message) {
+        expect(response.status == status && response.hits.empty(), message);
+    };
+
+    // Keep an independent full replay oracle out of the product execution.
+    // Its exact same-T0 publication is derived from the two actual imports.
+    std::map<KnowledgeUnitId, FlatLexicalUnitInput> expected;
+    for(const auto& row : publication) expected.emplace(row.unit_id, row);
+    auto b0_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto b0 = mdbx_detail::PersistentLexicalReadAccess::capture_matching_publication(
+        lexical, b0_read, expected, 16384);
+    expect(b0.has_value(), "strict B0 oracle did not match the two imported Chunks");
+    PersistentLexicalCandidateOptions rank;
+    rank.scoring = PersistentLexicalScoring::Bm25;
+    const auto reference = mdbx_detail::score_authorized_reference_lexical_window(
+        *b0, query, tokenizer, rank, {grant.targets[0].unit, grant.targets[1].unit}, {4096, 32});
+    expect(reference.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+               reference.candidates.size() == 2 &&
+               reference.candidates[0].identity.knowledge_unit_id == grant.targets[0].unit &&
+               reference.candidates[1].identity.knowledge_unit_id == grant.targets[1].unit,
+           "strict B0 did not rank both inputs as expected");
+    b0_read.commit();
+
+    // Both rows are in the ranking population; only the second is eligible
+    // in the bounded run. An unrestricted top-1 before eligibility loses it.
+    expect_hit(run(&grant), 0);
+    auto allowed_only = grant;
+    allowed_only.targets.erase(allowed_only.targets.begin());
+    MdbxKb0ProductLimits one_candidate;
+    one_candidate.candidates = 1;
+    expect_hit(run(&allowed_only, one_candidate), 1);
+    {
+        // A second native writer already owns the environment's write lock.
+        // The entire authorized request must finish before that lock is released.
+        auto writer = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        expect(writer.handle() != nullptr, "write-lock control did not begin its transaction");
+        unrelated.insert_or_assign("uncommitted-writer", "pending", writer);
+        auto concurrent_read = std::async(std::launch::async, [&] {
+            return run(&allowed_only, one_candidate);
+        });
+        const auto ended = concurrent_read.wait_for(std::chrono::seconds{5});
+        writer.rollback();
+        const auto result = concurrent_read.get();
+        expect(ended == std::future_status::ready, "product read waited for the MDBX writer");
+        expect_hit(result, 1);
+        expect(!unrelated.find("uncommitted-writer"), "write-lock control unexpectedly committed");
+    }
+    expect_refusal(run(&grant, one_candidate), Status::BudgetExceeded,
+                   "candidate overflow was reported as complete");
+    expect_refusal(run(nullptr), Status::AuthorityUnavailable,
+                   "missing host grant exposed a hit");
+    auto no_population = allowed_only;
+    no_population.permits_ranking_population = false;
+    expect_refusal(run(&no_population), Status::AuthorityUnavailable,
+                   "source permission substituted for ranking-population permission");
+    auto no_environment = allowed_only;
+    no_environment.permits_environment_influence = false;
+    expect_refusal(run(&no_environment), Status::AuthorityUnavailable,
+                   "ranking permission substituted for whole-environment acceptance");
+    auto expired = allowed_only;
+    expired.valid_until = {};
+    expect_refusal(run(&expired), Status::AuthorityUnavailable,
+                   "expired host evidence exposed a hit");
+    auto wrong_range = allowed_only;
+    ++wrong_range.targets.front().range.offset;
+    expect_refusal(run(&wrong_range), Status::AuthorityUnavailable,
+                   "a unit match substituted for exact source-range authority");
+    auto wrong_request = allowed_only;
+    wrong_request.approved_query = "other-request";
+    expect_refusal(run(&wrong_request), Status::AuthorityUnavailable,
+                   "authority detached from the approved query was accepted");
+    auto unsupported = query;
+    unsupported.metadata_filters.push_back({"topic", "evidence"});
+    expect_refusal(facade.retrieve_product_bm25(unsupported, sources, &allowed_only),
+        Status::UnsupportedQuery, "unsupported filters were not rejected before ranking");
+
+    auto no_match = query;
+    no_match.text = "notsupplied";
+    auto no_match_grant = allowed_only;
+    no_match_grant.approved_query = no_match.text;
+    expect_refusal(facade.retrieve_product_bm25(no_match, sources, &no_match_grant),
+        Status::Complete, "an independently covered genuine miss did not complete");
+    auto foreign_index_options = index_options;
+    foreign_index_options.table_prefix = "foreign_lexical_product";
+    MdbxPersistentLexicalIndex foreign_lexical(foreign_index_options);
+    const MdbxKb0ProductSources foreign_index{foreign_lexical, units, projections, manifests, joins, catalog};
+    expect_refusal(facade.retrieve_product_bm25(query, foreign_index, &allowed_only),
+        Status::Unavailable, "a same-environment foreign lexical namespace was accepted");
+    auto foreign_unit_options = preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context);
+    foreign_unit_options.table_prefix = foreign_index_options.table_prefix;
+    MdbxKnowledgeUnitStore foreign_units(foreign_unit_options);
+    const MdbxKb0ProductSources foreign_canonical{lexical, foreign_units, projections, manifests, joins, catalog};
+    expect_refusal(facade.retrieve_product_bm25(query, foreign_canonical, &allowed_only),
+        Status::Unavailable, "a same-environment foreign canonical namespace was accepted");
+    expect_refusal(facade.retrieve_product_bm25(query, foreign_canonical, &no_environment),
+        Status::AuthorityUnavailable, "source validation preceded environment consent");
+
+    auto short_verification = one_candidate;
+    short_verification.verification_bytes = bodies[1].size() - 1;
+    expect_refusal(run(&allowed_only, short_verification), Status::BudgetExceeded,
+                   "whole-object verification cap exposed a hit");
+    auto short_census = one_candidate;
+    short_census.primary_rows = 1;
+    expect_refusal(run(&allowed_only, short_census), Status::BudgetExceeded,
+                   "incomplete canonical census exposed a hit");
+    auto short_lexical_read = one_candidate;
+    short_lexical_read.lexical_bytes = 1;
+    expect_refusal(run(&allowed_only, short_lexical_read), Status::BudgetExceeded,
+                   "lexical payload cap exposed a hit");
+    auto short_query = one_candidate;
+    short_query.query_bytes = query.text.size() - 1;
+    expect_refusal(run(&allowed_only, short_query), Status::BudgetExceeded,
+                   "oversized raw query was not refused");
+    auto short_posting_construction = one_candidate;
+    short_posting_construction.constructed_postings = 1;
+    expect_refusal(run(&allowed_only, short_posting_construction), Status::BudgetExceeded,
+                   "constructed postings surpassed their bound");
+    auto repeated = query;
+    repeated.text = "needles needles";
+    auto repeated_grant = allowed_only;
+    repeated_grant.approved_query = repeated.text;
+    auto short_visits = one_candidate;
+    short_visits.constructed_postings = 2;
+    short_visits.visited_postings = 3;
+    expect_refusal(facade.retrieve_product_bm25(repeated, sources, &repeated_grant, short_visits),
+        Status::BudgetExceeded, "repeated terms did not debit actual posting visits");
+
+    // Even an unselected denied row is part of the approved BM25 population.
+    expect(lexical.erase(grant.targets.front().unit), "KB0 fixture did not create its publication gap");
+    expect_refusal(run(&allowed_only, one_candidate), Status::InconsistentSnapshot,
+                   "missing lexical publication was reported as complete");
+    lexical.upsert(publication.front());
+
+    bool committed = false;
+    facade.set_candidate_hook_for_testing([&unrelated, &committed] {
+        unrelated.insert_or_assign("unrelated-write", "committed");
+        committed = true;
+    });
+    expect_refusal(run(&allowed_only, one_candidate), Status::InconsistentSnapshot,
+                   "T1 released verified bytes across an unrelated MDBX commit");
+    facade.set_candidate_hook_for_testing({});
+    expect(committed && unrelated.find("unrelated-write").value_or("") == "committed",
+           "KB0 T1 test writer did not commit");
+    expect_hit(run(&allowed_only, one_candidate), 1);
+
+    // The local environment approval is meaningful even if no write occurs
+    // during the operation: a different scope consumes primary physical rows.
+    auto census_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto physical = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+        census_read, {one_candidate.primary_rows, one_candidate.primary_bytes});
+    expect(physical.status == MdbxCanonicalCensusStatus::Complete && physical.units.size() == 2,
+           "whole-environment census control could not measure its initial bound");
+    census_read.commit();
+    auto exact_census = one_candidate;
+    exact_census.primary_rows = physical.primary_rows_examined;
+    expect_hit(run(&allowed_only, exact_census), 1);
+    expect_refusal(run(&no_environment, exact_census), Status::AuthorityUnavailable,
+                   "pre-import census outcome leaked without environment consent");
+    const auto out_of_scope = ingestion.import(ObservedResource{
+        ScopeId{"other-product-scope"}, ResourceId{"kb0-product:other"},
+        "https://example.test/other-product-scope.md", "# Other\n\nAnother scope.\n",
+        SourceTextOrigin::OriginalText, std::nullopt, 1});
+    expect(out_of_scope.status == RawMarkdownProductImportStatus::Published,
+           "whole-environment census control did not import its unrelated Chunk");
+    expect_refusal(run(&allowed_only, exact_census), Status::BudgetExceeded,
+                   "other-scope primary rows did not consume the physical budget");
+    expect_refusal(run(&no_environment, exact_census), Status::AuthorityUnavailable,
+                   "post-import census outcome leaked without environment consent");
+    expect_hit(run(&allowed_only, one_candidate), 1);
+}
+
 } // namespace
 
 int main() {
@@ -482,6 +732,7 @@ int main() {
                first.resource_artifact_binding,
                "published import omitted provenance identities");
         check_operation_read(context, cas, scope, first.resource->raw_units.at(0), body_v1);
+        test_product_bm25(ingestion, context, cas);
         test_aggregate_source_budget(ingestion, context, cas);
 
         const auto replay = ingestion.import(ObservedResource{

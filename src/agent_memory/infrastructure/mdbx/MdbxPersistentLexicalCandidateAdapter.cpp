@@ -360,9 +360,25 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_refere
     const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response,
                                     limits.max_query_bytes);
     if(terms.empty()) return response;
+    return score_authorized_selected_reference_terms(source, transaction,
+        expected_publication, max_lexical_payload_bytes, terms, options, eligible_ids, limits);
+}
+
+PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_reference_terms(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
+    const std::vector<Token>& terms,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits
+) {
+    validate_options(options);
+    PersistentLexicalCandidateResponse response;
     const auto view = PersistentLexicalReadAccess::capture_matching_selected_publication(
         source, transaction, expected_publication, terms, max_lexical_payload_bytes,
-        limits.max_posting_visits);
+        std::min<std::uint64_t>(limits.max_postings_constructed, limits.max_posting_visits));
     if(!view) {
         response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
         response.diagnostic = "persistent lexical publication does not match the reference population";
