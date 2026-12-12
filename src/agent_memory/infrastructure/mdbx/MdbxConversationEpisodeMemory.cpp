@@ -324,19 +324,21 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect(const IConversati
     return {historical ? EpisodeReadStatus::Historical : EpisodeReadStatus::Current, std::move(hit)};
 } catch (const std::runtime_error&) { return {}; }
 
-std::vector<ConversationEpisodeHit> MdbxConversationEpisodeMemory::search(const IConversationHistory& history,
+ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const IConversationHistory& history,
     const ConversationStoreAccess& access, const std::vector<KnowledgeUnitId>& candidates, std::string_view query) const {
     if (candidates.size() > kMaxCandidates || query.empty() || query.size() > 256)
         throw std::invalid_argument("episode query exceeds candidate or text limit");
     StandardTokenizer tokenizer;
     const auto words = tokenizer.tokenize(query);
-    if (words.empty()) return {};
+    if (words.empty()) return {EpisodeSearchStatus::Complete, {}};
     std::vector<ConversationEpisodeHit> hits;
     std::set<KnowledgeUnitId> seen;
     for (const auto id : candidates) {
         if (!seen.insert(id).second) continue;
         auto current = inspect(history, access, id);
-        if (current.status != EpisodeReadStatus::Current || !current.hit) continue;
+        if (current.status == EpisodeReadStatus::Stale || current.status == EpisodeReadStatus::NotFound ||
+            current.status == EpisodeReadStatus::Denied) continue;
+        if (current.status != EpisodeReadStatus::Current || !current.hit) return {};
         const auto body = tokenizer.tokenize(current.hit->body);
         if (std::all_of(words.tokens.begin(), words.tokens.end(), [&](const Token& query_word) {
             return std::any_of(body.tokens.begin(), body.tokens.end(), [&](const Token& term) {
@@ -344,7 +346,7 @@ std::vector<ConversationEpisodeHit> MdbxConversationEpisodeMemory::search(const 
             });
         })) hits.push_back(std::move(*current.hit));
     }
-    return hits;
+    return {EpisodeSearchStatus::Complete, std::move(hits)};
 }
 
 } // namespace agent_memory::experimental

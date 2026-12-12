@@ -31,6 +31,15 @@ struct ConversationEpisodeRead final {
     std::optional<ConversationEpisodeHit> hit;
 };
 
+/// Completion is relative to the supplied candidate window and access scope.
+enum class EpisodeSearchStatus { Complete, Unavailable };
+
+struct ConversationEpisodeSearchResult final {
+    EpisodeSearchStatus status = EpisodeSearchStatus::Unavailable;
+    /// Empty on refusal, even if an earlier candidate matched.
+    std::vector<ConversationEpisodeHit> hits;
+};
+
 /// A bounded recipe over selected live messages, not an authoritative Current service.
 /// Use an isolated typed-KnowledgeUnit/projection/publication prefix. The host
 /// owns authorization and serializes source and destination writers against
@@ -50,7 +59,9 @@ public:
     [[nodiscard]] ConversationEpisodeRead inspect(const IConversationHistory&, const ConversationStoreAccess&,
         KnowledgeUnitId, bool historical = false) const;
     /// Token-match within an explicitly supplied bounded candidate window, not a census.
-    [[nodiscard]] std::vector<ConversationEpisodeHit> search(const IConversationHistory&,
+    /// Stale, absent and denied candidates are excluded without revealing details.
+    /// Unavailable evidence refuses the entire search and returns no hits.
+    [[nodiscard]] ConversationEpisodeSearchResult search(const IConversationHistory&,
         const ConversationStoreAccess&, const std::vector<KnowledgeUnitId>& candidates, std::string_view query) const;
 private:
     struct Impl;

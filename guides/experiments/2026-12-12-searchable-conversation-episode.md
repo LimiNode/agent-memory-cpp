@@ -66,6 +66,17 @@ matches all query tokens and preserves candidate order. It does not claim a
 corpus-wide top-K or index completeness. No dense, compact or ANN bytes are
 required by the source or KnowledgeUnit contract.
 
+## Explicit completion
+
+`search` returns one operation result. `Complete` may have zero hits: stale,
+absent and access-denied candidates are excluded without per-candidate denial
+details. If any candidate requires evidence that cannot be verified,
+`Unavailable` returns no hits and discards any earlier matches. A history with
+65 live messages cannot satisfy this recipe's complete 64-message fold. The
+fixture checks that boundary and refusal with a successful candidate in either
+position. This does not add an aggregate source-work budget, a writer fence,
+or a new authority contract.
+
 The fixture uses the public Conversation MDBX profile and the existing typed
 unit, projection and derived stores. It checks full close/reopen, deterministic
 replay, unrelated input, scope denial, projection absence, correction,

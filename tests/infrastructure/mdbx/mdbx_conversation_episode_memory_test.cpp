@@ -14,6 +14,7 @@ namespace {
 namespace am = agent_memory;
 namespace ex = am::experimental;
 using State = ex::EpisodeReadStatus;
+using Search = ex::EpisodeSearchStatus;
 
 const am::ConversationStoreAccess access{am::ScopeId{"episode-scope"}, "episode-test-policy"};
 const am::ConversationRef conversation{"episode-test", am::ConversationId{std::uint64_t{1}}};
@@ -23,6 +24,10 @@ constexpr char kPrefix[] = "episode_memory";
 
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
+}
+
+bool complete_empty(const ex::ConversationEpisodeSearchResult& result) {
+    return result.status == Search::Complete && result.hits.empty();
 }
 
 struct Scratch final {
@@ -105,7 +110,7 @@ void check() {
         am::MdbxProjectionStore projection(projection_options);
         require(projection.delete_revision(access.scope, reversed, am::ProjectionKind::Summary, 1),
             "fixture did not remove the exact projection");
-        require(memory.search(sink->history(), access, {reversed}, "orbit").empty(),
+        require(complete_empty(memory.search(sink->history(), access, {reversed}, "orbit")),
             "marker without exact projection leaked as current");
     }
     {
@@ -113,17 +118,60 @@ void check() {
         auto sink = am::open_mdbx_conversation_import_sink(env, profile);
         ex::MdbxConversationEpisodeMemory memory(env, kPrefix);
         auto query = [&](std::string_view text) { return memory.search(sink->history(), access, {original}, text); };
-        const auto hits = query("CALIBRATION orbit");
-        require(hits.size() == 1 && hits.front().unit == original && hits.front().revision == 1 &&
+        const auto result = query("CALIBRATION orbit");
+        const auto& hits = result.hits;
+        require(result.status == Search::Complete && hits.size() == 1 &&
+            hits.front().unit == original && hits.front().revision == 1 &&
             hits.front().body == "Orbit analysis\nCalibration complete" && hits.front().sources.size() == 2 &&
             hits.front().sources[0].content == first && hits.front().sources[0].state == first &&
             hits.front().sources[1].content == second && hits.front().sources[1].state == second,
             "reopened consumer did not return ordered exact evidence");
-        require(query("unmatched").empty(), "nonmatching query returned an episode");
-        require(memory.inspect(sink->history(), {am::ScopeId{"elsewhere"}, "policy"}, original).status == State::Denied,
+        require(complete_empty(query("unmatched")), "nonmatching query did not complete without hits");
+        const am::ConversationStoreAccess foreign{am::ScopeId{"elsewhere"}, "policy"};
+        require(memory.inspect(sink->history(), foreign, original).status == State::Denied &&
+            complete_empty(memory.search(sink->history(), foreign, {original}, "orbit")),
             "foreign scope obtained episode evidence");
+        const am::KnowledgeUnitId missing{999};
+        require(memory.inspect(sink->history(), access, missing).status == State::NotFound &&
+            complete_empty(memory.search(sink->history(), access, {missing}, "orbit")),
+            "absent candidate did not complete without hits");
+        const auto present_and_missing = memory.search(sink->history(), access, {original, missing}, "orbit");
+        require(present_and_missing.status == Search::Complete && present_and_missing.hits.size() == 1,
+            "absent candidate refused a verifiable hit");
+
+        const am::ConversationRef crowded{"episode-test", am::ConversationId{std::uint64_t{2}}};
+        require(sink->create_conversation(access, crowded).status == am::ConversationWriteStatus::Applied,
+            "secondary conversation creation failed");
+        const auto add_crowded_message = [&](unsigned i) {
+            auto source = observation("crowded-" + std::to_string(i), "Orbit note");
+            source.conversation = crowded;
+            return admit(*sink, std::move(source));
+        };
+        const auto crowded_ref = add_crowded_message(0);
+        const auto crowded_unit = memory.publish(sink->history(), access, crowded, {crowded_ref.entry});
+        for (unsigned i = 1; i < 64; ++i) static_cast<void>(add_crowded_message(i));
+        const am::ConversationReadLimits fold_limit{64, 512U * 1024U, 2048, 8U * 1024U * 1024U};
+        const auto at_cap = sink->history().read_current(access, crowded, fold_limit);
+        require(at_cap.status == am::ConversationReadStatus::Complete && at_cap.messages.size() == 64 &&
+            !at_cap.continuation && memory.inspect(sink->history(), access, crowded_unit).status == State::Current,
+            "episode must be verifiable with exactly 64 live messages");
+        static_cast<void>(add_crowded_message(64));
+        const auto beyond_cap = sink->history().read_current(access, crowded, fold_limit);
+        require(beyond_cap.status == am::ConversationReadStatus::Partial && beyond_cap.continuation &&
+            memory.inspect(sink->history(), access, crowded_unit).status == State::Unavailable,
+            "65 live messages must fail the episode complete-fold check");
+        const auto full_fold = sink->history().read_current(access, crowded, {65, 512U * 1024U, 2048, 8U * 1024U * 1024U});
+        require(full_fold.status == am::ConversationReadStatus::Complete && full_fold.messages.size() == 65,
+            "the negative fixture must have 65 actual live messages");
+        for (const auto& candidates : {std::vector{crowded_unit}, std::vector{original, crowded_unit},
+                                       std::vector{crowded_unit, original}}) {
+            const auto incomplete = memory.search(sink->history(), access, candidates, "orbit");
+            require(incomplete.status == Search::Unavailable && incomplete.hits.empty(),
+                "unverified candidate produced a partial or successfully empty search");
+        }
         static_cast<void>(admit(*sink, observation("third", "Unrelated task")));
-        require(!query("calibration").empty() &&
+        const auto still_current = query("calibration");
+        require(still_current.status == Search::Complete && still_current.hits.size() == 1 &&
             memory.publish(sink->history(), access, conversation, {first.entry, second.entry}) == original,
             "unrelated message advanced episode identity or invalidated the episode");
 
@@ -135,11 +183,13 @@ void check() {
             "correction failed");
         const auto stale = memory.inspect(sink->history(), access, original);
         const auto historical = memory.inspect(sink->history(), access, original, true);
-        require(stale.status == State::Stale && !stale.hit && query("orbit").empty() &&
+        require(stale.status == State::Stale && !stale.hit && complete_empty(query("orbit")) &&
             historical.status == State::Historical && historical.hit && historical.hit->sources[0].content == first,
             "correction did not distinguish historical evidence from current search");
         const auto replacement = memory.publish(sink->history(), access, conversation, {first.entry, second.entry});
-        require(replacement != original && memory.search(sink->history(), access, {replacement}, "lunar").size() == 1,
+        const auto replaced = memory.search(sink->history(), access, {original, replacement}, "lunar");
+        require(replacement != original && replaced.status == Search::Complete && replaced.hits.size() == 1 &&
+            replaced.hits.front().unit == replacement,
             "fresh corrective episode not independently searchable");
 
         auto tombstone = observation("delete");
@@ -150,10 +200,11 @@ void check() {
         auto restore = observation("restore");
         restore.payload = am::ConversationRestored{gone, first};
         const auto restored = admit(*sink, std::move(restore));
-        require(query("orbit").empty(), "original state silently reactivated after Restore");
+        require(complete_empty(query("orbit")), "original state silently reactivated after Restore");
         const auto restored_unit = memory.publish(sink->history(), access, conversation, {first.entry, second.entry});
-        const auto restored_hits = memory.search(sink->history(), access, {restored_unit}, "orbit");
-        require(restored_unit != original && restored_hits.size() == 1 &&
+        const auto restored_result = memory.search(sink->history(), access, {restored_unit}, "orbit");
+        const auto& restored_hits = restored_result.hits;
+        require(restored_unit != original && restored_result.status == Search::Complete && restored_hits.size() == 1 &&
             restored_hits[0].sources[0].state == restored && restored_hits[0].sources[0].content == first,
             "Restore did not retain the separate source and observed state references");
 
