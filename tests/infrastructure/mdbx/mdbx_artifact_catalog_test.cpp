@@ -414,13 +414,31 @@ void test_full_body_verification() {
     MdbxArtifactCatalog catalog(config);
 
     auto input = request(std::string(1024U * 1024U, 'A'));
+    input.body[7] = '\x80';
     input.body[input.body.size() / 2U] = '\0';
+    input.body.back() = '\xff';
     const auto published = catalog.ingest(input);
     expect(published.status == Status::Ok && published.record,
            "binary full-read fixture import failed");
     const auto body = catalog.read_body(input.binding_id);
     expect(body.status == Status::Ok && body.bytes == input.body,
-           "full read lost bytes or interpreted NUL as a terminator");
+           "full read lost NUL or high bytes");
+    auto bounded_config = config;
+    bounded_config.max_full_body_bytes = input.body.size();
+    {
+        MdbxArtifactCatalog at_limit(bounded_config);
+        const auto exact = at_limit.read_body(input.binding_id);
+        expect(exact.status == Status::Ok && exact.bytes == input.body,
+               "full-body materialization refused the exact configured cap");
+    }
+    --bounded_config.max_full_body_bytes;
+    MdbxArtifactCatalog below_limit(bounded_config);
+    const auto expect_cap_refusal = [&] {
+        const auto result = below_limit.read_body(input.binding_id);
+        expect(result.status == Status::InvalidArgument && result.bytes.empty(),
+               "full-body cap must refuse before probing CAS health");
+    };
+    expect_cap_refusal();
 
     auto empty = request("");
     empty.source_revision_id = SourceRevisionId("empty@1");
@@ -469,10 +487,12 @@ void test_full_body_verification() {
     const auto corrupt = catalog.read_body(input.binding_id);
     expect(corrupt.status == Status::Corrupt && corrupt.bytes.empty(),
            "a same-length digest mismatch exposed unverified body bytes");
+    expect_cap_refusal();
     expect(std::filesystem::remove(cas_file), "failed to remove body fixture");
     const auto missing = catalog.read_body(input.binding_id);
     expect(missing.status == Status::NotFound && missing.bytes.empty(),
            "missing CAS body exposed body bytes or lost its missing status");
+    expect_cap_refusal();
 }
 
 } // namespace

@@ -137,6 +137,8 @@ public:
         const SourceRevisionId& source_revision_id) const;
     [[nodiscard]] ArtifactCatalogCollectionResult read_source_revision_bindings(
         const SourceRevisionId& source_revision_id) const;
+    /// Full-body size caps are checked before probing the CAS. An over-cap
+    /// binding is rejected even if its body is missing or corrupt.
     [[nodiscard]] ArtifactCatalogReadResult read_body(
         const ArtifactBindingId& binding_id) const;
     [[nodiscard]] ArtifactCatalogReadResult read_body_range(
