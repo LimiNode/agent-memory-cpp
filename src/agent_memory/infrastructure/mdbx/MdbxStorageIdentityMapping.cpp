@@ -416,7 +416,10 @@ bool MdbxStorageIdentityMapping::retire_document(const DocumentId& document_id) 
     m_impl->records.insert_or_assign(key, encode_storage_identity_record(retired), txn);
     const auto prefix = block_prefix(document_id);
     std::vector<std::pair<std::string, std::string>> block_rows;
-    block_rows.reserve(count);
+    // The cursor below stages only this document's matching block rows. The
+    // namespace count is a global bound, not a useful capacity estimate for
+    // one-document retirement; reserving it makes an unrelated namespace turn
+    // into an avoidable allocation failure.
     m_impl->records.for_each_range(
         prefix,
         prefix + std::string(1, static_cast<char>(0xff)),
