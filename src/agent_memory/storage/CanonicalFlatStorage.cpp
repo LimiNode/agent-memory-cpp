@@ -80,11 +80,6 @@ void append_u16(std::string& output, std::uint16_t value) {
     output.push_back(static_cast<char>((value >> 8U) & 0xffU));
 }
 
-void append_u32(std::string& output, std::uint32_t value) {
-    for (unsigned shift = 0; shift != 32U; shift += 8U)
-        output.push_back(static_cast<char>((value >> shift) & 0xffU));
-}
-
 void append_u64(std::string& output, std::uint64_t value) {
     for (unsigned shift = 0; shift != 64U; shift += 8U)
         output.push_back(static_cast<char>((value >> shift) & 0xffU));
