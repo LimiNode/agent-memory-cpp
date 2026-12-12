@@ -15,6 +15,8 @@
 
 namespace {
 
+void test_full_body_verification();
+
 void expect(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
 }
@@ -396,6 +398,107 @@ int main() {
     expect(std::filesystem::is_regular_file(foreign_file),
            "test workspace cleanup removed a foreign workspace");
 
+    test_full_body_verification();
     std::cout << "MDBX artifact catalog: PASS\n";
     return 0;
 }
+
+namespace {
+
+void test_full_body_verification() {
+    using namespace agent_memory;
+    using Status = ArtifactCatalogStatus;
+    TempTree tree("full-body-verification");
+    auto config = options(tree);
+    config.context = MdbxStorageContext::open(config.path);
+    MdbxArtifactCatalog catalog(config);
+
+    auto input = request(std::string(1024U * 1024U, 'A'));
+    input.body[7] = '\x80';
+    input.body[input.body.size() / 2U] = '\0';
+    input.body.back() = '\xff';
+    const auto published = catalog.ingest(input);
+    expect(published.status == Status::Ok && published.record,
+           "binary full-read fixture import failed");
+    const auto body = catalog.read_body(input.binding_id);
+    expect(body.status == Status::Ok && body.bytes == input.body,
+           "full read lost NUL or high bytes");
+    auto bounded_config = config;
+    bounded_config.max_full_body_bytes = input.body.size();
+    {
+        MdbxArtifactCatalog at_limit(bounded_config);
+        const auto exact = at_limit.read_body(input.binding_id);
+        expect(exact.status == Status::Ok && exact.bytes == input.body,
+               "full-body materialization refused the exact configured cap");
+    }
+    --bounded_config.max_full_body_bytes;
+    MdbxArtifactCatalog below_limit(bounded_config);
+    const auto expect_cap_refusal = [&] {
+        const auto result = below_limit.read_body(input.binding_id);
+        expect(result.status == Status::InvalidArgument && result.bytes.empty(),
+               "full-body cap must refuse before probing CAS health");
+    };
+    expect_cap_refusal();
+
+    auto empty = request("");
+    empty.source_revision_id = SourceRevisionId("empty@1");
+    empty.binding_id = ArtifactBindingId("binding-empty");
+    expect(catalog.ingest(empty).status == Status::Ok, "empty body fixture import failed");
+    const auto empty_body = catalog.read_body(empty.binding_id);
+    expect(empty_body.status == Status::Ok && empty_body.bytes.empty(),
+           "full read rejected an empty verified object");
+    const auto zero_budget = catalog.read_body_range(empty.binding_id, 0, 0, 0);
+    expect(zero_budget.status == Status::VerificationBudgetExceeded && zero_budget.bytes.empty(),
+           "explicit zero budget must still refuse even for an empty range of an empty body");
+    const auto exact_budget = catalog.read_body_range(input.binding_id, 7, 4, input.body.size());
+    const auto short_budget = catalog.read_body_range(input.binding_id, 7, 4, input.body.size() - 1U);
+    expect(exact_budget.status == Status::Ok && exact_budget.bytes == input.body.substr(7, 4) &&
+               short_budget.status == Status::VerificationBudgetExceeded && short_budget.bytes.empty(),
+           "bounded range verification did not honor the exact object byte budget");
+
+    const auto id = published.record->artifact.id.value();
+    mdbxc::KeyValueTable<std::string, std::string> raw_artifacts(
+        config.context->connection(), config.table_prefix + "_artifact_artifacts");
+    const auto artifact_payload = raw_artifacts.find(id).value();
+    // The catalog's artifact-v1 payload ends with its little-endian u64 length.
+    // Preserve the digest and unmodified CAS file, so a valid prefix alone is
+    // insufficient proof that the length stored in the catalog is correct.
+    expect(artifact_payload.size() >= 8U, "artifact fixture has no encoded length");
+    for(const auto wrong_size : {input.body.size() - 1U, input.body.size() + 1U}) {
+        auto wrong_payload = artifact_payload;
+        const auto size = static_cast<std::uint64_t>(wrong_size);
+        for(unsigned i = 0; i != 8U; ++i) {
+            wrong_payload[wrong_payload.size() - 8U + i] =
+                static_cast<char>((size >> (8U * i)) & 0xffU);
+        }
+        raw_artifacts.insert_or_assign(id, wrong_payload);
+        const auto mismatched = catalog.read_body(input.binding_id);
+        expect(mismatched.status == Status::Corrupt && mismatched.bytes.empty(),
+               "full read accepted valid CAS digest with a conflicting catalog length");
+    }
+    raw_artifacts.insert_or_assign(id, artifact_payload);
+
+    const auto hex = id.substr(7);
+    const auto cas_file = catalog.raw_cas().root() / "sha256" / hex.substr(0, 2) / (hex + ".raw");
+    {
+        std::fstream bytes(cas_file, std::ios::binary | std::ios::in | std::ios::out);
+        expect(static_cast<bool>(bytes.put('B')), "failed to tamper with a body byte");
+    }
+    const auto corrupt = catalog.read_body(input.binding_id);
+    expect(corrupt.status == Status::Corrupt && corrupt.bytes.empty(),
+           "a same-length digest mismatch exposed unverified body bytes");
+    expect_cap_refusal();
+    expect(std::filesystem::remove(cas_file), "failed to remove body fixture");
+    const auto missing = catalog.read_body(input.binding_id);
+    expect(missing.status == Status::NotFound && missing.bytes.empty(),
+           "missing CAS body exposed body bytes or lost its missing status");
+    expect_cap_refusal();
+    expect(std::filesystem::create_directory(cas_file),
+           "failed to replace the removed body with a directory");
+    const auto invalid_type = catalog.read_body(input.binding_id);
+    expect(invalid_type.status == Status::Corrupt && invalid_type.bytes.empty(),
+           "directory at the canonical CAS path was mistaken for a missing object");
+    expect_cap_refusal();
+}
+
+} // namespace

@@ -21,6 +21,11 @@ struct RawBlobVerificationAccess final {
         std::uint64_t length,
         std::uint64_t expected_size,
         RawBlobVerificationWork& work);
+
+    [[nodiscard]] static RawBlobReadResult read_full_expected_size(
+        const FileRawBlobStore& store,
+        const ArtifactId& artifact_id,
+        std::uint64_t expected_size);
 };
 
 } // namespace agent_memory::detail
