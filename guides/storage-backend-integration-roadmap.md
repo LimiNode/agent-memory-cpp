@@ -586,6 +586,23 @@ unselected new leader, ABA, foreign-context evidence, missing source bytes,
 reopen and cancellation, as specified by A03–A18 in the linked matrix. These
 are future gates, not executed or approved by this documentation change.
 
+#### Bounded artifact metadata reads
+
+The internal typed resource/artifact join and catalog readers take the same
+active local read-only transaction. Both validate mapped value length before
+copying a field or decoding a record. The catalog charges the lookup keys and
+accepted values for its schema marker, binding, artifact, revision index and
+receipt against a single byte limit. The returned charge is serialized input
+work, not heap usage; the coordinator can charge it against its operation
+budget. Refusals carry no decoded record.
+
+Missing metadata, malformed wire/identities, an incompatible layout,
+budget exhaustion and unavailable storage are separate outcomes. A found
+catalog entry can have an unfinished receipt. The readers neither prove CAS
+presence or integrity nor recover writer intents or acquire a publication
+lock. Existing schema, writes, recovery, retention and CAS behavior stay
+unchanged.
+
 ### 6.4 Cross-backend operation
 
 There is no implicit ACID transaction across:

@@ -1,9 +1,14 @@
 #include <agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxArtifactMetadataReadInternal.hpp>
+#include <agent_memory/domain/Sha256.hpp>
+
+#include <mdbx_containers/KeyValueTable.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <system_error>
@@ -66,10 +71,165 @@ agent_memory::ArtifactCatalogIngestRequest request(std::string body = "# A\n\nUT
     return result;
 }
 
+void test_bounded_metadata() {
+    using namespace agent_memory;
+    using namespace agent_memory::mdbx_detail;
+    using Status = ArtifactMetadataReadStatus;
+    TempTree tree("bounded-metadata");
+    auto config = options(tree);
+    const auto context = MdbxStorageContext::open(config.path);
+    config.context = context;
+    MdbxArtifactCatalog catalog(config);
+    MdbxResourceArtifactBindingStoreOptions join_options;
+    join_options.context = context;
+    join_options.table_prefix = config.table_prefix;
+    MdbxResourceArtifactBindingStore joins(join_options);
+
+    const auto input = request();
+    const auto published = catalog.ingest(input);
+    expect(published.status == ArtifactCatalogStatus::Ok && published.record, "bounded fixture import failed");
+    const ResourceRevisionRef revision{
+        ResourceId{"resource-a"}, 1, {ResourceBodyDigestAlgorithm::Sha256, sha256(input.body)}};
+    joins.put({revision, input.source_revision_id, input.binding_id});
+    const auto artifact_id = published.record->artifact.id;
+    using Table = mdbxc::KeyValueTable<std::string, std::string>;
+    Table raw_bindings(context->connection(), config.table_prefix + "_artifact_bindings");
+    Table raw_artifacts(context->connection(), config.table_prefix + "_artifact_artifacts");
+    Table raw_receipts(context->connection(), config.table_prefix + "_artifact_receipts");
+    Table raw_schema(context->connection(), config.table_prefix + "_artifact_schema");
+    Table raw_join(context->connection(), config.table_prefix + "_resource_artifact_bindings");
+    const auto bind_key = input.binding_id.value();
+    const auto binding_payload = raw_bindings.find(bind_key).value();
+    const auto receipt_payload = raw_receipts.find(bind_key).value();
+    const auto schema_payload = raw_schema.find("schema").value();
+    std::string join_key;
+    raw_join.for_each_range("", std::string(1, '\xff'), [&](const auto& key, const auto&) {
+        join_key = key;
+        return false;
+    });
+    expect(!join_key.empty(), "typed join key is absent in the fixture");
+    const auto join_payload = raw_join.find(join_key).value();
+
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto read_join = [&](ArtifactMetadataReadLimits limits = {}) {
+        return TypedArtifactJoinReadAccess::find(joins, revision, read, limits);
+    };
+    const auto read_catalog = [&](ArtifactMetadataReadLimits limits = {}) {
+        return ArtifactCatalogReadAccess::find(catalog, input.binding_id, read, limits);
+    };
+    const auto joined = read_join();
+    const auto retained = read_catalog();
+    expect(joined.status == Status::Found && joined.record &&
+               joined.record->artifact_binding_id == input.binding_id &&
+               joined.charge.values == 1 && retained.status == Status::Found &&
+               retained.charge.values == 5 && retained.record && retained.record->receipt_finalized &&
+               retained.record->artifact.id == artifact_id,
+           "same-snapshot metadata lost its typed identities or charge");
+    auto missing_revision = revision;
+    ++missing_revision.generation;
+    expect(TypedArtifactJoinReadAccess::find(joins, missing_revision, read).status == Status::Missing &&
+               ArtifactCatalogReadAccess::find(catalog, ArtifactBindingId{"absent"}, read).status == Status::Missing,
+           "missing identities were not distinguished");
+    const auto total_refusal = read_catalog({kMaxArtifactMetadataValueBytes, retained.charge.bytes - 1});
+    expect(total_refusal.status == Status::BudgetExceeded && !total_refusal.record &&
+               total_refusal.charge.values == 4 && total_refusal.charge.bytes < retained.charge.bytes,
+           "the aggregate budget must refuse before accepting the last catalog value");
+    expect(read_catalog({kMaxArtifactMetadataValueBytes, retained.charge.bytes}).status == Status::Found &&
+               read_join({kMaxArtifactMetadataValueBytes, joined.charge.bytes - 1}).status == Status::BudgetExceeded,
+           "exact-budget acceptance or typed join accounting drifted");
+
+    auto writer = std::async(std::launch::async, [&] {
+        auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        const auto removed = raw_receipts.erase(bind_key, write) && raw_join.erase(join_key, write);
+        write.commit();
+        return removed;
+    });
+    expect(writer.get(), "writer did not remove the typed join and receipt");
+    expect(read_join().status == Status::Found && read_catalog().record.value().receipt_finalized,
+           "metadata reader reopened after the concurrent commit");
+    read.commit();
+    expect(joined.record->source_revision_id == input.source_revision_id &&
+               retained.record->artifact.id == artifact_id, "metadata results did not own decoded bytes");
+    read.begin();
+    const auto pending = read_catalog();
+    expect(read_join().status == Status::Missing && pending.status == Status::Found &&
+               pending.record && !pending.record->receipt_finalized,
+           "fresh snapshot did not observe missing join and unfinished receipt");
+    read.commit();
+
+    // Both over-budget values are invalid wire bytes. A decode-first
+    // implementation would instead report Malformed or Incompatible.
+    raw_join.insert_or_assign(join_key, std::string(8192, 'x'));
+    raw_bindings.insert_or_assign(bind_key, std::string(8192, 'x'));
+    read.begin();
+    const auto large_join = read_join({4096, 16384});
+    const auto large_catalog = read_catalog({4096, 16384});
+    expect(large_join.status == Status::BudgetExceeded && !large_join.record && large_join.charge.values == 0 &&
+               large_catalog.status == Status::BudgetExceeded && !large_catalog.record && large_catalog.charge.values == 1 &&
+               read_join().status == Status::Malformed && read_catalog().status == Status::Malformed,
+           "mapped size must refuse before decoding malformed metadata");
+    read.commit();
+
+    auto version_drift = binding_payload;
+    version_drift[8] = '?'; // Keep framing intact, change the wire version.
+    raw_join.insert_or_assign(join_key, join_payload);
+    raw_bindings.insert_or_assign(bind_key, version_drift);
+    raw_bindings.insert_or_assign("alias", binding_payload);
+    read.begin();
+    expect(read_catalog().status == Status::Incompatible &&
+               ArtifactCatalogReadAccess::find(catalog, ArtifactBindingId{"alias"}, read).status == Status::Malformed,
+           "unknown wire version and wrong binding key must not be conflated");
+    read.commit();
+    raw_bindings.insert_or_assign(bind_key, binding_payload);
+    const auto artifact_payload = raw_artifacts.find(artifact_id.value()).value();
+    expect(raw_artifacts.erase(artifact_id.value()), "failed to remove referenced artifact metadata");
+    read.begin();
+    expect(read_catalog().status == Status::Malformed, "dangling artifact reference was treated as absent");
+    read.commit();
+    raw_artifacts.insert_or_assign(artifact_id.value(), artifact_payload);
+    raw_receipts.insert_or_assign(bind_key, receipt_payload);
+    expect(raw_schema.erase("schema"), "fixture could not remove catalog schema marker");
+    read.begin();
+    expect(read_catalog().status == Status::Unavailable, "unavailable catalog schema was not distinguished");
+    read.commit();
+    raw_schema.insert_or_assign("schema", schema_payload);
+
+    const auto verify_transaction_guard = [&](const mdbxc::Transaction& invalid) {
+        bool join_rejected = false;
+        bool catalog_rejected = false;
+        try { static_cast<void>(TypedArtifactJoinReadAccess::find(joins, revision, invalid)); }
+        catch(const std::invalid_argument&) { join_rejected = true; }
+        try { static_cast<void>(ArtifactCatalogReadAccess::find(catalog, input.binding_id, invalid)); }
+        catch(const std::invalid_argument&) { catalog_rejected = true; }
+        expect(join_rejected && catalog_rejected, "metadata readers accepted the wrong transaction");
+    };
+    verify_transaction_guard(read);
+    auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    verify_transaction_guard(write);
+    write.rollback();
+    const auto other = MdbxStorageContext::open((tree.root / "other.mdbx").string());
+    auto foreign = other->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    verify_transaction_guard(foreign);
+    foreign.commit();
+
+    const auto hex = artifact_id.value().substr(7);
+    const auto cas_file = catalog.raw_cas().root() / "sha256" / hex.substr(0, 2) / (hex + ".raw");
+    std::filesystem::rename(cas_file, std::filesystem::path{cas_file.string() + ".offline"});
+    read.begin();
+    const auto metadata_only = read_catalog();
+    expect(metadata_only.status == Status::Found && metadata_only.record &&
+               metadata_only.record->receipt_finalized,
+           "same-transaction catalog read must not probe or attest CAS presence");
+    read.commit();
+    expect(catalog.read_body(input.binding_id).status == ArtifactCatalogStatus::NotFound,
+           "metadata-only receipt was mistaken for a readable Raw CAS object");
+}
+
 } // namespace
 
 int main() {
     using namespace agent_memory;
+    test_bounded_metadata();
     TempTree tree("lifecycle");
     const auto first_request = request();
     {

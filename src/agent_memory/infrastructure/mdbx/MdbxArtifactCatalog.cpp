@@ -2,6 +2,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxArtifactMetadataReadInternal.hpp"
+
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
@@ -47,7 +49,7 @@ private:
 
 class Reader final {
 public:
-    explicit Reader(const std::string& value) : m_value(value) {}
+    explicit Reader(std::string_view value) : m_value(value) {}
     std::string string() {
         const auto size = u64();
         if(size > static_cast<std::uint64_t>(m_value.size() - m_offset) ||
@@ -80,13 +82,16 @@ public:
     }
 private:
     [[nodiscard]] std::size_t remaining() const noexcept { return m_value.size() - m_offset; }
-    const std::string& m_value;
+    std::string_view m_value;
     std::size_t m_offset = 0;
 };
 
 void version(Writer& writer, std::string_view value) { writer.string(value); }
 void expect_version(Reader& reader, std::string_view expected) {
-    if(reader.string() != expected) throw std::runtime_error("unsupported artifact catalog payload version");
+    if(reader.string() != expected)
+        throw mdbx_detail::ArtifactMetadataReadFailure(
+            mdbx_detail::ArtifactMetadataReadStatus::Incompatible,
+            "unsupported artifact catalog payload version");
 }
 
 std::string safe_part(std::string value) {
@@ -192,7 +197,7 @@ std::string encode_artifact(const Artifact& artifact) {
     return std::move(writer).finish();
 }
 
-Artifact decode_artifact(const std::string& payload) {
+Artifact decode_artifact(std::string_view payload) {
     Reader reader(payload);
     expect_version(reader, kArtifactVersion);
     Artifact artifact{ArtifactId(reader.string()), decode_digest(reader), reader.u64()};
@@ -217,7 +222,7 @@ std::string encode_binding(const ArtifactBinding& binding) {
     return std::move(writer).finish();
 }
 
-ArtifactBinding decode_binding(const std::string& payload) {
+ArtifactBinding decode_binding(std::string_view payload) {
     Reader reader(payload);
     expect_version(reader, kBindingVersion);
     ArtifactBinding binding;
@@ -302,6 +307,69 @@ void validate_record(const Artifact& artifact, const ArtifactBinding& binding) {
 
 } // namespace
 
+mdbx_detail::ArtifactMetadataReader::ArtifactMetadataReader(
+    const MdbxStorageContext& context,
+    const mdbxc::Transaction& transaction,
+    ArtifactMetadataReadLimits limits,
+    ArtifactMetadataReadCharge& charge
+) : m_transaction(transaction), m_limits(limits), m_charge(charge) {
+    if(limits.max_value_bytes > kMaxArtifactMetadataValueBytes ||
+       limits.max_total_bytes > kMaxArtifactMetadataReadBytes ||
+       charge.bytes > limits.max_total_bytes) {
+        throw std::invalid_argument("invalid artifact metadata budget");
+    }
+    auto* handle = transaction.handle();
+    auto* env = context.connection()->env_handle();
+    if(!handle || !env || mdbx_txn_env(handle) != env) {
+        throw std::invalid_argument("artifact metadata read needs an active local snapshot");
+    }
+    const auto flags = mdbx_txn_flags(handle);
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
+       (flags & MDBX_TXN_RDONLY) == 0 || mdbx_txn_id(handle) == 0) {
+        throw std::invalid_argument("artifact metadata read requires a read-only snapshot");
+    }
+}
+
+std::optional<std::string_view> mdbx_detail::ArtifactMetadataReader::find(
+    const std::string& table_name, std::string_view key
+) {
+    const auto charge = [this](std::size_t bytes) {
+        if(bytes > m_limits.max_total_bytes - m_charge.bytes) {
+            throw ArtifactMetadataReadFailure(ArtifactMetadataReadStatus::BudgetExceeded,
+                                              "artifact metadata total budget exceeded");
+        }
+        m_charge.bytes += bytes;
+    };
+    charge(key.size());
+    auto* txn = m_transaction.handle();
+    MDBX_dbi dbi{};
+    const auto opened = mdbx_dbi_open_ex(
+        txn, table_name.c_str(), MDBX_DB_DEFAULTS, &dbi,
+        mdbx_get_keycmp(MDBX_DB_DEFAULTS), mdbx_get_datacmp(MDBX_DB_DEFAULTS));
+    if(opened != MDBX_SUCCESS) {
+        throw ArtifactMetadataReadFailure(opened == MDBX_INCOMPATIBLE
+            ? ArtifactMetadataReadStatus::Incompatible : ArtifactMetadataReadStatus::Unavailable,
+            "artifact metadata table cannot be read in this snapshot");
+    }
+    MDBX_val native_key{const_cast<char*>(key.data()), key.size()};
+    MDBX_val value{};
+    const auto rc = mdbx_get(txn, dbi, &native_key, &value);
+    if(rc == MDBX_NOTFOUND) return std::nullopt;
+    if(rc != MDBX_SUCCESS) {
+        throw ArtifactMetadataReadFailure(rc == MDBX_BAD_VALSIZE
+            ? ArtifactMetadataReadStatus::Malformed : ArtifactMetadataReadStatus::Unavailable,
+            "artifact metadata lookup failed");
+    }
+    if(value.iov_len > m_limits.max_value_bytes) {
+        throw ArtifactMetadataReadFailure(ArtifactMetadataReadStatus::BudgetExceeded,
+                                          "artifact metadata value budget exceeded");
+    }
+    charge(value.iov_len);
+    ++m_charge.values;
+    return value.iov_len == 0 ? std::string_view{} :
+        std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
+}
+
 class MdbxArtifactCatalog::Impl final {
 public:
     explicit Impl(MdbxArtifactCatalogOptions options)
@@ -356,20 +424,23 @@ public:
         return result;
     }
 
-    std::optional<ArtifactCatalogRecord> load_binding(
+    template<class Find>
+    std::optional<ArtifactCatalogRecord> load_binding_with(
         const ArtifactBindingId& id,
-        const mdbxc::Transaction& txn) const {
-        const auto binding_payload = bindings.find(id.value(), txn);
+        const Find& find,
+        bool require_key_match) const {
+        const auto binding_payload = find(bindings, id.value());
         if(!binding_payload) return std::nullopt;
         const auto binding = decode_binding(*binding_payload);
-        const auto artifact_payload = artifacts.find(binding.artifact_id.value(), txn);
+        if(require_key_match && binding.id != id)
+            throw std::runtime_error("artifact binding key does not match payload identity");
+        const auto artifact_payload = find(artifacts, binding.artifact_id.value());
         if(!artifact_payload) throw std::runtime_error("artifact binding references missing artifact");
         const auto artifact = decode_artifact(*artifact_payload);
-        const auto revision_binding = revisions.find(
-            revision_key(binding.source_revision_id, binding.id), txn);
+        const auto revision_binding = find(revisions, revision_key(binding.source_revision_id, binding.id));
         if(!revision_binding || *revision_binding != binding.id.value())
             throw std::runtime_error("artifact source revision index mismatch");
-        const auto receipt = receipts.find(binding.id.value(), txn);
+        const auto receipt = find(receipts, binding.id.value());
         if(receipt) {
             Reader reader(*receipt);
             expect_version(reader, kReceiptVersion);
@@ -382,6 +453,14 @@ public:
                 throw std::runtime_error("artifact receipt body state mismatch");
         }
         return record_from(artifact, binding, receipt.has_value());
+    }
+
+    std::optional<ArtifactCatalogRecord> load_binding(
+        const ArtifactBindingId& id,
+        const mdbxc::Transaction& txn) const {
+        return load_binding_with(id, [&txn](const auto& table, const std::string& key) {
+            return table.find(key, txn);
+        }, false);
     }
 
     void publish_catalog(const Intent& intent, const mdbxc::Transaction& txn) {
@@ -505,6 +584,43 @@ public:
 
 MdbxArtifactCatalog::MdbxArtifactCatalog(MdbxArtifactCatalogOptions options)
     : m_impl(std::make_unique<Impl>(std::move(options))) {}
+
+mdbx_detail::ArtifactMetadataReadResult<ArtifactCatalogRecord>
+mdbx_detail::ArtifactCatalogReadAccess::find(
+    const MdbxArtifactCatalog& store,
+    const ArtifactBindingId& binding_id,
+    const mdbxc::Transaction& transaction,
+    ArtifactMetadataReadLimits limits
+) {
+    if(binding_id.empty()) throw std::invalid_argument("empty artifact binding id");
+    const auto& impl = *store.m_impl;
+    ArtifactMetadataReadResult<ArtifactCatalogRecord> result;
+    ArtifactMetadataReader reader(*impl.context, transaction, limits, result.charge);
+    // The catalog instance already owns these DBIs. Read their snapshot
+    // directly; do not enter a writer's mutex or run catalog recovery.
+    try {
+        const auto schema = reader.find(impl.marker.dbi_name(), kSchemaKey);
+        if(!schema) {
+            result.status = ArtifactMetadataReadStatus::Unavailable;
+            return result;
+        }
+        if(*schema != kSchemaVersion) {
+            result.status = ArtifactMetadataReadStatus::Incompatible;
+            return result;
+        }
+        result.record = impl.load_binding_with(binding_id,
+            [&reader](const auto& table, std::string_view key) {
+                return reader.find(table.dbi_name(), key);
+            }, true);
+        result.status = result.record ? ArtifactMetadataReadStatus::Found
+                                      : ArtifactMetadataReadStatus::Missing;
+    } catch(const ArtifactMetadataReadFailure& error) {
+        result.status = error.status;
+    } catch(const std::runtime_error&) {
+        result.status = ArtifactMetadataReadStatus::Malformed;
+    }
+    return result;
+}
 
 MdbxArtifactCatalog::~MdbxArtifactCatalog() = default;
 
