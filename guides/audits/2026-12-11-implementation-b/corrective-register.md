@@ -1,0 +1,356 @@
+# Independent Audit B — corrective register
+
+Status: **review register, current as of 2026-12-12**. The source audit is
+the immutable evidence at `ab55a79d39c3c92d1b4709c93db06b50cd25d553`,
+against main `f2045ba62a22bf5edb85a2e023d72f954190eae1` (tree
+`4ac50afa5fc95b525e5849ad21b1d7a713bc5f63`). This file does not alter the
+original audit and does not close a finding merely because a PR exists.
+The current promotion base is `5febb349b4c412f9331796794e2090c7ce89ce89`
+(tree `932933368a41f58d9a7abd33d2c7dd1c7c15d27b`); the older receipts below
+remain tied to the audit base and original candidate trees.
+
+## Disposition vocabulary
+
+- **OPEN** — the audited violation or evidence gap remains on the stated
+  profile.
+- **FIX_IMPLEMENTED** — a corrective branch contains a candidate change;
+  exact-tree regression and independent review are still required.
+- **TESTED** — the named command or workflow passed on the stated source cut;
+  this does not establish independent review, integration or release eligibility.
+- **INDEPENDENTLY_VERIFIED** — a separate pass confirmed the stated
+  property and fixture on the named source cut; not a release decision.
+- **INTEGRATED** — the corrective change is in `main` and its stated checks
+  passed. This does not imply release eligibility.
+- **DEFERRED_WITH_REASON** — the finding is outside the selected profile or
+  is intentionally a separate experiment, with the reason recorded here.
+- **NOT_APPLICABLE_TO_PROFILE** — the audited condition is excluded by an
+  explicit, enforced profile boundary.
+
+## P1 findings
+
+| Finding | Current disposition | Evidence / next gate |
+| --- | --- | --- |
+| CODE-101 — Raw Catalog prefix enumeration | **TESTED; not integrated** | [#776](https://github.com/LimiNode/agent-memory-cpp/pull/776) `ef2341ee` replaces the range bound without changing key bytes. The original Audit B probe loses the 255-byte row on the baseline and passes on the corrected candidate, including reopen and ambiguous binding refusal. |
+| CODE-103 — physical key geometry after intent | **TESTED; not integrated** | The original geometry probe hits `MDBX_BAD_VALSIZE` on ingest and reopen on the baseline (144-byte key, 102-byte native limit). The corrected candidate refuses before intent/CAS publication and reopens cleanly. The legacy impossible intent is diagnosed and retained; no repair is performed. |
+| CODE-104 — competing Catalog reservation | **TESTED; acceptance open** | #765 (`bd24cfb6`) is characterization, not another finding. #776 `ef2341ee` documents non-reentry and the native writer held at `BeforeIntent`. The baseline fails the separate-process writer witness; the corrected candidate passes reserved/published/recovery stages for both proposal orders with exact inventory and no competing CAS body. Recovery Holds compatibility remains open. |
+| CODE-202 — R1/R2 logical accounting | **TESTED in fresh-only Draft; not integrated** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) `e03b8e5a` adds shared accounting. [#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) applies it to fresh-only `AMDR0002`, including the verified borrowed payload length. R1/R2 passed 2/2 each in MinGW and MSVC on implementation `cc86d19a`, with 310/311/318/319 and 950-byte controls. Historical `AMDR0001` remains intact. |
+| CODE-301 — retired lexical term | **FIX_IMPLEMENTED** | #735 (`b54c1eb0`) contains the targeted retired-token fix and remains Draft, behind `main`. Search owns exact integration-tree review and the retired-term/corrupt-statistics controls. |
+
+## P2/P3 findings with actionable status
+
+| Finding | Current disposition | Evidence / next gate |
+| --- | --- | --- |
+| CODE-001 — stack reconciliation | **OPEN** | R2, D1 and cohabitation candidates still have different dependency cuts. Qualify scoped prospective trees against current `main`; do not promote results from the historical adapter package to the current stack. |
+| CODE-002 — Current research oracle | **DEFERRED_WITH_REASON** | #716 must compare the same historical frontier and discriminate the exact refusal. Keep this in the Current research line. |
+| CODE-003 — installed Zstd package closure | **TESTED on Ubuntu** | [#778](https://github.com/LimiNode/agent-memory-cpp/pull/778) `8b74e558` resolved the pinned providers from installed prefixes only. [MDBX ON](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48980397425/job/150651652182) passed 2/2 C++17 consumers before and after the prefix move (checkout `db181453c413196e12ee853960261db53e844065`); [MDBX OFF](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48980397425/job/150651652219) passed 1/1 at both locations. No all-platform package guarantee. |
+| CODE-004 — dead private helpers | **FIX_IMPLEMENTED** | [#782](https://github.com/LimiNode/agent-memory-cpp/pull/782) `b29b3301` removes only the unused `same_logical_state` and `append_u32` file-local helpers and separates the diagnosed TL1 statements without changing grammar. Canonical content, flat storage and typed locator tests passed 3/3 in MinGW Release. |
+| CODE-005 — repeated AMXR serialization in AMCE preflight | **TESTED; separate promotion candidate** | [#783](https://github.com/LimiNode/agent-memory-cpp/pull/783) `602aade2` contains `b5ff21ae` plus the current documentation-only base. MinGW Release CTest 3/3 including literal goldens and exact-fit/refusal controls on tree `1f2309ed`; the installed prefix excludes the private sizing header. Audit probe on the original implementation cut: one reference 2→1 calls and 106→53 encoded bytes, two references 4→2 and 212→106. Frame sizes unchanged; no latency or RSS claim. |
+| CODE-006 — repeated lexical postings work | **DEFERRED_WITH_REASON / owned by search line** | Track and qualify in the lexical writer, not in the AMCE/AMXR cleanup. |
+| CODE-102 — duplicate Raw CAS verification | **TESTED; not integrated** | [#784](https://github.com/LimiNode/agent-memory-cpp/pull/784) added the single pass in `47af93ee` (the measured cut), extra limits/binary controls in `d061cd12`, and CAS leaf classification in `d676838a`. Its current `b95f32f3` passed 5/5. Missing paths, non-regular objects and inspection errors are distinguished without an extra hash/read. The historical 1 MiB probe counts 2→1 MiB and 2→1 opens, not I/O or latency; historical interrupted reads returned no output. |
+| CODE-105 — identity retirement reserve | **INDEPENDENTLY_VERIFIED on the audit fixture** | [#774](https://github.com/LimiNode/agent-memory-cpp/pull/774) `3b5c5224` removes the namespace-wide reserve without changing staged matching or atomic retirement. The matched allocation control below confirms removal of namespace-size staging for a document without matching block rows. Not integrated. |
+| CODE-106 — catalog fault test can skip injection | **TESTED; not integrated** | #776 owns the stronger seven-stage control: typed interruption, observed phase, metadata/CAS snapshot before reopen and finalized replay. #778 `8b74e558` does not touch the Catalog test. Disabled hooks are detected by the fixture; this is distinct from the separate-process runner and from device failure. |
+| CODE-201 — R1 concurrency evidence | **FIX_IMPLEMENTED** | #778 `8b74e558` retains the pending-writer witness, watchdog and pre/post frontier checks of `99d4d245`. The production lock path is unchanged. Local MinGW Release passed five runs; the deferred-launch control failed as expected at the earlier head with the same R1 sources. |
+| CODE-203 — D1 reconciliation budget | **FIX_IMPLEMENTED for receipt item admission** | [#779](https://github.com/LimiNode/agent-memory-cpp/pull/779) `1d669d02` preflights original receipt items. Default budget 64 admits 64; 65 is refused without mutating the journal unless explicitly configured. GNU Release CTest 1/1 with R2 `79e80fa2` and ADELIA `30a27a22`; old adapter fails the new control. The standalone adapter consumes installed headers: `RecordLogicalCharge.hpp` is private, so reuse requires a narrow supported boundary, not a second formula or exposing the private header. Byte/work and aggregate guarantees, plus current #747/#764 composition, remain open. |
+| CODE-204 — Current repeated work | **DEFERRED_WITH_REASON** | Conversation Current remains a separate HOLD with unchanged serving gates. Do not restart the broad Current matrix without a concrete consumer and measured bottleneck. |
+| CODE-205 — R2 verification-only scans | **FIX_IMPLEMENTED** | [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results. GNU Release MDBX CTest 2/2; large allocation requests fell from 536 KiB to 0 for the fixture's head/receipt paths. No speed or RSS claim; retest after R2 and recovery restack. |
+| CODE-302/303/304/305/306/307 — search/numerical research | **DEFERRED_WITH_REASON / owned by search line** | Existing researcher PRs #767–#773 own these experiments. Do not duplicate implementation in Runtime/Core corrective branches. Integrate only through their exact contracts and independent qualification. |
+
+## Independent CODE-105 allocation control
+
+CODE-105 allocation control: reused Audit B's unchanged `identity_reserve.cpp`
+from `ab55a79d`. Windows GNU 15.2, C++17, Release, pinned MDBX dependencies
+below. Both executables used the same fixture object, native archive and
+supporting archive (the involved support sources and baseline mapping are
+unchanged in #780 `240dc200`); the fixed executable linked the #774 mapping
+object before that archive. The largest intercepted `operator new` request
+at 64 / 1,024 / 8,192 documents was 4,096 / 65,536 / 524,288 bytes on the
+baseline and 24 / 24 / 24 bytes after the fix. Each case retired one document
+with zero matching blocks; this measures the largest individual request,
+not elapsed time, total committed memory or peak RSS.
+
+## Integration candidates and boundaries
+
+- R2 #747 remains a Draft experimental backend. Its hosted checks may be
+  successful, but CODE-202 and the fresh-only persisted-charge policy remain
+  acceptance gates for the profile.
+- Verified recovery #762 and ADELIA consumer #764 remain Draft. Their tests
+  demonstrate bounded recovery and a real session path, not writer fencing,
+  external-effect recovery, device durability or release readiness.
+- Recovery Holds #758 and shared-context #760 remain Draft. Their geometry and
+  cohabitation evidence does not repair Catalog CODE-101/103/104. The Holds
+  overlay must be retested after Catalog correctness changes.
+- Persisted exact-source #761 remains a storage-only candidate. It stores
+  exact ordered bindings and replay evidence; it does not resolve source
+  authority, establish Current, create a KnowledgeUnit or provide retrieval.
+- [#785](https://github.com/LimiNode/agent-memory-cpp/pull/785) `a7e63707`
+  is a scoped candidate on audited main that adds a searchable Conversation
+  episode using the typed KnowledgeUnit store, Summary SearchProjection and
+  existing derived-publication marker. MinGW Release MDBX CTest 4/4 includes
+  exact-reference retrieval after reopen, deterministic replay, a missing
+  projection, unrelated change, Correction, Tombstone and Restore. Historical
+  inspection resolves the marker's exact evidence; it does not replay a
+  historical Current fold. The host owns source/destination serialization;
+  bounded token search over supplied candidates is not corpus-wide retrieval.
+  Follow-up `8adca623` rejects the whole query with no hits if a required
+  candidate cannot be verified; stale, absent and denied candidates are still
+  excluded without disclosure. Tests distinguish a complete empty result and
+  refusal at the 64/65-message boundary with either candidate order. MinGW
+  Release CTest passed 4/4; the same scenario passed from a relocated C++17
+  install. Aggregate work accounting and host fencing remain open.
+
+At #778 `f13535c9`, the [MSVC Release MDBX job](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48905974182/job/150408958841)
+checked out merge `24271ca3d17abb9e66810381ea647cd64bd60073`. The changed R1
+and Catalog tests passed; the only failure (123/124) was
+`agent_memory_mdbx_resource_importer_test`: `diagnostic compare timer did not
+record a comparison`. This is an assertion failure, not the historical #691
+process crash. Do not count it as #691 reproduction or resolution; #691
+remains `ROOT_CAUSE_UNKNOWN`. [#781](https://github.com/LimiNode/agent-memory-cpp/pull/781)
+`6527f91f` separately checks the actual ownership-check count instead of
+requiring a strictly positive elapsed value; the pinned MinGW MDBX Release
+importer CTest passed 1/1.
+
+## Corrective promotion rehearsal (not a merge)
+
+The ordered local composition starts at `f2045ba62a22bf5edb85a2e023d72f954190eae1`.
+Each prospective merge is conflict-free; `git diff --check` passes against
+that base. No synthetic commit was pushed or merged into `main`.
+
+| Step | Exact PR head prefix | Cumulative tree |
+| --- | --- | --- |
+| #781 importer timing assertion | `6527f91f` | `3dc0c4904e4e5ead1e3669eaad478816f001ddac` |
+| #774 identity retirement reserve | `3b5c5224` | `bf7896ada5413fd8a7e766e3d29a07b1204deebc` |
+| #782 dead code / TL1 | `b29b3301` | `b55d5a1df4ea9d465dd1f3089309c2c1b7717282` |
+| #777 R1 logical accounting | `e03b8e5a` | `d7a0bbd879d4a15278847d9a5385c5338539df0e` |
+| #776 Catalog correctness + CODE-106 | `ef2341ee` | `35658ff675102d35e1c76e063f2f29cf269dd94b` |
+| #778 R1 scheduling control + package closure | `8b74e558` | `dd0ebf0d91628a3443ddccc821d4bbe0cf1cfeb4` |
+
+The Catalog source and stronger recovery test remain byte-identical to #776
+in the last tree (`d645049eb3612e7cd33bca9ce66d3805a04e50a6`). MinGW 15.2 and
+MSVC 19.44 x64 Release each passed 11/11 focused tests with the pinned MDBX
+dependencies, MDBX ON and JSON/Zstd OFF. The set covers R1, importer, identity
+mapping, canonical content and flat storage, typed locators, Catalog and its
+separate-process control, Raw Markdown, and both hydration consumers. The
+initial local MSVC run replaced the default C++ flags with `/Zc:__cplusplus`
+alone and passed 5/11. Restoring `/DWIN32 /D_WINDOWS /EHsc` with that flag
+passed 11/11 on the same sources; the first result is not a qualified
+comparison or a reproduction of historical #691. The same six previously
+failing test names also passed on `f2045ba6` with the corrected build flags.
+
+On the cumulative tree, MinGW Release also passed standalone C++17 consumers
+with pinned Zstd ON: MDBX OFF 1/1 and MDBX ON 2/2 (system provider packages),
+both before and after a real move of the installed agent-memory prefix.
+The generated CMake exports contained no tested source/build paths. This
+complements the hosted Ubuntu checks on #778; it is not release qualification.
+
+The [#776 exact-head receipt](https://github.com/LimiNode/agent-memory-cpp/pull/776#issuecomment-7652887772)
+records pinned MinGW Release 5/5, CODE-101/103 original recipes, rejection of
+the old reservation and disabled hooks. The same Audit B fixture objects were
+linked against the cumulative archive: CODE-101 passes and the baseline Catalog
+object substituted into that archive loses the 255-byte row; CODE-103 rejects
+the 144-byte key up front and reopens, while the baseline throws
+`MDBX_BAD_VALSIZE` on both steps (the diagnostic executable itself exits zero).
+The original CODE-104 single-process probe reproduces substitution only with
+the old Catalog object; it deliberately reenters from `BeforeIntent` and is
+not valid under the corrected callback contract. The separate-process control
+passes unchanged and rejects the substituted old object because its callback
+does not hold the native writer. For CODE-106, both a disabled `BeforeIntent`
+hook and an isolated runner bypassing all seven hooks fail with the expected
+missing-interruption diagnostic. These are matched regression controls, not
+an independent external sign-off or restored legacy user data.
+Hosted CI and Packaging are checked per PR head, not attributed to the
+synthetic cumulative commit. The applicable checks completed successfully on
+the heads in the table (including #776 `ef2341ee` and #778 `8b74e558`). Require
+owner disposition and applicable checks against the real merge base at each
+step. #775 can be reviewed as a docs-only
+register; #783 and #784 are separate candidates, not part of this tree.
+
+### Rehearsal against `5febb349`
+
+Recomputed the same six merges against the current base, rather than
+relabeling the earlier cumulative tree. None conflicts. The difference from
+`dd0ebf0d` is seven guide files from #692 and #721; project sources, tests,
+workflow files and dependency pins are unchanged. `git diff --check` passes
+against the current base.
+
+| Step | Exact PR head prefix | Cumulative tree on current base |
+| --- | --- | --- |
+| #781 | `6527f91f` | `8851529b4cedf9b806a8f4973828a02ba26a29af` |
+| #774 | `3b5c5224` | `539d51692d9d3f87cf72d493be73644ea9bd075e` |
+| #782 | `b29b3301` | `757f53da0c9234e058a3b93a404d0d3a86e3ee29` |
+| #777 | `e03b8e5a` | `9f8722fe3b3868b1d160af5c809576f36289834a` |
+| #776 | `ef2341ee` | `b4b1a195ee30c93e7aedd0a19daea679fec9348c` |
+| #778 | `8b74e558` | `5b74db4d40470fd000e49bd4ca1d8f5b7bfeea05` |
+
+The final local checkout is `54db1e516796ae90a74ded79d5cebc0ee5f7b320`.
+MinGW 15.2 and MSVC 19.44 x64 Release each passed 125/125 in the configured
+CTest suite with pinned MDBX enabled and JSON/Zstd disabled. A separate
+MinGW Release installed C++17 package with Zstd ON and MDBX ON passed both
+round-trip consumers (2/2) before and after the install prefix was moved.
+Generated CMake exports held none of the checked source/build paths. These
+are new local receipts for `5b74db4d`, not hosted runs or the earlier
+`dd0ebf0d` receipts.
+#783 can be reviewed and promoted independently: published head `602aade2`
+has tested tree `1f2309eda4571dd29dfc81cb7de72021cf05fb85` on current main, and tree
+`eed0ba5ed8db1d6d7890b657e17394b2998f503a` if composed after the six slices.
+The latter keeps both private-header install exclusions. This dry-run is not
+a hosted acceptance result or permission to merge.
+
+A separate local #784 + #776 composition (`d393effb9760934d944f1ea2fe1dc1c35128665f`)
+resolves the pre-existing Catalog overlap with #770, retaining the shared
+bounded metadata reads and the reservation/recovery fencing. MinGW 15.2
+Release with pinned MDBX passed 6/6: Raw CAS, Catalog, interprocess Catalog,
+Raw Markdown and both hydration tests. A direct full-body check read bytes
+`00 80 ff` at the exact three-byte cap and refused four bytes without output.
+That local tree is not the published #784 head or an integrated search path.
+
+[Draft #798](https://github.com/LimiNode/agent-memory-cpp/pull/798) publishes
+the reconciled Catalog/CAS composition. The original published tree
+`549a65f4914abcd150716eaddedb060fe8e03b34` passed 6/6 in MinGW Release.
+The updated tree `b079dee706552b70d9ad2f989a62082fc5625ec0` (head
+`204abed28050d5f4bef4990d7105a5d63e76c9fa`) contains #770's reconciled
+`6d4faf43` and main `5febb349`. It differs from that published tree only
+in documentation and also passed the same 6/6. #784 `b95f32f3` (tree
+`5ae264979b382ca26dda8e1f81eb0f59a3a09690`) passed 5/5 after synchronizing
+the same #770 base. The original instrumentation and metadata-inspection
+fault probe remain scoped to their stated revisions. #798 is an evidence
+branch with both Catalog writer/recovery and bounded CAS reader checks;
+do not merge it as another independent fix.
+
+## Dependency cuts and profile gates
+
+The following ancestry and prospective trees were checked against
+`f2045ba62a22bf5edb85a2e023d72f954190eae1` without checking out or merging the
+branches. A clean `git merge-tree --write-tree` is a composition check, not a
+build or acceptance receipt.
+
+| Candidate | Verified dependency cut | Prospective tree with audited main |
+| --- | --- | --- |
+| #747 `6bba3808` | Integrated R1 already available in main; CODE-202 corrective not installed into R2 | `c4e68b6af0570000b6db52b6cd2e512602676adf` |
+| #766 `7b7b8322` | Shares older R2 `fa4e41b5` with #747; preserve the native refusal control by scoped transfer | `1d124e489c16912d47e1812a16f946cd229d220d` |
+| #762 `be38713b` → #780 `240dc200` | Both contain #747 `6bba3808`; #780 is a separate read-path change | `a63d70bbeb2484d19e71f64b84003552b5c8fcf5` for #762; `4f922a24208808f60ca89d0c5a79986680eab7a9` for #780 |
+| #750 `eaee4870` → #779 `1d669d02` | Historical D1 fixture; port the three-file corrective delta, not the old R2 implementation | Conflict in root and test CMake files and the DBI manifest |
+| #764 `df1f1e84` | Contains #750, but uses earlier Verified Recovery `29b83713` and earlier R2 `fa4e41b5` | `5aa63d82b8e3f2af6a95d493b4eb6289c29b67f4` |
+| #758 `8efd1d28` → #760 `fbb783d2` | #760 contains #758, not current #747 or the Catalog corrective; the old MSVC timeout is not a proven production deadlock | `d9997c09f467b7603f192168e60306a3af7aa490` for #758; `e40a0aa2c015b014b7b6fb6c4e6a4c4e9f927850` for #760 |
+| #761 `37e74a84` | Exact-source storage; no searchable publication or current-eligibility claim | `9ec5661e4c1939855dd205a56dc74dd78e5d15ce` |
+
+An additional local merge-tree rehearsal, main → #780 → #777 → #766,
+produced tree `092674d860903dabcbadd71a1b477d789f194893`. This only verifies
+that the historical deltas compose without text conflicts; R2 in that tree
+still writes `AMDR0001` with the old arithmetic. It is not a corrected R2
+candidate and was not promoted or used to qualify `AMDR0002`.
+
+[#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) is the distinct
+fresh-only implementation candidate, currently `aac19863ed44daf49e0c69d90331183abf4c407f`
+(tree `dfd4eb141290d4b9d19e80af7b698c9beb5a75b8`). It includes #780,
+#777 and the scoped native-commit control from #766. The original implementation
+cut `cc86d19a` passed the two-binary `AMDR0001`/`AMDR0002` rejection checks:
+snapshots of the three DBIs were unchanged and each correct backend reopened
+its nonempty journal. Using the full verified history, recovery rejects sealed
+counters 311, 318 and 320 at the known 319-byte charge despite successful
+profile/frontier/receipt checks; 319 yields recovery evidence. Current head
+differs only in the seven guide files from the documentation-only main update.
+
+On that exact head, the two focused durable-record CTests passed under
+Linux x86-64 (WSL) ASan/UBSan in 8.74 s, with `ENABLE_ASAN=ON` and
+`ENABLE_UBSAN=ON` in the bundled libmdbx CMake configuration. An earlier
+attempt using only global sanitizer flags reported a misaligned 64-bit store
+in libmdbx (`mdbx.c:694`). That attempt lacked the native `ENABLE_UBSAN`
+setting, which selects the alignment-safe path. The pass is limited to the
+correctly configured focused tests; it is not a full sanitizer matrix.
+
+The installed, relocated MinGW package from `cc86d19a` (archive SHA-256
+`cbe82047a2c5ee95cff0faa14b50874bbadd6142a804e609c845494b0b0f6173`) passed
+the unchanged #779 `1d669d02` standalone adapter fixture with ADELIA
+`30a27a22` (1/1) and the separate #764 `df1f1e84` adapter and session fixtures
+with local-only ADELIA `cce89143` (2/2). The latter exercised a real
+`BoundedWorkflowSession` restart but is not a reproducible hosted build or an
+end-to-end writer-fence test. The first fixture checks the 64/65 item guard;
+neither fixture qualifies aggregate D1 bytes or physical work.
+
+A synthetic control on the same installed package confirmed the D1 byte
+admission gap: with one guard and one member and an 8-byte output cap, #779
+commits the batch, then reports reconciliation evidence unavailable. The
+original receipt needs 184 output bytes; ordinary limits resolve the same
+proposal at ordinal 1 without appending again. Use this control to qualify a
+future supported receipt-cost preflight, independently of aggregate work.
+
+The same one-member fixture shows a separate aggregate gap. The minimum
+output-byte/work-item/work-byte allowances, measured through the public API,
+are `8/2/253` for frontier capture, `194/6/720` for the pinned qualified
+member read, and `184/7/846` for the pinned receipt lookup. The existing
+adapter returns `OriginalCommitted` with simultaneous caps `194/7/846`,
+even though the totals are `386/15/1819`. These are logical API accounting
+thresholds, not process memory or storage I/O. A D1 fix needs supported
+preflight and a common reconciliation allowance; neither follows from the
+retained-byte recount, and copying native charge constants into D1 would
+not account for history-dependent work.
+
+[Draft #800](https://github.com/LimiNode/agent-memory-cpp/pull/800) publishes
+the exact opt-in cohabitation evidence tree: head `44baf2b0`, tree
+`0dfef9ee2f0b0811846f62a095d5ddfd13235295`, with #799, Catalog #776 and scoped
+#758/#760 changes. Six focused tests passed on MinGW Release, MSVC Debug and
+Release, and Linux x86-64 GCC Release (WSL). The fixture adds whole-journal
+recovery before and after reopen in the actual shared environment, including
+the empty guard-only head. It observed 18/34 named DBIs, 16 free, and a 2022-byte
+native key limit on 4 KiB pages. This is not qualification of the expanded
+cohabitation profile, writer fencing or any destructive GC path.
+
+### ConversationEpisode follow-up (independent of R2)
+
+[#785](https://github.com/LimiNode/agent-memory-cpp/pull/785)
+`2361111926f3773c6d5b0c2ca47cb0e9e803216d` (tree
+`6d727927333a45a7919c02f595c51c4d7ff9a9cf`) adds one Conversation source
+budget for the entire search. Two live candidates fit at the exact combined
+allowance and refuse with no hits in both orders at minus one in each of
+visits, decoded bytes or logical output bytes. Local MinGW Release passed
+4/4 focused CTests; the relocated C++17 installed consumer passed. This
+budget does not cover destination reads or the post-copy projection check.
+
+For host qualification, bind the scope, source allocation namespace,
+destination context/prefix and operation to one authoritative host admission
+path. It must own the relevant write handles and hold protection from the
+first source/destination read through the final marker commit or the owning
+result. Rechecking `policy_binding` or holding a single MDBX transaction
+does not span this operation. The acceptance control is a separate writer
+attempt at both the source-fold/marker and destination-snapshot/unit-read
+boundaries, plus wrong binding, unavailable protection and exceptional
+release. Do not claim protection against writers that bypass that host.
+This control and an aggregate destination budget are **NOT RUN**; no host
+implementation or new persistence contract is approved by this receipt.
+
+The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
+`mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
+`f8745da6ff1ad1e7bab384bd1f9d742439278e99`. The ADELIA seam commit
+`cce89143365adfeb375403c441394b9ff03afc70` was verified in the local ADELIA
+repository (tree `b91fc250a40a510c63c1a2d9b9149b0b0885aedb`), but GitHub did
+not resolve that SHA. The hosted workflows at #764 do not invoke the
+standalone optional session fixture. Its historical local result does not
+qualify a fresh cross-project checkout.
+
+| Profile or guarantee | Disposition | Remaining gate |
+| --- | --- | --- |
+| Integrated Conversation API, R1, Binary CAS | **INTEGRATED** | Preserve scoped fixes and existing profiles. No automatic release decision. |
+| General Raw Catalog writer/recovery | **TESTED; not integrated** | Exact-head and cumulative checks cover the corrective path. Owner disposition and separate Recovery Holds cohabitation remain required. |
+| Bounded experimental R2 / Verified Recovery | **TESTED in #799; not integrated** | Shared accounting, refusal of incompatible profiles and retained-charge recount are exercised. Hosted exact-head qualification and owner integration decision remain; no migration or default activation. |
+| D1 / ADELIA session | **HOLD** | Local install/restart compatibility passed. D1 byte admission and aggregate reconciliation work remain open; the ADELIA seam is not published. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
+| Recovery Holds / cohabitation | **TESTED in #800 subset; not integrated** | Exact shared-context and restart checks on corrected Catalog/R2. Expanded profile, full writer ownership and integration still separate; no destructive GC. |
+| Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
+| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Fail-closed completion and cumulative source budget pass locally and in a relocated consumer. Destination-work limits, host authority/fencing, RuntimeEpisode, mixed inputs and a complete search index remain open. |
+| Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
+
+## Required corrective order
+
+1. Promote the narrow corrective slices in the rehearsed order after the
+   owner reviews the exact tree and checks; keep CODE-106 in #776.
+2. Review the fresh-only #799 candidate and the bounded #800 cohabitation
+   evidence against their exact heads; do not promote the historical stack wholesale.
+3. Qualify D1 receipt-byte admission and aggregate work independently, then
+   reproduce the ADELIA session with published sources. Keep writer fencing
+   separate from recovery.
+4. Continue CODE-102 and searchable derived-memory qualification independently.
+5. Prepare #735 for owner disposition after the exact integration-tree checks
+   and scoped review; do not reimplement its search fix in this repository line.
+
+No finding in this register authorizes migration, default activation, device
+durability claims or release. A green check proves only the property exercised
+by that check on its exact source tree.
