@@ -73,6 +73,87 @@ surface and does not claim to enforce this planned access contract. A public
 policy-aware retrieval entry point is introduced only together with
 `RetrievalAccessContext` and pre-candidate enforcement.
 
+### 1.2.1. Product Lexical access decision proposal (A)
+
+Status: **Admission and default disclosure principles accepted for research**
+(2026-12-06); production authority and representation remain open. This is a
+bounded profile of the planned `AccessPolicy` / `RetrievalAccessContext`, not
+implemented ACLs, a new identity model or permission to infer an allow from a
+`ScopeId`. Existing compatibility entry points are unchanged.
+
+Implementation decision (2026-12-11): the first opt-in profile explicitly
+selects **Trusted Local Host**. The host provides an immutable, authenticated
+grant bound to one scope, operation, subject and receiving audience. It
+includes permission to use the chosen ranking population, eligibility for
+specific candidate/source bindings and permission to disclose the requested
+fields. The host must guarantee that the evidence remains valid through T1.
+Missing grants, wrong scope and unsupported authority profiles fail closed.
+Scope membership, a caller-supplied policy fingerprint or a copied live
+decision without that lifetime guarantee do not confer permission.
+
+The versioned, revocable authority described below is a separate **Dynamic
+Host Policy** extension. An unsupported or unobservable dynamic policy
+cannot fall back to Trusted Local Host. Neither profile performs potentially
+blocking policy calls inside a database transaction.
+
+The application owns the authorization decision; the library consumes and
+validates its evidence, not a user/ACL management subsystem. The host must
+supply authenticated, immutable principal/grant/scope context
+and explicit policy/evidence identity and version bound to F's query frontier.
+The owner must identify the authoritative decision source, its version/change
+predicate and the reader that observes it at that frontier. A fingerprint or
+caller-constructed DTO alone is not proof. No new policy DBI/store is selected.
+An external authority without an approved equivalent binding protocol makes
+this profile unavailable; do not call a mutable service mid-ranking and claim
+a common snapshot. The concrete host adapter/evidence source remains **OPEN**.
+
+Proposed strict behavior: require an affirmative current allow before creating
+a candidate, even within the owning scope; revalidate before releasing source
+bytes. An authoritative deny excludes that unit and leaves lower-ranked
+eligible units selectable before final K. Missing/stale/conflicting evidence,
+invalid host context, authority errors or an unverifiable decision fail the
+required route with no product hits; they are not legitimate no-match results.
+Authority-budget failure keeps its explicit budget outcome. The absence of
+requested metadata predicates does not disable these checks.
+
+Choose **revalidation before result release**, not an indefinitely valid pinned
+allow: if policy/grants/revocation evidence changes between initial query
+capture and F's final validation, discard the entire result, including pending
+bytes and ordinary trace. Do not merely remove a newly denied hit from the old
+top-K or silently retry with a fresh budget. A new request may start under the
+new evidence. The final validation point bounds this guarantee; a revocation
+after that point does not retroactively invalidate a completed operation. No
+transport-time or immediate cross-service revocation guarantee is implied.
+
+Ordinary output disclosure is separately authorized, not inferred from unit
+access. Proposed default for this profile:
+
+- expose only allowed final hit identities/bytes, their order, returned-hit
+  count and safe completion category; no rejected identities or raw diagnostics;
+- omit raw BM25 scores and collection statistics, plus generated/eligible/
+  denied/rejected/visited/refill counters, unless the authenticated host's
+  explicit disclosure decision permits those fields at the same policy version;
+- keep the execution owner's full counters/fingerprints in separately authorized
+  trusted telemetry, not the ordinary client trace. No raw claims, grants,
+  protected IDs or exception text become ordinary diagnostics.
+
+Scope-local BM25 statistics can include units the host forbids materializing.
+Use them only with explicit permission for the full selected statistical
+population. A denied nonmatching unit can change mean length and reorder
+permitted hits. If that influence is itself forbidden, use a wholly permitted
+ranking population or refuse; per-principal statistics are a separate
+profile. Omitting scores does not establish noninterference through timing,
+rank or observable completion categories. The current result/trace DTOs cannot be
+made omission-capable by substituting zero for a hidden score/counter; selecting
+an approved host-facing representation is an implementation gate, not a new
+DTO in this docs slice.
+
+Future [A09–A11/A16 controls](product-lexical-path-proposal.md#fail-closed-acceptance-matrix)
+must check both omitted and explicitly permitted score/counter fields, all
+ordinary hit/trace/error channels, denied-leader fallback, missing evidence and
+policy changes. These cases are not executed, and the production disclosure
+representation is neither approved nor implemented by this document.
+
 ## 1.1. EncryptionPolicy (planned)
 
 `EncryptionPolicy` is an opt-in storage/security policy for local memory stacks.

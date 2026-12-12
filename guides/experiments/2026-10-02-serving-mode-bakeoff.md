@@ -60,6 +60,36 @@ reports mean exact FP32 Recall@candidate 0.9263, p05 0.7 and worst 0.4 on the
 historical fixture. This is calibration evidence, not fresh qrels; fresh
 quality and route-loss decomposition remain required.
 
+#### Fixed-width route generation corrective (2026-12-11)
+
+The [Prototype-IVF runner](../../tools/agent-memory-bench/run-prototype-ivf-route.py)
+still emits the existing little-endian int32 matrix: one row of
+`min(candidate-k, document_count)` unique IDs per query, at most 8192 retained
+IDs. If any selected posting union cannot fill its row, the run refuses before
+writing the stream or manifest. It does not publish padding or an incomplete
+successful receipt. Selection applies descending computed score and ascending
+numeric ID before both per-tile and merged truncation.
+
+`--max-postings-visited` caps selected memberships before traversal, counting
+duplicates; `--max-candidates-scored` independently caps distinct documents
+before vector reads. Both default to 262,144 per query. In a successful
+manifest, `query_work` reports visited memberships, distinct candidates,
+scored candidates, and retained IDs in input query order. The existing
+`candidate_budget` field denotes the retention cap, not scoring work. These
+are per-query selection limits, not limits on offline training, posting build,
+centroid scoring, or process memory.
+
+The runner's `--self-test` uses known axis-vector scores to exercise 60 tiled
+selections and checks overlap, full rows, short/empty rows, and work refusals
+before coordinate reads. A Windows CPython 3.11 CLI smoke (NumPy 2.4.6, FAISS
+1.15.0) used eight 384-D documents along two opposing axes, a seeded
+160-row perturbed training set and two queries. The full route matched the
+expected IDs and work counts; short, visit-cap and scoring-cap invocations
+returned nonzero and left outputs absent or unchanged. The structural audit
+accepted both the new smoke output and the archived matrix. No historical
+streams or receipts were regenerated; this does not establish historical
+quality impact, current-corpus quality, or native adapter readiness.
+
 ### Modern R4 refresh checkpoint (2026-10-02)
 
 The fused source-bound ~5k candidate stream was rerun with one warmup and five

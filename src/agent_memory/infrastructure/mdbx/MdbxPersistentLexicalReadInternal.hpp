@@ -6,6 +6,9 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <map>
+#include <optional>
+
 namespace mdbxc {
 class Transaction;
 }
@@ -23,12 +26,58 @@ struct OwnedPersistentLexicalView final {
     LexicalReadFrontier frontier;
 };
 
+struct SelectiveLexicalReadWork final {
+    std::size_t payload_bytes = 0;
+    std::size_t decoded_rows = 0;
+    std::uint64_t decoded_tokens = 0;
+    std::uint64_t postings_constructed = 0;
+};
+
+// Whole flat-v2 value admitted; only requested term postings and matching
+// unit evidence survive the materialization. No mapped bytes are retained.
+struct SelectedPersistentLexicalView final {
+    struct Term final {
+        std::optional<FlatLexicalTokenStats> statistics;
+        std::vector<FlatLexicalPosting> postings;
+    };
+    struct Unit final {
+        ResourceId resource_id;
+        std::uint64_t resource_generation;
+        std::uint64_t unit_revision;
+        ProjectionVersionRef projection_version;
+        std::uint32_t token_count;
+    };
+
+    LexicalReadFrontier frontier;
+    SelectiveLexicalReadWork work;
+    FlatLexicalCollectionStats collection;
+    std::map<std::string, TokenId> token_ids;
+    std::map<TokenId, Term> terms;
+    std::map<KnowledgeUnitId, Unit> units;
+
+    [[nodiscard]] FlatLexicalCollectionStats collection_stats() const noexcept {
+        return collection;
+    }
+    [[nodiscard]] std::uint64_t size() const noexcept { return collection.unit_count; }
+    [[nodiscard]] std::optional<TokenId> find_token_id(const std::string& text) const;
+    [[nodiscard]] const FlatLexicalTokenStats* find_token_stats(TokenId token_id) const;
+    [[nodiscard]] const Unit* find_unit_stats(KnowledgeUnitId unit_id) const;
+    [[nodiscard]] std::size_t posting_count(TokenId token_id) const;
+    [[nodiscard]] std::vector<FlatLexicalPosting> postings_prefix(
+        TokenId token_id, std::size_t limit) const;
+};
+
 struct PersistentLexicalReadAccess final {
     // The operation owns an active read transaction on the calling thread.
     // The returned view owns its data and does not pin the transaction.
     [[nodiscard]] static OwnedPersistentLexicalView capture(
         const MdbxPersistentLexicalIndex& source,
         const mdbxc::Transaction& transaction);
+
+    [[nodiscard]] static SelectedPersistentLexicalView capture_selected(
+        const MdbxPersistentLexicalIndex& source,
+        const mdbxc::Transaction& transaction,
+        const std::vector<Token>& query_terms);
 };
 
 void require_persistent_read_transaction(
@@ -66,6 +115,15 @@ void require_persistent_read_transaction(
     const MdbxResourceManifestStorage& manifests,
     const mdbxc::Transaction& transaction,
     const ProjectionAwareLexicalRetrieverOptions& options);
+
+// Explicit opt-in; the public candidate adapter still uses full replay.
+[[nodiscard]] PersistentLexicalCandidateResponse score_selected_persistent_lexical_window(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    SelectiveLexicalReadWork* work = nullptr);
 
 } // namespace mdbx_detail
 } // namespace agent_memory
