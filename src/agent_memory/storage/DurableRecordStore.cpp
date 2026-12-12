@@ -219,18 +219,16 @@ RecordHeadResult InMemoryDurableRecordStore::head(const RecordStreamId& id,
 }
 
 RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch& batch) {
-    if(const auto hook = m_impl->m_append_phase_hook) {
-        hook(detail::RecordStoreAppendPhaseForTest::BeforeLock);
-    }
+    const auto hook = m_impl->m_append_phase_hook;
     std::unique_lock<std::mutex> lock(m_impl->m_mutex, std::defer_lock);
-    if(!lock.try_lock()) {
-        if(const auto hook = m_impl->m_append_phase_hook) {
+    if(hook) {
+        hook(detail::RecordStoreAppendPhaseForTest::BeforeLock);
+        if(!lock.try_lock()) {
             hook(detail::RecordStoreAppendPhaseForTest::WaitingForLock);
+            lock.lock();
         }
+    } else {
         lock.lock();
-    }
-    if(const auto hook = m_impl->m_append_phase_hook) {
-        hook(detail::RecordStoreAppendPhaseForTest::AfterLock);
     }
     const auto& opt = m_impl->m_options;
     const auto batch_count = batch.appends.size();
@@ -356,7 +354,7 @@ RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch&
     prepared_commits.emplace(batch.id.name, Impl::PublishedCommit{std::move(receipt), receipt_charge});
     fail_if_requested(batch_count + 1);
 
-    if(const auto hook = m_impl->m_append_phase_hook) {
+    if(hook) {
         hook(detail::RecordStoreAppendPhaseForTest::BeforePublication);
     }
 
@@ -378,6 +376,7 @@ void InMemoryDurableRecordStore::fail_after_preparing_records_for_test(std::size
 
 void InMemoryDurableRecordStore::set_append_phase_hook_for_test(
     const detail::RecordStoreAppendPhaseHookForTest hook) noexcept {
+    // Test fixtures set this before launching workers and clear it after joining.
     m_impl->m_append_phase_hook = hook;
 }
 

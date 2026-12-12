@@ -259,7 +259,6 @@ struct RecordStoreTestAccess;
 enum class RecordStoreAppendPhaseForTest : std::uint8_t {
     BeforeLock,
     WaitingForLock,
-    AfterLock,
     BeforePublication
 };
 using RecordStoreAppendPhaseHookForTest = void (*)(RecordStoreAppendPhaseForTest);
