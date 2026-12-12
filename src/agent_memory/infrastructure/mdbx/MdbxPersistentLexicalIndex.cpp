@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -538,17 +539,24 @@ public:
                 throw std::runtime_error("persistent lexical token exceeds configured limit");
             }
         }
-        std::map<std::string, bool> prospective_dictionary_entries;
+        // The serialized dictionary follows the string-keyed map's order.
+        // Replay checks that order too, but this lookup runs before replay.
+        const auto& dictionary = state.token_dictionary;
+        if(!std::is_sorted(dictionary.begin(), dictionary.end(),
+            [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; })) {
+            throw std::runtime_error("persistent lexical token dictionary failed replay validation");
+        }
+        std::set<std::string_view> prospective_dictionary_entries;
         for(const auto& token : input.normalized_tokens) {
-            if(state.token_dictionary.end() == std::find_if(
-                state.token_dictionary.begin(), state.token_dictionary.end(),
-                [&token](const auto& entry) { return entry.first == token; })) {
-                prospective_dictionary_entries.emplace(token, true);
+            const auto found = std::lower_bound(dictionary.begin(), dictionary.end(), token,
+                [](const auto& entry, const auto& text) { return entry.first < text; });
+            if(found == dictionary.end() || found->first != token) {
+                prospective_dictionary_entries.insert(token);
             }
         }
-        if(state.token_dictionary.size() > max_dictionary_entries
+        if(dictionary.size() > max_dictionary_entries
             || prospective_dictionary_entries.size()
-                > max_dictionary_entries - state.token_dictionary.size()) {
+                > max_dictionary_entries - dictionary.size()) {
             throw std::runtime_error("persistent lexical dictionary limit exceeded");
         }
         const auto existing = std::find_if(state.units.begin(), state.units.end(),
