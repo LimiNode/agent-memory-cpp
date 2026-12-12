@@ -22,6 +22,10 @@ class Transaction;
 
 namespace agent_memory {
 
+    namespace mdbx_detail {
+        struct ResourceManifestReadAccess;
+    }
+
     /// \brief Configuration for MDBX-backed resource manifest storage.
     struct MdbxResourceManifestStorageOptions final {
         std::string path;
@@ -99,6 +103,7 @@ struct MdbxManifestPublicationGuard final {
         [[nodiscard]] bool erase_manifest(const ResourceId& resource_id) override;
 
     private:
+        friend struct mdbx_detail::ResourceManifestReadAccess;
         class Impl;
 
         std::unique_ptr<Impl> m_impl;
