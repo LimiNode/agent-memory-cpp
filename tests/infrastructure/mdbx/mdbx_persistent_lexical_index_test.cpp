@@ -9,6 +9,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -82,7 +83,7 @@ MdbxPersistentLexicalIndexOptions options(
     return result;
 }
 
-std::string legacy_key(const ScopeId& scope) {
+std::string lexical_key(const ScopeId& scope, const char* layout_version) {
     static constexpr char digits[] = "0123456789abcdef";
     std::string encoded;
     for(const auto character : scope.value()) {
@@ -90,9 +91,97 @@ std::string legacy_key(const ScopeId& scope) {
         encoded.push_back(digits[byte >> 4U]);
         encoded.push_back(digits[byte & 0x0fU]);
     }
-    return "flat-v1" + std::string(1, '\x1f') + encoded
+    return layout_version + std::string(1, '\x1f') + encoded
         + std::string(1, '\x1f')
         + std::to_string(static_cast<std::uint16_t>(ProjectionKind::Original));
+}
+
+void test_dictionary_admission(const std::filesystem::path& path) {
+    const ScopeId scope{"scope-dictionary"};
+    std::vector<std::string> terms;
+    for(unsigned i = 0; i < 64; ++i) terms.push_back(std::to_string(10000U + i));
+    constexpr std::size_t repetitions = 128;
+    auto incoming = std::vector<std::string>(repetitions, terms.back());
+    incoming.insert(incoming.end(), 3, "new-term");
+    const auto request = unit(scope, 2, 1, "repeated-terms", std::move(incoming));
+    const auto config = [&](const std::shared_ptr<MdbxStorageContext>& context) {
+        auto value = options(path, context, scope, 9);
+        value.max_dictionary_entries = terms.size() + 1U;
+        return value;
+    };
+
+    TokenId retired_id;
+    TokenId next_id;
+    LexicalPublicationSequence published;
+    {
+        auto context = MdbxStorageContext::open(path.string());
+        MdbxPersistentLexicalIndex index{config(context)};
+        index.upsert(unit(scope, 1, 1, "retired-dictionary", terms));
+        require(index.erase(KnowledgeUnitId{1}), "dictionary seed unit was not erased");
+        {
+            const auto view = index.read_snapshot();
+            retired_id = view.index.find_token_id(terms.back()).value();
+            next_id = view.index.next_token_id_for_storage();
+            require(view.index.posting_count(retired_id) == 0, "seed term was not retired");
+        }
+        const auto before = index.publication_sequence();
+        index.upsert(request);
+        published = index.publication_sequence();
+        require(published.value() == before.value() + 1U,
+                "new distinct term at exact dictionary cap did not publish once");
+    }
+    {
+        auto context = MdbxStorageContext::open(path.string());
+        MdbxPersistentLexicalIndex index{config(context)};
+        {
+            const auto view = index.read_snapshot();
+            const auto old_hits = view.index.postings(retired_id);
+            const auto new_hits = view.index.postings(next_id);
+            require(view.index.find_token_id(terms.back()) == retired_id &&
+                        old_hits.size() == 1 && old_hits.front().term_frequency == repetitions &&
+                        view.index.find_token_id("new-term") == next_id &&
+                        new_hits.size() == 1 && new_hits.front().term_frequency == 3 &&
+                        view.index.next_token_id_for_storage().value() == next_id.value() + 1U,
+                    "dictionary admission changed the allocator, retired ID, or repeated TF");
+        }
+        mdbxc::KeyValueTable<std::string, std::string> rows(
+            context->connection(), "agent_memory_lexical_posting_segments");
+        const auto key = lexical_key(scope, "flat-v2");
+        const auto before = rows.find(key).value();
+        index.upsert(request);
+        require(index.publication_sequence().value() == published.value() && rows.find(key) == before,
+                "identical upsert at full dictionary changed publication or persisted bytes");
+        bool rejected = false;
+        try {
+            index.upsert(unit(scope, 3, 1, "too-many-terms", {"other-new-term"}));
+        } catch(const std::runtime_error& error) {
+            rejected = std::string_view{error.what()} == "persistent lexical dictionary limit exceeded";
+        }
+        require(rejected && rows.find(key) == before, "full historical dictionary accepted a new term");
+
+        // Swap two early, inactive entries while keeping all texts, IDs, and
+        // active input valid. Lookup of the other terms must not hide this.
+        auto unordered = before;
+        const std::string ordered_entries = "5:100001:15:100011:2";
+        const auto entries = unordered.find(ordered_entries);
+        require(entries != std::string::npos, "fixture dictionary bytes not found");
+        unordered.replace(entries, ordered_entries.size(), "5:100011:25:100001:1");
+        rows.insert_or_assign(key, unordered);
+        const std::array unordered_inputs{request,
+            unit(scope, 3, 1, "misordered-term", {terms[1]})};
+        for(const auto& input : unordered_inputs) {
+            rejected = false;
+            try {
+                index.upsert(input);
+            } catch(const std::runtime_error& error) {
+                rejected = std::string_view{error.what()} ==
+                    "persistent lexical token dictionary failed replay validation";
+            }
+            require(rejected && rows.find(key) == unordered,
+                    "dictionary ordering fault was ignored or reported as an exhausted cap");
+        }
+        rows.insert_or_assign(key, before);
+    }
 }
 
 } // namespace
@@ -106,6 +195,7 @@ int main() {
 
         const ScopeId scope_a{"scope-a"};
         const ScopeId scope_b{"scope-b"};
+        test_dictionary_admission(path);
         {
             auto context = MdbxStorageContext::open(path.string());
             MdbxPersistentLexicalIndex first{options(path, context, scope_a, 7)};
@@ -369,7 +459,7 @@ int main() {
                     legacy_context->connection(), "agent_memory_lexical_posting_segments");
                 auto txn = legacy_context->connection()->transaction(
                     mdbxc::TransactionMode::WRITABLE);
-                legacy_table.insert_or_assign(legacy_key(scope_a), "legacy-v1-payload", txn);
+                legacy_table.insert_or_assign(lexical_key(scope_a, "flat-v1"), "legacy-v1-payload", txn);
                 txn.commit();
             }
             legacy_context.reset();
