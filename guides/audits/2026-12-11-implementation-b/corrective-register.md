@@ -274,6 +274,17 @@ original receipt needs 184 output bytes; ordinary limits resolve the same
 proposal at ordinal 1 without appending again. Use this control to qualify a
 future supported receipt-cost preflight, independently of aggregate work.
 
+The same one-member fixture shows a separate aggregate gap. The minimum
+output-byte/work-item/work-byte allowances, measured through the public API,
+are `8/2/253` for frontier capture, `194/6/720` for the pinned qualified
+member read, and `184/7/846` for the pinned receipt lookup. The existing
+adapter returns `OriginalCommitted` with simultaneous caps `194/7/846`,
+even though the totals are `386/15/1819`. These are logical API accounting
+thresholds, not process memory or storage I/O. A D1 fix needs supported
+preflight and a common reconciliation allowance; neither follows from the
+retained-byte recount, and copying native charge constants into D1 would
+not account for history-dependent work.
+
 [Draft #800](https://github.com/LimiNode/agent-memory-cpp/pull/800) publishes
 the exact opt-in cohabitation evidence tree: head `44baf2b0`, tree
 `0dfef9ee2f0b0811846f62a095d5ddfd13235295`, with #799, Catalog #776 and scoped
@@ -283,6 +294,29 @@ recovery before and after reopen in the actual shared environment, including
 the empty guard-only head. It observed 18/34 named DBIs, 16 free, and a 2022-byte
 native key limit on 4 KiB pages. This is not qualification of the expanded
 cohabitation profile, writer fencing or any destructive GC path.
+
+### ConversationEpisode follow-up (independent of R2)
+
+[#785](https://github.com/LimiNode/agent-memory-cpp/pull/785)
+`2361111926f3773c6d5b0c2ca47cb0e9e803216d` (tree
+`6d727927333a45a7919c02f595c51c4d7ff9a9cf`) adds one Conversation source
+budget for the entire search. Two live candidates fit at the exact combined
+allowance and refuse with no hits in both orders at minus one in each of
+visits, decoded bytes or logical output bytes. Local MinGW Release passed
+4/4 focused CTests; the relocated C++17 installed consumer passed. This
+budget does not cover destination reads or the post-copy projection check.
+
+For host qualification, bind the scope, source allocation namespace,
+destination context/prefix and operation to one authoritative host admission
+path. It must own the relevant write handles and hold protection from the
+first source/destination read through the final marker commit or the owning
+result. Rechecking `policy_binding` or holding a single MDBX transaction
+does not span this operation. The acceptance control is a separate writer
+attempt at both the source-fold/marker and destination-snapshot/unit-read
+boundaries, plus wrong binding, unavailable protection and exceptional
+release. Do not claim protection against writers that bypass that host.
+This control and an aggregate destination budget are **NOT RUN**; no host
+implementation or new persistence contract is approved by this receipt.
 
 The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
 `mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
@@ -301,7 +335,7 @@ qualify a fresh cross-project checkout.
 | D1 / ADELIA session | **HOLD** | Local install/restart compatibility passed. D1 byte admission and aggregate reconciliation work remain open; the ADELIA seam is not published. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
 | Recovery Holds / cohabitation | **TESTED in #800 subset; not integrated** | Exact shared-context and restart checks on corrected Catalog/R2. Expanded profile, full writer ownership and integration still separate; no destructive GC. |
 | Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
-| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Canonical unit, retrievable projection and selected-source eligibility are exercised. RuntimeEpisode, mixed inputs, production frontier fencing and a complete search index remain open. |
+| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Fail-closed completion and cumulative source budget pass locally and in a relocated consumer. Destination-work limits, host authority/fencing, RuntimeEpisode, mixed inputs and a complete search index remain open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
 
 ## Required corrective order
