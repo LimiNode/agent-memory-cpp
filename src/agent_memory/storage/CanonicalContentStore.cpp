@@ -216,22 +216,6 @@ namespace agent_memory {
             return true;
         }
 
-        bool same_logical_state(const CanonicalDocumentRevision& lhs,
-            const CanonicalDocumentRevision& rhs) {
-            if(!same_metadata(lhs.metadata, rhs.metadata) || lhs.blocks.size() != rhs.blocks.size()) {
-                return false;
-            }
-            for(std::size_t index = 0; index < lhs.blocks.size(); ++index) {
-                const auto& left = lhs.blocks[index];
-                const auto& right = rhs.blocks[index];
-                if(left.id != right.id || left.kind != right.kind ||
-                    left.parent_id != right.parent_id || left.text != right.text) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
         CanonicalEditResult invalid(std::string message) {
             CanonicalEditResult result;
             result.status = CanonicalEditStatus::InvalidEdit;
