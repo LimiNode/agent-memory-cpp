@@ -7,6 +7,8 @@
 
 #include "DurableRecordStore.hpp"
 
+#include <string_view>
+
 namespace agent_memory::record_logical_charge {
 
 inline constexpr std::size_t publication_ordinal_bytes = sizeof(std::uint64_t);
@@ -47,10 +49,15 @@ inline std::size_t ref_charge(const RecordRef& ref) noexcept {
     return stream_charge(ref.stream) + 8;
 }
 
-inline std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id) noexcept {
+inline std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id,
+                                 std::size_t verified_payload_bytes) noexcept {
     return stream_charge(record.ref.stream) + digest_charge(record.content_digest) +
         (record.predecessor ? digest_charge(*record.predecessor) : 0) +
-        record.canonical_payload.size() + batch_charge(id) + 32;
+        verified_payload_bytes + batch_charge(id) + 32;
+}
+
+inline std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id) noexcept {
+    return record_charge(record, id, record.canonical_payload.size());
 }
 
 inline std::size_t receipt_base_charge(const RecordBatchId& id) noexcept {
@@ -68,11 +75,15 @@ inline bool add_expected_head(Admission& charge, const ExpectedRecordHead& head,
     return checked_add(charge.receipt, head_charge(head), limit);
 }
 
-inline bool add_record(Admission& charge, const RecordEnvelope& record,
-                       const RecordBatchId& id,
-                       std::size_t limit) noexcept {
+inline bool add_record(Admission& charge, const RecordEnvelope& record, const RecordBatchId& id,
+                       std::size_t verified_payload_bytes, std::size_t limit) noexcept {
     return checked_add(charge.receipt, ref_charge(record.ref), limit) &&
-        checked_add(charge.envelopes, record_charge(record, id), limit);
+        checked_add(charge.envelopes, record_charge(record, id, verified_payload_bytes), limit);
+}
+
+inline bool add_record(Admission& charge, const RecordEnvelope& record, const RecordBatchId& id,
+                       std::size_t limit) noexcept {
+    return add_record(charge, record, id, record.canonical_payload.size(), limit);
 }
 
 inline bool total_without_new_streams(const Admission& charge, const RecordBatchId& id,

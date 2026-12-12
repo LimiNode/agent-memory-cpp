@@ -319,7 +319,7 @@ RecordRecoveryResult InMemoryDurableRecordStore::recover_journal(const RecordRec
         for(const auto& item : m_impl->m_streams) {
             const auto& tail = item.second.rbegin()->second.record.envelope;
             const RecordStreamHead current{tail.ref.stream, tail.ref.sequence + 1U, tail.content_digest};
-            charge(target_charge(current));
+            charge(record_logical_charge::head_charge(current));
             records += item.second.size();
             audit.check_head(current);
         }

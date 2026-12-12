@@ -255,7 +255,7 @@ profile_deltas:
     default: false
     activation: explicit_experimental_only
     schema_status: proposal_not_deployed
-    schema_version: AMDR0001
+    schema_version: AMDR0002
     schema_marker_key: 'D'
     names_are_suffixes: true
     names: [dr_meta_exp1, dr_records_exp1, dr_receipts_exp1]
@@ -271,7 +271,7 @@ profile_deltas:
         comparator: MDBX_BYTEWISE
         flags: []
         key_encoding: versioned_be_bytes
-        schema_version: AMDR0001
+        schema_version: AMDR0002
         migration_peak: 1
       - name: dr_records_exp1
         owner: durable_record_memory
@@ -283,7 +283,7 @@ profile_deltas:
         comparator: MDBX_BYTEWISE
         flags: []
         key_encoding: versioned_be_bytes
-        schema_version: AMDR0001
+        schema_version: AMDR0002
         migration_peak: 1
       - name: dr_receipts_exp1
         owner: durable_record_memory
@@ -295,7 +295,7 @@ profile_deltas:
         comparator: MDBX_BYTEWISE
         flags: []
         key_encoding: versioned_be_bytes
-        schema_version: AMDR0001
+        schema_version: AMDR0002
         migration_peak: 1
   - name: conversation_durable_v2
     dbis: 3

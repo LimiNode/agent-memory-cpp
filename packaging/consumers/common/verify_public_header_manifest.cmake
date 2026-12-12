@@ -39,6 +39,7 @@ foreach(_agent_memory_include_dir IN LISTS _agent_memory_include_dirs)
         "agent_memory/storage/CanonicalContentStoreInternal.hpp"
         "agent_memory/storage/ConversationStoreInternal.hpp"
         "agent_memory/storage/DurableRecordRecoveryInternal.hpp"
+        "agent_memory/storage/RecordLogicalCharge.hpp"
         "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
         "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
         "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"

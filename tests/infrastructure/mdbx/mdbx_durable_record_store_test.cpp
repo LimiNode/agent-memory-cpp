@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
+#include <agent_memory/domain/Sha256.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include "../../storage/durable_record_store_conformance.hpp"
@@ -155,6 +156,158 @@ void copy_record_row(const ex::MdbxDurableRecordOptions& source,
     MDBX_val value{copy.data(), copy.size()};
     check(mdbx_put(tx, to, &input, &value, MDBX_UPSERT));
     transaction.commit();
+}
+
+std::string value_copy(MDBX_txn* tx, MDBX_dbi db, std::string_view key) {
+    const MDBX_val input{const_cast<char*>(key.data()), key.size()};
+    MDBX_val value{};
+    check(mdbx_get(tx, db, &input, &value));
+    return {static_cast<const char*>(value.iov_base), value.iov_len};
+}
+
+std::string profile_snapshot(const ex::MdbxDurableRecordOptions& opt) {
+    auto txn = opt.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    am::Sha256Accumulator snapshot;
+    std::string marker;
+    const auto charge = [&](std::string_view bytes) {
+        const auto size = std::to_string(bytes.size()) + ':';
+        snapshot.update(size);
+        snapshot.update(bytes);
+    };
+    for (const auto* suffix : {"_dr_meta_exp1", "_dr_records_exp1", "_dr_receipts_exp1"}) {
+        charge(suffix);
+        MDBX_dbi table = 0;
+        const auto table_name = opt.table_prefix + suffix;
+        const auto open = mdbx_dbi_open(txn.handle(), table_name.c_str(), MDBX_DB_DEFAULTS, &table);
+        if (open == MDBX_NOTFOUND) {
+            charge("missing");
+            continue;
+        }
+        check(open);
+        charge("present");
+        MDBX_cursor* opened = nullptr;
+        check(mdbx_cursor_open(txn.handle(), table, &opened));
+        std::unique_ptr<MDBX_cursor, decltype(&mdbx_cursor_close)> cursor(opened, mdbx_cursor_close);
+        MDBX_val key{};
+        MDBX_val value{};
+        auto rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_FIRST);
+        while (rc != MDBX_NOTFOUND) {
+            check(rc);
+            const std::string_view k{static_cast<const char*>(key.iov_base), key.iov_len};
+            const std::string_view v{static_cast<const char*>(value.iov_base), value.iov_len};
+            charge(k);
+            charge(v);
+            if (std::string_view{suffix} == "_dr_meta_exp1" && k == "D") marker = v.substr(0, 8);
+            rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_NEXT);
+        }
+    }
+    for (const auto byte : snapshot.finish()) {
+        constexpr std::string_view hex = "0123456789abcdef";
+        marker.push_back(hex[byte >> 4]);
+        marker.push_back(hex[byte & 15]);
+    }
+    return marker;
+}
+
+void profile_open_refusals(const std::filesystem::path& root) {
+    const auto full = options(root / "profile-existing.mdbx");
+    {
+        ex::MdbxDurableRecordStore db(full, Mode::CreateOnly);
+        require(db.append_batch(initial_batch("a")) == Write::Committed, "existing profile seed refused");
+    }
+    const auto saved = profile_snapshot(full);
+    require(saved.substr(0, 8) == "AMDR0002", "fresh creation did not select the new format");
+    profile_refusal(full, Mode::CreateOnly, ex::RecordProfileRefusal::AlreadyExists);
+    auto mismatched = full;
+    ++mismatched.limits.max_batch_bytes;
+    profile_refusal(mismatched, Mode::ExistingOnly, ex::RecordProfileRefusal::Incompatible);
+    require(profile_snapshot(full) == saved, "refusing an existing profile altered its logical rows");
+
+    const auto partial = options(root / "profile-partial.mdbx");
+    {
+        auto txn = partial.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        MDBX_dbi table = 0;
+        check(mdbx_dbi_open(txn.handle(), "fixture_dr_records_exp1", MDBX_CREATE, &table));
+        txn.commit();
+    }
+    const auto incomplete = profile_snapshot(partial);
+    profile_refusal(partial, Mode::CreateOnly, ex::RecordProfileRefusal::Incompatible);
+    profile_refusal(partial, Mode::ExistingOnly, ex::RecordProfileRefusal::Incompatible);
+    require(profile_snapshot(partial) == incomplete, "refusing a partial profile created or replaced rows");
+}
+
+void set_sealed_retained_counter(const ex::MdbxDurableRecordOptions& opt, std::uint64_t retained) {
+    auto txn = opt.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    MDBX_dbi table = 0;
+    check(mdbx_dbi_open(txn.handle(), "fixture_dr_meta_exp1", MDBX_DB_DEFAULTS, &table));
+    const auto descriptor = value_copy(txn.handle(), table, "D");
+    require(descriptor.substr(0, 8) == "AMDR0002", "counter fixture requires the new profile");
+    const auto binding = am::sha256(descriptor);
+    auto state = value_copy(txn.handle(), table, "S");
+    require(state.size() == 64, "unexpected state framing");
+    for (unsigned i = 0; i < 8; ++i)
+        state[24 + i] = static_cast<char>(retained >> (8U * (7U - i)));
+    am::Sha256Accumulator seal;
+    seal.update("agent_memory.experimental.mdbx.record.v1");
+    seal.update({reinterpret_cast<const char*>(binding.data()), binding.size()});
+    seal.update(std::string_view{"S\0\1S", 4}); // Family, uint16 key size, exact key.
+    seal.update(std::string_view{state.data(), 32});
+    const auto digest = seal.finish();
+    state.replace(32, digest.size(), reinterpret_cast<const char*>(digest.data()), digest.size());
+    char name = 'S';
+    MDBX_val key{&name, 1};
+    MDBX_val value{state.data(), state.size()};
+    check(mdbx_put(txn.handle(), table, &key, &value, MDBX_UPSERT));
+    txn.commit();
+}
+
+void recovery_retained_counter(const std::filesystem::path& root) {
+    const auto path = root / "retained-counter.mdbx";
+    auto opt = options(path);
+    opt.limits.scope = am::ScopeId{"s"};
+    const am::RecordStreamId stream{opt.limits.scope, "t"};
+    const am::RecordBatchId id{opt.limits.scope, "b"};
+    const am::ByteBuffer payload{0x80};
+    const auto digest = am::digest_record_payload({"p", 1}, {payload.data(), payload.size()});
+    const am::RecordBatch batch{id, {{stream, 1, {}}}, {{{stream, 1}, digest, payload, {}}}};
+    {
+        ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+        require(db.append_batch(batch) == Write::Committed, "counter fixture seed refused");
+        const auto recovery = db.recover_journal({opt.identity, {stream}});
+        require(recovery.status == Recover::Complete && recovery.evidence &&
+            recovery.evidence->committed_records == 1, "exact retained accounting refused");
+    }
+    for (const auto counter : {311U, 318U, 320U, 319U}) {
+        set_sealed_retained_counter(opt, counter);
+        ex::MdbxDurableRecordStore db(opt, Mode::ExistingOnly);
+        require(db.capture_frontier().status == Read::Found && db.lookup_commit(id).status == Read::Found,
+            "sealed state control already failed marker, cardinality or point receipt checks");
+        const auto recovered = db.recover_journal({opt.identity, {stream}});
+        require(recovered.status == (counter == 319 ? Recover::Complete : Recover::Corrupt) &&
+            recovered.evidence.has_value() == (counter == 319), "independent retained recount mismatch");
+    }
+}
+
+void charge_conformance(const std::filesystem::path& root) {
+    std::size_t case_id = 0;
+    am::test::check_record_charge_conformance([&](const auto& bounded, const auto& scenario) {
+        const auto path = root / ("charge-" + std::to_string(++case_id) + ".mdbx");
+        {
+            auto opt = options(path);
+            opt.limits = bounded;
+            ex::MdbxDurableRecordStore store(opt, Mode::CreateOnly);
+        }
+        scenario([&](auto&& operation) {
+            auto opt = options(path);
+            opt.limits = bounded;
+            ex::MdbxDurableRecordStore store(opt, Mode::ExistingOnly);
+            operation(store);
+            const auto journal = store.recover_journal({opt.identity, {
+                {bounded.scope, "t"}, {bounded.scope, "n"}, {bounded.scope, "g"}, {bounded.scope, "o"}}});
+            require(journal.status == Recover::Complete && journal.evidence,
+                "admission accounting disagreed with independent recovery at a quota boundary");
+        });
+    });
 }
 
 void parity(const std::filesystem::path& root) {
@@ -741,6 +894,18 @@ void bounded_refusals(const std::filesystem::path& root) {
 
 int child(const std::filesystem::path& root, std::string_view mode) {
     auto opt = options(root / "child.mdbx");
+    if (mode == "snapshot") {
+        std::cout << profile_snapshot(opt) << '\n';
+        return 0;
+    }
+    if (mode == "incompatible") {
+        profile_refusal(opt, Mode::ExistingOnly, ex::RecordProfileRefusal::Incompatible);
+        return 0;
+    }
+    if (mode == "already-exists") {
+        profile_refusal(opt, Mode::CreateOnly, ex::RecordProfileRefusal::AlreadyExists);
+        return 0;
+    }
     if (mode == "init") {
         ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
         return 0;
@@ -829,6 +994,9 @@ int main(int argc, char** argv) try {
     verified_payload_reads(root);
     recovery_audit(root);
     recovery_orphan_and_ordinal_controls(root);
+    recovery_retained_counter(root);
+    charge_conformance(root);
+    profile_open_refusals(root);
     indeterminate_acknowledgment(root);
     native_broken_commit(root);
     bounded_refusals(root);

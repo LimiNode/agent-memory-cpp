@@ -29,8 +29,8 @@ allowed only 102 bytes in that run. Use `MdbxStorageContext::attach` with a
 host-owned `mdbxc::Config` specifying the supported geometry, not an implicit
 size default. A 256-byte-page fixture confirms rejection before creation.
 
-The host provides a configured writable `MdbxStorageContext`. The two
-constructors select `CreateOnly` (all three names absent) or `ExistingOnly`
+The host provides a configured writable `MdbxStorageContext` and explicitly
+constructs the experimental adapter in `CreateOnly` (all three names absent) or `ExistingOnly`
 (all three present; no CREATE path). A partial, wrong-comparator, unknown
 format or incompatible identity/quotas profile refuses. The adapter rejects
 read-only, writemap and weakened sync modes. It does not resize the map or
@@ -68,7 +68,7 @@ where `1 <= n <= 256`; `B` denotes `be32(n) || n raw bytes`. `Dgst` is
 
 | DBI suffix | Key | Value body before row digest |
 |---|---|---|
-| `dr_meta_exp1` | ASCII `D` | ASCII `AMDR0001`, `B(AMXR logical store)`, incarnation[16], `N(scope)`, eight be64 quotas |
+| `dr_meta_exp1` | ASCII `D` | ASCII `AMDR0002`, `B(AMXR logical store)`, incarnation[16], `N(scope)`, eight be64 quotas |
 | `dr_meta_exp1` | ASCII `S` | be64 publication ordinal, stream count, record count, retained logical byte charge |
 | `dr_meta_exp1` | ASCII `H` followed by `N(stream)` | `Head` |
 | `dr_records_exp1` | ASCII `R` followed by `Ref` | be64 publication ordinal, `Ref`, `N(batch)`, be32 original index/count, `Dgst`, `OptDgst(predecessor)`, `B(payload)` |
@@ -77,6 +77,10 @@ where `1 <= n <= 256`; `B` denotes `be32(n) || n raw bytes`. `Dgst` is
 Quotas in descriptor order: streams, records, commits, record payload bytes,
 batch records, expected heads, batch bytes, retained bytes. Count/byte quota
 arithmetic mirrors R1 logical charges, not the environment's page usage.
+It includes the original receipt (including its 8-byte publication ordinal
+and all guard-only operands), all envelopes, the batch name, and a stream
+identity once for each newly written stream. An empty guard-only stream adds
+its receipt operand but no head or retained stream identity.
 Factory compatibility includes every immutable byte of this descriptor.
 All rows use default MDBX bytewise keys/no special flags: a fixed stream
 prefix orders record sequence numerically across octet boundaries.
@@ -91,6 +95,13 @@ A canonical payload digest is separately checked over exact payload bytes.
 An unknown payload-profile name remains opaque; an unsupported digest
 algorithm refuses. Sequence exhaustion reserves UINT64_MAX, matching
 the narrower R1 profile, not all D1 inputs.
+
+`AMDR0002` is fresh-only. `ExistingOnly` refuses `AMDR0001`; the pinned
+historical `AMDR0001` backend `6bba38089239d78ff302e75813492fdb2b095870`
+refuses `AMDR0002`. Neither open direction converts existing data, and
+`CreateOnly` does not replace a complete profile or repair a partial one.
+Keep the historical binary/source with existing journals. There is no
+automatic fallback, marker rewriting, conversion, or new default.
 
 The descriptor, records and receipts never change inside an incarnation.
 Only heads and state advance. Original arbitrary interleaving and guard-only
@@ -139,7 +150,7 @@ for several members. No cache/materialization or production latency claim.
 The scope is strict validation of selected prefixes and their receipt
 links. It is not a full database scrub or proof against a coherent rewrite.
 
-## First local qualification
+## Historical `AMDR0001` qualification
 
 Windows x64, GNU 15.2 Release, MDBX **ON**, at the repository's pinned
 libmdbx (`fc8b8e4`) and mdbx-containers (`b28ce3a`): the R1 and R2 targeted

@@ -2,7 +2,8 @@
 
 Status: **experimental R1/R2 candidate**. `recover_journal()` audits one
 dedicated logical journal without selecting an ADELIA execution policy or
-changing the AMDR0001 format. `IDurableRecordStore` itself is unchanged;
+changing the journal. The corrected durable backend is the fresh-only
+`AMDR0002` [profile](durable-record-mdbx-profile.md). `IDurableRecordStore` itself is unchanged;
 the new operation is exposed by the concrete R1/R2 implementations. A
 `Complete` report certifies coverage of this cut, not permission to append,
 execute effects, or enable a production durability profile.
@@ -42,7 +43,7 @@ admission; the library cannot replace those decisions with counts.
 
 R1 holds one store lock and traverses immutable, already admitted records. R2
 uses one native read transaction for descriptor, state, receipts, records and
-heads. The three DBIs and their persisted rows are unchanged. The backends
+heads. No new DBI or row family is required for recovery. The backends
 share the receipt reducer:
 
 1. Enumerate all receipts and order them by exact publication ordinal. Require
@@ -59,6 +60,11 @@ share the receipt reducer:
    locating a unique row for every verified member and matching actual DBI
    counts rules out unmatched rows, while a missing member refuses even if a
    different row makes the count look right.
+4. On R2, independently total the verified logical charge using the shared
+   admission rules. A member contributes its verified borrowed wire payload
+   length, even when no owning payload was materialized. Compare only after
+   complete coverage with `State.retained_bytes`; a sealed but mismatched
+   counter is `Corrupt`, not complete recovery evidence.
 
 The receipt ordinal slots and decoded receipt values consume memory
 proportional to a bounded part of the journal. This is intentionally a complete
