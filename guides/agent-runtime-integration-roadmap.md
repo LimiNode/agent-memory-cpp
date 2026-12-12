@@ -1531,6 +1531,12 @@ Golden scenarios:
 The A-lane is orthogonal to M0/M1/M2. It does not change the normative scope
 lock in `milestones.md`.
 
+The [Early Opt-in Runtime Core proposal](early-runtime-core.md) is a separate
+foundation lane. External reference mapping and retaining opaque owner records
+or checkpoint evidence can start before these readiness milestones. This does
+not implement A0 unit projections, A1 components/graph/sequence indexes, A2
+activation, or W0 resume; each existing capability below retains its own gate.
+
 | Lane | Name | Scope | Prerequisites |
 |---|---|---|---|
 | A0 | Adapter prototype | `Custom` units, typed metadata, example adapter | M0 raw/resource/projection substrate |

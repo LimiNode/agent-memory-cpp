@@ -6,6 +6,7 @@
 /// \brief Small file-backed Raw CAS for immutable decoded artifact bytes.
 
 #include <agent_memory/domain/Artifact.hpp>
+#include <agent_memory/domain/ByteView.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -42,6 +43,12 @@ struct RawBlobReadResult final {
     std::string diagnostic;
 };
 
+struct RawBlobBytesReadResult final {
+    RawBlobStatus status = RawBlobStatus::IoError;
+    ByteBuffer bytes;
+    std::string diagnostic;
+};
+
 struct FileRawBlobStoreOptions final {
     /// \brief Maximum number of bytes materialized by one read_range call.
     ///
@@ -72,6 +79,9 @@ public:
     );
 
     [[nodiscard]] RawBlobResult put(std::string_view bytes) const;
+    /// Publishes borrowed bytes with the same decoded SHA-256 identity as put().
+    /// A positive bound caps input size and verification work on the target.
+    [[nodiscard]] RawBlobResult put_bytes(ByteView bytes, std::uint64_t max_object_bytes) const;
     [[nodiscard]] RawBlobResult probe(const ArtifactId& artifact_id) const;
     [[nodiscard]] RawBlobReadResult read_range(
         const ArtifactId& artifact_id,
@@ -89,6 +99,15 @@ public:
         std::uint64_t verification_budget_bytes
     ) const;
 
+    /// Owning binary counterpart to read_range_bounded(). The output and full
+    /// verification budgets are independent; only verified success has bytes.
+    [[nodiscard]] RawBlobBytesReadResult read_range_bytes_bounded(
+        const ArtifactId& artifact_id,
+        std::uint64_t offset,
+        std::uint64_t length,
+        std::uint64_t verification_budget_bytes
+    ) const;
+
     [[nodiscard]] const std::filesystem::path& root() const noexcept {
         return m_root;
     }
@@ -98,10 +117,17 @@ public:
     }
 
 private:
+    [[nodiscard]] RawBlobResult put_impl(
+        std::string_view bytes, std::optional<std::uint64_t> expected_size) const;
+    template <typename Result>
+    [[nodiscard]] Result read_verified_range(
+        const ArtifactId&, std::uint64_t offset, std::uint64_t length,
+        std::uint64_t verification_budget_bytes) const;
     [[nodiscard]] std::filesystem::path path_for(const ArtifactId& id) const;
     [[nodiscard]] RawBlobResult verify_file(
         const ArtifactId& artifact_id,
-        const std::filesystem::path& path
+        const std::filesystem::path& path,
+        std::optional<std::uint64_t> expected_size = std::nullopt
     ) const;
 
     std::filesystem::path m_root;
