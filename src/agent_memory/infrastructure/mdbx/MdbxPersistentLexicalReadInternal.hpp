@@ -71,6 +71,11 @@ struct SelectedPersistentLexicalView final {
 };
 
 struct PersistentLexicalReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxPersistentLexicalIndex& source,
+        const MdbxStorageContext& context,
+        std::string_view table_prefix);
+
     // The operation owns an active read transaction on the calling thread.
     // The returned view owns its data and does not pin the transaction.
     [[nodiscard]] static OwnedPersistentLexicalView capture(
@@ -132,6 +137,7 @@ void require_persistent_read_transaction(
 struct ReferenceLexicalScoringLimits final {
     std::size_t max_query_bytes;
     std::size_t max_posting_visits;
+    std::uint64_t max_postings_constructed = std::numeric_limits<std::uint64_t>::max();
 };
 
 // Only for a view whose entire ranking population the trusted host has
@@ -155,6 +161,17 @@ struct ReferenceLexicalScoringLimits final {
     std::size_t max_lexical_payload_bytes,
     const RetrievalQuery& query,
     ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
+
+// Explicit tokens already admitted by the trusted local product route.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_reference_terms(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
+    const std::vector<Token>& terms,
     const PersistentLexicalCandidateOptions& options,
     const std::set<KnowledgeUnitId>& eligible_ids,
     ReferenceLexicalScoringLimits limits);

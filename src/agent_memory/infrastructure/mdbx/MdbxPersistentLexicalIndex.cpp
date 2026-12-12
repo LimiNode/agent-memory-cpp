@@ -936,6 +936,17 @@ mdbx_detail::OwnedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess
     return impl.materialize(impl.read_state_bounded(transaction.handle()));
 }
 
+bool mdbx_detail::PersistentLexicalReadAccess::matches_namespace(
+    const MdbxPersistentLexicalIndex& source,
+    const MdbxStorageContext& context,
+    std::string_view table_prefix
+) {
+    const auto& impl = *source.m_impl;
+    auto* const env = context.connection()->env_handle();
+    return env && impl.context->connection()->env_handle() == env &&
+           impl.table.dbi_name() == table_name(std::string{table_prefix});
+}
+
 std::optional<mdbx_detail::OwnedPersistentLexicalView>
 mdbx_detail::PersistentLexicalReadAccess::capture_matching_publication(
     const MdbxPersistentLexicalIndex& source,
