@@ -30,6 +30,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/index/PrIvfReferenceInternal.hpp"
     "agent_memory/index/ExactCosineScoringInternal.hpp"
     "agent_memory/index/ExactNumericalPrimitivesInternal.hpp"
 )
@@ -507,6 +508,17 @@ target_link_libraries(agent_memory_exact_vector_index_test
 add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_vector_index_test)
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_pr_ivf_reference_test
+        index/pr_ivf_reference_test.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/PrIvfReferenceInternal.cpp)
+    target_link_libraries(agent_memory_pr_ivf_reference_test PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_pr_ivf_reference_test PRIVATE /fp:strict)
+    else()
+        target_compile_options(agent_memory_pr_ivf_reference_test PRIVATE -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_pr_ivf_reference_test COMMAND agent_memory_pr_ivf_reference_test)
+
     add_executable(agent_memory_explicit_cosine_scorer_control
         index/explicit_cosine_scorer_control.cpp
         ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ExactCosineScoringInternal.cpp)
