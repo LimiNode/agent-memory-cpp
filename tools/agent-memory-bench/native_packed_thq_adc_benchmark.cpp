@@ -1,4 +1,5 @@
 #include <nlohmann/json.hpp>
+#include <agent_memory/index/Thq4IntervalAdcInternal.hpp>
 
 #include <algorithm>
 #include <array>
@@ -74,10 +75,7 @@ void pack_ordinal(const std::uint8_t* thermometer, std::uint8_t* packed) {
   }
 }
 
-std::uint8_t packed_level(const std::uint8_t* packed, std::size_t coordinate) {
-  const std::size_t bit = coordinate * 2;
-  return static_cast<std::uint8_t>((packed[bit / 8] >> (bit % 8)) & 0x3U);
-}
+using agent_memory::detail::thq4_packed_level;
 
 struct Input {
   std::size_t documents = 0;
@@ -175,10 +173,7 @@ int main(int argc, char** argv) {
         for (std::size_t coordinate = 0; coordinate < kDimension; ++coordinate) {
           const auto* thresholds = input.thresholds.data() + coordinate * 3;
           const auto query_value = input.queries_f32[query * kDimension + coordinate];
-          adc_lut[coordinate][0] = std::max(query_value - thresholds[0], 0.0F);
-          adc_lut[coordinate][1] = query_value < thresholds[0] ? thresholds[0] - query_value : (query_value >= thresholds[1] ? query_value - thresholds[1] : 0.0F);
-          adc_lut[coordinate][2] = query_value < thresholds[1] ? thresholds[1] - query_value : (query_value >= thresholds[2] ? query_value - thresholds[2] : 0.0F);
-          adc_lut[coordinate][3] = std::max(thresholds[2] - query_value, 0.0F);
+          adc_lut[coordinate] = agent_memory::detail::thq4_interval_distances(query_value, thresholds);
         }
         auto started = Clock::now();
         for (std::size_t id = 0; id < input.documents; ++id)
@@ -190,7 +185,7 @@ int main(int argc, char** argv) {
         for (std::size_t id = 0; id < input.documents; ++id) {
           std::uint16_t score = 0;
           for (std::size_t coordinate = 0; coordinate < kDimension; ++coordinate) {
-            const auto doc_level = packed_level(input.packed.data() + id * kOrdinalBytes, coordinate);
+            const auto doc_level = thq4_packed_level(input.packed.data() + id * kOrdinalBytes, coordinate);
             const auto query_level = query_levels[query * kDimension + coordinate];
             score = static_cast<std::uint16_t>(score + (doc_level > query_level ? doc_level - query_level : query_level - doc_level));
           }
@@ -208,7 +203,7 @@ int main(int argc, char** argv) {
           float score = 0.0F;
           const auto* code = input.packed.data() + id * kOrdinalBytes;
           for (std::size_t coordinate = 0; coordinate < kDimension; ++coordinate) {
-            const auto level = packed_level(code, coordinate);
+            const auto level = thq4_packed_level(code, coordinate);
             const auto distance = adc_lut[coordinate][level];
             score += distance * distance;
           }
