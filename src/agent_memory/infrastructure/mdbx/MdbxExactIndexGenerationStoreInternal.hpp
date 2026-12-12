@@ -6,7 +6,10 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 #include <cstddef>
+#include <map>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 
 namespace mdbxc {
 class Transaction;
@@ -30,6 +33,32 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+struct MdbxExactDotExpectedMember final {
+    const KnowledgeUnitEnvelope& unit;
+    const SearchProjection& original;
+};
+
+struct MdbxExactDotPopulationLimits final {
+    std::size_t generation_payload_bytes;
+    std::size_t binding_input_bytes;
+    std::size_t score_coordinates;
+};
+
+struct MdbxExactDotPopulationHit final {
+    KnowledgeUnitId unit;
+    double score;
+};
+
+struct MdbxExactDotPopulationCapture final {
+    std::string generation_id;
+    std::string source_frontier;
+    std::size_t retained_count;
+    std::size_t generation_payload_bytes;
+    std::size_t binding_input_bytes;
+    std::size_t scored_coordinates;
+    std::vector<MdbxExactDotPopulationHit> hits;
+};
+
 struct MdbxExactDotReadAccess final {
     // Caller owns the active same-thread, same-environment read transaction.
     // This reads the selected generation and its canonical bindings in T0.
@@ -47,6 +76,26 @@ struct MdbxExactDotReadAccess final {
         const ExactIndexSpaceDescriptor& expected,
         const std::vector<float>& query,
         std::size_t max_generation_payload_bytes);
+
+    // The coordinator keeps the evidence alive, supplies the expected current
+    // population from the same transaction/namespace (including independent
+    // proof of active publication/manifest for every member), and establishes
+    // the authorized subset. The selected store must match that namespace.
+    // Check every retained member's complete v1 binding before scoring any
+    // eligible member. No extra canonical lookups, policy callback or early K.
+    // The byte limits cover generation values as above and the variable-length
+    // binding inputs compared/encoded here; they do not cover upstream reads.
+    // This verifies equality to the supplied population; it does not prove
+    // coverage of the intended universe, active manifests, authority, CAS or T1.
+    [[nodiscard]] static MdbxExactDotPopulationCapture capture_population(
+        const MdbxExactIndexGenerationStore& store,
+        const mdbxc::Transaction& transaction,
+        std::string_view table_prefix,
+        const ExactIndexSpaceDescriptor& expected,
+        const std::vector<float>& query,
+        const std::map<KnowledgeUnitId, MdbxExactDotExpectedMember>& population,
+        const std::set<KnowledgeUnitId>& eligible,
+        MdbxExactDotPopulationLimits limits);
 };
 
 } // namespace agent_memory
