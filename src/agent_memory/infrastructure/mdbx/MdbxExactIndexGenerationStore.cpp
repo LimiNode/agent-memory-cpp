@@ -254,7 +254,8 @@ public:
     }
     std::shared_ptr<ExactIndexGenerationData> load(const std::string& generation,
                                                  const mdbxc::Transaction& txn, bool check_current,
-                                                 bool require_complete) const {
+                                                 bool require_complete,
+                                                 std::string* completed_record = nullptr) const {
         auto data = std::make_shared<ExactIndexGenerationData>(); data->generation = generation;
         data->owner_connection = context->connection();
         data->owner_index = index;
@@ -284,6 +285,7 @@ public:
         field(completion, bytes(rows_hash.finish())); field(completion, data->frontier);
         if(require_complete && required(key(generation, 'c'), txn) != completion)
             fail(Failure::Corrupt, "generation completion checksum mismatch");
+        if(completed_record) *completed_record = std::move(completion);
         return data;
     }
 };
@@ -350,12 +352,12 @@ void MdbxExactIndexGenerationStore::append(const std::string& generation,
 void MdbxExactIndexGenerationStore::complete(const std::string& generation) {
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     const bool exists = m_impl->table.find(m_impl->key(generation, 'c'), txn).has_value();
-    const auto data = m_impl->load(generation, txn, true, exists);
+    std::string completion;
+    m_impl->load(generation, txn, true, exists, exists ? nullptr : &completion);
     if(!exists) {
-        Sha256Accumulator hash; hash.update(encode_descriptor(data->descriptor));
-        for(const auto& row : data->rows) hash.update(encode_row(row));
-        std::string completion; number(completion, 1); number(completion, data->rows.size());
-        field(completion, bytes(hash.finish())); field(completion, data->frontier);
+        // The v1 descriptor/rows have one byte encoding: exact field lengths,
+        // fixed-width little-endian integers and the original finite FP32 bits.
+        // load() validated the same canonical stream in this transaction.
         m_impl->table.insert_or_assign(m_impl->key(generation, 'c'), completion, txn);
     }
     txn.commit();
@@ -391,6 +393,10 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
     validate_vector(vector, data.descriptor);
     if(limit == 0) return {};
     std::vector<ExactIndexHit> result;
+    result.reserve(std::min(limit, data.rows.size()));
+    const auto better = [](const ExactIndexHit& a, const ExactIndexHit& b) {
+        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
+    };
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     for(const auto& row : data.rows) {
         auto current = m_impl->current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
@@ -400,13 +406,19 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
             const double a = vector[i], b = row.input.values[i];
             score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
         }
-        result.push_back(ExactIndexHit{std::move(current->first), score});
+        ExactIndexHit hit{std::move(current->first), score};
+        if(result.size() < limit) {
+            result.push_back(std::move(hit));
+        } else {
+            // The heap root is the worst retained hit under the final order.
+            if(!better(hit, result.front())) continue;
+            std::pop_heap(result.begin(), result.end(), better);
+            result.back() = std::move(hit);
+        }
+        std::push_heap(result.begin(), result.end(), better);
     }
     txn.commit();
-    std::sort(result.begin(), result.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
-        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
-    });
-    if(result.size() > limit) result.resize(limit);
+    std::sort_heap(result.begin(), result.end(), better);
     return result;
 }
 void MdbxExactIndexGenerationStore::set_before_activation_commit_hook_for_testing(std::function<void()> hook) {

@@ -1,5 +1,6 @@
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
+#include <agent_memory/domain/Sha256.hpp>
 #include "exact_generation_fixture.hpp"
 
 #include <chrono>
@@ -26,8 +27,9 @@ void frame(std::string& out, const std::string& value) {
     for(unsigned i = 0; i < 8; ++i) out.push_back(static_cast<char>((value.size() >> (8U * i)) & 255U));
     out += value;
 }
-std::string row_key(const std::string& generation) {
-    std::string out; frame(out, "test"); frame(out, generation); out.push_back('r'); out.append(8, '\0'); return out;
+std::string row_key(const std::string& generation, char kind = 'r', unsigned char ordinal = 0) {
+    std::string out; frame(out, "test"); frame(out, generation); out.push_back(kind);
+    out.push_back(static_cast<char>(ordinal)); out.append(7, '\0'); return out;
 }
 } // namespace
 
@@ -64,7 +66,26 @@ int main() try {
         rejects(IndexGenerationFailure::Incomplete, [&] { store.complete("first"); });
         rejects(IndexGenerationFailure::RebuildUnavailable, [&] { store.append("first", {{b, 1, {}}}); });
         rejects(IndexGenerationFailure::Conflict, [&] { store.append("first", {{a, 1, {1, 0}}}); });
-        store.append("first", {{b, 1, {1, 0}}}); store.complete("first"); store.complete("first");
+        store.append("first", {{b, 1, {1, 0}}}); store.complete("first");
+        {
+            mdbxc::KeyValueTable<std::string, std::string> raw(
+                context->connection(), "agent_memory_exact_index_generations");
+            const auto sealed_record = raw.find(row_key("first", 'c')).value();
+            Sha256Accumulator oracle;
+            oracle.update(raw.find(row_key("first", 'd')).value());
+            oracle.update(raw.find(row_key("first", 'r', 0)).value());
+            oracle.update(raw.find(row_key("first", 'r', 1)).value());
+            const auto checksum = oracle.finish();
+            std::string expected(16, '\0');
+            expected[0] = 1; // v1
+            expected[8] = 2; // Two ordered rows.
+            frame(expected, {reinterpret_cast<const char*>(checksum.data()), checksum.size()});
+            expect(sealed_record.size() == 96 && sealed_record.compare(0, expected.size(), expected) == 0,
+                   "completion bytes do not bind the exact descriptor and retained rows");
+            store.complete("first");
+            expect(raw.find(row_key("first", 'c')).value() == sealed_record,
+                   "idempotent completion changed persisted evidence");
+        }
         store.activate("first", d); pinned = store.pin(d);
         for(float value : {std::numeric_limits<float>::quiet_NaN(),
                            std::numeric_limits<float>::infinity(),
@@ -175,6 +196,17 @@ int main() try {
                "zero-score ties are not ordered by canonical unit identity");
         expect(store.query(*pinned, d.scope_id, {-1, 0}, 1, allow).front().unit.id == b,
                "negative dot golden mismatch");
+        const auto winner = (std::min)(a, b), loser = (std::max)(a, b);
+        store.begin("reverse-ties", d, 2);
+        store.append("reverse-ties", {{loser, 1, {1, 0}}, {winner, 1, {1, 0}}});
+        store.complete("reverse-ties"); store.activate("reverse-ties", d);
+        const auto reverse = store.pin(d);
+        std::size_t visited = 0;
+        const auto top_tie = store.query(reverse, d.scope_id, {1, 0}, 1,
+            [&visited](const KnowledgeUnitEnvelope&) { ++visited; return true; });
+        expect(top_tie.size() == 1 && top_tie[0].unit.id == winner && top_tie[0].score == 1 && visited == 2,
+               "bounded retention lost a tie by ID or stopped visiting eligible rows");
+        store.activate(pinned->generation_id(), d);
         std::size_t zero_limit_authorize_calls = 0;
         const auto zero_limit_allow = [&zero_limit_authorize_calls](const KnowledgeUnitEnvelope&) {
             ++zero_limit_authorize_calls;
