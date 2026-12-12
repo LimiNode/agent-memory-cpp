@@ -275,6 +275,38 @@ void test_bm25_window(const std::filesystem::path& path) {
     const std::vector<std::string> bodies{
         "alpha alpha", "alpha alpha alpha filler filler filler",
         "alpha alpha", "beta filler filler filler"};
+    TokenId beta_id;
+    const auto check_retired_beta = [&](MdbxPersistentLexicalIndex& index,
+                                       const MdbxPersistentLexicalCandidateAdapter& adapter) {
+        {
+            const auto snapshot = index.read_snapshot();
+            require(snapshot.index.find_token_id("beta") == beta_id &&
+                        snapshot.index.posting_count(beta_id) == 0 &&
+                        !snapshot.index.find_token_stats(beta_id),
+                    "erased term did not keep its ID without active postings/statistics");
+        }
+        RetrievalQuery query;
+        query.limit = 1;
+        query.text = "beta";
+        const auto retired = adapter.generate_window(query);
+        require(retired.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+                    retired.candidates.empty() && retired.examined_postings == 0 &&
+                    retired.diagnostic.empty(),
+                "retired dictionary term was not a complete empty BM25 window");
+
+        query.text = "alpha";
+        const auto active = adapter.generate_window(query);
+        query.text = "beta alpha";
+        const auto mixed = adapter.generate_window(query);
+        require(active.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+                    mixed.completeness == active.completeness &&
+                    active.candidates.size() == 1 && mixed.candidates.size() == 1 &&
+                    active.examined_postings == 1 && mixed.examined_postings == 1 &&
+                    mixed.candidates[0].identity.knowledge_unit_id ==
+                        active.candidates[0].identity.knowledge_unit_id &&
+                    mixed.candidates[0].identity.score == active.candidates[0].identity.score,
+                "retired term changed the active term's BM25 result");
+    };
     {
         auto context = MdbxStorageContext::open(path.string());
         auto config = options(path, context, scope);
@@ -522,6 +554,16 @@ void test_bm25_window(const std::filesystem::path& path) {
                     after.candidates[0].identity.knowledge_unit_id == KnowledgeUnitId{2} &&
                     std::fabs(after.candidates[0].identity.score - expected) < 1e-6,
                 "BM25 update/erase left stale N/DF/length statistics");
+
+        {
+            const auto snapshot = index.read_snapshot();
+            beta_id = snapshot.index.find_token_id("beta").value();
+            require(snapshot.index.posting_count(beta_id) == 1 &&
+                        snapshot.index.find_token_stats(beta_id).has_value(),
+                    "retirement fixture needs an active beta posting before erase");
+        }
+        require(index.erase(KnowledgeUnitId{4}), "last beta posting erase failed");
+        check_retired_beta(index, adapter);
     }
     {
         auto context = MdbxStorageContext::open(path.string());
@@ -539,6 +581,7 @@ void test_bm25_window(const std::filesystem::path& path) {
                     result.candidates[0].identity.unit_revision == 2 &&
                     result.candidates[0].identity.score > 0.0F,
                 "reopen lost BM25 revision/scoring");
+        check_retired_beta(reopened, adapter);
     }
 }
 
@@ -1264,8 +1307,10 @@ int main() {
 
             require(index.erase(KnowledgeUnitId{2}), "candidate erase failed");
             query.text = "shared";
-            require(adapter.generate(query).candidates.empty(),
-                    "erased unit remained in persistent candidate output");
+            const auto retired = adapter.generate(query);
+            require(retired.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+                        retired.candidates.empty() && retired.examined_postings == 0,
+                    "retired term was not a complete empty default TF result");
 
             MdbxPersistentLexicalCandidateAdapter bounded{
                 index, tokenizer, PersistentLexicalCandidateOptions{1, 1, 4}};
