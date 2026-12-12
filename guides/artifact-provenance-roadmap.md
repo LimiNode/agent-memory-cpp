@@ -1672,6 +1672,15 @@ Full-body materialization is bounded by an explicit catalog budget. Larger
 artifacts must use the bounded range API; range reads retain Raw CAS digest
 verification and report corruption or missing bodies as a non-success status.
 
+The additive Raw binary candidate uses `put_bytes(ByteView, max_object_bytes)`
+and `read_range_bytes_bounded(..., verification_budget_bytes)` on the same
+file CAS. Reads return an owning `ByteBuffer` after whole-body verification;
+range output and verification work have separate caps. A positive put bound
+covers input and exact-sized target verification; deduplication rechecks
+the target without replacing it. The legacy string API and decoded SHA-256
+identities are unchanged. This is the byte interface only, not a recovery
+publication, retention hold, GC, or crash-durability guarantee.
+
 The durability boundary is explicit: an MDBX backup contains catalog rows and
 a CAS backup contains immutable files. They must be backed up and restored as
 coordinated artifacts with matching schema/identity descriptors, but no claim

@@ -2,6 +2,7 @@
 
 #include <agent_memory/domain/Sha256.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <limits>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #ifdef _WIN32
@@ -139,13 +141,6 @@ RawBlobResult failure(RawBlobStatus status, std::string diagnostic) {
     return result;
 }
 
-RawBlobReadResult read_failure(RawBlobStatus status, std::string diagnostic) {
-    RawBlobReadResult result;
-    result.status = status;
-    result.diagnostic = std::move(diagnostic);
-    return result;
-}
-
 enum class ExclusiveWriteResult { Created, AlreadyExists, Failed };
 
 #ifdef _WIN32
@@ -191,7 +186,7 @@ ExclusiveWriteResult write_exclusive(
 #endif
         return ExclusiveWriteResult::Failed;
     }
-    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), stream);
+    const auto written = bytes.empty() ? 0 : std::fwrite(bytes.data(), 1, bytes.size(), stream);
     const bool flushed = std::fflush(stream) == 0;
     const bool closed = std::fclose(stream) == 0;
     return written == bytes.size() && flushed && closed
@@ -257,6 +252,22 @@ std::filesystem::path FileRawBlobStore::path_for(const ArtifactId& id) const {
 }
 
 RawBlobResult FileRawBlobStore::put(std::string_view bytes) const {
+    return put_impl(bytes, std::nullopt);
+}
+
+RawBlobResult FileRawBlobStore::put_bytes(ByteView bytes, std::uint64_t max_object_bytes) const {
+    if(bytes.size != 0 && !bytes.data)
+        return failure(RawBlobStatus::InvalidArgument, "null nonempty Raw CAS byte view");
+    if(max_object_bytes == 0 || bytes.size > max_object_bytes)
+        return failure(RawBlobStatus::VerificationBudgetExceeded, "Raw CAS input exceeds the byte bound");
+    const auto source = bytes.size == 0 ? std::string_view{} :
+        std::string_view(reinterpret_cast<const char*>(bytes.data), bytes.size);
+    return put_impl(source, static_cast<std::uint64_t>(bytes.size));
+}
+
+RawBlobResult FileRawBlobStore::put_impl(
+    std::string_view bytes, std::optional<std::uint64_t> expected_size
+) const {
     if(m_root.empty() || has_link_component(m_root)) {
         return failure(
             RawBlobStatus::InvalidArgument,
@@ -283,7 +294,7 @@ RawBlobResult FileRawBlobStore::put(std::string_view bytes) const {
         if(!safe_regular_file(path)) {
             return failure(RawBlobStatus::Corrupt, "CAS target is not a regular immutable file");
         }
-        return verify_file(artifact_id, path);
+        return verify_file(artifact_id, path, expected_size);
     }
 
     const auto nonce = temporary_counter.fetch_add(1, std::memory_order_relaxed);
@@ -312,7 +323,7 @@ RawBlobResult FileRawBlobStore::put(std::string_view bytes) const {
     }
     if(published == PublishResult::TargetExists) {
         return safe_regular_file(path)
-            ? verify_file(artifact_id, path)
+            ? verify_file(artifact_id, path, expected_size)
             : failure(RawBlobStatus::Corrupt, "CAS target is not a regular immutable file");
     }
     if(published == PublishResult::Failed) {
@@ -320,15 +331,28 @@ RawBlobResult FileRawBlobStore::put(std::string_view bytes) const {
             RawBlobStatus::IoError,
             path_diagnostic("failed to publish CAS body without clobbering", path, {}));
     }
-    return verify_file(artifact_id, path);
+    return verify_file(artifact_id, path, expected_size);
 }
 
 RawBlobResult FileRawBlobStore::verify_file(
     const ArtifactId& artifact_id,
-    const std::filesystem::path& path
+    const std::filesystem::path& path,
+    std::optional<std::uint64_t> expected_size
 ) const {
     if(!safe_regular_file(path)) {
         return failure(RawBlobStatus::Corrupt, "CAS body is not a safe regular file");
+    }
+    const auto check_size = [&]() -> std::optional<RawBlobResult> {
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        if(error) return failure(RawBlobStatus::IoError,
+                                 path_diagnostic("failed to inspect CAS body size", path, error));
+        if(size != *expected_size)
+            return failure(RawBlobStatus::Corrupt, "CAS body size does not match the submitted bytes");
+        return std::nullopt;
+    };
+    if(expected_size) {
+        if(auto refusal = check_size()) return std::move(*refusal);
     }
     std::ifstream input(path, std::ios::binary);
     if(!input) {
@@ -337,15 +361,22 @@ RawBlobResult FileRawBlobStore::verify_file(
     std::array<char, 64U * 1024U> buffer{};
     Sha256Accumulator accumulator;
     std::uint64_t size = 0;
-    while(input) {
-        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    while(input && (!expected_size || size < *expected_size)) {
+        const auto count_to_read = expected_size
+            ? std::min<std::uint64_t>(buffer.size(), *expected_size - size) : buffer.size();
+        input.read(buffer.data(), static_cast<std::streamsize>(count_to_read));
         const auto count = input.gcount();
         if(count > 0) {
             accumulator.update(std::string_view(buffer.data(), static_cast<std::size_t>(count)));
             size += static_cast<std::uint64_t>(count);
         }
     }
-    if(!input.eof()) {
+    if(expected_size) {
+        if(input.bad()) return failure(RawBlobStatus::IoError, "failed to read CAS body");
+        if(size != *expected_size)
+            return failure(RawBlobStatus::Corrupt, "CAS body changed during write verification");
+        if(auto refusal = check_size()) return std::move(*refusal);
+    } else if(!input.eof()) {
         return failure(RawBlobStatus::IoError, "failed to read CAS body");
     }
     BlobDigest digest;
@@ -401,6 +432,30 @@ RawBlobReadResult FileRawBlobStore::read_range_bounded(
     std::uint64_t length,
     std::uint64_t verification_budget_bytes
 ) const {
+    return read_verified_range<RawBlobReadResult>(
+        artifact_id, offset, length, verification_budget_bytes);
+}
+
+RawBlobBytesReadResult FileRawBlobStore::read_range_bytes_bounded(
+    const ArtifactId& artifact_id,
+    std::uint64_t offset,
+    std::uint64_t length,
+    std::uint64_t verification_budget_bytes
+) const {
+    return read_verified_range<RawBlobBytesReadResult>(
+        artifact_id, offset, length, verification_budget_bytes);
+}
+
+template <typename Result>
+Result FileRawBlobStore::read_verified_range(
+    const ArtifactId& artifact_id,
+    std::uint64_t offset,
+    std::uint64_t length,
+    std::uint64_t verification_budget_bytes
+) const {
+    const auto read_failure = [](RawBlobStatus status, std::string diagnostic) {
+        return Result{status, {}, std::move(diagnostic)};
+    };
     if(!is_canonical_artifact_id(artifact_id) ||
        length > m_options.max_read_range_bytes ||
        length > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()) ||
@@ -446,7 +501,7 @@ RawBlobReadResult FileRawBlobStore::read_range_bounded(
     }
     std::array<char, 64U * 1024U> buffer{};
     Sha256Accumulator accumulator;
-    std::string result_bytes;
+    decltype(Result{}.bytes) result_bytes;
     result_bytes.reserve(static_cast<std::size_t>(length));
     std::uint64_t position = 0;
     while(position < physical_size) {
@@ -468,7 +523,12 @@ RawBlobReadResult FileRawBlobStore::read_range_bounded(
         if(copy_begin < copy_end) {
             const auto local_offset = static_cast<std::size_t>(copy_begin - position);
             const auto copy_size = static_cast<std::size_t>(copy_end - copy_begin);
-            result_bytes.append(buffer.data() + local_offset, copy_size);
+            if constexpr(std::is_same_v<decltype(result_bytes), std::string>) {
+                result_bytes.append(buffer.data() + local_offset, copy_size);
+            } else {
+                const auto* start = reinterpret_cast<const std::uint8_t*>(buffer.data() + local_offset);
+                result_bytes.insert(result_bytes.end(), start, start + copy_size);
+            }
         }
         position = end;
         if(position > physical_size) {
@@ -496,7 +556,7 @@ RawBlobReadResult FileRawBlobStore::read_range_bounded(
     if(artifact_id_for_digest(digest) != artifact_id) {
         return read_failure(RawBlobStatus::Corrupt, "CAS body changed or failed digest verification");
     }
-    RawBlobReadResult result;
+    Result result;
     result.status = RawBlobStatus::Ok;
     result.bytes = std::move(result_bytes);
     return result;
