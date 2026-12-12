@@ -9,6 +9,10 @@ target_link_libraries(agent_memory_smoke
 
 add_test(NAME agent_memory_smoke COMMAND agent_memory_smoke)
 
+add_executable(agent_memory_sha256_test domain/sha256_test.cpp)
+target_link_libraries(agent_memory_sha256_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_sha256_test COMMAND agent_memory_sha256_test)
+
 add_executable(agent_memory_conversation_durable_codec_test
     storage/conversation_durable_codec_test.cpp)
 target_link_libraries(agent_memory_conversation_durable_codec_test PRIVATE agent_memory::agent_memory)
@@ -24,7 +28,10 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
+    "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxResourceManifestReadInternal.hpp"
 )
 
@@ -131,6 +138,12 @@ add_executable(agent_memory_conversation_store_test storage/conversation_store_t
 target_link_libraries(agent_memory_conversation_store_test PRIVATE agent_memory::agent_memory)
 add_test(NAME agent_memory_conversation_store_test COMMAND agent_memory_conversation_store_test)
 set_tests_properties(agent_memory_conversation_store_test PROPERTIES TIMEOUT 60)
+
+find_package(Threads REQUIRED)
+add_executable(agent_memory_durable_record_store_test storage/durable_record_store_test.cpp)
+target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memory::agent_memory Threads::Threads)
+add_test(NAME agent_memory_durable_record_store_test COMMAND agent_memory_durable_record_store_test)
+set_tests_properties(agent_memory_durable_record_store_test PROPERTIES TIMEOUT 30)
 
 add_executable(agent_memory_conversation_store_revision_test storage/conversation_store_revision_test.cpp)
 target_link_libraries(agent_memory_conversation_store_revision_test PRIVATE agent_memory::agent_memory)
@@ -864,6 +877,30 @@ target_compile_definitions(agent_memory_feature_flags_test
 add_test(NAME agent_memory_feature_flags_test COMMAND agent_memory_feature_flags_test)
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    add_executable(agent_memory_conversation_current_cache_test
+        infrastructure/mdbx/current_cache_test.cpp)
+    target_link_libraries(agent_memory_conversation_current_cache_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_conversation_current_cache_test
+        COMMAND agent_memory_conversation_current_cache_test)
+    set_tests_properties(agent_memory_conversation_current_cache_test PROPERTIES TIMEOUT 180)
+
+    add_executable(agent_memory_conversation_durable_state_qualification_test
+        infrastructure/mdbx/conversation_durable_state_qualification_test.cpp)
+    target_link_libraries(agent_memory_conversation_durable_state_qualification_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_conversation_durable_state_qualification_test
+        COMMAND agent_memory_conversation_durable_state_qualification_test)
+    set_tests_properties(agent_memory_conversation_durable_state_qualification_test PROPERTIES TIMEOUT 180)
+
+    add_executable(agent_memory_conversation_durable_current_regression_test
+        infrastructure/mdbx/conversation_durable_current_regression_test.cpp)
+    target_link_libraries(agent_memory_conversation_durable_current_regression_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_conversation_durable_current_regression_test
+        COMMAND agent_memory_conversation_durable_current_regression_test)
+    set_tests_properties(agent_memory_conversation_durable_current_regression_test PROPERTIES TIMEOUT 180)
+
     # The deterministic termination/IPC harness has Windows and Linux implementations.
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(agent_memory_conversation_durable_correction_process_test
@@ -918,10 +955,16 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         infrastructure/mdbx/conversation_durable_failure_test.cpp)
     target_link_libraries(agent_memory_conversation_durable_failure_test
         PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
-    add_test(NAME agent_memory_conversation_durable_failure_test
-        COMMAND agent_memory_conversation_durable_failure_test)
-    set_tests_properties(agent_memory_conversation_durable_failure_test
-        PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    # Each matrix already creates a fresh synchronous fixture per allocation
+    # ordinal. Register them separately so unrelated operation lifecycles do
+    # not share one timeout; preserve every ordinal and the existing limit.
+    foreach(operation IN ITEMS create composite-import edit tombstone restore)
+        string(REPLACE "-" "_" operation_name "${operation}")
+        add_test(NAME agent_memory_conversation_durable_failure_test_${operation_name}
+            COMMAND agent_memory_conversation_durable_failure_test ${operation})
+        set_tests_properties(agent_memory_conversation_durable_failure_test_${operation_name}
+            PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
 
     add_executable(agent_memory_mdbx_conversation_durable_test
         infrastructure/mdbx/mdbx_conversation_durable_test.cpp)
@@ -1007,13 +1050,20 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     target_link_libraries(agent_memory_mdbx_canonical_flat_storage_test
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
     )
-    add_test(
-        NAME agent_memory_mdbx_canonical_flat_storage_test
-        COMMAND agent_memory_mdbx_canonical_flat_storage_test
-    )
-    set_tests_properties(agent_memory_mdbx_canonical_flat_storage_test PROPERTIES TIMEOUT 60)
+    # Keep every original check and its 60-second process limit. The oversized
+    # create/edit boundaries are independent and each needs its own fresh fixture.
+    foreach(scenario history concurrency oversized-create oversized-edit corruption)
+        string(REPLACE "-" "_" case_name "${scenario}")
+        add_test(NAME agent_memory_mdbx_canonical_flat_storage_${case_name}
+            COMMAND agent_memory_mdbx_canonical_flat_storage_test ${scenario})
+        set_tests_properties(agent_memory_mdbx_canonical_flat_storage_${case_name} PROPERTIES TIMEOUT 60)
+    endforeach()
 
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME agent_memory_conversation_current_runner_controls
+        COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/tools/conversation-qualification/test_run_current_screen.py)
+    set_tests_properties(agent_memory_conversation_current_runner_controls PROPERTIES TIMEOUT 20)
     add_executable(agent_memory_flat_markdown_consumer
         infrastructure/mdbx/flat_markdown_consumer.cpp
     )
@@ -1157,6 +1207,8 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_resource_importer_test
         COMMAND agent_memory_mdbx_resource_importer_test
     )
+    # Bound native calls too; releasing a test barrier cannot wake a stuck backend call.
+    set_tests_properties(agent_memory_mdbx_resource_importer_test PROPERTIES TIMEOUT 120)
 
     add_executable(agent_memory_mdbx_knowledge_unit_store_test
         infrastructure/mdbx/mdbx_knowledge_unit_store_test.cpp

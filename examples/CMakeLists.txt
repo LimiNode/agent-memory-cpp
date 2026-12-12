@@ -16,6 +16,9 @@ target_link_libraries(agent_memory_conversation_store PRIVATE agent_memory::agen
 set_target_properties(agent_memory_conversation_store PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 
+add_executable(agent_memory_durable_record_memory durable_record_memory.cpp)
+target_link_libraries(agent_memory_durable_record_memory PRIVATE agent_memory::agent_memory)
+
 add_executable(agent_memory_conversation_import conversation_import.cpp)
 target_link_libraries(agent_memory_conversation_import PRIVATE agent_memory::agent_memory)
 set_target_properties(agent_memory_conversation_import PROPERTIES
@@ -47,6 +50,10 @@ target_link_libraries(agent_memory_prompt_composition
 )
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    add_executable(agent_memory_conversation_durable conversation_durable.cpp)
+    target_link_libraries(agent_memory_conversation_durable PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+
     add_executable(agent_memory_durable_lexical_document_memory
         durable_lexical_document_memory.cpp
     )

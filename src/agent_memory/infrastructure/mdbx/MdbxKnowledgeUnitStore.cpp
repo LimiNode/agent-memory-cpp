@@ -1,4 +1,5 @@
 #include "MdbxKnowledgeUnitStore.hpp"
+#include "MdbxStorageErrors.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -11,6 +12,7 @@
 #include <limits>
 #include <iomanip>
 #include <locale>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -705,6 +707,213 @@ namespace agent_memory {
             return ids;
         }
 
+        MDBX_txn* require_census_transaction(
+            const ScopeId& scope_id,
+            KnowledgeUnitKind kind,
+            const mdbxc::Transaction& transaction,
+            MdbxCanonicalCensusLimits limits
+        ) const {
+            if(scope_id.empty() || !is_valid_knowledge_unit_kind(kind) ||
+               limits.max_rows > kMdbxCanonicalCensusMaxRows ||
+               limits.max_bytes > kMdbxCanonicalCensusMaxBytes) {
+                throw std::invalid_argument("invalid canonical census scope, kind or limits");
+            }
+            auto* txn = transaction.handle();
+            auto* env = m_context->connection()->env_handle();
+            if(!env || !txn || mdbx_txn_env(txn) != env) {
+                throw std::invalid_argument("canonical census needs a local active MDBX read transaction");
+            }
+            const auto flags = mdbx_txn_flags(txn);
+            if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) ||
+               !(flags & MDBX_TXN_RDONLY) || mdbx_txn_id(txn) == 0) {
+                throw std::invalid_argument("canonical census needs an active read-only MDBX snapshot");
+            }
+            return txn;
+        }
+
+        MDBX_dbi open_census_table(MDBX_txn* txn, std::string_view suffix) const {
+            MDBX_dbi dbi{};
+            const auto name = table_name(m_prefix, suffix);
+            mdbxc::check_mdbx(mdbx_dbi_open_ex(
+                txn, name.c_str(), MDBX_DB_DEFAULTS, &dbi,
+                mdbx_get_keycmp(MDBX_DB_DEFAULTS), mdbx_get_datacmp(MDBX_DB_DEFAULTS)),
+                "open canonical census table");
+            return dbi;
+        }
+
+        static std::string_view mapped_bytes(const MDBX_val& value) {
+            return value.iov_len == 0 ? std::string_view{} :
+                std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
+        }
+
+        MdbxCanonicalCensus census_in_transaction(
+            const ScopeId& scope_id,
+            KnowledgeUnitKind kind,
+            const mdbxc::Transaction& transaction,
+            MdbxCanonicalCensusLimits limits
+        ) const {
+            auto* txn = require_census_transaction(scope_id, kind, transaction, limits);
+            const auto max_key_size = mdbx_env_get_maxkeysize_ex(mdbx_txn_env(txn), MDBX_DB_DEFAULTS);
+            if(max_key_size <= 0 ||
+               scope_id.value().size() > static_cast<std::size_t>(max_key_size)) {
+                throw std::invalid_argument("canonical census scope is too large");
+            }
+            const auto prefix = index_key(scope_id, kind);
+            if(prefix.size() + sizeof(std::uint64_t) > static_cast<std::size_t>(max_key_size)) {
+                throw std::invalid_argument("canonical census encoded scope is too large");
+            }
+            const auto first_reserved = index_entry_lower_bound(prefix);
+            const auto last_reserved = index_entry_upper_bound(prefix);
+
+            const auto key_value = [](std::string_view key) {
+                return MDBX_val{const_cast<char*>(key.data()), key.size()};
+            };
+            const auto find_value = [txn, &key_value](MDBX_dbi table, std::string_view text) {
+                MDBX_val value{};
+                auto key = key_value(text);
+                const auto rc = mdbx_get(txn, table, &key, &value);
+                if(rc == MDBX_NOTFOUND) return std::optional<MDBX_val>{};
+                mdbxc::check_mdbx(rc, "read canonical census value");
+                return std::optional<MDBX_val>{value};
+            };
+
+            const auto envelope_table = open_census_table(txn, "knowledge_units");
+            const auto marker = find_value(envelope_table, INDEX_SCHEMA_VERSION_KEY);
+            const auto version = marker ? mapped_bytes(*marker) : std::string_view{};
+            if(!is_index_schema_version(version)) {
+                throw MdbxPersistedMetadataError("unsupported canonical census index marker");
+            }
+            const auto index_table = open_census_table(txn, "knowledge_units_by_kind");
+            MDBX_cursor* opened = nullptr;
+            mdbxc::check_mdbx(mdbx_cursor_open(txn, index_table, &opened),
+                "open canonical census cursor");
+            const std::unique_ptr<MDBX_cursor, decltype(&mdbx_cursor_close)> cursor{
+                opened, &mdbx_cursor_close};
+
+            MdbxCanonicalCensus result;
+            const auto refuse = [&result](MdbxCanonicalCensusStatus status) {
+                result.units.clear();
+                result.status = status;
+                return std::move(result);
+            };
+            const auto charge = [&result, limits](std::size_t size) {
+                if(size > limits.max_bytes - result.bytes_examined) return false;
+                result.bytes_examined += size;
+                return true;
+            };
+            std::set<KnowledgeUnitId> seen;
+            auto key = key_value(prefix);
+            MDBX_val value{};
+            auto rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_SET_RANGE);
+            for(; rc == MDBX_SUCCESS;
+                 rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_NEXT)) {
+                const auto row_key = mapped_bytes(key);
+                if(row_key.compare(0, prefix.size(), prefix) != 0) break;
+                ++result.index_rows_examined;
+                if(row_key == prefix) return refuse(MdbxCanonicalCensusStatus::UnsupportedLayout);
+                if(result.units.size() == limits.max_rows)
+                    return refuse(MdbxCanonicalCensusStatus::BudgetExceeded);
+                if(!charge(key.iov_len) || !charge(value.iov_len))
+                    return refuse(MdbxCanonicalCensusStatus::BudgetExceeded);
+                if(version != INDEX_SCHEMA_VERSION_V2 ||
+                   row_key.size() != prefix.size() + sizeof(std::uint64_t) ||
+                   row_key == first_reserved || row_key == last_reserved ||
+                   value.iov_len == 0 || value.iov_len > 20) {
+                    throw MdbxPersistedMetadataError("invalid canonical census index row");
+                }
+
+                KnowledgeUnitId id;
+                try {
+                    id = parse_id(mapped_bytes(value));
+                } catch(const std::runtime_error& error) {
+                    throw MdbxPersistedMetadataError(error.what());
+                }
+                const auto envelope_key = id_key(id);
+                if(envelope_key != mapped_bytes(value) || !seen.insert(id).second) {
+                    throw MdbxPersistedMetadataError("noncanonical or duplicate census unit ID");
+                }
+                if(!charge(envelope_key.size()))
+                    return refuse(MdbxCanonicalCensusStatus::BudgetExceeded);
+                const auto stored = find_value(envelope_table, envelope_key);
+                if(!stored) throw MdbxPersistedMetadataError("canonical census envelope is missing");
+                if(!charge(stored->iov_len))
+                    return refuse(MdbxCanonicalCensusStatus::BudgetExceeded);
+                auto envelope = [&] {
+                    try {
+                        return deserialize_envelope(mapped_bytes(*stored));
+                    } catch(const std::runtime_error& error) {
+                        throw MdbxPersistedMetadataError(error.what());
+                    }
+                }();
+                if(envelope.id != id || envelope.scope_id != scope_id || envelope.kind != kind) {
+                    throw MdbxPersistedMetadataError("canonical census envelope does not match index");
+                }
+                result.units.push_back(std::move(envelope));
+            }
+            if(rc != MDBX_NOTFOUND) mdbxc::check_mdbx(rc, "iterate canonical census rows");
+            result.status = MdbxCanonicalCensusStatus::Complete;
+            return result;
+        }
+
+        MdbxCanonicalCensus primary_census_in_transaction(
+            const ScopeId& scope_id,
+            KnowledgeUnitKind kind,
+            const mdbxc::Transaction& transaction,
+            MdbxCanonicalCensusLimits limits
+        ) const {
+            auto* txn = require_census_transaction(scope_id, kind, transaction, limits);
+            const auto table = open_census_table(txn, "knowledge_units");
+            MDBX_cursor* opened = nullptr;
+            mdbxc::check_mdbx(mdbx_cursor_open(txn, table, &opened),
+                "open primary canonical census cursor");
+            const std::unique_ptr<MDBX_cursor, decltype(&mdbx_cursor_close)> cursor{
+                opened, &mdbx_cursor_close};
+
+            MdbxCanonicalCensus result;
+            MDBX_val key{}, value{};
+            auto rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_FIRST);
+            for(; rc == MDBX_SUCCESS;
+                 rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_NEXT)) {
+                ++result.primary_rows_examined;
+                const auto remaining = limits.max_bytes - result.bytes_examined;
+                if(result.primary_rows_examined > limits.max_rows ||
+                   key.iov_len > remaining || value.iov_len > remaining - key.iov_len) {
+                    result.units.clear();
+                    result.status = MdbxCanonicalCensusStatus::BudgetExceeded;
+                    return result;
+                }
+                result.bytes_examined += key.iov_len + value.iov_len;
+                const auto row_key = mapped_bytes(key);
+                const auto payload = mapped_bytes(value);
+                try {
+                    if(row_key == INDEX_SCHEMA_VERSION_KEY) {
+                        if(payload != INDEX_SCHEMA_VERSION_V1 && payload != INDEX_SCHEMA_VERSION_V2)
+                            throw std::runtime_error("invalid by-kind marker in primary table");
+                    } else if(row_key == NEXT_ID_KEY || row_key == NEXT_INDEX_SEQUENCE_KEY) {
+                        if(payload != id_key(parse_id(payload)))
+                            throw std::runtime_error("noncanonical counter in primary table");
+                    } else if(row_key.compare(0, 6, "@used:") == 0) {
+                        if(payload != "1" || row_key != used_id_key(parse_id(row_key.substr(6))))
+                            throw std::runtime_error("invalid used ID marker in primary table");
+                    } else {
+                        const auto id = parse_id(row_key);
+                        if(row_key != id_key(id))
+                            throw std::runtime_error("noncanonical ID in primary table");
+                        auto envelope = deserialize_envelope(payload);
+                        if(envelope.id != id)
+                            throw std::runtime_error("envelope ID does not match primary key");
+                        if(envelope.scope_id == scope_id && envelope.kind == kind)
+                            result.units.push_back(std::move(envelope));
+                    }
+                } catch(const std::runtime_error& error) {
+                    throw MdbxPersistedMetadataError(error.what());
+                }
+            }
+            if(rc != MDBX_NOTFOUND) mdbxc::check_mdbx(rc, "iterate primary canonical census");
+            result.status = MdbxCanonicalCensusStatus::Complete;
+            return result;
+        }
+
         KnowledgeUnitEnvelope create_or_get_unit(
             KnowledgeUnitCreateRequest request,
             const std::optional<MdbxKnowledgeUnitPublicationGuard>& guard = std::nullopt
@@ -1227,6 +1436,24 @@ namespace agent_memory {
     ) const {
         return m_impl->find_in_transaction(
             id, transaction, max_payload_bytes, observed_payload_bytes);
+    }
+
+    MdbxCanonicalCensus MdbxKnowledgeUnitStore::census_in_transaction(
+        const ScopeId& scope_id,
+        KnowledgeUnitKind kind,
+        const mdbxc::Transaction& transaction,
+        MdbxCanonicalCensusLimits limits
+    ) const {
+        return m_impl->census_in_transaction(scope_id, kind, transaction, limits);
+    }
+
+    MdbxCanonicalCensus MdbxKnowledgeUnitStore::primary_census_in_transaction(
+        const ScopeId& scope_id,
+        KnowledgeUnitKind kind,
+        const mdbxc::Transaction& transaction,
+        MdbxCanonicalCensusLimits limits
+    ) const {
+        return m_impl->primary_census_in_transaction(scope_id, kind, transaction, limits);
     }
 
     std::optional<KnowledgeUnitId> MdbxKnowledgeUnitStore::find_by_content_key(
