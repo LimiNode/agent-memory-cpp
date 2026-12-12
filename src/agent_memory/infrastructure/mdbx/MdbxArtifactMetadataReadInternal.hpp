@@ -48,6 +48,9 @@ struct ArtifactMetadataReadResult final {
 // opening or pinning another. No borrowed view, CAS proof or access decision
 // escapes. In particular a Found catalog result can have an unfinished receipt.
 struct TypedArtifactJoinReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxResourceArtifactBindingStore& store, std::string_view physical_prefix,
+        const mdbxc::Transaction& transaction);
     [[nodiscard]] static ArtifactMetadataReadResult<ResourceArtifactBinding> find(
         const MdbxResourceArtifactBindingStore& store,
         const ResourceRevisionRef& revision,
@@ -56,6 +59,9 @@ struct TypedArtifactJoinReadAccess final {
 };
 
 struct ArtifactCatalogReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxArtifactCatalog& store, std::string_view physical_prefix,
+        const mdbxc::Transaction& transaction);
     [[nodiscard]] static ArtifactMetadataReadResult<ArtifactCatalogRecord> find(
         const MdbxArtifactCatalog& store,
         const ArtifactBindingId& binding_id,
@@ -74,6 +80,8 @@ public:
 
 class ArtifactMetadataReader final {
 public:
+    [[nodiscard]] static bool matches_read_snapshot(
+        const MdbxStorageContext& context, const mdbxc::Transaction& transaction);
     ArtifactMetadataReader(const MdbxStorageContext& context,
                            const mdbxc::Transaction& transaction,
                            ArtifactMetadataReadLimits limits,

@@ -318,16 +318,20 @@ mdbx_detail::ArtifactMetadataReader::ArtifactMetadataReader(
        charge.bytes > limits.max_total_bytes) {
         throw std::invalid_argument("invalid artifact metadata budget");
     }
+    if(!matches_read_snapshot(context, transaction)) {
+        throw std::invalid_argument("artifact metadata read needs an active local read-only snapshot");
+    }
+}
+
+bool mdbx_detail::ArtifactMetadataReader::matches_read_snapshot(
+    const MdbxStorageContext& context, const mdbxc::Transaction& transaction
+) {
     auto* handle = transaction.handle();
     auto* env = context.connection()->env_handle();
-    if(!handle || !env || mdbx_txn_env(handle) != env) {
-        throw std::invalid_argument("artifact metadata read needs an active local snapshot");
-    }
+    if(!handle || !env || mdbx_txn_env(handle) != env) return false;
     const auto flags = mdbx_txn_flags(handle);
-    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
-       (flags & MDBX_TXN_RDONLY) == 0 || mdbx_txn_id(handle) == 0) {
-        throw std::invalid_argument("artifact metadata read requires a read-only snapshot");
-    }
+    return flags != MDBX_TXN_INVALID && (flags & MDBX_TXN_BLOCKED) == 0 &&
+           (flags & MDBX_TXN_RDONLY) != 0 && mdbx_txn_id(handle) != 0;
 }
 
 std::optional<std::string_view> mdbx_detail::ArtifactMetadataReader::find(
@@ -584,6 +588,14 @@ public:
 
 MdbxArtifactCatalog::MdbxArtifactCatalog(MdbxArtifactCatalogOptions options)
     : m_impl(std::make_unique<Impl>(std::move(options))) {}
+
+bool mdbx_detail::ArtifactCatalogReadAccess::matches_namespace(
+    const MdbxArtifactCatalog& store, std::string_view prefix,
+    const mdbxc::Transaction& transaction
+) {
+    return store.m_impl->prefix == prefix &&
+           ArtifactMetadataReader::matches_read_snapshot(*store.m_impl->context, transaction);
+}
 
 mdbx_detail::ArtifactMetadataReadResult<ArtifactCatalogRecord>
 mdbx_detail::ArtifactCatalogReadAccess::find(

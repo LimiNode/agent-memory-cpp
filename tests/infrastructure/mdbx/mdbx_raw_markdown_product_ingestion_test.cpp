@@ -4,6 +4,11 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxRawMarkdownSourceReadInternal.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
+
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -40,6 +45,175 @@ RawMarkdownProductIngestionOptions options(
     result.max_verified_cas_bytes = 8U * 1024U * 1024U;
     (void)database;
     return result;
+}
+
+void test_aggregate_source_budget(
+    MdbxRawMarkdownProductIngestion& ingestion,
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const std::filesystem::path& cas
+) {
+    using namespace mdbx_detail;
+    using Status = RawMarkdownSourceStatus;
+    const ScopeId scope{"source-budget"};
+    const std::vector<std::string> bodies{"# First\n\nSource evidence one.\n",
+                                          "# Second\n\nSource evidence two is longer.\n"};
+    std::vector<KnowledgeUnitId> ids;
+    ArtifactId tail_artifact;
+    for(std::size_t i = 0; i < bodies.size(); ++i) {
+        const auto suffix = std::to_string(i + 1);
+        const auto published = ingestion.import(ObservedResource{
+            scope, ResourceId{"budget:" + suffix}, "https://example.test/" + suffix + ".md",
+            bodies[i], SourceTextOrigin::OriginalText, std::nullopt, 1
+        });
+        expect(published.status == RawMarkdownProductImportStatus::Published &&
+                   published.artifact && published.resource && published.resource->raw_units.size() == 1,
+               "source budget fixture did not publish its Chunk");
+        ids.push_back(published.resource->raw_units.front());
+        tail_artifact = published.artifact->artifact.id;
+    }
+
+    const std::string prefix = "raw_catalog_test";
+    MdbxKnowledgeUnitStoreOptions unit_options;
+    unit_options.context = context;
+    unit_options.table_prefix = prefix;
+    MdbxKnowledgeUnitStore units(unit_options);
+    MdbxResourceArtifactBindingStoreOptions join_options;
+    join_options.context = context;
+    join_options.table_prefix = prefix;
+    MdbxResourceArtifactBindingStore joins(join_options);
+    MdbxArtifactCatalogOptions catalog_options;
+    catalog_options.context = context;
+    catalog_options.table_prefix = prefix;
+    catalog_options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog(catalog_options);
+    auto other_join_options = join_options;
+    other_join_options.table_prefix = "source_budget_foreign_namespace";
+    MdbxResourceArtifactBindingStore other_joins(other_join_options);
+    auto other_catalog_options = catalog_options;
+    other_catalog_options.context = MdbxStorageContext::open((cas / "foreign-budget.mdbx").string());
+    MdbxArtifactCatalog other_catalog(other_catalog_options);
+    mdbxc::KeyValueTable<std::string, std::string> raw_artifacts{
+        context->connection(), prefix + "_artifact_artifacts"};
+    const auto full = bodies[0].size() + bodies[1].size();
+    const auto single = std::max(bodies[0].size(), bodies[1].size());
+    const RawMarkdownSourceBudget generous{16384, 2, full + 1, full};
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    // This fixture supplies the preceding canonical admission result. This
+    // test qualifies source verification, not the product eligibility gate.
+    std::vector<RevisionBoundRetrievalResult> admitted;
+    for(const auto id : ids) {
+        const auto unit = units.find_in_transaction(id, read).value();
+        const auto& revision = *unit.sources.front().resource_revision;
+        admitted.push_back({id, scope, ProjectionKind::Original, unit.revision,
+            revision.resource_id, revision.generation, revision.body_digest, unit.sources.front(), 0.0F,
+            RevisionBoundFreshness::Current, RevisionBoundMaterialization::SummaryOnly, unit.primary_text});
+    }
+    const auto prepare = [&](RawMarkdownSourceBudget& budget) {
+        return RawMarkdownSourceReadAccess::prepare(scope, prefix, admitted, joins, catalog, read, budget);
+    };
+
+    auto unauthorized_namespace = generous;
+    const auto wrong_namespace = RawMarkdownSourceReadAccess::prepare(
+        scope, prefix, admitted, other_joins, catalog, read, unauthorized_namespace);
+    expect(wrong_namespace.status == Status::Incompatible && !wrong_namespace.plan &&
+               unauthorized_namespace.metadata_bytes == generous.metadata_bytes,
+           "same MDBX environment was mistaken for a shared logical namespace");
+    const auto wrong_env = RawMarkdownSourceReadAccess::prepare(
+        scope, prefix, admitted, joins, other_catalog, read, unauthorized_namespace);
+    expect(wrong_env.status == Status::Incompatible && !wrong_env.plan &&
+               unauthorized_namespace.metadata_bytes == generous.metadata_bytes,
+           "same catalog prefix in a foreign environment consumed the read budget");
+    auto root_budget = generous;
+    auto wrong_root_plan = prepare(root_budget);
+    expect(wrong_root_plan.plan.has_value(), "wrong-root control needs a valid plan");
+    auto policy_budget = generous;
+    auto wrong_policy_plan = prepare(policy_budget);
+    expect(wrong_policy_plan.plan.has_value(), "changed-policy control needs a valid plan");
+    auto limited_budget = generous;
+    limited_budget.verification_bytes = single;
+    const auto aggregate_refusal = prepare(limited_budget);
+    expect(aggregate_refusal.status == Status::BudgetExceeded && !aggregate_refusal.plan &&
+               limited_budget.cas_opens == 2 && limited_budget.verification_bytes == single &&
+               limited_budget.returned_bytes == full,
+           "aggregate verification exhaustion minted a partial plan or charged CAS work");
+    auto no_metadata = generous;
+    no_metadata.metadata_bytes = 0;
+    expect(prepare(no_metadata).status == Status::BudgetExceeded && no_metadata.cas_opens == 2,
+           "metadata exhaustion did not stop T0 capture");
+    auto no_room_for_output = generous;
+    --no_room_for_output.returned_bytes;
+    expect(prepare(no_room_for_output).status == Status::BudgetExceeded &&
+               no_room_for_output.metadata_bytes == generous.metadata_bytes &&
+               no_room_for_output.cas_opens == 2, "output cap was not applied before metadata work");
+    auto too_few_opens = generous;
+    --too_few_opens.cas_opens;
+    expect(prepare(too_few_opens).status == Status::BudgetExceeded &&
+               too_few_opens.metadata_bytes == generous.metadata_bytes, "CAS open cap was not applied first");
+
+    auto first_budget = generous;
+    first_budget.verification_bytes = single;
+    auto first = RawMarkdownSourceReadAccess::prepare(
+        scope, prefix, {admitted.front()}, joins, catalog, read, first_budget);
+    auto second_budget = generous;
+    second_budget.verification_bytes = single;
+    auto second = RawMarkdownSourceReadAccess::prepare(
+        scope, prefix, {admitted.back()}, joins, catalog, read, second_budget);
+    expect(first.plan && second.plan, "one source did not fit the individually sufficient caps");
+    auto low_metadata = generous;
+    low_metadata.metadata_bytes = generous.metadata_bytes - first_budget.metadata_bytes;
+    const auto metadata_refusal = prepare(low_metadata);
+    expect(metadata_refusal.status == Status::BudgetExceeded && !metadata_refusal.plan &&
+               low_metadata.metadata_bytes == 0 && low_metadata.cas_opens == 2,
+           "metadata limit was not shared across sources");
+
+    auto exact = generous;
+    exact.verification_bytes = full;
+    auto ready = prepare(exact);
+    expect(ready.status == Status::Ready && ready.plan && exact.cas_opens == 0 &&
+               exact.verification_bytes == 0 && exact.returned_bytes == 0 &&
+               exact.metadata_bytes < generous.metadata_bytes, "successful plan did not reserve all budgets");
+    read.commit();
+    const auto wrong_root = RawMarkdownSourceReadAccess::verify(
+        FileRawBlobStore{cas / "unselected-root"}, std::move(*wrong_root_plan.plan));
+    expect(wrong_root.status == Status::Incompatible && wrong_root.opened_objects == 0 &&
+               wrong_root.object_bytes_read == 0 && wrong_root.bytes.empty(),
+           "unselected CAS root was consulted");
+    const auto wrong_range_policy = RawMarkdownSourceReadAccess::verify(
+        FileRawBlobStore{cas, FileRawBlobStoreOptions{bodies[0].size()}},
+        std::move(*wrong_policy_plan.plan));
+    expect(wrong_range_policy.status == Status::Incompatible &&
+               wrong_range_policy.opened_objects == 0 && wrong_range_policy.object_bytes_read == 0 &&
+               wrong_range_policy.bytes.empty(), "changed range policy opened a prefix of the batch");
+    expect(RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*first.plan)).bytes ==
+               std::vector<std::string>{bodies[0]} &&
+               RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*second.plan)).bytes ==
+               std::vector<std::string>{bodies[1]}, "single-source verification failed");
+    const auto verified = RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*ready.plan));
+    expect(verified.status == Status::Ready && verified.bytes == bodies &&
+               verified.opened_objects == 2 && verified.object_bytes_read == full,
+           "exact aggregate reservation did not verify both ranges");
+    expect(RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*ready.plan)).bytes.empty(),
+           "spent plan could reuse the same CAS reservation");
+
+    // Change only the catalog's little-endian whole-object length. Digest,
+    // requested range and physical CAS bytes are still correct.
+    const auto correct_size = raw_artifacts.find(tail_artifact.value()).value();
+    auto inflated = correct_size;
+    for(unsigned shift = 0; shift < 64U; shift += 8U)
+        inflated[inflated.size() - 8U + shift / 8U] =
+            static_cast<char>(((static_cast<std::uint64_t>(bodies.back().size()) + 1U) >> shift) & 0xffU);
+    raw_artifacts.insert_or_assign(tail_artifact.value(), inflated);
+    auto size_budget = generous;
+    read.begin();
+    auto mismatch = prepare(size_budget);
+    read.commit();
+    expect(mismatch.status == Status::Ready && mismatch.plan,
+           "fixture no longer isolated a physical size disagreement");
+    const auto rejected = RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*mismatch.plan));
+    expect(rejected.status == Status::Corrupt && rejected.bytes.empty() &&
+               rejected.opened_objects == 1 && rejected.object_bytes_read == bodies[0].size(),
+           "mismatched physical size exposed the already verified first range");
+    raw_artifacts.insert_or_assign(tail_artifact.value(), correct_size);
 }
 
 } // namespace
@@ -107,6 +281,7 @@ int main() {
         expect(first.source_revision_id && first.artifact_binding_id &&
                first.resource_artifact_binding,
                "published import omitted provenance identities");
+        test_aggregate_source_budget(ingestion, context, cas);
 
         const auto replay = ingestion.import(ObservedResource{
             scope, resource, "https://example.test/product.md", body_v1,
