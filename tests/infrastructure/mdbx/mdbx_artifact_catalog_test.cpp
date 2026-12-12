@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <chrono>
@@ -137,6 +138,65 @@ int main() {
         expect(catalog.ingest(first_request).status == ArtifactCatalogStatus::Ok,
                "original pending intent could not be resumed");
     }
+
+    TempTree stale_recovery_tree("stale-recovery");
+    {
+        auto stale_options = options(stale_recovery_tree);
+        auto shared_context = MdbxStorageContext::open(stale_options.path);
+        stale_options.context = shared_context;
+        stale_options.fault_injector = [&](ArtifactCatalogFaultPoint point) {
+            if(point == ArtifactCatalogFaultPoint::AfterCasPublication)
+                throw std::runtime_error("leave CAS body for stale recovery fixture");
+            if(point == ArtifactCatalogFaultPoint::BeforeRecoveryCatalogTransition) {
+                // Deterministically consume the snapshot's reservation as a
+                // competing recovery worker could.  The recovery transition
+                // must not recreate a binding after ownership disappeared.
+                mdbxc::KeyValueTable<std::string, std::string> intents(
+                    shared_context->connection(), "raw_catalog_test_artifact_intents");
+                auto transaction = shared_context->connection()->transaction(
+                    mdbxc::TransactionMode::WRITABLE);
+                expect(intents.erase(first_request.binding_id.value(), transaction),
+                       "stale recovery fixture did not consume its reservation");
+                transaction.commit();
+            }
+        };
+        MdbxArtifactCatalog catalog(std::move(stale_options));
+        try { static_cast<void>(catalog.ingest(first_request)); }
+        catch(const std::runtime_error&) {}
+        catalog.recover();
+        expect(catalog.read_binding(first_request.binding_id).status ==
+                   ArtifactCatalogStatus::NotFound,
+               "stale recovery snapshot recreated a binding without its intent");
+    }
+
+    TempTree competing_recovery_tree("competing-recovery");
+    {
+        auto shared_options = options(competing_recovery_tree);
+        auto shared_context = MdbxStorageContext::open(shared_options.path);
+        shared_options.context = shared_context;
+        MdbxArtifactCatalog competitor(std::move(shared_options));
+
+        auto recovery_options = options(competing_recovery_tree);
+        recovery_options.context = shared_context;
+        recovery_options.fault_injector = [&](ArtifactCatalogFaultPoint point) {
+            if(point == ArtifactCatalogFaultPoint::AfterCasPublication)
+                throw std::runtime_error("leave CAS body for competing recovery fixture");
+            if(point == ArtifactCatalogFaultPoint::BeforeRecoveryCatalogTransition)
+                competitor.recover();
+        };
+        MdbxArtifactCatalog recovery(std::move(recovery_options));
+        try { static_cast<void>(recovery.ingest(first_request)); }
+        catch(const std::runtime_error&) {}
+        recovery.recover();
+        const auto recovered = recovery.read_binding(first_request.binding_id);
+        expect(recovered.status == ArtifactCatalogStatus::Ok && recovered.record &&
+                   recovered.record->receipt_finalized,
+               "competing recovery worker did not finalize the exact reservation");
+        expect(competitor.read_body(first_request.binding_id).status ==
+                   ArtifactCatalogStatus::Ok,
+               "competing recovery worker lost the published CAS binding");
+    }
+
     TempTree competing_tree("competing");
     {
         auto first_options = options(competing_tree);

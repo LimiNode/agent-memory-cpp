@@ -388,6 +388,20 @@ public:
             stored.request.bound_at_ms == request.bound_at_ms;
     }
 
+    static bool same_record(const ArtifactCatalogRecord& record,
+                            const Intent& intent) noexcept {
+        return record.artifact.id == intent.artifact.id &&
+            record.artifact.digest.value == intent.artifact.digest.value &&
+            record.artifact.size_bytes == intent.artifact.size_bytes &&
+            record.binding.source_revision_id == intent.request.source_revision_id &&
+            record.binding.id == intent.request.binding_id &&
+            record.binding.role == intent.request.role &&
+            record.binding.retention == intent.request.retention &&
+            record.binding.media_type == intent.request.media_type &&
+            record.binding.original_name == intent.request.original_name &&
+            record.binding.bound_at_ms == intent.request.bound_at_ms;
+    }
+
     static ArtifactCatalogRecord record_from(const Artifact& artifact,
                                               const ArtifactBinding& binding,
                                               bool receipt) {
@@ -499,6 +513,64 @@ public:
         txn.commit();
     }
 
+    enum class RecoveryTransition : std::uint8_t {
+        Stale,
+        NeedsFinalization,
+        AlreadyFinalized
+    };
+
+    /// Reconcile one recovery snapshot only while its durable reservation is
+    /// still owned by the caller.  The snapshot was obtained in a read
+    /// transaction, so it must never be used by itself to justify catalog
+    /// publication.  The writable transaction below is the ownership fence:
+    /// it reloads both the intent and binding and leaves the database
+    /// untouched when another worker has consumed or changed the proposal.
+    RecoveryTransition recover_catalog(const Intent& expected) {
+        auto txn = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        const auto pending_payload = intents.find(expected.request.binding_id.value(), txn);
+        const auto existing = load_binding(expected.request.binding_id, txn);
+
+        if(existing && !same_record(*existing, expected)) {
+            txn.commit();
+            return RecoveryTransition::Stale;
+        }
+
+        if(!pending_payload) {
+            // A finalized identical binding is a successful replay by a
+            // competing worker.  A missing binding means that this snapshot
+            // no longer owns anything and must not recreate it.
+            if(existing && existing->receipt_finalized && same_record(*existing, expected)) {
+                txn.commit();
+                return RecoveryTransition::AlreadyFinalized;
+            }
+            txn.commit();
+            return RecoveryTransition::Stale;
+        }
+
+        const auto pending = decode_intent(*pending_payload);
+        if(!same_intent(pending, expected.request, expected.artifact)) {
+            txn.commit();
+            return RecoveryTransition::Stale;
+        }
+
+        if(existing) {
+            if(existing->receipt_finalized) {
+                // This is an unusual but harmless partial state (for
+                // example, a legacy fixture with a receipt and intent).  The
+                // proposal is still exact, so remove only that exact intent.
+                intents.erase(expected.request.binding_id.value(), txn);
+                txn.commit();
+                return RecoveryTransition::AlreadyFinalized;
+            }
+            txn.commit();
+            return RecoveryTransition::NeedsFinalization;
+        }
+
+        publish_catalog(expected, txn);
+        txn.commit();
+        return RecoveryTransition::NeedsFinalization;
+    }
+
     void initialize_schema() {
         auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         const auto stored = marker.find(std::string{kSchemaKey}, read);
@@ -529,11 +601,11 @@ public:
             const auto intent = decode_intent(row.second);
             if(row.first != intent.request.binding_id.value())
                 throw std::runtime_error("artifact intent key mismatch");
-            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-            const auto existing = load_binding(intent.request.binding_id, read);
-            read.commit();
             const auto probe = cas.probe(intent.artifact.id);
             if(probe.status == RawBlobStatus::NotFound) {
+                auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+                const auto existing = load_binding(intent.request.binding_id, read);
+                read.commit();
                 if(existing) {
                     throw std::runtime_error("published artifact binding lost its Raw CAS body");
                 }
@@ -543,12 +615,10 @@ public:
                probe.metadata->size_bytes != intent.artifact.size_bytes) {
                 throw std::runtime_error("artifact intent CAS body failed recovery validation");
             }
-            if(!existing) {
-                auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-                publish_catalog(intent, write);
-                write.commit();
-            }
-            finalize(intent);
+            inject(ArtifactCatalogFaultPoint::BeforeRecoveryCatalogTransition);
+            const auto transition = recover_catalog(intent);
+            if(transition == RecoveryTransition::NeedsFinalization)
+                finalize(intent);
         }
     }
 

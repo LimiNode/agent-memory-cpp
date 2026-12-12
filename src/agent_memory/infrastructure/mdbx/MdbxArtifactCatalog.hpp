@@ -42,7 +42,10 @@ enum class ArtifactCatalogFaultPoint : std::uint8_t {
     AfterCasPublication,
     BeforeCatalogCommit,
     AfterCatalogCommit,
-    BeforeReceiptFinalization
+    BeforeReceiptFinalization,
+    /// Invoked after a recovery snapshot and CAS validation, immediately
+    /// before the ownership-checked recovery transition.
+    BeforeRecoveryCatalogTransition
 };
 
 using ArtifactCatalogFaultInjector =
