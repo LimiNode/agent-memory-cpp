@@ -90,6 +90,25 @@ accepted both the new smoke output and the archived matrix. No historical
 streams or receipts were regenerated; this does not establish historical
 quality impact, current-corpus quality, or native adapter readiness.
 
+#### Identical-row tile diagnostic (2026-12-12)
+
+Independent Audit B (`ab55a79d`, `search/ivf_tile.py`) is reproduced by
+[`check-prototype-ivf-tile-reproducibility.py`](../../tools/agent-memory-bench/check-prototype-ivf-tile-reproducibility.py).
+The diagnostic invokes the unmodified scorer and candidate stream with
+16,385 identical FP32 rows of width 384 and a seeded query. It reports the
+requested one-thread policy, NumPy/BLAS build, tile size, FP32 result bits
+and selected IDs. It exits 1 on observed tile dependence and 0 if the
+control does not reproduce it; it is not a mandatory cross-platform test.
+
+Windows CPython 3.14.3, NumPy 2.4.6, OpenBLAS 0.3.31.188.0, single-thread
+environment request: one-row tiles select `[0, 1]` with bit patterns
+`[1031990564, 1031990564]`. Tiles of eight or 16,384 select `[16384, 0]`
+with patterns `[1031990564, 1031990562]`; the default candidate stream's
+top-1 is `16384`. This is a difference in the computed scores, not a
+failure of the tie comparator on equal scores. The magnitude of any
+historical quality impact is unknown. A fixed reduction would be a
+separate measured scoring policy, not a rewrite of archived evidence.
+
 ### Modern R4 refresh checkpoint (2026-10-02)
 
 The fused source-bound ~5k candidate stream was rerun with one warmup and five
@@ -183,3 +202,15 @@ The existing `native_thq_ivf_bakeoff` and older IVF notes remain historical
 diagnostics because they use scalar/FP32 reranking and a different timing
 contract. They are useful for route hypotheses, not evidence for this matched
 codec matrix.
+
+### 2026-12-12 fixed-reduction diagnostic
+
+The audit replay additionally evaluates a row-local binary64 pairwise tree
+for dot product and squared norm. Pairings are fixed by the dimension, not
+tile size; scores round to FP32 after division. The 16,385 identical rows
+returned `[0,1]` with bits `[1031990564,1031990564]` at all three tile sizes.
+On one Windows NumPy 2.4.6 run, at tile 16,384, scoring the fixture took
+0.131 s versus 0.044 s with the historical reduction. These are single
+diagnostic samples, not stable latency estimates or a release recommendation.
+The existing route CLI, centroid computation, default reduction and
+historical receipts are unchanged. No historical quality loss is inferred.
