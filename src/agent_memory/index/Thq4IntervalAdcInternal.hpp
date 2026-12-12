@@ -32,18 +32,35 @@ class Thq4IntervalAdc final {
 public:
     using Thresholds = std::array<float, 3>;
     using Costs = std::array<double, 4>;
+    using Digest = std::array<std::uint8_t, 32>;
     static constexpr std::size_t max_dimensions = 4096;
+
+    class Prepared final {
+        friend class Thq4IntervalAdc;
+        Prepared(Digest profile, std::vector<Costs> costs);
+        Digest m_profile;
+        std::vector<Costs> m_costs;
+    };
 
     explicit Thq4IntervalAdc(std::vector<Thresholds> thresholds);
 
     [[nodiscard]] ByteBuffer encode(const std::vector<float>& values) const;
     [[nodiscard]] std::vector<Costs> prepare(const std::vector<float>& query) const;
+    // The transform digest identifies the coordinate space in which the
+    // supplied thresholds, query, and stored codes were produced.
+    [[nodiscard]] Digest profile_id(const Digest& transform) const noexcept;
+    [[nodiscard]] Prepared prepare_bound(const std::vector<float>& query, const Digest& transform) const;
+    // Code provenance must come from the encoder or a verified generation
+    // manifest: a naked ByteView cannot attest which model produced it.
+    [[nodiscard]] static std::optional<std::vector<double>> score_bound(
+        const Prepared& prepared, const Digest& code_profile, ByteView packed_rows,
+        std::size_t rows, std::size_t max_code_bytes);
     [[nodiscard]] std::size_t dimensions() const noexcept { return m_thresholds.size(); }
     [[nodiscard]] static std::size_t ordinal_bytes(std::size_t dimensions) noexcept;
     [[nodiscard]] static std::optional<std::size_t> ordinal_l1(
         ByteView lhs, ByteView rhs, std::size_t dimensions);
-    // Checked batched scan. Limit is on total code bytes, before row access
-    // or result allocation. Failure never returns partial scores.
+    // Scalar oracle for untagged fixtures. Limit is on total code bytes, before
+    // row access or result allocation. Failure never returns partial scores.
     [[nodiscard]] static std::optional<std::vector<double>> score(
         const std::vector<Costs>& prepared, ByteView packed_rows, std::size_t rows,
         std::size_t max_code_bytes);
