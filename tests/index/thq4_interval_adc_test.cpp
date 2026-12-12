@@ -45,6 +45,23 @@ void test() {
     const auto code = odd.encode({-2, 0, 0.5F, 2, 0.5F});
     check(code == ByteBuffer({0xe4, 0x02}) && Thq4IntervalAdc::ordinal_bytes(384) == 96,
           "packed ordinal wire order or tail differs");
+    // Independent wire input from Audit B CODE-306: ordinals 0,1,2,3,2
+    // select squared costs 4,0,4,1,1. A fixed coordinate or LUT scores 22 or 5.
+    const ByteBuffer mixed{0xe4, 0x02};
+    check(Thq4IntervalAdc::score(odd.prepare({1, 0, 3, 0, -1}), view(mixed), 1, 2) ==
+          std::vector<double>{10.0}, "mixed-coordinate ADC lost ordinal or table alignment");
+
+    // Distinct thresholds, and a permutation that moves old dimension five
+    // across the byte boundary. Expected costs are 4,4,4,9,16 in original order.
+    const Thq4IntervalAdc varied({{-4, -2, 0}, {2, 4, 5}, {-2, 1, 2}, {3, 6, 8}, {-3, 0, 5}});
+    const Thq4IntervalAdc permuted({{-3, 0, 5}, {2, 4, 5}, {-2, 1, 2}, {3, 6, 8}, {-4, -2, 0}});
+    const ByteBuffer permuted_code{0xe6, 0x00};  // Ordinals 2,1,2,3,0.
+    check(varied.encode({-4, 4, 2, 9, 5}) == mixed &&
+          permuted.encode({5, 4, 2, 9, -4}) == permuted_code &&
+          Thq4IntervalAdc::score(varied.prepare({-2, 0, 4, 5, 9}), view(mixed), 1, 2) ==
+              std::vector<double>{37.0} &&
+          Thq4IntervalAdc::score(permuted.prepare({9, 0, 4, 5, -2}), view(permuted_code), 1, 2) ==
+              std::vector<double>{37.0}, "heterogeneous intervals or permuted byte boundary differ");
     // Independent interval oracle clamps the query coordinate to an interval
     // described by explicit end points, rather than building a lookup table.
     const double inf = (std::numeric_limits<double>::infinity)();
