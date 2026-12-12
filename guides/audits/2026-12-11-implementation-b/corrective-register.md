@@ -70,6 +70,43 @@ record a comparison`. This is an assertion failure, not the historical #691
 process crash. Do not count it as #691 reproduction or resolution; #691
 remains `ROOT_CAUSE_UNKNOWN`.
 
+## Dependency cuts and profile gates
+
+The following ancestry and prospective trees were checked against
+`f2045ba62a22bf5edb85a2e023d72f954190eae1` without checking out or merging the
+branches. A clean `git merge-tree --write-tree` is a composition check, not a
+build or acceptance receipt.
+
+| Candidate | Verified dependency cut | Prospective tree with audited main |
+| --- | --- | --- |
+| #747 `6bba3808` | Integrated R1 already available in main; CODE-202 corrective not installed into R2 | `c4e68b6af0570000b6db52b6cd2e512602676adf` |
+| #766 `7b7b8322` | Shares older R2 `fa4e41b5` with #747; preserve the native refusal control by scoped transfer | `1d124e489c16912d47e1812a16f946cd229d220d` |
+| #762 `be38713b` → #780 `240dc200` | Both contain #747 `6bba3808`; #780 is a separate read-path change | `a63d70bbeb2484d19e71f64b84003552b5c8fcf5` for #762; `4f922a24208808f60ca89d0c5a79986680eab7a9` for #780 |
+| #750 `eaee4870` → #779 `1d669d02` | Historical D1 fixture; port the three-file corrective delta, not the old R2 implementation | Conflict in root and test CMake files and the DBI manifest |
+| #764 `df1f1e84` | Contains #750, but uses earlier Verified Recovery `29b83713` and earlier R2 `fa4e41b5` | `5aa63d82b8e3f2af6a95d493b4eb6289c29b67f4` |
+| #758 `8efd1d28` → #760 `fbb783d2` | #760 contains #758, not current #747 or the Catalog corrective; the old MSVC timeout is not a proven production deadlock | `d9997c09f467b7603f192168e60306a3af7aa490` for #758; `e40a0aa2c015b014b7b6fb6c4e6a4c4e9f927850` for #760 |
+| #761 `37e74a84` | Exact-source storage; no searchable publication or current-eligibility claim | `9ec5661e4c1939855dd205a56dc74dd78e5d15ce` |
+
+The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
+`mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
+`f8745da6ff1ad1e7bab384bd1f9d742439278e99`. The ADELIA seam commit
+`cce89143365adfeb375403c441394b9ff03afc70` was verified in the local ADELIA
+repository (tree `b91fc250a40a510c63c1a2d9b9149b0b0885aedb`), but GitHub did
+not resolve that SHA. The hosted workflows at #764 do not invoke the
+standalone optional session fixture. Its historical local result does not
+qualify a fresh cross-project checkout.
+
+| Profile or guarantee | Disposition | Remaining gate |
+| --- | --- | --- |
+| Integrated Conversation API, R1, Binary CAS | **INTEGRATED** | Preserve scoped fixes and existing profiles. No automatic release decision. |
+| General Raw Catalog writer/recovery | **FIX_IMPLEMENTED; not accepted** | Complete interprocess and legacy-state controls on the final #776 tree, plus independent review. |
+| Bounded experimental R2 | **HOLD** | Decide the persisted charge profile, apply the shared accounting to R2, carry #766 and conformance controls onto current main, and qualify the resulting exact tree. |
+| Verified Recovery / D1 / ADELIA session | **HOLD** | Retained-charge verification, byte/work reconciliation bounds and a reproducible ADELIA seam. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
+| Recovery Holds / cohabitation | **HOLD** | Corrected Catalog + reconciled R2 + real shared-context rerun; explicit release of individual holds and report-only GC. |
+| Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
+| Searchable derived memory / compact search | **Not established by these changes** | Coordinate exact-source resolution and shared snapshot/metadata contracts with the search line. Require KnowledgeUnit and SearchProjection publication, retrieval with exact references, and a distinct stale/current control. |
+| Zstd-enabled installed package | **TESTED on historical #778 cut, Ubuntu** | Recheck the installed and relocated consumer on the final scoped package change before release. |
+
 ## Required corrective order
 
 1. CODE-101/103/104 Catalog corrective implementation and independent
