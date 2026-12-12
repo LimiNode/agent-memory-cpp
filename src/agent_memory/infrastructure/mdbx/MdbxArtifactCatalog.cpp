@@ -131,7 +131,7 @@ std::optional<std::string> bytewise_prefix_successor(std::string prefix) {
     while(!prefix.empty() && static_cast<unsigned char>(prefix.back()) == 0xffU)
         prefix.pop_back();
     if(prefix.empty()) return std::nullopt;
-    ++prefix.back();
+    ++reinterpret_cast<unsigned char&>(prefix.back());
     return prefix;
 }
 
@@ -827,8 +827,9 @@ ArtifactCatalogCollectionResult MdbxArtifactCatalog::read_source_revision_bindin
     }
     m_impl->revisions.for_each_range(
         prefix, *upper, [&](const std::string& key, const std::string& binding_id) {
-            if(key.size() <= prefix.size() || key.compare(0, prefix.size(), prefix) != 0)
-                return false;
+            if(key.compare(0, prefix.size(), prefix) != 0) return false;
+            if(key.size() == prefix.size())
+                throw InvalidPublicationState("artifact revision index key has no binding suffix");
             const ArtifactBindingId id(binding_id);
             const auto record = m_impl->load_binding(id, txn);
             if(!record || record->binding.source_revision_id != source_revision_id)

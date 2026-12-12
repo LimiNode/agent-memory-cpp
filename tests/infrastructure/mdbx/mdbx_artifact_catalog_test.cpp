@@ -415,29 +415,53 @@ int main() {
                             ArtifactCatalogFaultPoint::AfterCatalogCommit,
                             ArtifactCatalogFaultPoint::BeforeReceiptFinalization}) {
         TempTree recovery_tree("recovery");
-        auto fault_options = options(recovery_tree);
-        bool injected = false;
-        fault_options.fault_injector = [&](ArtifactCatalogFaultPoint actual) {
-            if(actual == point) {
-                injected = true;
-                throw std::runtime_error("injected artifact publication fault");
-            }
-        };
-        try {
+        const bool reserved = point != ArtifactCatalogFaultPoint::BeforeIntent;
+        const bool cas_published = point == ArtifactCatalogFaultPoint::AfterCasPublication ||
+                                   point == ArtifactCatalogFaultPoint::BeforeCatalogCommit ||
+                                   point == ArtifactCatalogFaultPoint::AfterCatalogCommit ||
+                                   point == ArtifactCatalogFaultPoint::BeforeReceiptFinalization;
+        const bool catalog_published = point == ArtifactCatalogFaultPoint::AfterCatalogCommit ||
+                                       point == ArtifactCatalogFaultPoint::BeforeReceiptFinalization;
+        {
+            auto fault_options = options(recovery_tree);
+            const auto context = MdbxStorageContext::open(fault_options.path);
+            fault_options.context = context;
+            std::optional<ArtifactCatalogFaultPoint> reached;
+            fault_options.fault_injector = [&](ArtifactCatalogFaultPoint actual) {
+                if(actual != point) return;
+                reached = actual;
+                throw PublicationInterrupted{};
+            };
             MdbxArtifactCatalog faulty(std::move(fault_options));
-            static_cast<void>(faulty.ingest(first_request));
-        } catch(const std::runtime_error&) {
-            expect(injected, "fault injector did not run");
+            expect_interrupted(faulty, first_request);
+            expect(reached == point, "selected artifact fault point was not reached");
+
+            const auto rows = publication_rows(*context);
+            expect(rows[0].size() == static_cast<std::size_t>(catalog_published) &&
+                       rows[1].size() == static_cast<std::size_t>(catalog_published) &&
+                       rows[2].size() == static_cast<std::size_t>(catalog_published) &&
+                       rows[3].size() == static_cast<std::size_t>(reserved) &&
+                       rows[4].empty(),
+                   "interrupted stage committed unexpected Catalog rows before replay");
+            if(reserved)
+                expect(rows[3][0].first == first_request.binding_id.value() &&
+                           !rows[3][0].second.empty() &&
+                           rows[3][0].second.back() == (catalog_published ? '\1' : '\0'),
+                       "interrupted stage committed the wrong reservation phase");
+            const auto body = faulty.raw_cas().probe(artifact_id_for(first_request.body));
+            expect(body.status == (cas_published ? RawBlobStatus::Ok : RawBlobStatus::NotFound),
+                   "interrupted stage committed unexpected CAS state before replay");
         }
-        auto recovered_options = options(recovery_tree);
-        MdbxArtifactCatalog recovered(std::move(recovered_options));
-        if(point == ArtifactCatalogFaultPoint::BeforeIntent ||
-           point == ArtifactCatalogFaultPoint::AfterIntent ||
-           point == ArtifactCatalogFaultPoint::BeforeCasPublication) {
+        MdbxArtifactCatalog recovered(options(recovery_tree));
+        if(!cas_published) {
             const auto retried = recovered.ingest(first_request);
             expect(retried.status == ArtifactCatalogStatus::Ok,
                    "pending intent could not be retried after pre-CAS failure");
         }
+        const auto binding = recovered.read_binding_metadata(first_request.binding_id);
+        expect(binding.status == ArtifactCatalogStatus::Ok && binding.record &&
+                   binding.record->receipt_finalized,
+               "replay did not produce the finalized receipt");
         const auto body = recovered.read_body(first_request.binding_id);
         expect(body.status == ArtifactCatalogStatus::Ok && body.bytes == first_request.body,
                (std::string{"interrupted Raw publication did not recover at point "} +
@@ -591,6 +615,22 @@ int main() {
         const auto ambiguous = reopened.read_source_revision_bindings(SourceRevisionId("boundary@255"));
         expect(ambiguous.status == ArtifactCatalogStatus::Ok && ambiguous.records.size() == 2U,
                "reopen lost the 255-byte binding or included an adjacent revision");
+
+        const SourceRevisionId revision("boundary@255");
+        std::string malformed_key(8U, '\0');
+        malformed_key.front() = static_cast<char>(revision.value().size());
+        malformed_key += revision.value();
+        CatalogTable revisions(boundary_options.context->connection(),
+                               "raw_catalog_test_artifact_revisions");
+        revisions.insert_or_assign(malformed_key, "binding-A-1");
+        bool rejected = false;
+        try {
+            static_cast<void>(reopened.read_source_revision_bindings(revision));
+        } catch(const std::runtime_error& error) {
+            rejected = std::string_view(error.what()) ==
+                "artifact revision index key has no binding suffix";
+        }
+        expect(rejected, "malformed exact-prefix row hid valid revision bindings");
     }
 
     // Model a legacy phase-0 intent whose independent key fits at the
