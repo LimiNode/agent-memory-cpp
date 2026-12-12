@@ -79,6 +79,15 @@ not elapsed time, total committed memory or peak RSS.
 - Persisted exact-source #761 remains a storage-only candidate. It stores
   exact ordered bindings and replay evidence; it does not resolve source
   authority, establish Current, create a KnowledgeUnit or provide retrieval.
+- [#785](https://github.com/LimiNode/agent-memory-cpp/pull/785) `a7e63707`
+  is a scoped candidate on audited main that adds a searchable Conversation
+  episode using the typed KnowledgeUnit store, Summary SearchProjection and
+  existing derived-publication marker. MinGW Release MDBX CTest 4/4 includes
+  exact-reference retrieval after reopen, deterministic replay, a missing
+  projection, unrelated change, Correction, Tombstone and Restore. Historical
+  inspection resolves the marker's exact evidence; it does not replay a
+  historical Current fold. The host owns source/destination serialization;
+  bounded token search over supplied candidates is not corpus-wide retrieval.
 
 At #778 `f13535c9`, the [MSVC Release MDBX job](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48905974182/job/150408958841)
 checked out merge `24271ca3d17abb9e66810381ea647cd64bd60073`. The changed R1
@@ -176,7 +185,7 @@ qualify a fresh cross-project checkout.
 | Verified Recovery / D1 / ADELIA session | **HOLD** | Retained-charge verification, byte/work reconciliation bounds and a reproducible ADELIA seam. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
 | Recovery Holds / cohabitation | **HOLD** | Corrected Catalog + reconciled R2 + real shared-context rerun; explicit release of individual holds and report-only GC. |
 | Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
-| Searchable derived memory / compact search | **Not established by these changes** | Coordinate exact-source resolution and shared snapshot/metadata contracts with the search line. Require KnowledgeUnit and SearchProjection publication, retrieval with exact references, and a distinct stale/current control. |
+| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Canonical unit, retrievable projection and selected-source eligibility are exercised. RuntimeEpisode, mixed inputs, production frontier fencing and a complete search index remain open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
 
 ## Required corrective order
