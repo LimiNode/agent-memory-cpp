@@ -4,6 +4,8 @@
 #include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalIndex.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxRawMarkdownProductIngestion.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 
 #include <array>
@@ -130,32 +132,54 @@ int main(int argc, char** argv) try {
     auto context = MdbxStorageContext::open(database.string());
     const auto index_options = lexical_options(context);
     MdbxPersistentLexicalIndex lexical{index_options};
+    MdbxKnowledgeUnitStore units{options<MdbxKnowledgeUnitStoreOptions>(context)};
+    MdbxProjectionStore projections{options<MdbxProjectionStoreOptions>(context)};
+    MdbxResourceManifestStorage manifests{options<MdbxResourceManifestStorageOptions>(context)};
+    MdbxResourceArtifactBindingStore joins{options<MdbxResourceArtifactBindingStoreOptions>(context)};
     auto catalog_options = options<MdbxArtifactCatalogOptions>(context);
     catalog_options.raw_cas_root = cas;
     MdbxArtifactCatalog catalog{std::move(catalog_options)};
+    const MdbxKb0ProductSources sources{lexical, units, projections, manifests, joins, catalog};
     ProjectionAwareLexicalRetrieverOptions admission;
     admission.expected_manifest_schema_id =
         "agent_memory.m0_resource_importer.raw_chunks_original@" + std::string(prefix);
     MdbxKb0RetrievalFacade facade{context, scope, tokenizer, admission, prefix};
 
     const RetrievalQuery query{"needle", std::nullopt, 1, {}};
-    const auto refused = facade.retrieve_product_bm25(query, lexical, catalog, nullptr);
+    const auto refused = facade.retrieve_product_bm25(query, sources, nullptr);
     if(refused.status != MdbxKb0ProductStatus::AuthorityUnavailable || !refused.hits.empty()) {
         throw std::runtime_error("installed BM25 exposed a hit without a host grant");
     }
 
     // This immutable grant is minted by the fixture host, not by the query.
-    const MdbxKb0TrustedLocalGrant grant{
-        "fixture-reader", "installed-consumer", prefix, index_options.descriptor.ref,
-        "needle", 1, std::chrono::steady_clock::now() + std::chrono::minutes(1), true, {target}
-    };
+    const auto grant = [&index_options, &target] {
+        MdbxKb0TrustedLocalGrant approved;
+        approved.authenticated_subject = "fixture-reader";
+        approved.audience = "installed-consumer";
+        approved.table_prefix = prefix;
+        approved.population = index_options.descriptor.ref;
+        approved.approved_query = "needle";
+        approved.approved_limit = 1;
+        approved.valid_until = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+        approved.permits_ranking_population = true;
+        approved.permits_environment_influence = true;
+        approved.targets.push_back(target);
+        return approved;
+    }();
+    auto environment_denied = grant;
+    environment_denied.permits_environment_influence = false;
+    const auto refused_environment = facade.retrieve_product_bm25(query, sources, &environment_denied);
+    if(refused_environment.status != MdbxKb0ProductStatus::AuthorityUnavailable ||
+       !refused_environment.hits.empty()) {
+        throw std::runtime_error("installed BM25 accepted ranking permission without environment permission");
+    }
     const auto require_exact = [&target](const MdbxKb0ProductResponse& response) {
         if(response.status != MdbxKb0ProductStatus::Complete || response.hits.size() != 1 ||
            response.hits.front().unit != target.unit || response.hits.front().source_bytes != markdown) {
             throw std::runtime_error("installed BM25 did not return the exact reopened Markdown bytes");
         }
     };
-    require_exact(facade.retrieve_product_bm25(query, lexical, catalog, &grant));
+    require_exact(facade.retrieve_product_bm25(query, sources, &grant));
     if(measure) {
         using Clock = std::chrono::steady_clock;
         constexpr unsigned warmup = 4;
@@ -164,7 +188,7 @@ int main(int argc, char** argv) try {
         for(unsigned i = 0; i < warmup + samples; ++i) {
             const auto operation_grant = grant;
             const auto start = Clock::now();
-            const auto response = facade.retrieve_product_bm25(query, lexical, catalog, &operation_grant);
+            const auto response = facade.retrieve_product_bm25(query, sources, &operation_grant);
             const auto elapsed = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
             require_exact(response);
             if(i >= warmup) std::cout << i - warmup << ',' << elapsed << '\n';
@@ -172,7 +196,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
 
-    std::cout << "installed KB0 product BM25: reopen, exact bytes and missing grant PASS\n";
+    std::cout << "installed KB0 product BM25: reopen, exact bytes and authority refusals PASS\n";
     return 0;
 } catch(const std::exception& error) {
     std::cerr << "installed KB0 product BM25: " << error.what() << '\n';

@@ -150,12 +150,22 @@ non-complete outcome. No unbounded external call while holding an MDBX snapshot.
 
 `MdbxKb0RetrievalFacade::retrieve_product_bm25` is a separate, explicit opt-in
 entry point. It neither changes the legacy trace/retrieval routes nor creates
-an authority provider. A trusted local host supplies the exact scope/descriptor,
-namespace, subject, audience, approved query and limit, and grants through T1.
+an authority provider. The host provides already opened canonical, lexical and
+source handles, which the reader checks against the facade's exact environment
+and namespace. Opening or recovering stores belongs to the host before the
+operation; this query takes only read transactions and cannot create DBIs.
+A trusted local host supplies the exact scope/descriptor, namespace, subject,
+audience, approved query and limit, and grants through T1.
 The host must authenticate the subject and keep those grants immutable for the
 operation. The local monotonic deadline bounds their lifetime; it cannot turn a
 copied revocable decision into an immutable approval. Only exact authorized
-unit/projection/source/range bindings enter the candidate accumulator.
+unit/projection/source/range bindings enter the candidate accumulator. The
+host must separately accept whole-environment influence on timing and coarse
+outcomes for the actual audience. Without that approval the route refuses before
+T0. In particular, rows from other scopes consume primary census budget, and
+an unrelated commit can invalidate the T1 witness. Opting in is not permission
+to deliver any additional identity or bytes. The route is not for a hostile
+observer or a host that cannot approve this exposure.
 
 The reference admits only Original with StandardTokenizer and the existing
 `original@1`, `standard-v1`, `lowercase-v1` lexical identity. It refuses filters,
@@ -197,15 +207,24 @@ returned hit and CSV formatting are outside the timed interval. After the
 initial correctness call and four warmups, it emits 50 raw samples for one
 fixed Chunk, one fixed query and `K=1`.
 
-Two Windows x64 GNU 15.2 Release repetitions on that fixture yielded nearest-
-rank p50/p95 of 2.55/44.67 ms with a compiler running and 4.05/316.02 ms
+On the initial Draft head `6c591fa4`, before requiring host-opened handles,
+two Windows x64 GNU 15.2 Release repetitions on that fixture yielded
+nearest-rank p50/p95 of 2.55/44.67 ms with a compiler running and 4.05/316.02 ms
 without one visible at start. The unstable upper tail is observational only:
 these are repeated samples, not independent workload coverage or a
 performance comparison. The raw local CSV files are
 `full-facade-concurrent-smoke.csv` (SHA-256 `21d86d7607e1415548db78d2879d46e9c3b07f00d794f62cddb1f847d83b74f3`)
 and `full-facade-no-compiler-visible.csv` (SHA-256 `fa3eb96642621e375849ed6e3be6c38ba775e59801bb9d5873c9d78c4f80d364`).
-No matched full-route B0/B1 performance claim follows. Runtime cancellation,
-high-load coverage/race qualification, and dynamic host policy remain open.
+
+The host-opened corrective ran the same 50-sample smoke at 2.57/3.85 ms p50/p95
+(`full-facade-host-opened-smoke.csv`, SHA-256
+`a50ce50b5f3be00bf8964a48c6a56ae98250d84941462eb2936a28b41de2d0c4`).
+Setup of the now host-opened handles was outside that interval. None of the
+runs establishes a matched full-route B0/B1 result or a stable tail. The
+corrective regression instead proves the read completes under another native
+writer and that an unrelated scope's extra row can exhaust an exact census
+budget only when the host elected this environment-sensitive profile.
+Runtime cancellation, high-load qualification, and dynamic host policy remain open.
 
 ## Fail-closed acceptance matrix
 

@@ -24,7 +24,23 @@
 namespace agent_memory {
 
 class MdbxArtifactCatalog;
+class MdbxKnowledgeUnitStore;
 class MdbxPersistentLexicalIndex;
+class MdbxProjectionStore;
+class MdbxResourceArtifactBindingStore;
+class MdbxResourceManifestStorage;
+
+/// \brief Host-opened storage handles for the read-only Product BM25 route.
+/// \note Resolve and retain every handle before the operation. All handles
+/// must belong to the facade's exact MDBX environment and physical namespace.
+struct MdbxKb0ProductSources final {
+    const MdbxPersistentLexicalIndex& lexical;
+    const MdbxKnowledgeUnitStore& units;
+    const MdbxProjectionStore& projections;
+    const MdbxResourceManifestStorage& manifests;
+    const MdbxResourceArtifactBindingStore& joins;
+    const MdbxArtifactCatalog& catalog;
+};
 
 /// \brief One exact source range and its public unit identity authorized for delivery.
 struct MdbxKb0ProductTarget final {
@@ -48,6 +64,9 @@ struct MdbxKb0TrustedLocalGrant final {
     std::size_t approved_limit = 0;
     std::chrono::steady_clock::time_point valid_until{};
     bool permits_ranking_population = false;
+    /// \brief Explicitly accepts whole-environment influence on timing and
+    /// coarse outcomes for this audience. Does not authorize any extra hits.
+    bool permits_environment_influence = false;
     std::vector<MdbxKb0ProductTarget> targets;
 };
 
@@ -108,15 +127,16 @@ public:
         const RetrievalQuery& query) const;
 
     /// \brief Explicit opt-in current Original/Raw Markdown BM25 reference.
-    /// \note Requires a pre-opened lexical index and CAS catalog in this facade's
-    /// exact context and namespace. Only the trusted host invokes this method;
-    /// it authenticates the subject, routes to the grant's audience, and keeps
+    /// \note Requires pre-opened canonical, lexical and source handles. The
+    /// request cannot create DBIs or acquire a storage writer. Only the trusted host
+    /// invokes this method; it explicitly accepts that other scopes in the environment
+    /// can influence timing and coarse outcomes. Do not expose it to a hostile observer.
+    /// The host authenticates the subject, routes to the grant's audience, and keeps
     /// the operation-bound approval current through T1. No network or policy
     /// callback runs inside the datastore. Every refusal has no hits.
     [[nodiscard]] MdbxKb0ProductResponse retrieve_product_bm25(
         const RetrievalQuery& query,
-        const MdbxPersistentLexicalIndex& lexical,
-        const MdbxArtifactCatalog& catalog,
+        const MdbxKb0ProductSources& sources,
         const MdbxKb0TrustedLocalGrant* grant,
         const MdbxKb0ProductLimits& limits = {}) const;
 
