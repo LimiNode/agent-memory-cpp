@@ -526,6 +526,19 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     add_executable(agent_memory_thq4_interval_adc_test index/thq4_interval_adc_test.cpp)
     target_link_libraries(agent_memory_thq4_interval_adc_test PRIVATE agent_memory::agent_memory)
     add_test(NAME agent_memory_thq4_interval_adc_test COMMAND agent_memory_thq4_interval_adc_test)
+
+    add_executable(agent_memory_r4_compact_matched_composition_test
+        index/r4_compact_matched_composition_test.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ModernR4RouteInternal.cpp)
+    target_link_libraries(agent_memory_r4_compact_matched_composition_test PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_r4_compact_matched_composition_test PRIVATE /fp:strict)
+    else()
+        target_compile_options(agent_memory_r4_compact_matched_composition_test PRIVATE
+            -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_r4_compact_matched_composition_test
+        COMMAND agent_memory_r4_compact_matched_composition_test)
 endif()
 
 add_executable(agent_memory_retrieval_contracts_test
