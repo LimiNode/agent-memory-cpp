@@ -43,7 +43,7 @@ original audit and does not close a finding merely because a PR exists.
 | CODE-004 — dead private helpers | **FIX_IMPLEMENTED** | [#782](https://github.com/LimiNode/agent-memory-cpp/pull/782) `b29b3301` removes only the unused `same_logical_state` and `append_u32` file-local helpers and separates the diagnosed TL1 statements without changing grammar. Canonical content, flat storage and typed locator tests passed 3/3 in MinGW Release. |
 | CODE-005 — repeated AMXR serialization in AMCE preflight | **FIX_IMPLEMENTED** | [#783](https://github.com/LimiNode/agent-memory-cpp/pull/783) `b5ff21ae` uses the encoder's checked size in the AMCE counting pass. MinGW Release CTest 3/3 including literal goldens and exact-fit/refusal controls. Audit probe: one reference 2→1 calls and 106→53 encoded bytes, two references 4→2 and 212→106. Frame sizes unchanged; no latency or RSS claim. |
 | CODE-006 — repeated lexical postings work | **DEFERRED_WITH_REASON / owned by search line** | Track and qualify in the lexical writer, not in the AMCE/AMXR cleanup. |
-| CODE-102 — duplicate Raw CAS verification | **TESTED on #770; composition open** | [#784](https://github.com/LimiNode/agent-memory-cpp/pull/784) `47af93ee` reuses the #770 verifier, including exact size/digest for a valid empty object and no second owning body copy. MinGW Release 3/3; faults after 64 KiB and after a further 4 KiB short read both report corruption with zero output. The 1 MiB audit control counts 2→1 MiB streamed/hashed and 2→1 opens, not device I/O or latency. Reconcile #770 with #776 before combining the fixes. |
+| CODE-102 — duplicate Raw CAS verification | **TESTED; not integrated** | [#784](https://github.com/LimiNode/agent-memory-cpp/pull/784) `47af93ee` reuses the #770 verifier, including exact size/digest for a valid empty object and no second owning body copy. MinGW Release 3/3; faults after 64 KiB and after a further 4 KiB short read both report corruption with zero output. The 1 MiB audit control counts 2→1 MiB streamed/hashed and 2→1 opens, not device I/O or latency. A local #776 composition passed focused tests; publication and hosted qualification of that combined tree are separate gates. |
 | CODE-105 — identity retirement reserve | **INDEPENDENTLY_VERIFIED on the audit fixture** | [#774](https://github.com/LimiNode/agent-memory-cpp/pull/774) `3b5c5224` removes the namespace-wide reserve without changing staged matching or atomic retirement. The matched allocation control below confirms removal of namespace-size staging for a document without matching block rows. Not integrated. |
 | CODE-106 — catalog fault test can skip injection | **TESTED; not integrated** | #776 owns the stronger seven-stage control: typed interruption, observed phase, metadata/CAS snapshot before reopen and finalized replay. #778 `8b74e558` does not touch the Catalog test. Disabled hooks are detected by the fixture; this is distinct from the separate-process runner and from device failure. |
 | CODE-201 — R1 concurrency evidence | **FIX_IMPLEMENTED** | #778 `8b74e558` retains the pending-writer witness, watchdog and pre/post frontier checks of `99d4d245`. The production lock path is unchanged. Local MinGW Release passed five runs; the deferred-launch control failed as expected at the earlier head with the same R1 sources. |
@@ -154,6 +154,14 @@ the heads in the table (including #776 `ef2341ee` and #778 `8b74e558`). Require
 owner disposition and applicable checks against the real merge base at each
 step. #775 can be reviewed as a docs-only
 register; #783 and #784 are separate candidates, not part of this tree.
+
+A separate local #784 + #776 composition (`d393effb9760934d944f1ea2fe1dc1c35128665f`)
+resolves the pre-existing Catalog overlap with #770, retaining the shared
+bounded metadata reads and the reservation/recovery fencing. MinGW 15.2
+Release with pinned MDBX passed 6/6: Raw CAS, Catalog, interprocess Catalog,
+Raw Markdown and both hydration tests. A direct full-body check read bytes
+`00 80 ff` at the exact three-byte cap and refused four bytes without output.
+That local tree is not the published #784 head or an integrated search path.
 
 ## Dependency cuts and profile gates
 
