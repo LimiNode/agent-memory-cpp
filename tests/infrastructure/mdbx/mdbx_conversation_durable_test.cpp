@@ -1,10 +1,13 @@
 #include <agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -35,6 +38,12 @@ template<class Function> void rejects(Function&& function, const char* message) 
 template<class Function> void rejects_codec(Function&& function, cd::CodecCode expected, const char* message) {
     try { function(); }
     catch(const cd::CodecError& error) { expect(error.code() == expected, message); return; }
+    throw std::runtime_error(message);
+}
+template<class Function> void rejects_profile(Function&& function,
+    am::ConversationDurableProfileFailure expected, const char* message) {
+    try { function(); }
+    catch(const am::ConversationDurableProfileError& error) { expect(error.code() == expected, message); return; }
     throw std::runtime_error(message);
 }
 am::ByteView view(const am::ByteBuffer& bytes) { return {bytes.data(), bytes.size()}; }
@@ -142,6 +151,15 @@ struct Fixture final {
     }
 };
 
+am::ConversationDurableProfileOptions public_options(const Fixture& fixture) {
+    const auto old = fixture.options(false);
+    const auto& q = old.quotas;
+    return {old.allocation_namespace,
+        {q.conversations, q.entries, q.revisions_per_entry, q.canonical_bytes, q.mapping_rows,
+            q.mapping_bytes},
+        old.map_policy.upper_bytes, old.map_policy.growth_bytes};
+}
+
 using Snapshot = std::vector<std::tuple<std::string, std::string, std::string>>;
 Snapshot snapshot(Fixture& fixture) {
     Snapshot result;
@@ -202,6 +220,21 @@ void same_read(const am::ConversationReadResult& actual, const am::ConversationR
             "oracle canonical AMCE/generation parity");
     }
 }
+void same_current(const am::ConversationReadResult& actual, const am::ConversationReadResult& expected) {
+    expect(actual.status == expected.status && actual.commit_generation == expected.commit_generation &&
+        actual.messages.size() == expected.messages.size() && actual.output_bytes == expected.output_bytes &&
+        actual.visited_records == expected.visited_records && actual.decoded_bytes == expected.decoded_bytes,
+        "oracle Current status/frontier/count/budget parity");
+    for(std::size_t i = 0; i < actual.messages.size(); ++i) {
+        const auto& a = actual.messages[i];
+        const auto& b = expected.messages[i];
+        expect(a.origin == b.origin && a.state == b.state && a.content_ref == b.content_ref && a.status == b.status &&
+            a.is_snapshot_origin == b.is_snapshot_origin && a.content.has_value() == b.content.has_value(),
+            "oracle Current identity/state parity");
+        if(a.content) expect(a.content->text == b.content->text && a.content->attachments == b.content->attachments,
+            "oracle Current content parity");
+    }
+}
 am::ConversationWriteResult admit(cd::MdbxConversationDurable& store, const am::ConversationSourceObservation& input) {
     const auto result = store.import_observation(access(), input);
     expect(result.status == am::ConversationWriteStatus::Applied && result.ref.has_value(), "durable source admission");
@@ -227,6 +260,7 @@ void authored_source_parity() {
         const auto expected = oracle.import_observation(access(), input);
         same_write(actual, expected);
         if(actual.ref) same_read(store.read_exact(access(), *actual.ref), oracle.history().read_exact(access(), *expected.ref));
+        same_current(store.read_current(access(), conversation()), oracle.history().read_current(access(), conversation()));
         return actual;
     };
     const auto first = compare(message("message"));
@@ -593,6 +627,361 @@ void history_paging_and_frontier() {
         "qualification frontier excludes later admissions");
 }
 
+void state_payload_admission() {
+    Fixture fixture("state");
+    cd::MdbxConversationDurable store(fixture.options());
+    am::InMemoryConversationImportSink oracle(oracle_options());
+    same_write(store.create_conversation(access(), conversation()), oracle.create_conversation(access(), conversation()));
+    const auto compare = [&](const am::ConversationSourceObservation& input) {
+        const auto actual = store.import_observation(access(), input);
+        const auto expected = oracle.import_observation(access(), input);
+        same_write(actual, expected);
+        if(actual.ref) same_read(store.read_exact(access(), *actual.ref), oracle.history().read_exact(access(), *expected.ref));
+        same_current(store.read_current(access(), conversation()), oracle.history().read_current(access(), conversation()));
+        return actual;
+    };
+    const auto base = compare(message("state-base"));
+    auto edited = message("state-edit");
+    edited.payload = am::ConversationEdited{*base.ref, {std::string{"edited"}, {}}};
+    const auto edit = compare(edited);
+    auto tombstoned = message("state-tombstone");
+    tombstoned.payload = am::ConversationTombstoned{*edit.ref};
+    const auto tombstone = compare(tombstoned);
+    auto restored = message("state-restore");
+    restored.payload = am::ConversationRestored{*tombstone.ref, *base.ref};
+    const auto restore = compare(restored);
+    expect(std::get<am::ConversationRestored>(std::get<am::ConversationPayload>(
+        exact(store, *restore.ref).payload)).retained_state == *base.ref, "durable restore target retained");
+    auto missing = message("state-missing");
+    missing.payload = am::ConversationEdited{
+        am::EntryRef{conversation(), am::EntryId{std::uint64_t{99}}, am::EventRevision{std::uint64_t{1}}},
+        {std::string{"rejected"}, {}}};
+    const auto refusal = compare(missing);
+    expect(refusal.status == am::ConversationWriteStatus::InvalidRequest && !refusal.ref,
+        "durable missing state target refusal");
+    missing.source = source("state-missing-retry");
+    missing.payload = am::ConversationEdited{*base.ref, {std::string{"retry"}, {}}};
+    const auto retry = compare(missing);
+    expect(retry.ref && retry.ref->entry.value() == restore.ref->entry.value() + 1,
+        "durable state refusal leaves allocator unchanged");
+    {
+        Fixture ambiguous_fixture("state_after_tombstone");
+        cd::MdbxConversationDurable ambiguous_store(ambiguous_fixture.options());
+        am::InMemoryConversationImportSink ambiguous_oracle(oracle_options());
+        same_write(ambiguous_store.create_conversation(access(), conversation()),
+            ambiguous_oracle.create_conversation(access(), conversation()));
+        const auto compare_ambiguous = [&](const am::ConversationSourceObservation& input) {
+            const auto actual = ambiguous_store.import_observation(access(), input);
+            const auto expected = ambiguous_oracle.import_observation(access(), input);
+            same_write(actual, expected);
+            same_current(ambiguous_store.read_current(access(), conversation()),
+                ambiguous_oracle.history().read_current(access(), conversation()));
+            return actual;
+        };
+        const auto ambiguous_base = compare_ambiguous(message("state-ambiguous-base"));
+        auto ambiguous_tombstone = message("state-ambiguous-tombstone");
+        ambiguous_tombstone.payload = am::ConversationTombstoned{*ambiguous_base.ref};
+        const auto ambiguous_deleted = compare_ambiguous(ambiguous_tombstone);
+        auto edit_after_tombstone = message("state-edit-after-tombstone");
+        edit_after_tombstone.payload = am::ConversationEdited{
+            *ambiguous_deleted.ref, {std::string{"must-not-restore"}, {}}};
+        const auto ambiguous_edit = compare_ambiguous(edit_after_tombstone);
+        expect(ambiguous_edit.ref && ambiguous_store.read_current(access(), conversation()).messages.size() == 1 &&
+            ambiguous_store.read_current(access(), conversation()).messages.front().status ==
+                am::ConversationMessageState::Ambiguous,
+            "edit after tombstone is retained but leaves Current ambiguous");
+    }
+    am::ConversationReadLimits tiny;
+    tiny.max_visited_records = 1;
+    const auto limited = store.read_current(access(), conversation(), tiny);
+    expect(limited.status == am::ConversationReadStatus::BudgetExhausted && limited.messages.empty() &&
+        limited.continuation && limited.visited_records == 1, "incomplete Current fold exposes no prefix");
+    same_current(store.read_current(access(), conversation(), {}, limited.continuation),
+        oracle.history().read_current(access(), conversation()));
+}
+
+void current_state_frontier_parity() {
+    Fixture fixture("current_state");
+    auto store = std::make_unique<cd::MdbxConversationDurable>(fixture.options());
+    am::InMemoryConversationImportSink oracle(oracle_options());
+    same_write(store->create_conversation(access(), conversation()), oracle.create_conversation(access(), conversation()));
+    const auto compare = [&](const am::ConversationSourceObservation& input) {
+        const auto actual = store->import_observation(access(), input);
+        same_write(actual, oracle.import_observation(access(), input));
+        same_current(store->read_current(access(), conversation()), oracle.history().read_current(access(), conversation()));
+        return actual;
+    };
+    const auto root = compare(message("current-root"));
+    compare(message("independent-root"));
+    const auto current_call_input = call("current-tool-call");
+    compare(current_call_input);
+    compare(tool_result("current-tool-result", current_call_input));
+    const auto before = store->read_current(access(), conversation());
+    am::ConversationReadLimits one;
+    one.max_items = 1;
+    const auto page = store->read_current(access(), conversation(), one);
+    expect(page.status == am::ConversationReadStatus::Partial && page.messages.size() == 1 && page.continuation,
+        "Current output page pins frontier");
+    auto corrected = exact(*store, *root.ref);
+    corrected.metadata.ref.revision = am::EventRevision{std::uint64_t{2}};
+    corrected.payload = am::ConversationPayload{am::ConversationMessageCreated{{std::string{"root-corrected"}, {}}}};
+    same_write(store->correct(access(), corrected, root.ref->revision, "normalization"),
+        oracle.correct(access(), corrected, root.ref->revision, "normalization"));
+    same_current(store->read_current(access(), conversation()), oracle.history().read_current(access(), conversation()));
+    auto edited = message("current-edit");
+    edited.payload = am::ConversationEdited{*root.ref, {std::string{"linear"}, {}}};
+    const auto edit = compare(edited);
+    auto tombstoned = message("current-tombstone");
+    tombstoned.payload = am::ConversationTombstoned{*edit.ref};
+    const auto tombstone = compare(tombstoned);
+    auto restored = message("current-restore");
+    restored.payload = am::ConversationRestored{*tombstone.ref, *root.ref};
+    const auto restore = compare(restored);
+    auto tombstoned_again = message("current-tombstone-again");
+    tombstoned_again.payload = am::ConversationTombstoned{*restore.ref};
+    const auto deleted_again = compare(tombstoned_again);
+    auto restored_again = message("current-restore-again");
+    restored_again.payload = am::ConversationRestored{*deleted_again.ref, *restore.ref};
+    compare(restored_again);
+    auto current = store->read_current(access(), conversation());
+    expect(current.messages.front().content_ref == root.ref && current.messages.front().content->text == "source text",
+        "Restore-to-Restore preserves frozen original content");
+    auto bad_restore = message("bad-restore");
+    bad_restore.payload = am::ConversationRestored{*deleted_again.ref, *tombstone.ref};
+    const auto immutable = snapshot(fixture);
+    expect(compare(bad_restore).status == am::ConversationWriteStatus::InvalidRequest && snapshot(fixture) == immutable,
+        "tombstone is not retained content and refusal is atomic");
+    auto sibling = message("current-sibling");
+    sibling.payload = am::ConversationEdited{*root.ref, {std::string{"sibling"}, {}}};
+    compare(sibling);
+    expect(store->read_current(access(), conversation()).messages.front().status == am::ConversationMessageState::Ambiguous,
+        "sibling state does not choose a last writer");
+    same_current(store->read_current_at(access(), conversation(), {}, before.commit_generation), before);
+    const auto resumed = store->read_current(access(), conversation(), one, page.continuation);
+    expect(resumed.status == am::ConversationReadStatus::Complete && resumed.commit_generation == page.commit_generation &&
+        resumed.messages.size() == 1 && resumed.messages.front().origin == before.messages.back().origin,
+        "Current continuation excludes later corrections and admissions");
+    expect(store->read_history(access(), conversation(), {}, page.continuation).status == am::ConversationReadStatus::InvalidContinuation,
+        "Current continuation cannot resume History");
+    const auto history_page = store->read_history(access(), conversation(), one);
+    expect(store->read_current(access(), conversation(), {}, history_page.continuation).status ==
+        am::ConversationReadStatus::InvalidContinuation, "History continuation cannot resume Current");
+    am::ConversationReadLimits no_output;
+    no_output.max_output_bytes = 0;
+    const auto oversized = store->read_current(access(), conversation(), no_output);
+    expect(oversized.status == am::ConversationReadStatus::OversizedItem && oversized.messages.empty() && oversized.continuation,
+        "Current oversized first root is not skipped");
+    same_current(store->read_current(access(), conversation(), {}, oversized.continuation),
+        oracle.history().read_current(access(), conversation()));
+    store.reset(); fixture.reopen(); store = std::make_unique<cd::MdbxConversationDurable>(fixture.options(false));
+    same_current(store->read_current(access(), conversation()), oracle.history().read_current(access(), conversation()));
+    expect(store->read_current(access(), conversation(), {}, page.continuation).status ==
+        am::ConversationReadStatus::InvalidContinuation, "Current continuation is instance-bound after reopen");
+}
+
+void public_factory_refusals() {
+    using Failure = am::ConversationDurableProfileFailure;
+    Fixture fixture("public_factory");
+    const auto options = public_options(fixture);
+    const auto empty = snapshot(fixture);
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::Missing, "public open created a missing profile");
+    expect(snapshot(fixture) == empty, "missing profile refusal mutated tables");
+    auto invalid = options;
+    invalid.descriptor.bucket_rows = 257;
+    try {
+        (void)am::create_mdbx_conversation_import_sink(fixture.context, invalid);
+        throw std::runtime_error("invalid public descriptor accepted");
+    } catch(const std::invalid_argument&) {}
+    expect(snapshot(fixture) == empty, "invalid options created tables");
+    {
+        auto write = fixture.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        MDBX_dbi dbi{};
+        checked(mdbx_dbi_open(write.handle(), kTables[1], MDBX_CREATE, &dbi), "partial fixture");
+        write.commit();
+    }
+    const auto partial = snapshot(fixture);
+    rejects_profile([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::Incompatible, "public create accepted partial profile");
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::Incompatible, "public open accepted partial profile");
+    expect(snapshot(fixture) == partial, "public factory repaired a partial layout");
+}
+
+void public_checksummed_profile_refusal() {
+    Fixture fixture("public_corrupt_metadata");
+    const auto options = public_options(fixture);
+    {
+        auto sink = am::create_mdbx_conversation_import_sink(fixture.context, options);
+        expect(sink->create_conversation(access(), conversation()).status ==
+            am::ConversationWriteStatus::Applied, "create compatible marker fixture");
+    }
+    auto damaged = profile_bytes(fixture);
+    expect(damaged.size() > cd::kValueOverheadBytes, "profile must be a complete value");
+    // Change the final checksum octet, leaving the recognized marker, framing,
+    // namespace and descriptor bytes exactly as written by the public factory.
+    damaged.back() ^= 1U;
+    put_raw(fixture, kTables[0], cd::encode_profile_key(), damaged);
+    fixture.reopen();
+    const auto corrupt = snapshot(fixture);
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        am::ConversationDurableProfileFailure::Corrupt, "recognized corrupted profile was not classified");
+    expect(snapshot(fixture) == corrupt, "corrupt metadata refusal changed rows or DBIs");
+}
+
+void public_factory_lifetime() {
+    using Failure = am::ConversationDurableProfileFailure;
+    Fixture fixture("public_lifetime");
+    const auto connection = fixture.context->connection();
+    mdbxc::KeyValueTable<std::string, std::string> companion(connection, "public_fixture_companion");
+    companion.insert_or_assign("owner", "companion");
+    auto options = public_options(fixture);
+    options.other_profile_peak_dbis = 1;
+    expect(options.max_current_cache_bytes == 0, "public cache must be disabled by default");
+
+    std::promise<void> start;
+    const auto ready = start.get_future().share();
+    const auto concurrent_create = [&] {
+        ready.wait();
+        try {
+            return am::create_mdbx_conversation_import_sink(fixture.context, options);
+        } catch(const am::ConversationDurableProfileError& error) {
+            expect(error.code() == Failure::AlreadyExists, "strict create did not report existing tables");
+            return std::unique_ptr<am::IConversationImportSink>{};
+        }
+    };
+    auto first = std::async(std::launch::async, concurrent_create);
+    auto second = [&] {
+        try { return std::async(std::launch::async, concurrent_create); }
+        catch(...) {
+            // An allocation/thread launch failure must not strand the first caller.
+            start.set_value();
+            throw;
+        }
+    }();
+    start.set_value();
+    auto sink = first.get();
+    auto other = second.get();
+    expect(static_cast<bool>(sink) != static_cast<bool>(other), "strict create must commit once");
+    if(other) sink = std::move(other);
+    expect(sink->create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
+        "public conversation creation");
+    const auto input = message("public-entry");
+    const auto admitted = sink->import_observation(access(), input);
+    expect(admitted.status == am::ConversationWriteStatus::Applied && admitted.ref, "public admission");
+    const auto original = sink->history().read_exact(access(), *admitted.ref);
+    expect(original.status == am::ConversationReadStatus::Complete && original.records.size() == 1, "public Exact");
+    auto revised = original.records.front().envelope;
+    revised.metadata.ref.revision = am::EventRevision{std::uint64_t{2}};
+    revised.payload = am::ConversationPayload{am::ConversationMessageCreated{{std::string{"corrected"}, {}}}};
+    expect(sink->correct(access(), revised, admitted.ref->revision, "public-cas").status ==
+        am::ConversationWriteStatus::Applied, "public Correction");
+    expect(sink->correct(access(), revised, admitted.ref->revision, "public-cas").status ==
+        am::ConversationWriteStatus::Conflict, "stale public Correction CAS");
+
+    am::ConversationReadLimits one;
+    one.max_items = 1;
+    const auto page = sink->history().read_history(access(), conversation(), one);
+    expect(page.status == am::ConversationReadStatus::Partial && page.continuation, "public History token");
+    const auto read = [&] { return sink->history().read_current(access(), conversation()); };
+    auto reader = std::async(std::launch::async, read);
+    const auto later = message("public-later");
+    expect(sink->import_observation(access(), later).status == am::ConversationWriteStatus::Applied,
+        "public writer concurrent with Current");
+    auto current = reader.get();
+    expect(current.status == am::ConversationReadStatus::Complete &&
+        (current.messages.size() == 1 || current.messages.size() == 2) &&
+        current.messages.front().content && current.messages.front().content->text == "corrected",
+        "public Current snapshot with concurrent append");
+    current = read();
+    expect(current.messages.size() == 2 && current.visited_records > 0, "public default uncached Current");
+    expect(read().visited_records > 0, "public default must re-read canonical inputs");
+    const auto before = snapshot(fixture);
+    auto wrong = options;
+    ++wrong.descriptor.bucket_rows;
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, wrong); },
+        Failure::Incompatible, "wrong descriptor opened");
+    wrong = options;
+    ++wrong.quotas.entries;
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, wrong); },
+        Failure::Incompatible, "wrong quota opened");
+    wrong = options;
+    wrong.map_upper_bytes -= kMapGrowth;
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, wrong); },
+        Failure::Incompatible, "wrong geometry opened");
+    rejects_profile([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, options); },
+        Failure::AlreadyExists, "strict duplicate create accepted");
+    expect(snapshot(fixture) == before, "public refusals changed existing profile");
+
+    sink.reset();
+    expect(companion.find("owner") == "companion", "sink changed or shut down the companion");
+    expect(original.records.front().envelope.metadata.ref == *admitted.ref,
+        "owning result lost source after sink teardown");
+    auto reopened = am::open_mdbx_conversation_import_sink(fixture.context, options);
+    expect(reopened->history().read_history(access(), conversation(), one, page.continuation).status ==
+        am::ConversationReadStatus::InvalidContinuation, "reopened sink accepted a foreign token");
+    const auto replay = reopened->import_observation(access(), input);
+    expect(replay.status == am::ConversationWriteStatus::NoChange && replay.ref == admitted.ref &&
+        replay.commit_generation == admitted.commit_generation, "public replay reconciliation");
+    auto bounded = options;
+    bounded.max_read_rows = 0;
+    auto limited = am::open_mdbx_conversation_import_sink(fixture.context, bounded);
+    const auto refused = limited->history().read_current(access(), conversation());
+    expect(refused.status == am::ConversationReadStatus::BudgetExhausted && refused.messages.empty(),
+        "public local read bounds changed compatibility or returned unverified Current");
+    expect(snapshot(fixture) == before, "public reopen/replay changed existing rows");
+}
+
+void public_owned_context() {
+    using Failure = am::ConversationDurableProfileFailure;
+    Fixture fixture("public_owned");
+    fixture.context.reset();
+    fixture.context = am::MdbxStorageContext::open(fixture.path.string());
+    const auto options = public_options(fixture);
+    auto sink = am::create_mdbx_conversation_import_sink(fixture.context, options);
+    std::weak_ptr<am::MdbxStorageContext> lifetime = fixture.context;
+    fixture.context.reset();
+    expect(!lifetime.expired(), "sink did not retain the owned context");
+    expect(sink->create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
+        "owned context lost when host released its reference");
+    sink.reset();
+    expect(lifetime.expired(), "sink leaked the owned context");
+
+    mdbxc::Config config;
+    config.pathname = fixture.path.string();
+    config.read_only = true;
+    config.no_subdir = true;
+    config.max_dbs = 96;
+    auto read_only = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(read_only, options); },
+        Failure::Incompatible, "public writable sink accepted a read-only context");
+}
+
+void historical_profile_refusal() {
+    Fixture fixture("historical_profile");
+    { cd::MdbxConversationDurable store(fixture.options()); }
+    auto bytes = profile_bytes(fixture);
+    const std::string marker = cd::kSchemaMarker;
+    const auto found = std::search(bytes.begin(), bytes.end(), marker.begin(), marker.end());
+    expect(found != bytes.end(), "profile marker fixture");
+    const auto offset = static_cast<std::size_t>(found - bytes.begin());
+    bytes[offset + marker.find(".v2") + 2] = '1';
+    bytes[offset + marker.find("witness2") + 7] = '1';
+    put_raw(fixture, kTables[0], cd::encode_profile_key(), bytes);
+    const auto before = snapshot(fixture);
+    for(bool initialize : {false, true}) {
+        rejects_codec([&] { cd::MdbxConversationDurable rejected(fixture.options(initialize)); },
+            cd::CodecCode::UnsupportedSchema, "historical profile must be explicitly unsupported");
+        expect(snapshot(fixture) == before, "historical profile refusal is nonmutating");
+    }
+    const auto options = public_options(fixture);
+    rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
+        am::ConversationDurableProfileFailure::Incompatible, "public open accepted a foreign profile marker");
+    rejects_profile([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, options); },
+        am::ConversationDurableProfileFailure::AlreadyExists, "public create accepted a foreign profile's tables");
+    expect(snapshot(fixture) == before, "public historical profile refusal changed persisted bytes");
+}
+
 int child_mode(const std::string& mode, const std::filesystem::path& path) {
     Fixture fixture(path);
     if(mode == "--seed") {
@@ -661,6 +1050,13 @@ int main(int argc, char** argv) {
             catch(const std::exception& error) { throw std::runtime_error(std::string(name) + ": " + error.what()); }
         };
         run("authored_source_parity", authored_source_parity);
+        run("state_payload_admission", state_payload_admission);
+        run("current_state_frontier_parity", current_state_frontier_parity);
+        run("public_factory_refusals", public_factory_refusals);
+        run("public_checksummed_profile_refusal", public_checksummed_profile_refusal);
+        run("public_factory_lifetime", public_factory_lifetime);
+        run("public_owned_context", public_owned_context);
+        run("historical_profile_refusal", historical_profile_refusal);
         run("quotas_and_owning_outputs", quotas_and_owning_outputs);
         run("zero_quotas", zero_quotas_forbid_new_consumption);
         run("collision_bucket_admission", collision_bucket_admission);
@@ -672,7 +1068,7 @@ int main(int argc, char** argv) {
         run("schema_initialization_rollback", schema_initialization_rolls_back_atomically);
         run("replay_memory", replay_memory_is_not_writer_preparation);
         fresh_process_reopen(std::filesystem::absolute(argv[0]));
-        std::cout << "internal durable Conversation qualification passed (no Current/correction/power-loss claim)\n";
+        std::cout << "internal durable Conversation qualification passed (bounded Current fixtures; no power-loss claim)\n";
         return 0;
     } catch(const std::exception& error) {
         std::cerr << "durable Conversation qualification: " << error.what() << '\n';

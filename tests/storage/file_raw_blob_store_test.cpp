@@ -103,9 +103,100 @@ bool has_temporary_files(const std::filesystem::path& root) {
 
 } // namespace
 
+void check_binary_cas(const std::filesystem::path& workspace) {
+    using namespace agent_memory;
+    const auto root = workspace / "binary-cas";
+    const FileRawBlobStore store(root);
+    const ByteBuffer body{0x00, 0xff, 0x80, 0x00, 0x17};
+    const ByteView view{body.data(), body.size()};
+    expect(store.put_bytes({nullptr, 1}, 8).status == RawBlobStatus::InvalidArgument,
+           "binary CAS accepted an invalid byte view");
+    expect(store.put_bytes(view, body.size() - 1).status == RawBlobStatus::VerificationBudgetExceeded &&
+               !std::filesystem::exists(root),
+           "binary CAS did work before checking the input bound");
+    expect(store.put_bytes({}, 0).status == RawBlobStatus::VerificationBudgetExceeded,
+           "zero binary CAS bound became unlimited");
+
+    const auto written = store.put_bytes(view, body.size());
+    expect(written.status == RawBlobStatus::Ok && written.metadata &&
+               written.metadata->size_bytes == body.size(),
+           "binary CAS could not publish at the exact limit");
+    const auto& id = written.metadata->artifact_id;
+    const auto legacy = store.put(std::string_view("\0\xff\x80\0\x17", 5));
+    expect(legacy.status == RawBlobStatus::Ok && legacy.metadata &&
+               legacy.metadata->artifact_id == id,
+           "binary and legacy CAS did not share decoded-byte identity");
+    expect(store.put_bytes(view, body.size()).status == RawBlobStatus::Ok,
+           "binary CAS could not verify an existing exact object");
+    const auto read = store.read_range_bytes_bounded(id, 0, body.size(), body.size());
+    expect(read.status == RawBlobStatus::Ok && read.bytes == body,
+           "binary CAS changed opaque byte values");
+    const auto range = store.read_range_bytes_bounded(id, 1, 3, body.size());
+    expect(range.status == RawBlobStatus::Ok && range.bytes == ByteBuffer({0xff, 0x80, 0x00}),
+           "binary CAS subrange changed opaque byte values");
+
+    const auto empty = store.put_bytes({}, 1);
+    expect(empty.status == RawBlobStatus::Ok && empty.metadata && empty.metadata->size_bytes == 0,
+           "empty ByteView did not publish the empty object");
+    const auto empty_range = store.read_range_bytes_bounded(empty.metadata->artifact_id, 0, 0, 1);
+    expect(empty_range.status == RawBlobStatus::Ok && empty_range.bytes.empty(),
+           "verified empty binary result was treated as absent");
+
+    const auto limited = store.read_range_bytes_bounded(id, 1, 1, body.size() - 1);
+    expect(limited.status == RawBlobStatus::VerificationBudgetExceeded && limited.bytes.empty(),
+           "binary CAS leaked bytes from incomplete verification");
+    const auto overflow = store.read_range_bytes_bounded(
+        id, (std::numeric_limits<std::uint64_t>::max)(), 1, body.size());
+    expect(overflow.status == RawBlobStatus::InvalidArgument && overflow.bytes.empty(),
+           "binary CAS range overflow exposed bytes");
+    const auto too_large = FileRawBlobStore(root, {2}).read_range_bytes_bounded(id, 0, 3, body.size());
+    expect(too_large.status == RawBlobStatus::InvalidArgument && too_large.bytes.empty(),
+           "binary CAS exceeded the output budget");
+
+    constexpr std::size_t chunk_boundary = 64U * 1024U;
+    ByteBuffer multichunk(chunk_boundary + 2, 0xfe);
+    multichunk[chunk_boundary - 1] = 0xff;
+    multichunk[chunk_boundary] = 0x00;
+    multichunk[chunk_boundary + 1] = 0x80;
+    const auto long_write = store.put_bytes({multichunk.data(), multichunk.size()}, multichunk.size());
+    expect(long_write.status == RawBlobStatus::Ok && long_write.metadata,
+           "binary CAS could not publish across a verification chunk boundary");
+    const auto across = store.read_range_bytes_bounded(
+        long_write.metadata->artifact_id, chunk_boundary - 2, 4, multichunk.size());
+    expect(across.status == RawBlobStatus::Ok && across.bytes == ByteBuffer({0xfe, 0xff, 0x00, 0x80}),
+           "binary CAS range did not span verification chunks");
+
+    const auto path = body_path(root, id);
+    {
+        std::fstream output(path, std::ios::binary | std::ios::in | std::ios::out);
+        output.put('x');
+    }
+    const auto corrupt = store.read_range_bytes_bounded(id, 2, 1, body.size());
+    expect(corrupt.status == RawBlobStatus::Corrupt && corrupt.bytes.empty(),
+           "binary read returned bytes despite corruption outside its range");
+    expect(store.put_bytes(view, body.size()).status == RawBlobStatus::Corrupt,
+           "binary deduplication silently replaced corrupt bytes");
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::app);
+        output.put('x');
+    }
+    expect(store.put_bytes(view, body.size()).status == RawBlobStatus::Corrupt,
+           "binary deduplication accepted a target larger than the submitted bound");
+    expect(std::filesystem::remove(path), "could not remove owned test body");
+    const auto missing = store.read_range_bytes_bounded(id, 0, 1, body.size());
+    expect(missing.status == RawBlobStatus::NotFound && missing.bytes.empty(),
+           "binary CAS failed to distinguish a missing object");
+
+    const auto unavailable = workspace / "not-a-directory";
+    { std::ofstream output(unavailable); output << "owned fixture"; }
+    expect(FileRawBlobStore(unavailable).put_bytes(view, body.size()).status == RawBlobStatus::IoError,
+           "binary CAS reported a blocked publication path as success");
+}
+
 int main() {
     using namespace agent_memory;
     auto workspace = TempWorkspace::create();
+    check_binary_cas(workspace.path());
     const auto root = workspace.path() / "cas";
     FileRawBlobStore store(root);
 

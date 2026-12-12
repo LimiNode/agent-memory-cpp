@@ -136,6 +136,12 @@ SQLite look alike. SQLite is an alternative implementation of the same
 semantic contracts, not a reason to erase each backend's useful transaction and
 session model.
 
+The [Early Opt-in Runtime Core](early-runtime-core.md#r2-physical-feasibility-and-r4-boundary)
+adds a candidate coarse immutable-record batch operation, not a caller-owned
+transaction interface. Its optional MDBX feasibility slice reuses the existing
+context and owns one write transaction. No generic cross-DB/file atomicity, new
+production DBI allocation, or change to a specialized store follows from it.
+
 The storage backend integration layer is allowed to have backend-specific
 types. They live under optional infrastructure headers and factories, not under
 src/agent_memory/storage/ or the domain headers.
@@ -504,7 +510,83 @@ Long-lived snapshots, caller-created backend transactions and a `shared_ptr` to
 a connection as a substitute for snapshot consistency are out of scope. A
 snapshot is a consistency boundary, not a new storage API.
 
-#### Bounded canonical scope/kind census
+### 6.3.1 Product Lexical query frontier proposal (F)
+
+Status: **Experimental protocol / production approval pending** (2026-12-06).
+This chooses a bounded capture/verify/revalidate protocol for the
+[Product Lexical Path](product-lexical-path-proposal.md), not a new transaction
+manager, durable schema or implementation. Its single-context requirement
+does not extend ACID to filesystem CAS or an external policy service.
+
+1. **Capture T0.** The backend operation opens one short read-only transaction.
+   It reads lexical descriptor/active epoch/statistics generation/publication
+   sequence, units, full projection versions, manifests, approved M/A evidence,
+   and the existing exact resource-artifact join/catalog receipt in that same
+   context and namespace. Strict eligibility precedes candidate creation; retain
+   the bounded ranked window and its completeness rather than final K. Admission
+   uses that transaction and retains full persistent resource/projection
+   observations, not just the reduced unit/revision candidate identity.
+2. **Own the evidence, then close T0.** Capture owned revision-qualified values
+   and a change witness covering the complete query universe, not only selected
+   hits. Use existing non-reused publication/generation and authority versions
+   only where their producer guarantees coverage of membership, statistics,
+   canonical lifecycle, M/A and source-binding changes, including ABA. No live
+   transaction, cursor, borrowed view or opaque transaction pin may escape to
+   another thread or remain live across source I/O. The operation retains the
+   context/stores for the later validation; attached shutdown remains host-owned.
+3. **Verify bytes.** Outside the transaction, reuse the bounded original-Markdown
+   typed join/catalog/CAS checks: exact source generation/digest, complete-object
+   verification, range, quote and UTF-8/span equality. Own the verified bytes
+   privately; do not emit hits, bytes or ordinary traces before final validation.
+   Unsupported sources, missing/corrupt bytes and verification-budget failure
+   cannot become `Hydrated`. This does not replace the standalone article
+   hydrator's existing contract or make its private snapshots query frontiers.
+4. **Validate T1.** Open one fresh short transaction from the same context.
+   Confirm the complete change witness and required revision-qualified evidence
+   still agree with T0, including A's current allow/revocation/disclosure evidence
+   and source joins/receipts. An addition of a better eligible unit or a policy/
+   lifecycle change must be detectable even when selected hits are unchanged.
+   If anything differs or cannot be proved, discard the whole pending result
+   and return an explicit non-success outcome, never prune old hits and claim
+   exhaustive top-K. If equal, apply canonical-ID deduplication and final K to
+   verified eligible survivors, then release owned bytes and policy-safe trace.
+
+T1 is the proposed product operation's validation point: equality proves the
+captured ranking/admission observations remained applicable there. It does not
+merge T0 and T1 into one physical transaction or promise freshness after T1.
+Individual hydration failures still require the execution owner's conservative
+completion/refill semantics; a full K alone is not a completeness certificate.
+Budget/cancellation consumes one total envelope and never triggers hidden retry.
+
+Implementation decision (2026-12-11): this T0/verify/T1 sequence is the
+contract for the first opt-in profile. The operation must establish coverage
+with a census that bounds work while traversing the authoritative scope, not
+after an unbounded allocation. Strict publication audit remains a reference
+oracle; serving validation must justify which evidence covers the relevant
+producers before avoiding that work. A coherent MDBX snapshot cannot repair
+incomplete independently committed publication, and metadata consistency
+does not guarantee continued CAS availability. A failure to prove coverage
+must remain a refusal or explicit incompleteness.
+
+Use native MDBX read-snapshot identifiers as the conservative reference in
+one retained environment. Match environment
+identity as well as the identifier; do not make a cross-reopen identity claim
+from the number alone. An unrelated commit may cause a conservative rejection.
+Equal IDs cannot establish that publication was coherent at T0, or cover
+changes in an external authority or CAS. A lexical publication sequence is not
+a whole-query witness. Compare against selected-hit-only
+revalidation as a negative control and evaluate scoped/composed versions only
+where actual write paths establish coverage. This is not a new DBI or counter.
+
+Reuse existing optional-MDBX transaction readers and decoding/admission logic.
+The operation, not an arbitrary domain caller, owns T0/T1 and their thread-bound
+lifetime; no generic `ITransaction` or public long-lived snapshot is proposed.
+Required counterexamples are whole-query publication/policy changes, an
+unselected new leader, ABA, foreign-context evidence, missing source bytes,
+reopen and cancellation, as specified by A03–A18 in the linked matrix. These
+are future gates, not executed or approved by this documentation change.
+
+### 6.3.2 Bounded canonical scope/kind census
 
 The MDBX KnowledgeUnit store exposes a backend-coordinator census over its
 transactionally maintained scope/kind index. The coordinator lends one active
@@ -512,17 +594,20 @@ local read-only transaction. The census seeks the requested prefix and returns
 owning envelopes in index order, including non-active entries. The caller
 owns eligibility, projection, manifest, and source checks in the same snapshot.
 
-Only prefix exhaustion establishes a complete census. Traversal stops at the
-first row beyond the row cap without decoding it, or when charging index and
-envelope key/value bytes would exceed the byte cap. A refusal returns no
-envelopes. The limits bound physical record work and serialized inputs, not
-process RSS. An empty complete census is distinct from a capped nonempty one.
-The packed legacy layout refuses without reading its payload or migrating
-it; the existing readers and writers keep their compatibility behavior.
+Only prefix exhaustion establishes a complete census of this index prefix.
+Traversal stops at the first row beyond the row cap without decoding it, or
+when charging index and envelope key/value bytes would exceed the byte cap.
+A refusal returns no envelopes. The limits bound physical record work and
+serialized inputs, not process RSS. An empty complete census is distinct from
+a capped nonempty one. The packed legacy layout refuses without reading its
+payload or migrating it; existing readers and writers keep their compatibility
+behavior.
 
 This seam validates identities of visited index entries. It does not repair
 or certify coverage after out-of-protocol writes that bypass the index, and
-does not attest lexical, CAS, or host-authority completeness.
+does not attest lexical, CAS, or host-authority completeness. In particular,
+prefix exhaustion cannot substitute for the authoritative-population check
+required by the Product Lexical frontier.
 
 ### 6.4 Cross-backend operation
 
