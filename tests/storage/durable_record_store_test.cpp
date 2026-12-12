@@ -339,6 +339,11 @@ void test_each_quota_and_d1_profile_boundaries() {
             current_head(refused, stream).next_sequence == 1, "one quota alone refuses the entire batch");
     }
 
+    am::test::check_record_charge_conformance([](const am::RecordStoreOptions& bounded, const auto& checks) {
+        am::InMemoryDurableRecordStore store(bounded);
+        checks([&](const auto& phase) { phase(store); });
+    });
+
     am::InMemoryDurableRecordStore store({scope});
     auto invalid = batch;
     invalid.appends.front().ref.sequence = 0;
