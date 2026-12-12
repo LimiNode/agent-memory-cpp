@@ -131,7 +131,7 @@ std::optional<std::string> bytewise_prefix_successor(std::string prefix) {
     while(!prefix.empty() && static_cast<unsigned char>(prefix.back()) == 0xffU)
         prefix.pop_back();
     if(prefix.empty()) return std::nullopt;
-    ++reinterpret_cast<unsigned char&>(prefix.back());
+    prefix.back() = static_cast<char>(static_cast<unsigned char>(prefix.back()) + 1U);
     return prefix;
 }
 
