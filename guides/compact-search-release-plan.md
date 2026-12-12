@@ -117,6 +117,50 @@ not a new matrix-scale ANN bake-off.
   Advance by independently reviewed implementation PRs, integration checks
   and an explicit release decision; full historical results stay immutable.
 
+## Candidate physical layout for owner review (2026-12-12)
+
+Start with one optional ordered MDBX DBI per configured compact index
+namespace, modeled on the separation in `exact_index_generations`, not on its
+v1 wire format. This is a proposed worktree profile: no DBI name, schema
+version, or C++ API is allocated here. One new named DBI would take the
+expanded numeric example from 89 to 90 DBIs and from 16 to 15 free slots at
+`max_dbs=105`. This needs an explicit profile/capacity decision before opening
+the DBI, not a change to the library limit. See [the DBI manifest](dbi-manifest.yaml).
+
+Use a bounded, fixed-size generation ID with no reuse and an unsigned
+big-endian block ordinal in bytewise keys. Separate an active-pointer key
+from generation-prefixed keys; a row family discriminator makes `{generation,
+family, ordinal}` unambiguous. Match a decoded row to that full key and
+profile before using any offset or ID. A candidate row set is:
+
+| Family | Proposed contents | First checks |
+| --- | --- | --- |
+| Descriptor and progress | Scope/projection, model and feature identities, dimensions, score/rounding policy, counts and limits per family | Validate all sizes and products before allocation; repeated build input must match |
+| Per-stream route parameters | PR-IVF centroids; or Modern R4 AoSoA32, K16 representatives and compatible learned model | Bind each block to stream, dimension and digest; do not reuse K32 weights as K16 evidence |
+| Memberships | Ordered route-cell or route-address lists of shared numeric document ordinals | Bound per-list and total visits, include duplicates in work; preserve whole-list overshoot and distinct document counts |
+| Canonical bindings | One ordinal-to-unit mapping with full unit/projection version and exact source revision reference | No duplicate ordinal or unit binding; prove coverage independently before an exhaustive claim |
+| Shared code blocks | One contiguous logical code row per ordinal; optional separate THQ4 layer, no routing-seed copies | At D=384, 392 B/document for historical INT8 plus side data; optional 96 B for THQ4, 488 B combined, before key/index/model amortization |
+| Seal and selector | Exact descriptor, ordered family counts and block digest set; active pointer changes only to a sealed generation | Reject missing, extra, malformed and swapped blocks; build/append failures never move selector |
+
+Publish with a transaction that validates completion and advances the selector.
+Build remains invisible to readers until selection. Pin the descriptor and
+selector in the caller's T0; copy only bounded owned evidence needed past T0.
+A new generation may replace a sealed one without relabeling its bytes. Test
+reopen, interrupted build, fault before selector commit, old pinned readers,
+delete/update with stale bindings and independent omissions. Retention and
+reclamation must respect old readers and remain separate from canonical delete.
+Never equate a generation-internal exhaustive scan with current-corpus coverage.
+
+Begin with plain fixed-stride blocks. If a selected representation has measured
+compressibility, compare the same block contents and access trace with
+independent framed Zstd blocks. Bind both physical checksum and decoded digest
+and cap decoded bytes before decompression. Verify an entire independently
+sealed block, never call a partial frame read verified. Report logical payload,
+side data, page/DBI overhead, bytes touched, decompression/scratch, reopen and
+corruption behavior, not just compressed file size. The [#778 packaging control](https://github.com/LimiNode/agent-memory-cpp/pull/778)
+tests installed/relocated MDBX+Zstd consumers; it does not qualify this layout or
+select Zstd. These rows and operational checks are proposed, not implemented.
+
 ## Compile the review fixture
 
 ```text
