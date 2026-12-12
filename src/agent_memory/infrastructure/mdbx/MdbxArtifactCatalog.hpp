@@ -154,7 +154,8 @@ public:
     ) const;
 
     /// Reconciles durable intents after a process or publication failure.
-    /// Missing CAS bodies remain pending and are safe to retry with ingest().
+    /// Valid reservations without a CAS body remain pending for ingest().
+    /// Contradictory or unreplayable intents are reported without repair.
     void recover();
 
     /// Returns materialized artifacts which have no catalog binding. This is a
