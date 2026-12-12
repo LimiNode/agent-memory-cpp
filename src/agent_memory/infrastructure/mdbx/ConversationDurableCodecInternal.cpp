@@ -144,8 +144,9 @@ public:
         if(!is_valid_conversation_namespace(text_view(value))) fail();
         return m_own ? std::string{text_view(value)} : std::string{};
     }
-    ByteBuffer buffer(std::size_t maximum = kMaxPhysicalBytes) {
+    ByteBuffer buffer(std::size_t maximum = kMaxPhysicalBytes, CurrentPhaseProfile* phases = nullptr) {
         const auto value = blob(maximum);
+        const CurrentPhaseScope phase(phases, CurrentReadPhase::FrameCopy);
         return m_own && value.size ? ByteBuffer{value.data, value.data + value.size} : ByteBuffer{};
     }
     std::int64_t i64() {
@@ -348,8 +349,29 @@ ConversationSourceCallTarget get_target(Reader& in) {
     }
 }
 
+void put_content(Writer& out, const ConversationContent& value) {
+    put_optional(out, value.text, [&out](const std::string& text) { out.text(text, kTextCap, true); });
+    if(value.attachments.size() > 4096) fail(CodecCode::ResourceLimit);
+    out.u32(static_cast<std::uint32_t>(value.attachments.size()));
+    for(const auto& attachment : value.attachments) out.text(attachment.value(), kBindingCap);
+}
+
+ConversationContent get_content(Reader& in) {
+    ConversationContent value;
+    if(in.presence()) value.text = in.text(kTextCap, true);
+    const auto count = in.u32();
+    if(count > 4096) fail(CodecCode::ResourceLimit);
+    if(count > in.remaining() / 4) fail();
+    if(in.owns()) value.attachments.reserve(count);
+    for(std::uint32_t i = 0; i < count; ++i) {
+        auto attachment = in.text(kBindingCap);
+        if(in.owns()) value.attachments.emplace_back(std::move(attachment));
+    }
+    return value;
+}
+
 void put_witness(Writer& out, const ConversationSourceObservation& value) {
-    out.u16(1); put_conversation(out, value.conversation); out.text(value.scope.value()); put_source(out, value.source);
+    out.u16(2); put_conversation(out, value.conversation); out.text(value.scope.value()); put_source(out, value.source);
     out.text(value.producer, 1024, true);
     put_optional(out, value.actor, [&out](const ActorRef& actor) { put_actor(out, actor); });
     put_optional(out, value.observer, [&out](const ActorRef& actor) { put_actor(out, actor); });
@@ -361,10 +383,7 @@ void put_witness(Writer& out, const ConversationSourceObservation& value) {
         if(message->kind == ConversationSourceMessageKind::Created) out.u8(1);
         else if(message->kind == ConversationSourceMessageKind::Snapshot) out.u8(2);
         else fail(CodecCode::InvalidValue);
-        put_optional(out, message->content.text, [&out](const std::string& text) { out.text(text, kTextCap, true); });
-        if(message->content.attachments.size() > 4096) fail(CodecCode::ResourceLimit);
-        out.u32(static_cast<std::uint32_t>(message->content.attachments.size()));
-        for(const auto& attachment : message->content.attachments) out.text(attachment.value(), kBindingCap);
+        put_content(out, message->content);
     } else if(const auto* call = std::get_if<ConversationSourceToolCall>(&value.payload)) {
         out.u8(2); out.blob(bytes(call->call_id), kBindingCap); out.text(call->tool_name, 4096, true);
         out.text(call->original_request.value(), kBindingCap);
@@ -375,11 +394,17 @@ void put_witness(Writer& out, const ConversationSourceObservation& value) {
         put_optional(out, result->result, [&out](const ArtifactBindingId& id) { out.text(id.value(), kBindingCap); });
         put_optional(out, result->is_error, [&out](bool value) { out.u8(value ? 1 : 0); });
         put_optional(out, result->exit_code, [&out](std::int64_t value) { out.u64(static_cast<std::uint64_t>(value)); });
+    } else if(const auto* edited = std::get_if<ConversationEdited>(&value.payload)) {
+        out.u8(4); put_ref(out, edited->affected); put_content(out, edited->replacement);
+    } else if(const auto* tombstoned = std::get_if<ConversationTombstoned>(&value.payload)) {
+        out.u8(5); put_ref(out, tombstoned->affected);
+    } else if(const auto* restored = std::get_if<ConversationRestored>(&value.payload)) {
+        out.u8(6); put_ref(out, restored->affected); put_ref(out, restored->retained_state);
     } else fail(CodecCode::InvalidValue);
 }
 
 ConversationSourceObservation get_witness(Reader& in) {
-    in.version();
+    if(in.u16() != 2) fail(CodecCode::UnsupportedSchema);
     ConversationSourceObservation value;
     value.conversation = get_conversation(in); value.scope = ScopeId{in.text()}; value.source = get_source(in);
     value.producer = in.text(1024, true);
@@ -396,15 +421,7 @@ ConversationSourceObservation get_witness(Reader& in) {
         case 2: message.kind = ConversationSourceMessageKind::Snapshot; break;
         default: fail(CodecCode::UnsupportedSchema);
         }
-        if(in.presence()) message.content.text = in.text(kTextCap, true);
-        const auto count = in.u32();
-        if(count > 4096) fail(CodecCode::ResourceLimit);
-        if(count > in.remaining() / 4) fail();
-        if(in.owns()) message.content.attachments.reserve(count);
-        for(std::uint32_t i = 0; i < count; ++i) {
-            auto attachment = in.text(kBindingCap);
-            if(in.owns()) message.content.attachments.emplace_back(std::move(attachment));
-        }
+        message.content = get_content(in);
         value.payload = std::move(message); break;
     }
     case 2: {
@@ -422,6 +439,21 @@ ConversationSourceObservation get_witness(Reader& in) {
         if(in.presence()) result.is_error = in.presence();
         if(in.presence()) result.exit_code = in.i64();
         value.payload = std::move(result); break;
+    }
+    case 4: {
+        ConversationEdited edited;
+        edited.affected = get_ref(in); edited.replacement = get_content(in);
+        value.payload = std::move(edited); break;
+    }
+    case 5: {
+        ConversationTombstoned tombstoned;
+        tombstoned.affected = get_ref(in);
+        value.payload = std::move(tombstoned); break;
+    }
+    case 6: {
+        ConversationRestored restored;
+        restored.affected = get_ref(in); restored.retained_state = get_ref(in);
+        value.payload = std::move(restored); break;
     }
     default: fail(CodecCode::UnsupportedSchema);
     }
@@ -473,18 +505,19 @@ void check_key(TableKind table, ByteView key) {
     fail(CodecCode::InvalidValue);
 }
 
-Digest value_digest(const Profile& profile, TableKind table, ByteView key, ByteView body) {
-    Sha256Accumulator accumulator;
-    const auto raw = [&accumulator](ByteView part) { accumulator.update(text_view(part)); };
-    const auto number = [&raw](std::uint64_t value, std::size_t width) {
-        std::array<std::uint8_t, 8> wire{};
-        for(std::size_t i = 0; i < width; ++i) wire[width - i - 1] = static_cast<std::uint8_t>(value >> (8 * i));
-        raw({wire.data(), width});
-    };
-    const auto blob = [&raw, &number](ByteView part) { number(part.size, 4); raw(part); };
-    blob(bytes(kSchemaMarker)); blob(bytes(profile.allocation_namespace));
-    raw({profile.incarnation.data(), profile.incarnation.size()});
-    number(static_cast<std::uint8_t>(table), 1); blob(key); number(1, 2); blob(body);
+void hash_number(Sha256Accumulator& accumulator, std::uint64_t value, std::size_t width) {
+    std::array<std::uint8_t, 8> wire{};
+    for(std::size_t i = 0; i < width; ++i) wire[width - i - 1] = static_cast<std::uint8_t>(value >> (8 * i));
+    accumulator.update(text_view({wire.data(), width}));
+}
+void hash_blob(Sha256Accumulator& accumulator, ByteView part) {
+    hash_number(accumulator, part.size, 4);
+    accumulator.update(text_view(part));
+}
+Digest value_digest(const Profile& profile, TableKind table, ByteView key, ByteView body,
+    const Sha256Accumulator* prefix = nullptr) {
+    auto accumulator = prefix ? *prefix : value_digest_prefix(profile, table);
+    hash_blob(accumulator, key); hash_number(accumulator, 1, 2); hash_blob(accumulator, body);
     return accumulator.finish();
 }
 
@@ -498,18 +531,44 @@ ByteView value_body(ByteView value, std::size_t maximum) {
 
 CodecError::CodecError(CodecCode code) : std::runtime_error("Conversation durable physical codec refusal"), m_code(code) {}
 
+Sha256Accumulator value_digest_prefix(const Profile& profile, TableKind table) {
+    Sha256Accumulator accumulator;
+    hash_blob(accumulator, bytes(kSchemaMarker));
+    hash_blob(accumulator, bytes(profile.allocation_namespace));
+    accumulator.update(text_view({profile.incarnation.data(), profile.incarnation.size()}));
+    hash_number(accumulator, static_cast<std::uint8_t>(table), 1);
+    return accumulator;
+}
+
 ByteBuffer encode_profile_key() { return {1, 0}; }
 ByteBuffer encode_conversation_key(ConversationId id) {
     key_id(id.value()); return encode(10, [id](Writer& out) { out.u8(1); out.u8(1); out.u64(id.value()); });
 }
 ByteBuffer encode_revision_key(const RevisionKey& key) {
+    const auto fixed = revision_key_bytes(key);
+    return {fixed.begin(), fixed.end()};
+}
+std::array<std::uint8_t, 26> revision_key_bytes(const RevisionKey& key) {
     key_id(key.conversation.value()); key_id(key.entry.value()); key_id(key.revision.value());
-    return encode(26, [&key](Writer& out) {
-        out.u8(1); out.u8(1); out.u64(key.conversation.value()); out.u64(key.entry.value()); out.u64(key.revision.value());
-    });
+    std::array<std::uint8_t, 26> result{};
+    result[0] = result[1] = 1;
+    std::size_t offset = 2;
+    for(const auto number : {key.conversation.value(), key.entry.value(), key.revision.value()})
+        for(std::size_t index = 0; index < 8; ++index)
+            result[offset++] = static_cast<std::uint8_t>(number >> (56 - index * 8));
+    return result;
 }
 ByteBuffer encode_generation_key(std::uint64_t generation) {
-    key_id(generation); return encode(10, [generation](Writer& out) { out.u8(1); out.u8(2); out.u64(generation); });
+    const auto fixed = generation_key_bytes(generation);
+    return {fixed.begin(), fixed.end()};
+}
+std::array<std::uint8_t, 10> generation_key_bytes(std::uint64_t generation) {
+    key_id(generation);
+    std::array<std::uint8_t, 10> result{};
+    result[0] = 1; result[1] = 2;
+    for(std::size_t index = 0; index < 8; ++index)
+        result[2 + index] = static_cast<std::uint8_t>(generation >> (56 - index * 8));
+    return result;
 }
 ByteBuffer encode_source_key(const SourceKey& key) {
     key_id(key.conversation.value());
@@ -621,15 +680,31 @@ ByteBuffer encode_revision_row(const RevisionRow& value, std::size_t maximum) {
         }); out.blob(bytes(value.frame), kMaxConversationEntryBytes);
     });
 }
-RevisionRow decode_revision_row(ByteView value, std::size_t maximum) {
-    return decode(value, maximum, [](Reader& in) {
+RevisionRow decode_revision_row(ByteView value, std::size_t maximum, CurrentPhaseProfile* phases) {
+    return decode(value, maximum, [phases](Reader& in) {
         RevisionRow row; row.generation = in.nonzero();
         if(in.presence()) {
             const auto revision = EventRevision{in.nonzero()}; auto reason = in.text(128);
             if(in.owns() && !reason_valid(reason)) fail();
             row.receipt = CorrectionReceipt{revision, std::move(reason)};
-        } row.frame = in.buffer(kMaxConversationEntryBytes); return row;
+        } row.frame = in.buffer(kMaxConversationEntryBytes, phases); return row;
     });
+}
+RevisionRowView decode_revision_row_view(ByteView value, std::size_t maximum) {
+    // Lengths are checked before exposing any view; the only owning field is
+    // the bounded correction reason. No frame-sized allocation is performed.
+    Reader in(value, maximum);
+    RevisionRowView row;
+    row.generation = in.nonzero();
+    if(in.presence()) {
+        const auto revision = EventRevision{in.nonzero()};
+        auto reason = in.text(128);
+        if(!reason_valid(reason)) fail();
+        row.receipt = CorrectionReceipt{revision, std::move(reason)};
+    }
+    row.frame = in.blob(kMaxConversationEntryBytes);
+    in.end();
+    return row;
 }
 ByteBuffer encode_source_row(const SourceRow& value, std::size_t maximum) {
     if(!value.generation || value.ref.revision.value() != 1) fail(CodecCode::InvalidValue);
@@ -688,10 +763,15 @@ ByteBuffer wrap_value(const Profile& profile, TableKind table, ByteView key, Byt
         out.u16(1); out.blob(body); out.raw({digest.data(), digest.size()});
     });
 }
-ByteView unwrap_value(const Profile& profile, TableKind table, ByteView key, ByteView value, std::size_t maximum) {
+ByteView unwrap_value(const Profile& profile, TableKind table, ByteView key, ByteView value, std::size_t maximum,
+    CurrentPhaseProfile* phases, const Sha256Accumulator* prefix) {
+    const CurrentPhaseScope framing(phases, CurrentReadPhase::PhysicalFraming);
     check_key(table, key);
     const auto body = value_body(value, maximum);
-    const auto expected = value_digest(profile, table, key, body);
+    const CurrentPhaseScope digest_phase(phases, CurrentReadPhase::Digest);
+    if(phases) phases->digest(4 + std::char_traits<char>::length(kSchemaMarker) + 4 +
+        profile.allocation_namespace.size() + profile.incarnation.size() + 1 + 4 + key.size + 2 + 4 + body.size);
+    const auto expected = value_digest(profile, table, key, body, prefix);
     if(!std::equal(expected.begin(), expected.end(), value.data + value.size - expected.size())) fail();
     return body;
 }

@@ -1,0 +1,58 @@
+{
+  "status": "SANITIZER_PASS_SERVING_HOLD",
+  "implementation_test_commit": "f2a9379edf2f93fd57208f9ed34ded73bd089558",
+  "documentation_main": "6f1ec3916c4ff124802a8577fd30ed2a7c7bc566",
+  "artifact_root": ".artifacts/2026-12-02-current-projection-screen",
+  "compiler": "WSL Ubuntu GCC 15.2, Debug, C++17",
+  "instrumentation": {
+    "C": "-fsanitize=address,undefined",
+    "CXX": "-fsanitize=address,undefined",
+    "EXE_LINKER": "-fsanitize=address,undefined",
+    "ENABLE_ASAN": true,
+    "ENABLE_UBSAN": true,
+    "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
+    "native_mdbx_sanitizer_safe_unaligned_path": true,
+    "all_production_fast_paths_qualified": false
+  },
+  "pins": {
+    "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "mdbx_containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "comparison": {
+    "order": ["old", "new", "new", "old", "old", "new"],
+    "old_source_commit": "6dc1d594",
+    "old_source_sha256": "5ba33ee33a5ae7f67ca24bce685f8da46eb3170efdc8a62fe49669d7e50d2e23",
+    "old_executable_sha256": "aca8e08040b92c7f0022f624181cb4b31f6f32f6d4eb243d9369a9ade3966bbd",
+    "new_executable_sha256": "3a651ffef7b60c11901c3c30a6fc4b3c9fbe515532eba7f3b24049d4a95a682d",
+    "same_test_object_library_compiler_environment": true,
+    "old_total_samples_ms": [60979.297, 57530.185, 56475.137],
+    "new_total_samples_ms": [63891.574, 61951.789, 59702.927],
+    "old_oversized_samples_ms": [60085.4, 56648.2, 55549.1],
+    "new_oversized_samples_ms": [62811.1, 61057.2, 58864.2],
+    "all_processes_exit_zero_without_sanitizer_diagnostics": true,
+    "debug_regression_observed": true,
+    "raw_log_sha256": "9f05faa2380f06e6a31a97c9b89de3c06946d9035144b3290eec07d3afdc6fdd"
+  },
+  "complete_ctest": {
+    "passed": 123,
+    "failed": 0,
+    "elapsed_seconds": 486.63,
+    "per_flat_case_timeout_seconds": 60,
+    "oversized_create_seconds": 39.10,
+    "oversized_edit_seconds": 20.91,
+    "raw_log": "asan-complete-ctest.log",
+    "raw_log_sha256": "0f54eb0849210d3795f777ba6fa5c52dc6a94251f4c32cabac7654296c963ae7"
+  },
+  "msvc_release_split_cases": {
+    "passed": 5,
+    "failed": 0,
+    "elapsed_seconds": 5.99,
+    "raw_log": "msvc-flat-split.log",
+    "raw_log_sha256": "ace74653abcf575045f6bb585bc9b832f4237dce06a000b053602b0b09ed19f5"
+  },
+  "prior_failed_receipts_preserved": true,
+  "full_release_and_installed_consumers_rerun": "NOT RUN for this test-only delta",
+  "serving_first_page_threshold_ms": 100,
+  "merge_release_migration_production_activation": false
+}

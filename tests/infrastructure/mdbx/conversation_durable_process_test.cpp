@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include "conversation_process_harness.hpp"
@@ -105,6 +106,14 @@ am::ConversationSourceObservation observation(const Operation& operation) {
     result.llm_role = am::ConversationLlmRole::User;
     result.payload = am::ConversationSourceMessage{am::ConversationSourceMessageKind::Created,
         {std::string("authored process evidence"), {}}};
+    // Reserved IDs select state families without changing the child protocol.
+    const auto family = operation.source_id >= 111 && operation.source_id <= 113 ?
+        operation.source_id - 10 : operation.source_id;
+    const am::EntryRef root{result.conversation, am::EntryId{std::uint64_t{1}},
+        am::EventRevision{std::uint64_t{1}}};
+    if(family == 101) result.payload = am::ConversationEdited{root, {std::string("process edit"), {}}};
+    else if(family == 102) result.payload = am::ConversationTombstoned{root};
+    else if(family == 103) result.payload = am::ConversationRestored{root, root};
     return result;
 }
 am::ConversationWriteResult apply(cd::MdbxConversationDurable& store, const Operation& operation) {
@@ -127,6 +136,26 @@ void same_read(const am::ConversationReadResult& actual, const am::ConversationR
             am::serialize_conversation_envelope(actual.records[index].envelope) ==
                 am::serialize_conversation_envelope(expected.records[index].envelope),
             "Oracle canonical frame or admission generation mismatch");
+    }
+}
+void same_current(const am::ConversationReadResult& actual, const am::ConversationReadResult& expected) {
+    expect(actual.status == expected.status && actual.commit_generation == expected.commit_generation &&
+        actual.messages.size() == expected.messages.size() && actual.visited_records == expected.visited_records &&
+        actual.decoded_bytes == expected.decoded_bytes && actual.output_bytes == expected.output_bytes,
+        "Oracle Current frontier/count/budget mismatch after process boundary");
+    const auto metadata = [](const am::ConversationMetadata& value) {
+        am::ConversationEnvelope envelope;
+        envelope.metadata = value;
+        envelope.payload = am::ConversationPayload{am::ConversationMessageCreated{{std::string("metadata witness"), {}}}};
+        return am::serialize_conversation_envelope(envelope);
+    };
+    for(std::size_t index = 0; index < actual.messages.size(); ++index) {
+        const auto& a = actual.messages[index]; const auto& b = expected.messages[index];
+        expect(a.origin == b.origin && a.state == b.state && a.content_ref == b.content_ref && a.status == b.status &&
+            a.is_snapshot_origin == b.is_snapshot_origin && a.content.has_value() == b.content.has_value() &&
+            metadata(a.origin_metadata) == metadata(b.origin_metadata), "Oracle Current identity/metadata mismatch");
+        if(a.content) expect(a.content->text == b.content->text && a.content->attachments == b.content->attachments,
+            "Oracle Current retained content mismatch after process boundary");
     }
 }
 
@@ -167,6 +196,14 @@ cd::DurableOptions options(const std::shared_ptr<am::MdbxStorageContext>& contex
         result.descriptor.bucket_bytes = 2 * (body.size() + cd::kValueOverheadBytes);
     }
     return result;
+}
+am::ConversationDurableProfileOptions public_options(const std::shared_ptr<am::MdbxStorageContext>& context) {
+    const auto internal = options(context, "plain", false);
+    const auto& q = internal.quotas;
+    return {internal.allocation_namespace,
+        {q.conversations, q.entries, q.revisions_per_entry, q.canonical_bytes,
+            q.mapping_rows, q.mapping_bytes},
+        internal.map_policy.upper_bytes, internal.map_policy.growth_bytes};
 }
 cd::QualificationHooks hooks(const std::string& profile) {
     cd::QualificationHooks result;
@@ -231,11 +268,18 @@ const RawRow& find_row(const Snapshot& state, std::size_t table, const am::ByteB
 std::uint64_t mapping_charge(const am::ConversationSourceObservation& input) {
     const auto external_bytes = am::serialize_external_object_ref_bytes(*input.source.event).size();
     const auto value = [](std::size_t size) { return std::uint64_t{4} + size; };
-    const auto& text = *std::get<am::ConversationSourceMessage>(input.payload).content.text;
+    std::uint64_t payload_bytes = 0;
+    const auto exact_ref_bytes = 24 + value(input.conversation.allocation_namespace.size());
+    if(const auto* message = std::get_if<am::ConversationSourceMessage>(&input.payload))
+        payload_bytes = value(message->content.text->size());
+    else if(const auto* edited = std::get_if<am::ConversationEdited>(&input.payload))
+        payload_bytes = exact_ref_bytes + value(edited->replacement.text->size());
+    else if(std::holds_alternative<am::ConversationTombstoned>(input.payload)) payload_bytes = exact_ref_bytes;
+    else payload_bytes = 2 * exact_ref_bytes;
     const auto observation_bytes = 128 + value(input.conversation.allocation_namespace.size()) +
         value(input.scope.value().size()) + 32 + value(external_bytes) + value(input.source.revision.value().size()) +
         value(input.source.adapter_recipe.size()) + value(input.source.evidence.artifact.value().size()) +
-        value(input.source.evidence.record_locator.size()) + value(input.producer.size()) + value(text.size());
+        value(input.source.evidence.record_locator.size()) + value(input.producer.size()) + payload_bytes;
     const auto logical_key_charge = 32 + external_bytes + input.source.revision.value().size();
     return observation_bytes + logical_key_charge + 32 + input.conversation.allocation_namespace.size();
 }
@@ -335,6 +379,7 @@ void validate_state(const std::shared_ptr<am::MdbxStorageContext>& context, cons
         expect(row.next_entry == item.second, "Persistent allocator mismatch");
         const auto stream = conversation(item.first);
         same_read(store.read_history(access(), stream), oracle.history().read_history(access(), stream));
+        same_current(store.read_current(access(), stream), oracle.history().read_current(access(), stream));
     }
     expect(persisted.generation == plan.size() && persisted.conversation_count == next_entry.size() &&
         persisted.entry_count == entries && persisted.revision_count == entries && persisted.mapping_count == entries &&
@@ -385,6 +430,99 @@ void prove_writer_contention(const std::shared_ptr<am::MdbxStorageContext>& cont
     expect(code == MDBX_BUSY && !transaction, "Competing process did not encounter the native writer lock");
     ipc::send_event("CONTENDED");
 }
+
+bool strict_public_create(const std::shared_ptr<am::MdbxStorageContext>& context,
+    const am::ConversationDurableProfileOptions& profile) {
+    try {
+        const auto created = am::create_mdbx_conversation_import_sink(context, profile);
+        expect(static_cast<bool>(created), "Public create returned no sink");
+        return true;
+    } catch(const am::ConversationDurableProfileError& error) {
+        expect(error.code() == am::ConversationDurableProfileFailure::AlreadyExists,
+            "Public create did not classify an existing layout");
+        return false;
+    }
+}
+
+int public_factory_main(int argc, char** argv) {
+    expect(argc == 4, "Invalid public factory arguments");
+    const std::string mode = argv[3];
+    const auto context = open_context(std::filesystem::u8path(argv[2]));
+    const auto profile = public_options(context);
+    if(mode == "race") {
+        barrier();
+        prove_writer_contention(context);
+        ipc::send_event(strict_public_create(context, profile) ? "CREATED" : "ALREADY_EXISTS");
+    } else if(mode == "lost_ack") {
+        auto sink = am::create_mdbx_conversation_import_sink(context, profile);
+        expect(static_cast<bool>(sink), "Public create returned no sink");
+        // The public factory returned after commit. This test-only checkpoint
+        // is not the application acknowledgment; the parent kills the worker
+        // here, rather than allowing it to send CREATED to its caller.
+        barrier();
+        ipc::send_event("CREATED");
+    } else if(mode == "reconcile") {
+        const auto before = snapshot(context);
+        expect(std::all_of(before.tables.begin(), before.tables.end(), [](bool present) { return present; }) &&
+            before.rows.size() == 1, "Public bootstrap did not publish exactly three DBIs and one marker");
+        const auto persisted = cd::decode_profile_value(view(find_row(before, 0, cd::encode_profile_key()).value));
+        expect(persisted.generation == 0 && persisted.conversation_count == 0 &&
+            persisted.entry_count == 0 && persisted.mapping_count == 0, "Bootstrap produced unrelated records");
+        auto reopened = am::open_mdbx_conversation_import_sink(context, profile);
+        expect(static_cast<bool>(reopened), "Public open did not reconcile the committed profile");
+        expect(!strict_public_create(context, profile), "Public create retry silently opened the existing profile");
+        expect(snapshot(context) == before, "Public open/duplicate changed the initial marker or table state");
+        const auto created = reopened->create_conversation(access(), conversation(1));
+        expect(created.status == am::ConversationWriteStatus::Applied && created.commit_generation == 1,
+            "Reconciled public sink did not admit its first conversation");
+        ipc::send_event("RECONCILED");
+    } else {
+        throw std::runtime_error("Unknown public factory case");
+    }
+    return 0;
+}
+
+void public_factory_process_cases(const std::string& executable) {
+    const auto reconcile = [&](const Environment& environment) {
+        ipc::ChildProcess child(executable, {"--public-factory", environment.path.u8string(), "reconcile"});
+        expect(child.receive() == "RECONCILED", "Fresh-process public open failed");
+        child.wait_success();
+    };
+    {
+        Environment environment("public_schema_race");
+        ipc::ChildProcess left(executable, {"--public-factory", environment.path.u8string(), "race"});
+        ipc::ChildProcess right(executable, {"--public-factory", environment.path.u8string(), "race"});
+        expect(left.receive() == "BARRIER" && right.receive() == "BARRIER", "Public creators not ready");
+        // Both independently opened environments see a real occupied writer
+        // lock before racing the public factory against the same empty schema.
+        {
+            const auto context = open_context(environment.path);
+            auto hold = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            expect(snapshot(hold.handle()) == Snapshot{}, "Public race requires absent profile tables");
+            left.send("GO");
+            right.send("GO");
+            expect(left.receive() == "CONTENDED" && right.receive() == "CONTENDED",
+                "Public creators did not encounter the writer lock");
+            hold.rollback();
+        }
+        const auto a = left.receive();
+        const auto b = right.receive();
+        expect((a == "CREATED" && b == "ALREADY_EXISTS") || (b == "CREATED" && a == "ALREADY_EXISTS"),
+            "Exactly one public creator should commit");
+        left.wait_success();
+        right.wait_success();
+        reconcile(environment);
+    }
+    {
+        Environment environment("public_schema_lost_ack");
+        ipc::ChildProcess writer(executable, {"--public-factory", environment.path.u8string(), "lost_ack"});
+        expect(writer.receive() == "BARRIER", "Public profile did not commit before loss of acknowledgment");
+        writer.terminate_and_wait();
+        reconcile(environment);
+    }
+    std::cout << "Public strict create: independent processes, lost host acknowledgment and exact reopen\n";
+}
+
 const char* step_name(cd::WriteStep step) {
     switch(step) {
     case cd::WriteStep::BeforeTransaction: return "before_transaction";
@@ -559,8 +697,8 @@ void crash_matrix(const std::string& executable) {
         verify_fresh(executable, environment, "plain", {}, committed);
         ++cases;
     }
-    for(const bool is_create : {true, false}) {
-        const auto candidate = is_create ? create(2) : import(2);
+    for(const auto& candidate : Plan{create(2), import(2), import(101), import(102), import(103)}) {
+        const bool is_create = candidate.is_create;
         std::vector<std::string> boundaries{"before_transaction", "before_writes"};
         if(!is_create) { boundaries.push_back("after_revision"); boundaries.push_back("after_source"); }
         for(const auto* boundary : {"after_generation", "after_conversation", "after_profile", "before_commit",
@@ -581,17 +719,18 @@ void crash_matrix(const std::string& executable) {
     std::cout << "Acknowledged process crash cases: " << cases << '\n';
 }
 
-void race(const std::string& executable, const std::string& scenario, bool reverse) {
+void race(const std::string& executable, const std::string& scenario, bool reverse, unsigned state_id = 0) {
     const auto profile = scenario == "identical" || scenario == "conflict" || scenario == "distinct" ||
         scenario == "conversations" ? std::string("plain") : scenario;
     Environment environment(scenario);
     Plan plan{create(1)};
     if(scenario == "conversations") plan.push_back(create(2));
-    if(profile == "quota" || profile == "rows" || profile == "bytes") plan.push_back(import(1));
+    if(state_id || profile == "quota" || profile == "rows" || profile == "bytes") plan.push_back(import(1));
     prepare(environment, profile, plan);
-    auto first = import(2);
+    auto first = import(state_id ? state_id : 2);
     auto second = scenario == "identical" ? first :
-        (scenario == "conflict" ? import(2, 1, true) : import(3, scenario == "conversations" ? 2 : 1));
+        (scenario == "conflict" ? import(first.source_id, 1, true) :
+            import(state_id ? state_id + 10 : 3, scenario == "conversations" ? 2 : 1));
     if(reverse) std::swap(first, second);
     ipc::ChildProcess left(executable, writer_arguments(environment, profile, first, "before_commit"));
     ipc::ChildProcess right(executable, writer_arguments(environment, profile, second, "contender"));
@@ -634,7 +773,7 @@ void race(const std::string& executable, const std::string& scenario, bool rever
         plan.push_back(item.second);
     }
     verify_fresh(executable, environment, profile, plan);
-    std::cout << "Independent-process race with MDBX_BUSY proof: " << scenario <<
+    std::cout << "Independent-process race with MDBX_BUSY proof: " << scenario << " family=" << state_id <<
         (reverse ? " (reversed operands)" : "") << '\n';
 }
 void initialization_race(const std::string& executable) {
@@ -696,6 +835,7 @@ int main(int argc, char** argv) {
             if(role == "--writer") return writer_main(argc, argv);
             if(role == "--verify") return verifier_main(argc, argv);
             if(role == "--reader") return reader_main(argc, argv);
+            if(role == "--public-factory") return public_factory_main(argc, argv);
             throw std::runtime_error("Unknown child role");
         }
         const auto executable = std::filesystem::absolute(std::filesystem::u8path(argv[0])).u8string();
@@ -703,9 +843,14 @@ int main(int argc, char** argv) {
         for(const bool reverse : {false, true}) {
             for(const auto* scenario : {"identical", "conflict", "distinct", "conversations", "collision", "quota",
                 "rows", "bytes"}) race(executable, scenario, reverse);
+            for(const unsigned family : {101U, 102U, 103U}) {
+                for(const auto* scenario : {"identical", "conflict", "distinct"})
+                    race(executable, scenario, reverse, family);
+            }
         }
         initialization_race(executable);
         reader_race(executable);
+        public_factory_process_cases(executable);
         std::cout << "Process termination tests do not qualify storage-device power loss.\n";
         return 0;
     } catch(const std::exception& error) {
