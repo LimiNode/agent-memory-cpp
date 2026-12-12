@@ -31,6 +31,8 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/index/PrIvfReferenceInternal.hpp"
+    "agent_memory/index/ExactCosineScoringInternal.hpp"
+    "agent_memory/index/ExactNumericalPrimitivesInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -516,6 +518,20 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
         target_compile_options(agent_memory_pr_ivf_reference_test PRIVATE -fno-fast-math -ffp-contract=off)
     endif()
     add_test(NAME agent_memory_pr_ivf_reference_test COMMAND agent_memory_pr_ivf_reference_test)
+
+    add_executable(agent_memory_explicit_cosine_scorer_control
+        index/explicit_cosine_scorer_control.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ExactCosineScoringInternal.cpp)
+    target_link_libraries(agent_memory_explicit_cosine_scorer_control PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_explicit_cosine_scorer_control PRIVATE /W4 /fp:strict)
+    else()
+        target_compile_options(agent_memory_explicit_cosine_scorer_control PRIVATE
+            -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_explicit_cosine_scorer_oracle
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/index/explicit_cosine_scorer_oracle.py"
+            "$<TARGET_FILE:agent_memory_explicit_cosine_scorer_control>")
 endif()
 
 add_executable(agent_memory_retrieval_contracts_test
