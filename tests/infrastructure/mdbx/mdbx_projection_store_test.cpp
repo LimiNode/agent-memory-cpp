@@ -2,6 +2,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
@@ -184,8 +185,49 @@ int main() {
         const auto original_payload = table.find(original_key, corruption_txn);
         const auto rich_payload = table.find(rich_key, corruption_txn);
         expect(original_payload && rich_payload, "projection corruption fixture is incomplete");
-        table.insert_or_assign(original_key, *rich_payload, corruption_txn);
+        // A damaged old revision does not belong to a point lookup at rev 2.
+        const auto historical_key = projection_key(scope, id, ProjectionKind::Original, 1);
+        table.insert_or_assign(historical_key, "corrupt historical row", corruption_txn);
         corruption_txn.commit();
+        using mdbx_detail::ProjectionReadAccess;
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto point = ProjectionReadAccess::find_original(
+            store, scope, id, 2, read, original_payload->size());
+        expect(point && point->body == "second body",
+               "bounded read did not return the exact requested Original");
+        expect(!ProjectionReadAccess::find_original(store, scope, id, 3, read, 0),
+               "missing revision was not recognized");
+        bool budget_exhausted = false;
+        try {
+            (void)ProjectionReadAccess::find_original(
+                store, scope, id, 2, read, original_payload->size() - 1);
+        } catch(const std::length_error&) { budget_exhausted = true; }
+        expect(budget_exhausted, "oversized value was read beyond the point budget");
+        read.commit();
+        expect(point->body == "second body", "owned projection did not survive transaction close");
+        auto rejects_transaction = [&](const mdbxc::Transaction& transaction) {
+            try {
+                (void)ProjectionReadAccess::find_original(store, scope, id, 2, transaction, 65536);
+            } catch(const std::invalid_argument&) {
+                return true;
+            }
+            return false;
+        };
+        expect(rejects_transaction(read), "bounded read accepted a closed transaction");
+
+        auto replacement_txn = context->connection()->transaction(
+            mdbxc::TransactionMode::WRITABLE);
+        expect(rejects_transaction(replacement_txn), "bounded read accepted a writable transaction");
+        expect(table.erase(historical_key, replacement_txn),
+               "historical corruption control could not remove its test row");
+        table.insert_or_assign(original_key, *rich_payload, replacement_txn);
+        replacement_txn.commit();
+        auto changed = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        expect(throws_message([&] {
+                   (void)ProjectionReadAccess::find_original(store, scope, id, 2, changed, 65536);
+               }, "search projection key and payload identity mismatch"),
+               "bounded read accepted a substituted payload");
+        changed.commit();
         bool identity_threw = false;
         try { (void)store.list(scope, id); }
         catch(const std::runtime_error&) { identity_threw = true; }

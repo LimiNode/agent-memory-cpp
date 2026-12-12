@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxStorageErrors.hpp>
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -6,6 +7,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <iomanip>
 #include <limits>
@@ -439,7 +441,163 @@ void run_bounded_batch_checks() {
 
 } // namespace
 
+namespace {
+
+void test_bounded_census() {
+    using namespace agent_memory;
+    constexpr auto chunk = KnowledgeUnitKind::Chunk;
+    constexpr auto complete = MdbxCanonicalCensusStatus::Complete;
+    constexpr auto budget = MdbxCanonicalCensusStatus::BudgetExceeded;
+    const auto path = test_path();
+    const auto foreign_path = path.string() + ".foreign";
+    {
+        const auto context = MdbxStorageContext::open(path.string());
+        const auto other_context = MdbxStorageContext::open(foreign_path);
+        MdbxKnowledgeUnitStoreOptions options;
+        options.context = context;
+        MdbxKnowledgeUnitStore store{options};
+        const ScopeId scope{"census"};
+        const auto a = store.create_or_get_unit(make_request("census", 1, "first"));
+        const auto b = store.create_or_get_unit(make_request("census", 2, "second"));
+        const auto other = store.create_or_get_unit(make_request("censut", 3, "other scope"));
+        mdbxc::KeyValueTable<std::string, std::string> index{
+            context->connection(), "agent_memory_knowledge_units_by_kind"};
+
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        auto initial = store.census_in_transaction(scope, chunk, read, {2, 4096});
+        expect(initial.status == complete && initial.units.size() == 2 &&
+               initial.index_rows_examined == 2 && initial.units[0].id == a.id &&
+               initial.units[1].id == b.id && initial.bytes_examined > 0,
+               "an exact-cap census must prove prefix exhaustion in index order");
+        const auto empty = store.census_in_transaction(ScopeId{"empty"}, chunk, read, {0, 0});
+        const auto wrong_kind = store.census_in_transaction(scope, KnowledgeUnitKind::Note, read, {0, 0});
+        expect(empty.status == complete && empty.units.empty() && empty.index_rows_examined == 0 &&
+               wrong_kind.status == complete && wrong_kind.units.empty(), "empty prefix must be complete");
+        const auto zero = store.census_in_transaction(scope, chunk, read, {0, 0});
+        const auto one = store.census_in_transaction(scope, chunk, read, {1, 4096});
+        expect(zero.status == budget && zero.units.empty() && zero.index_rows_examined == 1 &&
+               zero.bytes_examined == 0 && one.status == budget && one.units.empty() &&
+               one.index_rows_examined == 2, "row cap requires a bounded N+1 proof, not successful empty");
+        const auto exact_bytes = store.census_in_transaction(scope, chunk, read, {2, initial.bytes_examined});
+        const auto short_bytes = store.census_in_transaction(scope, chunk, read, {2, initial.bytes_examined - 1});
+        expect(exact_bytes.status == complete && short_bytes.status == budget && short_bytes.units.empty() &&
+               short_bytes.bytes_examined < initial.bytes_examined,
+               "byte budget must bound index and envelope work without returning a prefix");
+
+        const auto primary = store.primary_census_in_transaction(scope, chunk, read, {32, 4096});
+        expect(primary.status == complete && primary.units.size() == 2 &&
+               primary.units[0].id == a.id && primary.units[1].id == b.id &&
+               primary.index_rows_examined == 0 && primary.primary_rows_examined > 3,
+               "primary census must filter results but charge off-scope and bookkeeping rows");
+        const auto primary_exact = store.primary_census_in_transaction(scope, chunk, read,
+            {primary.primary_rows_examined, primary.bytes_examined});
+        const auto primary_n_plus_one = store.primary_census_in_transaction(scope, chunk, read,
+            {primary.primary_rows_examined - 1, primary.bytes_examined});
+        const auto primary_byte_short = store.primary_census_in_transaction(scope, chunk, read,
+            {primary.primary_rows_examined, primary.bytes_examined - 1});
+        expect(primary_exact.status == complete && primary_exact.units.size() == 2 &&
+               primary_n_plus_one.status == budget && primary_n_plus_one.units.empty() &&
+               primary_n_plus_one.primary_rows_examined == primary.primary_rows_examined &&
+               primary_byte_short.status == budget && primary_byte_short.units.empty(),
+               "primary row and byte caps must refuse without partial evidence");
+
+        std::exception_ptr writer_failure;
+        std::thread writer([&] {
+            try {
+                KnowledgeUnitMutablePatch patch;
+                patch.display_text = "changed";
+                patch.lifecycle_state = KnowledgeUnitLifecycleState::Deprecated;
+                static_cast<void>(store.update_mutable_fields(a.id, patch));
+                expect(store.erase(b.id), "test writer did not erase the second unit");
+            } catch(...) {
+                writer_failure = std::current_exception();
+            }
+        });
+        writer.join();
+        if(writer_failure) std::rethrow_exception(writer_failure);
+        const auto pinned = store.census_in_transaction(scope, chunk, read);
+        const auto point = store.find_in_transaction(a.id, read);
+        expect(pinned.status == complete && pinned.units.size() == 2 && point &&
+               pinned.units[0].revision == point->revision && point->revision == a.revision &&
+               store.find_in_transaction(b.id, read).has_value(), "census and point read must share the old snapshot");
+        read.commit();
+        expect(initial.units[0].display_text == "first", "owned evidence must survive transaction close");
+        const auto validate_rejected = [&](const mdbxc::Transaction& invalid) {
+            bool rejected = false;
+            try { static_cast<void>(store.census_in_transaction(scope, chunk, invalid)); }
+            catch(const std::invalid_argument&) { rejected = true; }
+            expect(rejected, "census accepted an invalid read transaction");
+        };
+        validate_rejected(read);
+        auto foreign = other_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        validate_rejected(foreign);
+        foreign.commit();
+        auto writable = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        validate_rejected(writable);
+        writable.rollback();
+
+        read.begin();
+        const auto fresh = store.census_in_transaction(scope, chunk, read);
+        expect(fresh.status == complete && fresh.units.size() == 1 && fresh.units[0].id == a.id &&
+               fresh.units[0].lifecycle_state == KnowledgeUnitLifecycleState::Deprecated &&
+               fresh.units[0].revision > a.revision && !store.find_in_transaction(b.id, read),
+               "new snapshot must see erase and revision and must not hide non-active entries");
+        read.commit();
+
+        const auto legacy = ScopeId{"legacy-census"};
+        index.insert_or_assign(legacy_index_key(legacy.value(), "chunk"), encode_legacy_index({1, 2}));
+        read.begin();
+        const auto packed = store.census_in_transaction(legacy, chunk, read, {1, 1});
+        expect(packed.status == MdbxCanonicalCensusStatus::UnsupportedLayout && packed.units.empty() &&
+               packed.index_rows_examined == 1 && packed.bytes_examined == 0,
+               "packed legacy rows must refuse without decoding or copying their values");
+        read.commit();
+
+        index.insert_or_assign(legacy_index_key(scope.value(), "chunk") + std::string(8, '\x7f'),
+                               std::to_string(other.id.value()));
+        read.begin();
+        const auto capped = store.census_in_transaction(scope, chunk, read, {1, 4096});
+        expect(capped.status == budget && capped.index_rows_examined == 2 && capped.units.empty(),
+               "N+1 proof must not decode that row's foreign envelope");
+        bool mismatch = false;
+        try { static_cast<void>(store.census_in_transaction(scope, chunk, read)); }
+        catch(const MdbxPersistedMetadataError&) { mismatch = true; }
+        expect(mismatch, "fully visited index row must match its canonical scope");
+        read.commit();
+
+        mdbxc::KeyValueTable<std::string, std::string> raw_envelopes{
+            context->connection(), "agent_memory_knowledge_units"};
+        raw_envelopes.insert_or_assign(std::to_string(a.id.value()), std::string(8192, 'x'));
+        read.begin();
+        const auto oversized = store.census_in_transaction(scope, chunk, read, {1, 4096});
+        expect(oversized.status == budget && oversized.units.empty() &&
+               oversized.index_rows_examined == 1 && oversized.bytes_examined <= 4096,
+               "an over-budget malformed envelope must not reach its decoder");
+        const auto primary_oversized = store.primary_census_in_transaction(
+            ScopeId{"empty"}, chunk, read, {32, 4096});
+        expect(primary_oversized.status == budget && primary_oversized.units.empty(),
+               "an off-scope primary row must still consume the byte budget before decode");
+        bool invalid_primary = false;
+        try {
+            static_cast<void>(store.primary_census_in_transaction(
+                ScopeId{"empty"}, chunk, read, {32, 16384}));
+        } catch(const MdbxPersistedMetadataError&) {
+            invalid_primary = true;
+        }
+        expect(invalid_primary, "malformed admitted primary data must not prove an empty population");
+        read.commit();
+    }
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    std::filesystem::remove(path.string() + "-lck", error);
+    std::filesystem::remove(foreign_path, error);
+    std::filesystem::remove(foreign_path + "-lck", error);
+}
+
+} // namespace
+
 int main() {
+    test_bounded_census();
      run_bounded_batch_checks();
     {
         const auto legacy_path = test_path();
