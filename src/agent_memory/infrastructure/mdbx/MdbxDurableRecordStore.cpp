@@ -250,10 +250,11 @@ std::size_t head_charge(const RecordStreamHead& head) noexcept {
 std::size_t ref_charge(const RecordRef& ref) noexcept {
     return id_charge(ref.stream.scope, ref.stream.name) + 8;
 }
-std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id) noexcept {
+std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id,
+                          std::size_t payload_bytes) noexcept {
     return id_charge(record.ref.stream.scope, record.ref.stream.name) + digest_charge(record.content_digest) +
         (record.predecessor ? digest_charge(*record.predecessor) : 0) +
-        record.canonical_payload.size() + id_charge(id.scope, id.name) + 32;
+        payload_bytes + id_charge(id.scope, id.name) + 32;
 }
 std::size_t receipt_charge(const RecordCommit& receipt) noexcept {
     auto result = id_charge(receipt.batch.scope, receipt.batch.name) + sizeof(std::uint64_t);
@@ -354,12 +355,22 @@ struct MdbxDurableRecordStore::Impl final {
         std::uint64_t retained_bytes = 0;
     };
 
-    struct Row final {
-        StoredRecord record;
+    struct VerifiedRow final {
+        // The metadata has no owning payload. Use it for chain/receipt checks
+        // and materialize only an admitted result, inside the read transaction.
+        StoredRecord metadata;
+        std::string_view payload;
         std::uint64_t ordinal;
-    };
 
-    enum class RowPayload { Owning, VerifyOnly };
+        std::size_t output_charge() const noexcept {
+            return record_charge(metadata.envelope, metadata.membership.batch, payload.size());
+        }
+
+        StoredRecord materialize() && {
+            metadata.envelope.canonical_payload = copy_bytes(payload);
+            return std::move(metadata);
+        }
+    };
 
     MdbxDurableRecordOptions options;
     std::array<MDBX_dbi, 3> tables{};
@@ -582,8 +593,8 @@ struct MdbxDurableRecordStore::Impl final {
         put(tx, tables[2], bytes(key.data), writer);
     }
 
-    Row read_row(MDBX_txn* tx, const RecordRef& expected, const State& state, Work& work,
-                 const RecordCommit* known_receipt = nullptr, RowPayload payload_mode = RowPayload::Owning) const {
+    VerifiedRow read_row(MDBX_txn* tx, const RecordRef& expected, const State& state, Work& work,
+                         const RecordCommit* known_receipt = nullptr) const {
         const auto key = name_key('R', expected.stream.name, expected.sequence);
         const auto value = get(tx, tables[1], bytes(key.data), work);
         if (!value) corrupt();
@@ -610,9 +621,9 @@ struct MdbxDurableRecordStore::Impl final {
         if (!(known_receipt->batch == batch) || known_receipt->publication_ordinal != ordinal ||
             known_receipt->ordered_records.size() != count ||
             !(known_receipt->ordered_records[static_cast<std::size_t>(index)] == ref)) corrupt();
-        return {{{std::move(ref), std::move(digest), payload_mode == RowPayload::Owning ? copy_bytes(payload) : ByteBuffer{},
-                  std::move(predecessor)},
-                 {std::move(batch), static_cast<std::size_t>(index), static_cast<std::size_t>(count)}}, ordinal};
+        return {{{std::move(ref), std::move(digest), {}, std::move(predecessor)},
+                 {std::move(batch), static_cast<std::size_t>(index), static_cast<std::size_t>(count)}},
+                payload, ordinal};
     }
 
     void write_row(MDBX_txn* tx, const RecordBatch& batch, std::size_t index, std::uint64_t ordinal) const {
@@ -665,7 +676,7 @@ struct MdbxDurableRecordStore::Impl final {
         std::uint64_t last_ordinal = 0;
         for (std::uint64_t i = 1; i < head.next_sequence; ++i) {
             auto data = read_row(tx, {stream, i}, state, work);
-            const auto& record = data.record.envelope;
+            const auto& record = data.metadata.envelope;
             if (!(record.predecessor == predecessor) || data.ordinal < last_ordinal) corrupt();
             if (i + 1 == head.next_sequence && !(record.content_digest == *head.last_digest)) corrupt();
             predecessor = record.content_digest;
@@ -690,19 +701,19 @@ struct MdbxDurableRecordStore::Impl final {
             const auto last_sequence = indices ? commit.ordered_records[indices->back()].sequence : guard.next_sequence;
             std::size_t matched = 0;
             bool verified_guard = guard.next_sequence == 1;
-            const auto head = scan(tx, guard.stream, state, work, [&](Row data) {
-                const auto sequence = data.record.envelope.ref.sequence;
+            const auto head = scan(tx, guard.stream, state, work, [&](const VerifiedRow& data) {
+                const auto sequence = data.metadata.envelope.ref.sequence;
                 if (sequence == guard.next_sequence - 1) {
                     if (data.ordinal >= commit.publication_ordinal ||
-                        !(guard.last_digest == data.record.envelope.content_digest)) corrupt();
+                        !(guard.last_digest == data.metadata.envelope.content_digest)) corrupt();
                     verified_guard = true;
                 }
                 if (!indices && sequence == guard.next_sequence && data.ordinal <= commit.publication_ordinal)
                     corrupt();
                 if (indices && matched < indices->size() &&
                     sequence == commit.ordered_records[(*indices)[matched]].sequence) {
-                    if (!(data.record.membership.batch == commit.batch) ||
-                        data.record.membership.record_index != (*indices)[matched] ||
+                    if (!(data.metadata.membership.batch == commit.batch) ||
+                        data.metadata.membership.record_index != (*indices)[matched] ||
                         data.ordinal != commit.publication_ordinal) corrupt();
                     ++matched;
                 }
@@ -757,7 +768,8 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
                 return Status::InvalidRequest;
             if (record.ref.sequence == kMaxOrdinal || record.canonical_payload.size() > limits.max_record_bytes ||
                 !add_charge(charge, ref_charge(record.ref), limits.max_batch_bytes) ||
-                !add_charge(charge, record_charge(record, batch.id), limits.max_batch_bytes))
+                !add_charge(charge, record_charge(record, batch.id, record.canonical_payload.size()),
+                            limits.max_batch_bytes))
                 return Status::ResourceLimit;
         }
 
@@ -776,7 +788,8 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
         for (const auto& pair : guards) {
             const auto& guard = *pair.second.expected;
             if (guard.last_digest && !supported(*guard.last_digest)) return Status::UnsupportedDigest;
-            const auto found = store.scan(tx, guard.stream, state, work, [](Impl::Row) { return true; });
+            const auto found = store.scan(tx, guard.stream, state, work,
+                [](const Impl::VerifiedRow&) { return true; });
             if (found.next_sequence != guard.next_sequence || !(found.last_digest == guard.last_digest))
                 conflict = true;
         }
@@ -861,7 +874,8 @@ RecordHeadResult MdbxDurableRecordStore::head(const RecordStreamId& stream, cons
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(txn.handle(), work);
-        auto found = store.scan(txn.handle(), stream, state, work, [](Impl::Row) { return true; });
+        auto found = store.scan(txn.handle(), stream, state, work,
+            [](const Impl::VerifiedRow&) { return true; });
         if (!limits.max_items || head_charge(found) > limits.max_output_bytes)
             return refusal<RecordHeadResult>(RecordReadStatus::BudgetExhausted);
         return RecordHeadResult{RecordReadStatus::Found, std::move(found)};
@@ -902,12 +916,12 @@ ExactRecordResult MdbxDurableRecordStore::read_exact(const RecordRef& ref, const
         const auto state = store.snapshot(txn.handle(), work);
         if (pin && *pin > state.frontier) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
         auto result = refusal<ExactRecordResult>(RecordReadStatus::NotFound);
-        store.scan(txn.handle(), ref.stream, state, work, [&](Impl::Row row) {
+        store.scan(txn.handle(), ref.stream, state, work, [&](Impl::VerifiedRow row) {
             if (pin && row.ordinal > *pin) return false;
-            if (row.record.envelope.ref.sequence < ref.sequence) return true;
-            if (!limits.max_items || record_charge(row.record.envelope, row.record.membership.batch) > limits.max_output_bytes)
+            if (row.metadata.envelope.ref.sequence < ref.sequence) return true;
+            if (!limits.max_items || row.output_charge() > limits.max_output_bytes)
                 result.status = RecordReadStatus::BudgetExhausted;
-            else result = {RecordReadStatus::Found, std::move(row.record)};
+            else result = {RecordReadStatus::Found, std::move(row).materialize()};
             return false;
         });
         return result;
@@ -968,17 +982,17 @@ RecordRangeResult MdbxDurableRecordStore::read_range(const RecordStreamId& strea
         if (*pin > state.frontier) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
         auto result = refusal<RecordRangeResult>(RecordReadStatus::NotFound);
         std::size_t charge = 0;
-        store.scan(txn.handle(), stream, state, work, [&](Impl::Row row) {
+        store.scan(txn.handle(), stream, state, work, [&](Impl::VerifiedRow row) {
             if (row.ordinal > *pin) return false;
-            const auto sequence = row.record.envelope.ref.sequence;
+            const auto sequence = row.metadata.envelope.ref.sequence;
             if (sequence < first) return true;
             if (result.records.size() == limits.max_items ||
-                !add_charge(charge, record_charge(row.record.envelope, row.record.membership.batch), limits.max_output_bytes)) {
+                !add_charge(charge, row.output_charge(), limits.max_output_bytes)) {
                 result.status = result.records.empty() ? RecordReadStatus::BudgetExhausted : RecordReadStatus::Partial;
                 result.next_sequence = sequence;
                 return false;
             }
-            result.records.push_back(std::move(row.record));
+            result.records.push_back(std::move(row).materialize());
             result.status = RecordReadStatus::Found;
             return true;
         });
@@ -1016,7 +1030,7 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
             if (!receipt) corrupt();
             audit.begin_commit(*receipt);
             for (const auto& ref : receipt->ordered_records) {
-                audit.accept_member(store.read_row(tx, ref, state, work, &*receipt, Impl::RowPayload::VerifyOnly).record);
+                audit.accept_member(store.read_row(tx, ref, state, work, &*receipt).metadata);
             }
             audit.finish_commit();
         }
