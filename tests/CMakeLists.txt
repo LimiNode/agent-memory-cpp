@@ -30,6 +30,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/index/ModernR4RouteInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -503,6 +504,19 @@ target_link_libraries(agent_memory_exact_vector_index_test
 )
 
 add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_vector_index_test)
+
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_r4_three_stream_reference_test
+        index/r4_three_stream_reference_test.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ModernR4RouteInternal.cpp)
+    target_link_libraries(agent_memory_r4_three_stream_reference_test PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_r4_three_stream_reference_test PRIVATE /fp:strict)
+    else()
+        target_compile_options(agent_memory_r4_three_stream_reference_test PRIVATE -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_r4_three_stream_reference_test COMMAND agent_memory_r4_three_stream_reference_test)
+endif()
 
 add_executable(agent_memory_retrieval_contracts_test
     retrieval/retrieval_contracts_test.cpp
