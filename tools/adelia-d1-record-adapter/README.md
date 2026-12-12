@@ -27,6 +27,11 @@ that stronger claim. The adapter does not replace backend recovery.
   reconciliation has a bounded number of such operations (at most one
   qualified read per member, one pin capture and one receipt lookup), not a
   shared end-to-end budget. Raising backend or caller limits is not implicit.
+  Before append, the adapter requires `expected_heads.size() + appends.size()`
+  to fit `max_items` (default 64), returning a non-retryable `budget_exceeded`
+  without writing otherwise. This preflight addresses receipt item count;
+  output bytes and verification work remain independent. Previously admitted
+  receipts can still be reconciled with explicitly chosen larger limits.
 - `append` preserves every guard (including guard-only heads) and exact
   member order in one atomic neutral batch. Only neutral `Committed` and
   `Conflict` return corresponding D1 mutation receipts. Invalid input,

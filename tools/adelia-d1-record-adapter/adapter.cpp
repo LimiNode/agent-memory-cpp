@@ -221,6 +221,12 @@ Result<d1::MutationReceipt> Adapter::append(const d1::DurableBatch& proposal) tr
     if (m_requires_reconciliation)
         return fail<T>(FailureCode::backend_unavailable, "adapter frozen after unknown publication");
     auto batch = to_neutral(proposal, m_scope);
+    // Refuse proposals whose original receipt would exceed the configured
+    // output item budget. Byte and history-dependent work limits are separate.
+    if (batch.expected_heads.size() > m_limits.max_items ||
+        batch.appends.size() > m_limits.max_items - batch.expected_heads.size())
+        return fail<T>(FailureCode::budget_exceeded,
+                       "reconciliation receipt exceeds adapter item budget");
     const am::RecordRef probe{batch.appends.front().ref.stream, 1};
     const auto verified = m_store.read_qualified({m_identity, probe}, m_limits);
     if (!verified_position(verified, probe))

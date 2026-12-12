@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace agent_memory::experimental::detail {
 struct MdbxRecordTestAccess {
@@ -113,6 +114,18 @@ d1::DurableBatch transition() {
              first.qualified_content_digest)}};
 }
 
+d1::DurableBatch reconciliation_boundary(unsigned guard_count, std::string batch_name) {
+    require(guard_count != 0, "boundary proposal needs one written stream");
+    const d1::DurableStreamId written{"boundary-written-" + std::to_string(guard_count)};
+    std::vector<d1::ExpectedStreamHead> guards;
+    guards.reserve(guard_count);
+    guards.push_back({written, 1, {}});
+    for (unsigned index = 1; index < guard_count; ++index)
+        guards.push_back({d1::DurableStreamId{"boundary-guard-" + std::to_string(index)}, 1, {}});
+    return {d1::DurableBatchId{std::move(batch_name)}, std::move(guards),
+        {record(written, 1, opaque, "boundary")}};
+}
+
 ex::MdbxDurableRecordOptions options(const std::filesystem::path& directory) {
     mdbxc::Config config;
     config.pathname = (directory / "r3b.mdbx").string();
@@ -208,6 +221,49 @@ void parity(const std::filesystem::path& directory) {
     changed.appends[1] = record(attempt, 1, opaque, "different");
     require(adapter.reconcile(changed) == Reconciliation::DifferentProposal, "changed canonical bytes accepted");
     require(adapter.reconcile(proposal) == Reconciliation::OriginalCommitted, "original proposal not reconciled");
+
+    // The adapter's default receipt budget is 64 items.  A receipt counts
+    // both original guards and ordered members, so 63 guards + one member is
+    // the item ceiling, while 64 guards + one member must be rejected
+    // before the journal is mutated.
+    const auto boundary_directory = directory / "reconciliation-boundary";
+    std::filesystem::create_directories(boundary_directory);
+    const auto accepted = reconciliation_boundary(63, "boundary-64");
+    const auto over_default = reconciliation_boundary(64, "boundary-65");
+    am::RecordReadLimits expanded_limits;
+    expanded_limits.max_items = 65;
+    {
+        ex::MdbxDurableRecordStore boundary_store(options(boundary_directory), Mode::CreateOnly);
+        Adapter bounded(boundary_store, scope, identity);
+        const auto accepted_receipt = value(bounded.append(accepted), "64-item boundary append");
+        require(accepted_receipt.status == d1::MutationStatus::Committed &&
+            bounded.reconcile(accepted) == Reconciliation::OriginalCommitted,
+            "64-item reconciliation boundary was not fully readable");
+        const auto refusal = bounded.append(over_default);
+        require(!refusal && refusal.error().code == adelia::FailureCode::budget_exceeded &&
+            !bounded.requires_reconciliation(),
+            "65-item receipt was admitted beyond the reconciliation budget");
+    }
+    {
+        ex::MdbxDurableRecordStore reopened(options(boundary_directory), Mode::ExistingOnly);
+        Adapter bounded(reopened, scope, identity);
+        Adapter expanded(reopened, scope, identity, expanded_limits);
+        require(bounded.reconcile(accepted) ==
+            Reconciliation::OriginalCommitted, "64-item reconciliation was not stable after reopen");
+        require(expanded.reconcile(over_default) == Reconciliation::OriginalAbsent &&
+            value(expanded.head(over_default.appends.front().stream_id), "refused stream head").next_sequence == 1,
+            "65-item preflight refusal mutated the journal");
+        require(value(expanded.append(over_default), "65-item boundary append").status ==
+            d1::MutationStatus::Committed, "explicit 65-item budget did not admit its boundary");
+    }
+    {
+        ex::MdbxDurableRecordStore reopened(options(boundary_directory), Mode::ExistingOnly);
+        Adapter bounded(reopened, scope, identity);
+        Adapter expanded(reopened, scope, identity, expanded_limits);
+        require(expanded.reconcile(over_default) == Reconciliation::OriginalCommitted &&
+            bounded.reconcile(over_default) == Reconciliation::EvidenceUnavailable,
+            "65-item receipt was not reconciled exactly or refused under the original bound");
+    }
     auto foreign_identity = identity;
     ++foreign_identity.incarnation.front();
     Adapter foreign(neutral, scope, foreign_identity);
