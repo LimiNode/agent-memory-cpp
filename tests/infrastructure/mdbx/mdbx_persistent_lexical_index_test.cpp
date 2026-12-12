@@ -167,15 +167,19 @@ void test_dictionary_admission(const std::filesystem::path& path) {
         require(entries != std::string::npos, "fixture dictionary bytes not found");
         unordered.replace(entries, ordered_entries.size(), "5:100011:25:100001:1");
         rows.insert_or_assign(key, unordered);
-        rejected = false;
-        try {
-            index.upsert(request);
-        } catch(const std::runtime_error& error) {
-            rejected = std::string_view{error.what()} ==
-                "persistent lexical token dictionary failed replay validation";
+        const std::array unordered_inputs{request,
+            unit(scope, 3, 1, "misordered-term", {terms[1]})};
+        for(const auto& input : unordered_inputs) {
+            rejected = false;
+            try {
+                index.upsert(input);
+            } catch(const std::runtime_error& error) {
+                rejected = std::string_view{error.what()} ==
+                    "persistent lexical token dictionary failed replay validation";
+            }
+            require(rejected && rows.find(key) == unordered,
+                    "dictionary ordering fault was ignored or reported as an exhausted cap");
         }
-        require(rejected && rows.find(key) == unordered,
-                "identical upsert ignored an off-query dictionary ordering fault");
         rows.insert_or_assign(key, before);
     }
 }
