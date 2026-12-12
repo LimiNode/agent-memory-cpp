@@ -283,6 +283,17 @@ void run(const std::filesystem::path& root, bool create) {
     const auto stored = runtime.read_qualified({record_profile.identity, kRecord}, {}, &*frontier.frontier);
     expect(stored.record && stored.record->envelope.canonical_payload == kRecordBytes,
            "co-resident runtime bytes differed");
+    const auto recovered = runtime.recover_journal({record_profile.identity, {kStream, kGuard}, 1, 1, 64, 65536});
+    expect(recovered.status == am::RecordRecoveryStatus::Complete && recovered.evidence &&
+           recovered.evidence->committed_records == 1 && recovered.evidence->committed_batches == 1 &&
+           recovered.evidence->anchor && recovered.evidence->anchor->batch == kBatch &&
+           recovered.evidence->anchor->publication_ordinal == 1 &&
+           recovered.evidence->stream_heads.size() == 2 &&
+           recovered.evidence->stream_heads[0].stream == kStream &&
+           recovered.evidence->stream_heads[0].next_sequence == 2 &&
+           recovered.evidence->stream_heads[1].stream == kGuard &&
+           recovered.evidence->stream_heads[1].next_sequence == 1,
+           "co-resident Verified Recovery did not close the journal and guard-only head");
     const auto retained = catalog.read_body(kBinding);
     expect(retained.status == am::ArtifactCatalogStatus::Ok && retained.bytes == artifact.body,
            "co-resident Raw CAS bytes differed");
