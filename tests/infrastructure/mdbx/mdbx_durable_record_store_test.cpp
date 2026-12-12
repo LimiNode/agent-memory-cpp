@@ -24,8 +24,8 @@ using Mode = ex::RecordProfileOpenMode;
 namespace agent_memory::experimental::detail {
 struct MdbxRecordTestAccess {
     using Stage = MdbxDurableRecordStore::WriteStage;
-    static void set_checkpoint(MdbxDurableRecordStore& store, void (*fn)(Stage)) {
-        store.set_write_checkpoint_for_test(fn);
+    static void set_checkpoint(MdbxDurableRecordStore& store, void (*fn)(Stage), bool break_commit = false) {
+        store.set_write_checkpoint_for_test(fn, break_commit);
     }
 };
 }
@@ -585,6 +585,29 @@ void indeterminate_acknowledgment(const std::filesystem::path& root) {
         "durable receipt did not reconcile the lost acknowledgment");
 }
 
+void native_broken_commit(const std::filesystem::path& root) {
+    auto opt = options(root / "native-broken-commit.mdbx");
+    const auto batch = initial_batch("native-broken-commit");
+    {
+        ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
+        using Access = ex::detail::MdbxRecordTestAccess;
+        using Stage = Access::Stage;
+        Access::set_checkpoint(db, [](Stage stage) {
+            if (stage == Stage::BeforeCommit) throw std::runtime_error("test-only pre-commit refusal");
+        });
+        require(db.append_batch(batch) == Write::Unavailable && db.lookup_commit(batch.id).status == Read::NotFound,
+            "pre-commit refusal did not roll back");
+        Access::set_checkpoint(db, nullptr, true);
+        require(db.append_batch(batch) == Write::Indeterminate,
+            "native broken-transaction commit did not report Indeterminate");
+    }
+    ex::MdbxDurableRecordStore reopened(opt, Mode::ExistingOnly);
+    require(reopened.lookup_commit(batch.id).status == Read::NotFound &&
+        reopened.read_exact(batch.appends[0].ref).status == Read::NotFound &&
+        reopened.append_batch(batch) == Write::Committed,
+        "native refusal left state, membership, or receipt after reopen");
+}
+
 void concurrent_snapshot(const std::filesystem::path& root) {
     auto opt = options(root / "concurrent-reader.mdbx");
     ex::MdbxDurableRecordStore db(opt, Mode::CreateOnly);
@@ -807,6 +830,7 @@ int main(int argc, char** argv) try {
     recovery_audit(root);
     recovery_orphan_and_ordinal_controls(root);
     indeterminate_acknowledgment(root);
+    native_broken_commit(root);
     bounded_refusals(root);
     concurrent_snapshot(root);
     reader_exhaustion(root);

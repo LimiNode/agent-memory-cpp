@@ -378,6 +378,7 @@ struct MdbxDurableRecordStore::Impl final {
     Digest binding{};
     std::shared_ptr<const void> instance = std::make_shared<const bool>(true);
     void (*write_checkpoint)(WriteStage) = nullptr;
+    bool break_native_commit = false;
 
     static constexpr std::string_view kDescriptorKey = "D";
     static constexpr std::string_view kStateKey = "S";
@@ -730,8 +731,10 @@ MdbxDurableRecordStore::MdbxDurableRecordStore(MdbxDurableRecordOptions options,
 
 MdbxDurableRecordStore::~MdbxDurableRecordStore() = default;
 
-void MdbxDurableRecordStore::set_write_checkpoint_for_test(void (*checkpoint)(WriteStage)) noexcept {
+void MdbxDurableRecordStore::set_write_checkpoint_for_test(void (*checkpoint)(WriteStage),
+                                                          bool break_native_commit) noexcept {
     m_impl->write_checkpoint = checkpoint;
+    m_impl->break_native_commit = break_native_commit;
 }
 
 RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& batch) {
@@ -837,6 +840,9 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
         store.write_receipt(tx, batch, state.frontier);
         store.write_state(tx, state);
         store.checkpoint(WriteStage::BeforeCommit);
+        // The private fixture arms MDBX's native broken-transaction state.
+        // Still call commit through the ordinary wrapper and classify its result.
+        if (store.break_native_commit) check(mdbx_txn_break(tx));
         committing = true;
         transaction.commit();
         store.checkpoint(WriteStage::AfterCommit);
