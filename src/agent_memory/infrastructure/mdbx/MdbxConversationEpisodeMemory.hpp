@@ -5,6 +5,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxStorageContext.hpp>
 #include <agent_memory/storage/ConversationStore.hpp>
 
+#include <cstddef>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -40,6 +41,15 @@ struct ConversationEpisodeSearchResult final {
     std::vector<ConversationEpisodeHit> hits;
 };
 
+/// Cumulative Conversation read charges across the supplied candidate window.
+/// Defaults preserve the envelope of sixteen maximally sized candidates.
+/// These limits do not cover destination reads, CPU time or total allocations.
+struct ConversationEpisodeSourceLimits final {
+    std::size_t max_visited_records = 33280;
+    std::size_t max_decoded_bytes = 192U * 1024U * 1024U;
+    std::size_t max_output_bytes = 72U * 1024U * 1024U;
+};
+
 /// A bounded recipe over selected live messages, not an authoritative Current service.
 /// Use an isolated typed-KnowledgeUnit/projection/publication prefix. The host
 /// owns authorization and serializes source and destination writers against
@@ -63,7 +73,13 @@ public:
     /// Unavailable evidence refuses the entire search and returns no hits.
     [[nodiscard]] ConversationEpisodeSearchResult search(const IConversationHistory&,
         const ConversationStoreAccess&, const std::vector<KnowledgeUnitId>& candidates, std::string_view query) const;
+    /// Also refuses the entire search if any required Conversation read cannot
+    /// be verified within the remaining shared source allowance.
+    [[nodiscard]] ConversationEpisodeSearchResult search(const IConversationHistory&, const ConversationStoreAccess&,
+        const std::vector<KnowledgeUnitId>& candidates, std::string_view query, const ConversationEpisodeSourceLimits&) const;
 private:
+    [[nodiscard]] ConversationEpisodeRead inspect_with_source_budget(const IConversationHistory&,
+        const ConversationStoreAccess&, KnowledgeUnitId, bool historical, ConversationEpisodeSourceLimits*) const;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

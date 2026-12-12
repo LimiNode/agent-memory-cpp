@@ -77,10 +77,28 @@ Binding parse_binding(const ScopeId& scope, const DerivedDirectInput& stored) {
 
 struct SourceRefusal final { EpisodeReadStatus status; };
 
+template <typename Read>
+ConversationReadResult read_source(Read&& read, ConversationReadLimits limits, ConversationEpisodeSourceLimits* remaining) {
+    if (!remaining) return read(limits);
+    limits.max_visited_records = std::min(limits.max_visited_records, remaining->max_visited_records);
+    limits.max_decoded_bytes = std::min(limits.max_decoded_bytes, remaining->max_decoded_bytes);
+    limits.max_output_bytes = std::min(limits.max_output_bytes, remaining->max_output_bytes);
+    if (!limits.max_visited_records || !limits.max_decoded_bytes || !limits.max_output_bytes)
+        throw SourceRefusal{EpisodeReadStatus::Unavailable};
+    auto result = read(limits);
+    if (result.visited_records > limits.max_visited_records || result.decoded_bytes > limits.max_decoded_bytes ||
+        result.output_bytes > limits.max_output_bytes) throw SourceRefusal{EpisodeReadStatus::Unavailable};
+    remaining->max_visited_records -= result.visited_records;
+    remaining->max_decoded_bytes -= result.decoded_bytes;
+    remaining->max_output_bytes -= result.output_bytes;
+    return result;
+}
+
 DerivedDirectInput input(const IConversationHistory& history, const ConversationStoreAccess& access,
     EntryId root, const EntryRef& ref, const char* profile, std::uint64_t& greatest_generation,
-    std::string* retained_text = nullptr) {
-    const auto result = history.read_exact(access, ref, {1, 128U * 1024U, 1, 128U * 1024U});
+    ConversationEpisodeSourceLimits* remaining, std::string* retained_text = nullptr) {
+    const auto result = read_source([&](const auto& limits) { return history.read_exact(access, ref, limits); },
+        {1, 128U * 1024U, 1, 128U * 1024U}, remaining);
     if (result.status == ConversationReadStatus::Denied) throw SourceRefusal{EpisodeReadStatus::Denied};
     if (result.status == ConversationReadStatus::NotFound) throw SourceRefusal{EpisodeReadStatus::NotFound};
     if (result.status != ConversationReadStatus::Complete || result.records.size() != 1)
@@ -123,13 +141,15 @@ struct Derived final {
 };
 
 Derived derive(const IConversationHistory& history, const ConversationStoreAccess& access,
-    const ConversationRef& conversation, const std::vector<EntryId>& roots) {
+    const ConversationRef& conversation, const std::vector<EntryId>& roots,
+    ConversationEpisodeSourceLimits* remaining = nullptr) {
     if (!is_valid_conversation_ref(conversation) || roots.empty() || roots.size() > kMaxRoots ||
         access.scope.empty() || access.scope.value().size() > 256 || access.policy_binding.empty() ||
         std::find(roots.begin(), roots.end(), EntryId{}) != roots.end() ||
         std::set<EntryId>(roots.begin(), roots.end()).size() != roots.size())
         throw std::invalid_argument("invalid episode roots");
-    const auto current = history.read_current(access, conversation, {64, 512U * 1024U, 2048, 8U * 1024U * 1024U});
+    const auto current = read_source([&](const auto& limits) { return history.read_current(access, conversation, limits); },
+        {64, 512U * 1024U, 2048, 8U * 1024U * 1024U}, remaining);
     if (current.status == ConversationReadStatus::Denied) throw SourceRefusal{EpisodeReadStatus::Denied};
     if (current.status == ConversationReadStatus::NotFound) throw SourceRefusal{EpisodeReadStatus::NotFound};
     if (current.status != ConversationReadStatus::Complete || current.continuation)
@@ -146,8 +166,10 @@ Derived derive(const IConversationHistory& history, const ConversationStoreAcces
         if (result.body.size() > kMaxBody || view->content->text->size() > kMaxBody - result.body.size())
             throw SourceRefusal{EpisodeReadStatus::Unavailable};
         result.body += *view->content->text;
-        result.evidence.ordered_inputs.push_back(input(history, access, root, *view->content_ref, kContent, result.generation));
-        result.evidence.ordered_inputs.push_back(input(history, access, root, view->state, kState, result.generation));
+        result.evidence.ordered_inputs.push_back(input(history, access, root, *view->content_ref,
+            kContent, result.generation, remaining));
+        result.evidence.ordered_inputs.push_back(input(history, access, root, view->state,
+            kState, result.generation, remaining));
     }
     return result;
 }
@@ -257,7 +279,13 @@ KnowledgeUnitId MdbxConversationEpisodeMemory::publish(const IConversationHistor
 }
 
 ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect(const IConversationHistory& history,
-    const ConversationStoreAccess& access, KnowledgeUnitId id, bool historical) const try {
+    const ConversationStoreAccess& access, KnowledgeUnitId id, bool historical) const {
+    return inspect_with_source_budget(history, access, id, historical, nullptr);
+}
+
+ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect_with_source_budget(const IConversationHistory& history,
+    const ConversationStoreAccess& access, KnowledgeUnitId id, bool historical,
+    ConversationEpisodeSourceLimits* remaining) const try {
     if (access.scope.empty() || access.policy_binding.empty()) return {EpisodeReadStatus::Denied, {}};
     if (id.empty()) return {EpisodeReadStatus::NotFound, {}};
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
@@ -303,8 +331,8 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect(const IConversati
                 (conversation && *conversation != content.ref.conversation) ||
                 std::find(roots.begin(), roots.end(), content.root) != roots.end()) return {};
             std::string text;
-            if (!same_input(first, input(history, access, content.root, content.ref, kContent, generation, &text)) ||
-                !same_input(second, input(history, access, state.root, state.ref, kState, generation))) return {};
+            if (!same_input(first, input(history, access, content.root, content.ref, kContent, generation, remaining, &text)) ||
+                !same_input(second, input(history, access, state.root, state.ref, kState, generation, remaining))) return {};
             if (!retained_body.empty()) retained_body.push_back('\n');
             if (retained_body.size() > kMaxBody || text.size() > kMaxBody - retained_body.size()) return {};
             retained_body += text;
@@ -314,7 +342,7 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect(const IConversati
         }
         if (request.generation != generation || retained_body != request.body) return {};
         if (!historical) {
-            const auto fresh = derive(history, access, *conversation, roots);
+            const auto fresh = derive(history, access, *conversation, roots, remaining);
             if (fresh.body != request.body || !std::equal(fresh.evidence.ordered_inputs.begin(),
                 fresh.evidence.ordered_inputs.end(), evidence->ordered_inputs.begin(), evidence->ordered_inputs.end(), same_input))
                 return {EpisodeReadStatus::Stale, {}};
@@ -326,6 +354,12 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect(const IConversati
 
 ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const IConversationHistory& history,
     const ConversationStoreAccess& access, const std::vector<KnowledgeUnitId>& candidates, std::string_view query) const {
+    return search(history, access, candidates, query, ConversationEpisodeSourceLimits{});
+}
+
+ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const IConversationHistory& history,
+    const ConversationStoreAccess& access, const std::vector<KnowledgeUnitId>& candidates, std::string_view query,
+    const ConversationEpisodeSourceLimits& source_limits) const {
     if (candidates.size() > kMaxCandidates || query.empty() || query.size() > 256)
         throw std::invalid_argument("episode query exceeds candidate or text limit");
     StandardTokenizer tokenizer;
@@ -333,9 +367,10 @@ ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const ICon
     if (words.empty()) return {EpisodeSearchStatus::Complete, {}};
     std::vector<ConversationEpisodeHit> hits;
     std::set<KnowledgeUnitId> seen;
+    auto remaining = source_limits;
     for (const auto id : candidates) {
         if (!seen.insert(id).second) continue;
-        auto current = inspect(history, access, id);
+        auto current = inspect_with_source_budget(history, access, id, false, &remaining);
         if (current.status == EpisodeReadStatus::Stale || current.status == EpisodeReadStatus::NotFound ||
             current.status == EpisodeReadStatus::Denied) continue;
         if (current.status != EpisodeReadStatus::Current || !current.hit) return {};

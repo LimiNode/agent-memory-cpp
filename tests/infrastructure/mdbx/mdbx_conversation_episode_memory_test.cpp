@@ -30,6 +30,18 @@ bool complete_empty(const ex::ConversationEpisodeSearchResult& result) {
     return result.status == Search::Complete && result.hits.empty();
 }
 
+bool unavailable(const ex::ConversationEpisodeSearchResult& result) {
+    return result.status == Search::Unavailable && result.hits.empty();
+}
+
+void add_usage(ex::ConversationEpisodeSourceLimits& total, const am::ConversationReadResult& result, std::size_t count) {
+    require(result.status == am::ConversationReadStatus::Complete && !result.continuation,
+        "could not measure charges for complete source evidence");
+    total.max_visited_records += count * result.visited_records;
+    total.max_decoded_bytes += count * result.decoded_bytes;
+    total.max_output_bytes += count * result.output_bytes;
+}
+
 struct Scratch final {
     std::filesystem::path directory;
     Scratch() {
@@ -155,6 +167,44 @@ void check() {
         require(at_cap.status == am::ConversationReadStatus::Complete && at_cap.messages.size() == 64 &&
             !at_cap.continuation && memory.inspect(sink->history(), access, crowded_unit).status == State::Current,
             "episode must be verifiable with exactly 64 live messages");
+
+        ex::ConversationEpisodeSourceLimits combined{0, 0, 0};
+        const auto& history = sink->history();
+        add_usage(combined, history.read_current(access, conversation, fold_limit), 1);
+        add_usage(combined, at_cap, 1);
+        // Each live creation plays both content and state roles. Search reads both
+        // roles during retained validation and again after the fresh Current fold.
+        for (const auto& ref : {first, second, crowded_ref}) {
+            const auto exact = history.read_exact(access, ref, {1, 128U * 1024U, 1, 128U * 1024U});
+            require(exact.records.size() == 1, "wrong exact source charge fixture");
+            add_usage(combined, exact, 4);
+        }
+        require(combined.max_visited_records != 0 && combined.max_decoded_bytes != 0 &&
+            combined.max_output_bytes != 0, "combined budget fixture must charge all three dimensions");
+        const auto forwards = memory.search(history, access, {original, original, crowded_unit}, "orbit", combined);
+        const auto backwards = memory.search(history, access, {crowded_unit, original}, "orbit", combined);
+        require(forwards.status == Search::Complete && forwards.hits.size() == 2 &&
+            forwards.hits[0].unit == original && forwards.hits[1].unit == crowded_unit &&
+            backwards.status == Search::Complete && backwards.hits.size() == 2 &&
+            backwards.hits[0].unit == crowded_unit && backwards.hits[1].unit == original,
+            "exact combined source budget must admit both hits in candidate order without charging duplicates");
+        for (const auto dimension : {&ex::ConversationEpisodeSourceLimits::max_visited_records,
+             &ex::ConversationEpisodeSourceLimits::max_decoded_bytes, &ex::ConversationEpisodeSourceLimits::max_output_bytes}) {
+            auto short_budget = combined;
+            --(short_budget.*dimension);
+            for (const auto id : {original, crowded_unit}) {
+                const auto alone = memory.search(history, access, {id}, "orbit", short_budget);
+                require(alone.status == Search::Complete && alone.hits.size() == 1,
+                    "each candidate must fit independently before testing combined exhaustion");
+            }
+            require(unavailable(memory.search(history, access, {original, crowded_unit}, "orbit", short_budget)) &&
+                unavailable(memory.search(history, access, {crowded_unit, original}, "orbit", short_budget)),
+                "combined source exhaustion must discard provisional hits in either candidate order");
+        }
+        require(unavailable(memory.search(history, access, {original}, "orbit", {0, 0, 0})) &&
+            complete_empty(memory.search(history, access, {missing}, "orbit", {0, 0, 0})),
+            "zero source allowance must refuse required evidence but not a destination-only miss");
+
         static_cast<void>(add_crowded_message(64));
         const auto beyond_cap = sink->history().read_current(access, crowded, fold_limit);
         require(beyond_cap.status == am::ConversationReadStatus::Partial && beyond_cap.continuation &&
@@ -166,7 +216,7 @@ void check() {
         for (const auto& candidates : {std::vector{crowded_unit}, std::vector{original, crowded_unit},
                                        std::vector{crowded_unit, original}}) {
             const auto incomplete = memory.search(sink->history(), access, candidates, "orbit");
-            require(incomplete.status == Search::Unavailable && incomplete.hits.empty(),
+            require(unavailable(incomplete),
                 "unverified candidate produced a partial or successfully empty search");
         }
         static_cast<void>(admit(*sink, observation("third", "Unrelated task")));

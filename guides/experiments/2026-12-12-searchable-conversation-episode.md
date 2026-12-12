@@ -74,12 +74,33 @@ details. If any candidate requires evidence that cannot be verified,
 `Unavailable` returns no hits and discards any earlier matches. A history with
 65 live messages cannot satisfy this recipe's complete 64-message fold. The
 fixture checks that boundary and refusal with a successful candidate in either
-position. This does not add an aggregate source-work budget, a writer fence,
-or a new authority contract.
+position.
+
+`ConversationEpisodeSourceLimits` gives one search a shared allowance for
+visited records, decoded frame bytes, and logical source output bytes across
+all distinct candidates. Retained exact-source validation, fresh Current
+folds, and subsequent exact reads share that allowance. Every read gets
+the smaller of its existing per-call ceiling and the remaining allowance;
+reported use is deducted before classifying its outcome, including on an
+excluded candidate. Out-of-budget or out-of-contract evidence refuses the
+whole search. The default retains the old envelope for sixteen candidates
+(33,280 visits, 192 MiB decoded, and 72 MiB of logical source output);
+the overload accepts explicitly smaller allowances. Zero in any dimension
+refuses a required source read, not a destination-only miss.
+
+The fixture independently sums ordinary MDBX read charges for two valid
+episodes. The exact combined allowance admits both; one unit less in each
+dimension independently refuses both candidate orders, even though each
+candidate fits alone. This is a budget over the Conversation API's reported
+charges. It does not measure storage probes absent from those counters,
+destination reads, allocator use or CPU time, and does not add a writer
+fence or a new authority contract. Publication and standalone inspection
+retain their original per-read limits.
 
 The fixture uses the public Conversation MDBX profile and the existing typed
 unit, projection and derived stores. It checks full close/reopen, deterministic
 replay, unrelated input, scope denial, projection absence, correction,
 tombstone, and old-content Restore without old-state reactivation.
 Targeted CTest: 4/4 on Windows x64 MinGW 15.2 Release, MDBX ON and JSON/Zstd OFF;
-pins libmdbx `fc8b8e4`, mdbx-containers `b28ce3a`.
+pins libmdbx `fc8b8e4`, mdbx-containers `b28ce3a`. The focused suite and
+relocated C++17 installed consumer also pass with the shared source allowance.
