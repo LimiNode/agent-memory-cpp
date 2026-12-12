@@ -2,7 +2,9 @@
 #ifndef AGENT_MEMORY_HEADER_INDEX_PR_IVF_REFERENCE_INTERNAL_HPP_INCLUDED
 #define AGENT_MEMORY_HEADER_INDEX_PR_IVF_REFERENCE_INTERNAL_HPP_INCLUDED
 
+#include <agent_memory/domain/ByteView.hpp>
 #include <agent_memory/domain/SearchProjection.hpp>
+#include <agent_memory/embedding/embedding_types.hpp>
 
 #include <array>
 #include <cstddef>
@@ -36,11 +38,11 @@ struct PrIvfBinding final {
 
 struct PrIvfRow final {
     PrIvfBinding binding;
-    std::vector<float> original;
+    Embedding original;
 };
 
 struct PrIvfCell final {
-    std::vector<float> centroid;
+    Embedding centroid;
     std::vector<std::uint32_t> ordinals;
 };
 
@@ -56,6 +58,8 @@ struct PrIvfWorkLimits final {
     std::size_t candidates;
 };
 
+// ExhaustiveInGeneration only establishes that all admitted generation rows
+// were scored. A new canonical member need not exist in the generation.
 enum class PrIvfReadStatus { ExhaustiveInGeneration, Approximate, BudgetExceeded, StaleBinding };
 
 struct PrIvfHit final {
@@ -77,18 +81,18 @@ struct PrIvfRead final {
 using PrIvfIsCurrent = std::function<bool(const PrIvfDescriptor&, const PrIvfBinding&)>;
 
 // Internal, bounded fixture transport. No trainer, FAISS, selector or DBI.
-[[nodiscard]] std::string freeze_pr_ivf_reference(const PrIvfDataset& dataset);
+[[nodiscard]] ByteBuffer freeze_pr_ivf_reference(const PrIvfDataset& dataset);
 
 class PrIvfReferenceGeneration final {
 public:
     // Validate the full payload against a trusted expected digest, descriptor,
     // and canonical observation before exposing a selectable generation.
     [[nodiscard]] static PrIvfReferenceGeneration reopen(
-        std::string_view bytes, std::size_t max_bytes, const PrIvfDigest& expected_digest,
+        ByteView bytes, std::size_t max_bytes, const PrIvfDigest& expected_digest,
         const PrIvfDescriptor& expected, const PrIvfIsCurrent& is_current);
 
     [[nodiscard]] PrIvfRead search(
-        const std::vector<float>& query, std::size_t probes, std::size_t limit,
+        const Embedding& query, std::size_t probes, std::size_t limit,
         PrIvfWorkLimits budgets, const PrIvfIsCurrent& is_current) const;
 
 private:

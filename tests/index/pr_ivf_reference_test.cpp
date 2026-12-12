@@ -16,9 +16,18 @@ namespace {
 
 namespace ivf = agent_memory::index_detail;
 using agent_memory::KnowledgeUnitId;
+using agent_memory::ByteBuffer;
+using agent_memory::ByteView;
+using agent_memory::Embedding;
 using agent_memory::ResourceId;
 using agent_memory::ScopeId;
 using agent_memory::sha256;
+
+ByteView view(const ByteBuffer& bytes) { return {bytes.data(), bytes.size()}; }
+
+ivf::PrIvfDigest digest_bytes(const ByteBuffer& bytes) {
+    return sha256({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+}
 
 void check(bool valid, const char* message) {
     if(!valid) throw std::runtime_error(message);
@@ -38,14 +47,14 @@ void refuse(const char* diagnostic, const Fn& fn) {
 ivf::PrIvfRow row(std::uint64_t id, std::vector<float> original) {
     return {{KnowledgeUnitId{id}, {7, 11, 13, "derivation-fingerprint"},
              ResourceId{"resource:" + std::to_string(id)}, 3, sha256(std::to_string(id))},
-            std::move(original)};
+            Embedding{std::move(original)}};
 }
 
 ivf::PrIvfDataset fixture() {
     return {{"generation-1", ScopeId{"scope"}, "model", "recipe", 2},
         {row(10, {3, 4}), row(9, {0.5F, 0}), row(2, {100, 0}),
          row(50, {-3, 0}), row(100, {0, 0})},
-        {{{1, 0}, {0, 3}}, {{0, 1}, {1, 2, 0, 4}}, {{-1, 0}, {}}}};
+        {{{{1, 0}}, {0, 3}}, {{{0, 1}}, {1, 2, 0, 4}}, {{{-1, 0}}, {}}}};
 }
 
 bool same_binding(const ivf::PrIvfBinding& x, const ivf::PrIvfBinding& y) {
@@ -74,7 +83,7 @@ std::vector<std::pair<std::uint64_t, long double>> oracle(
     std::vector<std::pair<std::uint64_t, long double>> scores;
     for(const auto& item : data.rows) {
         const long double x = query.at(0), y = query.at(1);
-        const long double a = item.original.at(0), b = item.original.at(1);
+        const long double a = item.original.values.at(0), b = item.original.values.at(1);
         const auto nq = std::hypot(x, y), nr = std::hypot(a, b);
         const auto score = nq == 0 || nr == 0 ? 0.0L : (x / nq) * (a / nr) + (y / nq) * (b / nr);
         scores.emplace_back(item.binding.unit.value(), score);
@@ -98,19 +107,19 @@ public:
         std::filesystem::remove(m_dir / "generation.bin", error);
         std::filesystem::remove(m_dir, error);
     }
-    void write(std::string_view bytes) const {
+    void write(ByteView bytes) const {
         std::ofstream out(m_dir / "generation.bin", std::ios::binary);
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.write(reinterpret_cast<const char*>(bytes.data), static_cast<std::streamsize>(bytes.size));
         out.close();
         check(out.good(), "fixture write failed");
     }
-    std::string read(std::size_t limit) const {
+    ByteBuffer read(std::size_t limit) const {
         const auto path = m_dir / "generation.bin";
         const auto size = std::filesystem::file_size(path);
         check(size <= limit, "fixture read budget exceeded");
-        std::string bytes(static_cast<std::size_t>(size), '\0');
+        ByteBuffer bytes(static_cast<std::size_t>(size));
         std::ifstream in(path, std::ios::binary);
-        in.read(bytes.data(), static_cast<std::streamsize>(size));
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
         check(in.good() && in.peek() == std::char_traits<char>::eof(), "fixture read failed");
         return bytes;
     }
@@ -118,24 +127,56 @@ private:
     std::filesystem::path m_dir;
 };
 
+void check_cancellation() {
+    using Status = ivf::PrIvfReadStatus;
+    const auto huge = std::numeric_limits<float>::max();
+    // The uncompensated sum H^2 +/- 1 - H^2 collapses to zero. Exact
+    // original cosine of either signed row is +/-1 / (2*H^2 + 1).
+    const ivf::PrIvfDataset data{{"cancellation", ScopeId{"scope"}, "model", "recipe", 3},
+        {row(2, {huge, -1, -huge}), row(9, {huge, 1, -huge}), row(10, {huge, 0, -huge})},
+        {{{{huge, -1, -huge}}, {0}}, {{{huge, 1, -huge}}, {1, 2}}}};
+    const auto bytes = ivf::freeze_pr_ivf_reference(data);
+    const auto claim = observe(data);
+    const auto generation = ivf::PrIvfReferenceGeneration::reopen(
+        view(bytes), bytes.size(), digest_bytes(bytes), data.descriptor, claim);
+    const Embedding query{{huge, 1, huge}};
+    const auto full = generation.search(query, 2, 3, {2, 3, 3}, claim);
+    const auto h = static_cast<long double>(huge);
+    const auto exact = 1.0L / (2.0L * h * h + 1.0L);
+    check(full.status == Status::ExhaustiveInGeneration && full.hits.size() == 3 &&
+          full.hits[0].binding.unit.value() == 9 &&
+          std::abs(full.hits[0].score / exact - 1.0L) < 1e-14L &&
+          full.hits[1].binding.unit.value() == 10 && full.hits[1].score == 0.0 &&
+          full.hits[2].binding.unit.value() == 2 &&
+          std::abs(full.hits[2].score / exact + 1.0L) < 1e-14L,
+          "compensated rerank lost signed cancellation residuals");
+    const auto one = generation.search(query, 1, 1, {2, 2, 2}, claim);
+    check(one.status == Status::Approximate && one.hits.size() == 1 && one.hits[0].binding.unit.value() == 9,
+          "centroid scoring lost the cancellation residual before probe selection");
+}
+
 void run() {
     using Status = ivf::PrIvfReadStatus;
     const auto data = fixture();
     const auto claim = observe(data);
     const auto payload = ivf::freeze_pr_ivf_reference(data);
-    const auto digest = sha256(payload);
+    const auto digest = digest_bytes(payload);
+    const ivf::PrIvfDigest v1_wire_digest{
+        0xf6, 0x4f, 0x69, 0xdc, 0x27, 0xe2, 0xf4, 0x01, 0xda, 0x81, 0x18, 0xb6, 0x7a, 0x6b, 0x4b, 0x7a,
+        0x29, 0x4e, 0xf6, 0x73, 0x53, 0x5d, 0x58, 0x3e, 0xc3, 0xeb, 0x78, 0x6d, 0x9a, 0x19, 0xdf, 0xd5};
+    check(payload.size() == 778 && digest == v1_wire_digest, "binary transport changed v1 wire bytes");
     check(payload == ivf::freeze_pr_ivf_reference(data), "unstable frozen bytes");
     auto active = [&] {
         FixtureFile file;
-        file.write(payload);
+        file.write(view(payload));
         const auto read = file.read(payload.size());
-        return ivf::PrIvfReferenceGeneration::reopen(read, read.size(), digest, data.descriptor, claim);
+        return ivf::PrIvfReferenceGeneration::reopen(view(read), read.size(), digest, data.descriptor, claim);
     }();
     const ivf::PrIvfWorkLimits exact{3, 6, 5};
     for(const auto& query : std::vector<std::vector<float>>{{1, 0}, {0, 1}, {-1, 0}, {1, 1}, {0, 0}, {2, -3}}) {
         const auto expected = oracle(data, query);
         for(const auto k : {1U, 2U, 5U, 6U}) {
-            const auto result = active.search(query, 3, k, exact, claim);
+            const auto result = active.search(Embedding{query}, 3, k, exact, claim);
             check(result.status == Status::ExhaustiveInGeneration && result.centroids_scored == 3 &&
                   result.postings_visited == 6 && result.candidates_scored == 5,
                   "full probe did not charge duplicates or deduplicate scoring");
@@ -149,72 +190,82 @@ void run() {
             }
         }
     }
-    const auto missed_leader = active.search({1, 0}, 1, 1, exact, claim);
+    const auto missed_leader = active.search({{1, 0}}, 1, 1, exact, claim);
     check(missed_leader.status == Status::Approximate && missed_leader.hits.size() == 1 &&
           missed_leader.hits.front().binding.unit.value() == 10 && oracle(data, {1, 0})[0].first == 2,
           "limited probe lost the independently known missed leader");
-    const auto centroid_tie = active.search({1, 1}, 1, 1, exact, claim);
+    const auto centroid_tie = active.search({{1, 1}}, 1, 1, exact, claim);
     check(centroid_tie.status == Status::Approximate && centroid_tie.hits.size() == 1 &&
           centroid_tie.hits.front().binding.unit.value() == 10, "centroid tie did not choose smaller cell ID");
-    const auto empty_probe = active.search({-1, 0}, 1, 1, exact, claim);
+    const auto empty_probe = active.search({{-1, 0}}, 1, 1, exact, claim);
     check(empty_probe.status == Status::Approximate && empty_probe.hits.empty() &&
           empty_probe.postings_visited == 0, "empty selected cell was not an approximate empty");
+    auto expanded = data;
+    expanded.rows.push_back(row(1, {1, 0}));
+    const auto generation_only = active.search({{1, 0}}, 3, 1, exact, observe(expanded));
+    check(generation_only.status == Status::ExhaustiveInGeneration && generation_only.hits.size() == 1 &&
+          generation_only.hits[0].binding.unit.value() == 2 && oracle(expanded, {1, 0})[0].first == 1,
+          "full probing was confused with coverage of an expanded canonical population");
 
     const ivf::PrIvfIsCurrent no_metadata_read = [](const auto&, const auto&) -> bool {
         throw std::runtime_error("budget refusal reached canonical row checks");
     };
     for(const auto& limits : {ivf::PrIvfWorkLimits{2, 6, 5}, ivf::PrIvfWorkLimits{3, 5, 5},
                               ivf::PrIvfWorkLimits{3, 6, 4}}) {
-        const auto result = active.search({1, 0}, 3, 1, limits, no_metadata_read);
+        const auto result = active.search({{1, 0}}, 3, 1, limits, no_metadata_read);
         check(result.status == Status::BudgetExceeded && result.hits.empty() && result.candidates_scored == 0 &&
               result.centroids_scored <= limits.centroids && result.postings_visited <= limits.postings,
               "work cap leaked a partial hit or charged more than the cap");
     }
     refuse("nonfinite", [&] {
-        static_cast<void>(active.search({1, std::numeric_limits<float>::infinity()}, 3, 1, exact, claim));
+        static_cast<void>(active.search({{1, std::numeric_limits<float>::infinity()}}, 3, 1, exact, claim));
     });
 
     auto stale = data;
     // Validate even a nonwinning row that would not survive top-1.
     stale.rows[3].binding.projection.derivation_generation++;
-    const auto stale_result = active.search({1, 0}, 3, 1, exact, observe(stale));
+    const auto stale_result = active.search({{1, 0}}, 3, 1, exact, observe(stale));
     check(stale_result.status == Status::StaleBinding && stale_result.candidates_scored == 0 &&
           stale_result.hits.empty(), "same-ID wrong projection was not refused");
     auto replaced_source = data;
     replaced_source.rows[0].binding.source_sha256 = sha256("changed same-generation bytes");
     refuse("stale", [&] {
         active = ivf::PrIvfReferenceGeneration::reopen(
-            payload, payload.size(), digest, data.descriptor, observe(replaced_source));
+            view(payload), payload.size(), digest, data.descriptor, observe(replaced_source));
     });
-    check(active.search({1, 0}, 3, 1, exact, claim).hits.size() == 1,
+    check(active.search({{1, 0}}, 3, 1, exact, claim).hits.size() == 1,
           "failed replacement displaced the prior selectable generation");
 
     auto changed = payload;
     changed.back() ^= 1;
     refuse("digest", [&] {
         static_cast<void>(ivf::PrIvfReferenceGeneration::reopen(
-            changed, changed.size(), digest, data.descriptor, claim));
+            view(changed), changed.size(), digest, data.descriptor, claim));
     });
-    changed = payload.substr(0, payload.size() - 4);
+    changed.resize(payload.size() - 4);
     refuse("truncated", [&] {
         static_cast<void>(ivf::PrIvfReferenceGeneration::reopen(
-            changed, changed.size(), sha256(changed), data.descriptor, claim));
+            view(changed), changed.size(), digest_bytes(changed), data.descriptor, claim));
     });
     changed = payload;
     changed[0] ^= 1;
     refuse("profile", [&] {
         static_cast<void>(ivf::PrIvfReferenceGeneration::reopen(
-            changed, changed.size(), sha256(changed), data.descriptor, claim));
+            view(changed), changed.size(), digest_bytes(changed), data.descriptor, claim));
     });
     refuse("byte budget", [&] {
         static_cast<void>(ivf::PrIvfReferenceGeneration::reopen(
-            payload, payload.size() - 1, digest, data.descriptor, claim));
+            view(payload), payload.size() - 1, digest, data.descriptor, claim));
+    });
+    refuse("nonempty binary payload", [&] {
+        static_cast<void>(ivf::PrIvfReferenceGeneration::reopen(
+            {nullptr, payload.size()}, payload.size(), digest, data.descriptor, claim));
     });
     auto different_space = data.descriptor;
     different_space.model = "not-the-declared-model";
     refuse("descriptor", [&] {
         static_cast<void>(ivf::PrIvfReferenceGeneration::reopen(
-            payload, payload.size(), digest, different_space, claim));
+            view(payload), payload.size(), digest, different_space, claim));
     });
 
     auto malformed = data;
@@ -236,10 +287,11 @@ void run() {
     const auto next_payload = ivf::freeze_pr_ivf_reference(next);
     auto pinned = active;
     active = ivf::PrIvfReferenceGeneration::reopen(
-        next_payload, next_payload.size(), sha256(next_payload), next.descriptor, observe(next));
-    check(pinned.search({1, 0}, 1, 1, exact, claim).hits.front().binding.unit.value() == 10 &&
-          active.search({1, 0}, 1, 1, exact, observe(next)).hits.front().binding.unit.value() == 2,
+        view(next_payload), next_payload.size(), digest_bytes(next_payload), next.descriptor, observe(next));
+    check(pinned.search({{1, 0}}, 1, 1, exact, claim).hits.front().binding.unit.value() == 10 &&
+          active.search({{1, 0}}, 1, 1, exact, observe(next)).hits.front().binding.unit.value() == 2,
           "replacement and pinned generations did not remain independent");
+    check_cancellation();
 }
 
 } // namespace

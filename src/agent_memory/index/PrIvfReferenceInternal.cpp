@@ -1,8 +1,10 @@
 #include "PrIvfReferenceInternal.hpp"
+#include "ExactNumericalPrimitivesInternal.hpp"
 
 #include <agent_memory/domain/Sha256.hpp>
 
 #include <algorithm>
+#include <cfenv>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -36,14 +38,17 @@ bool valid_field(std::string_view value) {
     return !value.empty() && value.size() <= kMaxField && value.find('\0') == value.npos;
 }
 
-double norm(const std::vector<float>& values, std::size_t dimension) {
-    require(values.size() == dimension, "PR-IVF vector dimension differs");
-    double sum = 0.0;
-    for(const double value : values) {
+void require_fp_environment() {
+    volatile float subnormal = std::numeric_limits<float>::denorm_min();
+    require(std::fegetround() == FE_TONEAREST && static_cast<double>(subnormal) != 0.0,
+            "PR-IVF requires nearest rounding and FP32 subnormal inputs");
+}
+
+void validate_embedding(const Embedding& embedding, std::size_t dimension) {
+    require(embedding.values.size() == dimension, "PR-IVF vector dimension differs");
+    for(const auto value : embedding.values) {
         require(std::isfinite(value), "PR-IVF vector contains a nonfinite value");
-        sum += value * value;
     }
-    return std::sqrt(sum);
 }
 
 void validate(const PrIvfDataset& data) {
@@ -59,12 +64,14 @@ void validate(const PrIvfDataset& data) {
         require(!b.unit.empty() && ids.insert(b.unit.value()).second, "invalid or duplicate PR-IVF unit ID");
         require(is_valid_projection_version(b.projection) && valid_field(b.projection.derivation_fingerprint) &&
                 valid_field(b.resource.value()) && b.resource_generation > 0, "malformed PR-IVF revision binding");
-        static_cast<void>(norm(row.original, d.dimension));
+        validate_embedding(row.original, d.dimension);
     }
     std::vector<bool> covered(data.rows.size(), false);
     std::size_t remaining = kMaxPostings;
     for(const auto& cell : data.cells) {
-        require(norm(cell.centroid, d.dimension) > 0.0, "zero PR-IVF centroid");
+        validate_embedding(cell.centroid, d.dimension);
+        require(std::any_of(cell.centroid.values.begin(), cell.centroid.values.end(),
+                            [](float value) { return value != 0.0F; }), "zero PR-IVF centroid");
         require(cell.ordinals.size() <= remaining, "too many PR-IVF postings");
         remaining -= cell.ordinals.size();
         std::vector<bool> seen(data.rows.size(), false);
@@ -78,21 +85,21 @@ void validate(const PrIvfDataset& data) {
 }
 
 template<class UInt>
-void write_int(std::string& out, UInt value) {
+void write_int(ByteBuffer& out, UInt value) {
     static_assert(std::is_unsigned<UInt>::value);
     for(std::size_t i = 0; i < sizeof(UInt); ++i) {
-        out.push_back(static_cast<char>(value & 0xffU));
+        out.push_back(static_cast<std::uint8_t>(value & 0xffU));
         value >>= 8U;
     }
 }
 
-void write_field(std::string& out, std::string_view value) {
+void write_field(ByteBuffer& out, std::string_view value) {
     write_int(out, static_cast<std::uint32_t>(value.size()));
-    out.append(value.data(), value.size());
+    out.insert(out.end(), value.begin(), value.end());
 }
 
-void write_vector(std::string& out, const std::vector<float>& values) {
-    for(const auto value : values) {
+void write_vector(ByteBuffer& out, const Embedding& embedding) {
+    for(const auto value : embedding.values) {
         std::uint32_t bits{};
         std::memcpy(&bits, &value, sizeof(bits));
         write_int(out, bits);
@@ -127,10 +134,10 @@ public:
         return std::string(take(length));
     }
 
-    std::vector<float> vector(std::size_t dimension) {
+    Embedding vector(std::size_t dimension) {
         require(dimension <= m_bytes.size() / sizeof(float), "truncated PR-IVF FP32 vector");
-        std::vector<float> result(dimension);
-        for(auto& coord : result) {
+        Embedding result{std::vector<float>(dimension)};
+        for(auto& coord : result.values) {
             const auto bits = number();
             std::memcpy(&coord, &bits, sizeof(coord));
         }
@@ -138,6 +145,7 @@ public:
     }
 
     bool empty() const noexcept { return m_bytes.empty(); }
+    std::size_t remaining() const noexcept { return m_bytes.size(); }
 
 private:
     std::string_view m_bytes;
@@ -149,17 +157,12 @@ struct Scored final {
     double score;
 };
 
-double cosine(const std::vector<float>& query, double query_norm, const std::vector<float>& vector) {
-    // The full bounded FP32 input range and its squared norm fit binary64.
-    // No claim of mathematical order for arbitrarily close computed scores.
-    double dot = 0.0;
-    double squares = 0.0;
-    for(std::size_t i = 0; i < vector.size(); ++i) {
-        const double value = vector[i];
-        dot += static_cast<double>(query[i]) * value;
-        squares += value * value;
-    }
-    return query_norm == 0.0 || squares == 0.0 ? 0.0 : dot / (query_norm * std::sqrt(squares));
+double cosine(const Embedding& query, double query_norm, const Embedding& vector) {
+    const auto row_norm = stable_l2_norm(vector);
+    // Both bounded FP32 norms and their product fit binary64. No claim
+    // of mathematical order for arbitrarily close computed scores.
+    return query_norm == 0.0 || row_norm == 0.0 ? 0.0
+        : compensated_dot_product(query, vector) / (query_norm * row_norm);
 }
 
 bool better(const Scored& lhs, const Scored& rhs) {
@@ -168,10 +171,10 @@ bool better(const Scored& lhs, const Scored& rhs) {
 
 } // namespace
 
-std::string freeze_pr_ivf_reference(const PrIvfDataset& dataset) {
+ByteBuffer freeze_pr_ivf_reference(const PrIvfDataset& dataset) {
     validate(dataset);
     const auto& d = dataset.descriptor;
-    std::string bytes(kProfile);
+    ByteBuffer bytes(kProfile.begin(), kProfile.end());
     write_field(bytes, d.generation);
     write_field(bytes, d.scope.value());
     write_field(bytes, d.model);
@@ -188,7 +191,7 @@ std::string freeze_pr_ivf_reference(const PrIvfDataset& dataset) {
         write_field(bytes, b.projection.derivation_fingerprint);
         write_field(bytes, b.resource.value());
         write_int(bytes, b.resource_generation);
-        bytes.append(reinterpret_cast<const char*>(b.source_sha256.data()), b.source_sha256.size());
+        bytes.insert(bytes.end(), b.source_sha256.begin(), b.source_sha256.end());
         write_vector(bytes, row.original);
     }
     for(const auto& cell : dataset.cells) {
@@ -203,13 +206,15 @@ PrIvfReferenceGeneration::PrIvfReferenceGeneration(PrIvfDataset dataset)
     : m_dataset(std::move(dataset)) {}
 
 PrIvfReferenceGeneration PrIvfReferenceGeneration::reopen(
-    std::string_view bytes, std::size_t max_bytes, const PrIvfDigest& expected_digest,
+    ByteView bytes, std::size_t max_bytes, const PrIvfDigest& expected_digest,
     const PrIvfDescriptor& expected, const PrIvfIsCurrent& is_current
 ) {
     require(static_cast<bool>(is_current), "PR-IVF canonical observation required");
-    require(bytes.size() <= std::min(max_bytes, kMaxBytes), "PR-IVF byte budget exceeded");
-    require(sha256(bytes) == expected_digest, "PR-IVF payload digest mismatch");
-    Reader in(bytes);
+    require(bytes.size <= std::min(max_bytes, kMaxBytes), "PR-IVF byte budget exceeded");
+    require(bytes.data && bytes.size > 0, "PR-IVF requires a nonempty binary payload");
+    const std::string_view encoded(reinterpret_cast<const char*>(bytes.data), bytes.size);
+    require(sha256(encoded) == expected_digest, "PR-IVF payload digest mismatch");
+    Reader in(encoded);
     require(in.take(kProfile.size()) == kProfile, "incompatible PR-IVF profile");
     PrIvfDataset dataset{{in.field(), ScopeId{in.field()}, in.field(), in.field(), in.number()}, {}, {}};
     const auto& d = dataset.descriptor;
@@ -220,6 +225,11 @@ PrIvfReferenceGeneration PrIvfReferenceGeneration::reopen(
     const auto rows = in.number();
     const auto cells = in.number();
     require(rows > 0 && rows <= kMaxRows && cells > 0 && cells <= kMaxCells, "invalid PR-IVF sidecar counts");
+    const auto coordinates = static_cast<std::size_t>(d.dimension) * sizeof(float);
+    constexpr auto binding_min_bytes = 5U * sizeof(std::uint64_t) +
+        2U * (sizeof(std::uint32_t) + 1U) + PrIvfDigest{}.size();
+    require(rows * (binding_min_bytes + coordinates) + cells * (coordinates + sizeof(std::uint32_t))
+                <= in.remaining(), "truncated PR-IVF declared sidecars");
     dataset.rows.reserve(rows);
     dataset.cells.reserve(cells);
     for(std::uint32_t i = 0; i < rows; ++i) {
@@ -236,6 +246,7 @@ PrIvfReferenceGeneration PrIvfReferenceGeneration::reopen(
         PrIvfCell cell{in.vector(d.dimension), {}};
         const auto postings = in.number();
         require(postings <= remaining, "too many PR-IVF postings");
+        require(postings <= in.remaining() / sizeof(std::uint32_t), "truncated PR-IVF posting list");
         remaining -= postings;
         cell.ordinals.reserve(postings);
         for(std::uint32_t j = 0; j < postings; ++j) cell.ordinals.push_back(in.number());
@@ -250,14 +261,16 @@ PrIvfReferenceGeneration PrIvfReferenceGeneration::reopen(
 }
 
 PrIvfRead PrIvfReferenceGeneration::search(
-    const std::vector<float>& query, std::size_t probes, std::size_t limit,
+    const Embedding& query, std::size_t probes, std::size_t limit,
     PrIvfWorkLimits budgets, const PrIvfIsCurrent& is_current
 ) const {
     require(static_cast<bool>(is_current), "PR-IVF canonical observation required");
     require(probes > 0 && probes <= m_dataset.cells.size() && limit > 0, "invalid PR-IVF query limits");
-    const auto query_norm = norm(query, m_dataset.descriptor.dimension);
+    require_fp_environment();
+    validate_embedding(query, m_dataset.descriptor.dimension);
     PrIvfRead result{PrIvfReadStatus::BudgetExceeded, 0, 0, 0, {}};
     if(m_dataset.cells.size() > budgets.centroids) return result;
+    const auto query_norm = stable_l2_norm(query);
 
     std::vector<Scored> ranked_cells;
     ranked_cells.reserve(m_dataset.cells.size());

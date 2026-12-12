@@ -61,3 +61,26 @@ needs a real canonical corpus, owning operation snapshot, bounded
 authorization and CAS verification, a reviewed persistence owner, and
 interruption/reopen qualification. No production route, installed API,
 historical artifact, quality claim or default changes here.
+
+## 2026-12-12 corrective: shared cosine and binary boundary
+
+The #768 candidate now reuses the scaled norm and compensated dot from
+[#769](https://github.com/LimiNode/agent-memory-cpp/pull/769) for both centroid
+selection and rerank. It keeps numeric IDs as tie breakers for computed
+scores. The 3D cancellation control uses `FLT_MAX` and a signed unit residual:
+the positive and negative scores must retain their signs and relative
+accuracy, and the positive centroid must win the single-probe tie that an
+uncompensated sum creates.
+
+Freeze returns `ByteBuffer`; reopen consumes `ByteView` without owning input
+bytes. A 778-byte independently encoded v1 fixture has SHA-256
+`f64f69dc27e2f401da8118b67a6b4b7a294ef673535d583ec3eb786d9a19dfd5`
+before and after the API change. Wire framing is unchanged; numeric scores
+are intentionally corrected. Null nonempty input, over-budget input and
+truncated declared arrays fail before their corresponding decode or
+allocation.
+
+The expanded-population control inserts a strictly smaller numeric ID tied
+for first at the canonical layer, without replacing the generation. The
+all-probe query still returns `ExhaustiveInGeneration` and misses that leader.
+No generation-local check can promote this to current-universe completeness.
