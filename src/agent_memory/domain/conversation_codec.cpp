@@ -1,4 +1,5 @@
 #include "conversation_codec.hpp"
+#include "ExternalObjectRefEncodingInternal.hpp"
 
 #include <limits>
 #include <utility>
@@ -65,9 +66,7 @@ public:
     }
     void raw(std::string_view bytes) { raw(view(bytes)); }
     void blob(ByteView bytes, std::size_t maximum) {
-        if(bytes.size > maximum) reject(ConversationCodecCode::ResourceLimit);
-        m_budget.charge(bytes.size, 1);
-        integer(bytes.size, 4);
+        blob_prefix(bytes.size, maximum);
         raw(bytes);
     }
     void blob(std::string_view bytes, std::size_t maximum) { blob(view(bytes), maximum); }
@@ -78,12 +77,22 @@ public:
     }
     void opaque(ByteView bytes) { m_budget.charge(bytes.size, 0); raw(bytes); }
     void external(const ExternalObjectRef& ref) {
-        // One bounded AMXR temporary at a time in both preflight and emission.
+        if(!m_output) {
+            const auto size = detail::checked_external_object_ref_size(ref);
+            blob_prefix(size, kMaxExternalObjectRefBytes);
+            add(size);
+            return;
+        }
         const auto bytes = serialize_external_object_ref_bytes(ref);
         blob(ByteView{bytes.data(), bytes.size()}, kMaxExternalObjectRefBytes);
     }
     void presence(bool present) { integer(present ? 1 : 0, 1); }
 private:
+    void blob_prefix(std::size_t size, std::size_t maximum) {
+        if(size > maximum) reject(ConversationCodecCode::ResourceLimit);
+        m_budget.charge(size, 1);
+        integer(size, 4);
+    }
     void add(std::size_t count) {
         if(count > m_limits.max_frame_bytes - m_size) reject(ConversationCodecCode::ResourceLimit);
         m_size += count;
