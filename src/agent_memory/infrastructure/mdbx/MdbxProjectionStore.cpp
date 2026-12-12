@@ -119,13 +119,15 @@ SearchProjection deserialize(std::string_view payload) {
     projection.body = read_string(payload, position);
     projection.code = read_string(payload, position);
     const auto tag_count = read_u64(payload, position);
-    if(tag_count > 1'000'000) throw std::runtime_error("projection tag list is too large");
+    if(tag_count > 1'000'000 || tag_count > (payload.size() - position) / 2U)
+        throw std::runtime_error("projection tag list is too large");
     projection.tags.reserve(static_cast<std::size_t>(tag_count));
     for(std::uint64_t i = 0; i < tag_count; ++i) {
         projection.tags.push_back(read_string(payload, position));
     }
     const auto symbol_count = read_u64(payload, position);
-    if(symbol_count > 1'000'000) throw std::runtime_error("projection symbol list is too large");
+    if(symbol_count > 1'000'000 || symbol_count > (payload.size() - position) / 2U)
+        throw std::runtime_error("projection symbol list is too large");
     projection.symbols.reserve(static_cast<std::size_t>(symbol_count));
     for(std::uint64_t i = 0; i < symbol_count; ++i) {
         projection.symbols.push_back(read_string(payload, position));
@@ -288,6 +290,22 @@ bool MdbxProjectionStore::delete_revision(
     const bool removed = m_impl->projections.erase(key, txn);
     txn.commit();
     return removed;
+}
+
+std::optional<SearchProjection> MdbxProjectionStore::find_revision_in_transaction(
+    const ScopeId& scope, KnowledgeUnitId unit, ProjectionKind kind, std::uint64_t revision,
+    const mdbxc::Transaction& txn, std::size_t max_payload_bytes) const {
+    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0)
+        throw std::invalid_argument("invalid exact projection identity");
+    auto key = projection_prefix(scope, unit);
+    append_u64(key, static_cast<std::uint16_t>(kind));
+    append_u64(key, revision);
+    const auto value = m_impl->projections.find(key, txn);
+    if(!value) return std::nullopt;
+    if(value->size() > max_payload_bytes) throw std::runtime_error("projection exceeds exact read budget");
+    auto projection = deserialize(*value);
+    if(projection_key(projection) != key) throw std::runtime_error("search projection key and payload identity mismatch");
+    return projection;
 }
 
 } // namespace agent_memory

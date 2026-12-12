@@ -142,6 +142,11 @@ target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memor
 add_test(NAME agent_memory_durable_record_store_test COMMAND agent_memory_durable_record_store_test)
 set_tests_properties(agent_memory_durable_record_store_test PROPERTIES TIMEOUT 30)
 
+add_executable(agent_memory_exact_source_publication_fixture storage/exact_source_publication_fixture.cpp)
+target_link_libraries(agent_memory_exact_source_publication_fixture PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_exact_source_publication_fixture COMMAND agent_memory_exact_source_publication_fixture)
+set_tests_properties(agent_memory_exact_source_publication_fixture PROPERTIES TIMEOUT 30)
+
 add_executable(agent_memory_conversation_store_revision_test storage/conversation_store_revision_test.cpp)
 target_link_libraries(agent_memory_conversation_store_revision_test PRIVATE agent_memory::agent_memory)
 add_test(NAME agent_memory_conversation_store_revision_test COMMAND agent_memory_conversation_store_revision_test)
@@ -1294,6 +1299,14 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_projection_store_test
         COMMAND agent_memory_mdbx_projection_store_test
     )
+
+    add_executable(agent_memory_mdbx_conversation_episode_memory_test
+        infrastructure/mdbx/mdbx_conversation_episode_memory_test.cpp)
+    target_link_libraries(agent_memory_mdbx_conversation_episode_memory_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_conversation_episode_memory_test
+        COMMAND agent_memory_mdbx_conversation_episode_memory_test)
+    set_tests_properties(agent_memory_mdbx_conversation_episode_memory_test PROPERTIES TIMEOUT 30)
 
     add_executable(agent_memory_mdbx_derived_publication_store_test
         infrastructure/mdbx/mdbx_derived_publication_store_test.cpp

@@ -21,6 +21,7 @@ namespace {
 
 constexpr std::string_view kPayloadVersion = "agent_memory.derived_publication.v1";
 constexpr std::string_view kFencedPayloadVersion = "agent_memory.derived_publication.v2";
+constexpr std::string_view kDirectManifestVersion = "agent_memory.derived_publication.v3";
 constexpr std::string_view kKeyPrefix = "derived_publication:";
 constexpr std::uint8_t kActiveMarker = 1;
 constexpr std::uint64_t kMaxInputs = 1'000'000;
@@ -30,6 +31,9 @@ constexpr std::size_t kMaxBodyBytes = 16U * 1024U * 1024U;
 constexpr std::size_t kMaxManifestBytes = 16U * 1024U * 1024U;
 constexpr std::size_t kMaxFrontierBytes = 1U * 1024U * 1024U;
 constexpr std::size_t kMaxSourceDigestBytes = 4U * 1024U;
+constexpr std::size_t kMaxDirectInputs = 256;
+constexpr std::size_t kMaxDirectBindingBytes = 4096;
+constexpr std::size_t kMaxDirectProfileBytes = 128;
 constexpr std::size_t kMaxMarkerBytes = 256;
 constexpr std::size_t kMaxSerializedBytes = 32U * 1024U * 1024U;
 
@@ -124,16 +128,28 @@ void validate_input(const DerivedPublicationInput& input) {
         throw std::invalid_argument("derived publication input is incomplete");
 }
 
+void validate_direct(const DerivedDirectEvidence& evidence) {
+    if(evidence.recipe_id.empty() || evidence.recipe_id.size() > kMaxDirectProfileBytes ||
+       evidence.ordered_inputs.empty() || evidence.ordered_inputs.size() > kMaxDirectInputs)
+        throw std::invalid_argument("invalid exact-source publication recipe or input count");
+    for(const auto& input : evidence.ordered_inputs) {
+        if(input.source_profile.empty() || input.source_profile.size() > kMaxDirectProfileBytes ||
+           input.binding.empty() || input.binding.size() > kMaxDirectBindingBytes)
+            throw std::invalid_argument("invalid exact-source publication binding");
+    }
+}
+
 void validate_request(const DerivedPublicationRequest& request, bool require_body = true) {
     if(request.scope_id.empty() || request.publication_id.empty() || request.output_revision == 0 ||
        request.generation == 0 || (require_body && request.body.empty()) || !is_valid_projection_kind(request.kind) ||
-       request.kind == ProjectionKind::Original || request.inputs.empty() ||
+       request.kind == ProjectionKind::Original || request.inputs.empty() != request.direct_evidence.has_value() ||
        request.inputs.size() > kMaxInputs || request.dependency_frontier.empty() ||
        request.scope_id.value().size() > kMaxScopeBytes ||
        request.publication_id.size() > kMaxPublicationIdBytes ||
        request.dependency_frontier.size() > kMaxFrontierBytes ||
        request.body.size() > kMaxBodyBytes)
         throw std::invalid_argument("invalid derived publication request");
+    if(request.direct_evidence) validate_direct(*request.direct_evidence);
     for(const auto& input : request.inputs) {
         validate_input(input);
         if(input.source_digest.size() > kMaxSourceDigestBytes)
@@ -154,7 +170,7 @@ bool add_encoded_string_size(std::size_t& total, std::string_view value) {
 
 std::size_t estimate_manifest_size(const DerivedPublicationRequest& request) {
     std::size_t total = 0;
-    if(!add_encoded_string_size(total, kPayloadVersion) ||
+    if(!add_encoded_string_size(total, request.direct_evidence ? kDirectManifestVersion : kPayloadVersion) ||
        !add_encoded_string_size(total, request.scope_id.value()) ||
        !add_encoded_string_size(total, request.publication_id) ||
        !add_size(total, 8U * 3U) || // kind, output revision and generation
@@ -166,6 +182,17 @@ std::size_t estimate_manifest_size(const DerivedPublicationRequest& request) {
         if(!add_size(total, 8U * 3U) || !add_encoded_string_size(total, input.source_digest))
             throw std::invalid_argument("derived publication manifest size overflows");
     }
+    if(request.direct_evidence) {
+        const auto& direct = *request.direct_evidence;
+        if(!add_encoded_string_size(total, direct.recipe_id))
+            throw std::invalid_argument("derived publication recipe size overflows");
+        for(const auto& input : direct.ordered_inputs) {
+            const std::string_view binding{reinterpret_cast<const char*>(input.binding.data()), input.binding.size()};
+            if(!add_encoded_string_size(total, input.source_profile) || !add_encoded_string_size(total, binding) ||
+               !add_size(total, input.evidence_sha256.size()))
+                throw std::invalid_argument("derived publication direct evidence size overflows");
+        }
+    }
     if(total > kMaxManifestBytes)
         throw std::invalid_argument("derived publication manifest exceeds its byte budget");
     return total;
@@ -176,7 +203,7 @@ std::string serialize_manifest(const DerivedPublicationRequest& request,
     const auto estimated_size = estimate_manifest_size(request);
     std::string payload;
     payload.reserve(estimated_size);
-    append_string(payload, kPayloadVersion);
+    append_string(payload, request.direct_evidence ? kDirectManifestVersion : kPayloadVersion);
     append_string(payload, request.scope_id.value());
     append_string(payload, request.publication_id);
     append_u64(payload, static_cast<std::uint16_t>(request.kind));
@@ -184,12 +211,23 @@ std::string serialize_manifest(const DerivedPublicationRequest& request,
     append_u64(payload, request.generation);
     append_string(payload, request.dependency_frontier);
     append_digest(payload, body_digest);
-    append_u64(payload, request.inputs.size());
-    for(const auto& input : request.inputs) {
-        append_u64(payload, input.unit_id.value());
-        append_u64(payload, input.unit_revision);
-        append_u64(payload, input.source_generation);
-        append_string(payload, input.source_digest);
+    if(request.direct_evidence) {
+        const auto& direct = *request.direct_evidence;
+        append_u64(payload, direct.ordered_inputs.size());
+        append_string(payload, direct.recipe_id);
+        for(const auto& input : direct.ordered_inputs) {
+            append_string(payload, input.source_profile);
+            append_string(payload, {reinterpret_cast<const char*>(input.binding.data()), input.binding.size()});
+            append_digest(payload, input.evidence_sha256);
+        }
+    } else {
+        append_u64(payload, request.inputs.size());
+        for(const auto& input : request.inputs) {
+            append_u64(payload, input.unit_id.value());
+            append_u64(payload, input.unit_revision);
+            append_u64(payload, input.source_generation);
+            append_string(payload, input.source_digest);
+        }
     }
     if(payload.size() != estimated_size || payload.size() > kMaxManifestBytes)
         throw std::invalid_argument("derived publication manifest exceeds its byte budget");
@@ -201,7 +239,9 @@ DerivedPublicationRequest deserialize_manifest(std::string_view payload,
     std::size_t position = 0;
     if(payload.size() > kMaxManifestBytes)
         throw std::runtime_error("derived publication manifest exceeds its byte budget");
-    if(read_string(payload, position, kPayloadVersion.size(), "payload version") != kPayloadVersion)
+    const auto version = read_string(payload, position, kPayloadVersion.size(), "payload version");
+    const bool direct = version == kDirectManifestVersion;
+    if(!direct && version != kPayloadVersion)
         throw std::runtime_error("unsupported derived publication payload version");
     DerivedPublicationRequest request;
     request.scope_id = ScopeId{read_string(payload, position, kMaxScopeBytes, "scope")};
@@ -215,16 +255,29 @@ DerivedPublicationRequest deserialize_manifest(std::string_view payload,
     request.dependency_frontier = read_string(payload, position, kMaxFrontierBytes, "dependency frontier");
     body_digest = read_digest(payload, position);
     const auto count = read_u64(payload, position);
-    if(count == 0 || count > kMaxInputs) throw std::runtime_error("derived publication input list is invalid");
-    request.inputs.reserve(static_cast<std::size_t>(count));
-    for(std::uint64_t i = 0; i < count; ++i) {
-        DerivedPublicationInput input;
-        input.unit_id = KnowledgeUnitId{read_u64(payload, position)};
-        input.unit_revision = read_u64(payload, position);
-        input.source_generation = read_u64(payload, position);
-        input.source_digest = read_string(payload, position, kMaxSourceDigestBytes, "source digest");
-        validate_input(input);
-        request.inputs.push_back(std::move(input));
+    if(count == 0 || count > (direct ? kMaxDirectInputs : kMaxInputs))
+        throw std::runtime_error("derived publication input list is invalid");
+    if(direct) {
+        auto& evidence = request.direct_evidence.emplace();
+        evidence.recipe_id = read_string(payload, position, kMaxDirectProfileBytes, "recipe");
+        evidence.ordered_inputs.reserve(static_cast<std::size_t>(count));
+        for(std::uint64_t i = 0; i < count; ++i) {
+            auto profile = read_string(payload, position, kMaxDirectProfileBytes, "source profile");
+            const auto binding = read_string(payload, position, kMaxDirectBindingBytes, "source binding");
+            evidence.ordered_inputs.push_back({std::move(profile), ByteBuffer(binding.begin(), binding.end()),
+                read_digest(payload, position)});
+        }
+    } else {
+        request.inputs.reserve(static_cast<std::size_t>(count));
+        for(std::uint64_t i = 0; i < count; ++i) {
+            DerivedPublicationInput input;
+            input.unit_id = KnowledgeUnitId{read_u64(payload, position)};
+            input.unit_revision = read_u64(payload, position);
+            input.source_generation = read_u64(payload, position);
+            input.source_digest = read_string(payload, position, kMaxSourceDigestBytes, "source digest");
+            validate_input(input);
+            request.inputs.push_back(std::move(input));
+        }
     }
     if(position != payload.size()) throw std::runtime_error("derived publication manifest has trailing bytes");
     validate_request(request, false);
@@ -339,6 +392,8 @@ public:
             auto request = deserialize_manifest(*manifest, body_digest);
             request.body = *body;
             validate_request(request);
+            if(fenced && request.direct_evidence)
+                throw std::runtime_error("direct evidence cannot claim fenced unit admission");
             if(body_digest != sha256(*body) || request.publication_id != publication_id)
                 throw std::runtime_error("derived publication body identity mismatch");
             if(request.scope_id != access_scope)
@@ -519,8 +574,35 @@ DerivedPublicationReadResult MdbxDerivedPublicationStore::read(
     txn.commit();
     if(stored.status != DerivedPublicationReadStatus::StoredMatch || !stored.publication)
         return stored;
-    if(stored.publication->request.dependency_frontier != current_dependency_frontier ||
+    if(stored.publication->request.direct_evidence ||
+       stored.publication->request.dependency_frontier != current_dependency_frontier ||
        !same_inputs(stored.publication->request.inputs, current_inputs))
+        return {DerivedPublicationReadStatus::StoredMismatch, std::nullopt};
+    return stored;
+}
+
+DerivedPublicationReadResult MdbxDerivedPublicationStore::read_direct(
+    const ScopeId& access_scope,
+    const std::string& publication_id,
+    const DerivedDirectEvidence& expected,
+    const std::string& expected_dependency_frontier
+) const {
+    validate_direct(expected);
+    if(expected_dependency_frontier.empty() || expected_dependency_frontier.size() > kMaxFrontierBytes)
+        throw std::invalid_argument("invalid direct publication frontier");
+    auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto stored = read_in_transaction(access_scope, publication_id, txn);
+    txn.commit();
+    if(stored.status != DerivedPublicationReadStatus::StoredMatch || !stored.publication) return stored;
+    const auto& req = stored.publication->request;
+    const auto same = [](const auto& a, const auto& b) {
+        return a.source_profile == b.source_profile && a.binding == b.binding &&
+               a.evidence_sha256 == b.evidence_sha256;
+    };
+    if(!req.direct_evidence || req.dependency_frontier != expected_dependency_frontier ||
+       req.direct_evidence->recipe_id != expected.recipe_id ||
+       !std::equal(req.direct_evidence->ordered_inputs.begin(), req.direct_evidence->ordered_inputs.end(),
+                   expected.ordered_inputs.begin(), expected.ordered_inputs.end(), same))
         return {DerivedPublicationReadStatus::StoredMismatch, std::nullopt};
     return stored;
 }

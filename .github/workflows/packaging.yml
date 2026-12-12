@@ -215,10 +215,12 @@ jobs:
             cmake -S (Join-Path $repo 'packaging/consumers/mdbx-installed') -B $relocatedBuild -G Ninja `
               -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath"
             if ($LASTEXITCODE -ne 0) { throw 'Relocated MDBX configure failed' }
-            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer --parallel
+            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer agent_memory_conversation_episode_installed_consumer --parallel
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation build failed' }
             & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
+            & (Join-Path $relocatedBuild 'agent_memory_conversation_episode_installed_consumer')
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated ConversationEpisode completion fixture failed' }
           } finally {
             Move-Item -LiteralPath $relocatedPrefix -Destination $packagePrefix
           }
