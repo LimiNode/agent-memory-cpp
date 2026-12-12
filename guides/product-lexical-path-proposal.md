@@ -88,7 +88,8 @@ it is not a certificate of exhaustive admitted top-K. Do not reinterpret legacy
 enums or counters (`admitted_count` counts freshness). The product entry point
 needs an approved mapping to the existing query/route completion vocabulary;
 if the current DTO cannot express a safe outcome, that is a blocker, not a
-reason to return a successful empty response. No new status enum is proposed.
+reason to return a successful empty response. The bounded reference uses its
+own small route response below, without extending the existing core enums.
 
 Eligibility changes candidate membership, not the BM25 population. Scope-local
 active-snapshot N/DF/length may be used only when the host explicitly allows
@@ -130,8 +131,7 @@ empty. No formal GitHub `APPROVED`, activation or Phase 1 closure is inferred.
 
 No signature is frozen by this table. Prefer internal/optional MDBX overloads;
 do not introduce generic `ITransaction`, a public executor framework or another
-coordinator. Confirm result/completion and installed-consumer compatibility
-before selecting the facade entry-point shape.
+coordinator.
 
 The operation owns the transaction on its creating thread and holds context,
 stores, tokenizer and borrowed evidence alive until reads finish. Readers,
@@ -145,6 +145,67 @@ posting visits, candidate/authority reads, source opens, decoded/verified bytes,
 refill rounds and total time/work together. Repeated terms consume actual work.
 Budget/cancellation must release the transaction and return the approved explicit
 non-complete outcome. No unbounded external call while holding an MDBX snapshot.
+
+### Bounded BM25 reference implementation
+
+`MdbxKb0RetrievalFacade::retrieve_product_bm25` is a separate, explicit opt-in
+entry point. It neither changes the legacy trace/retrieval routes nor creates
+an authority provider. A trusted local host supplies the exact scope/descriptor,
+namespace, subject, audience, approved query and limit, and grants through T1.
+The host must authenticate the subject and keep those grants immutable for the
+operation. The local monotonic deadline bounds their lifetime; it cannot turn a
+copied revocable decision into an immutable approval. Only exact authorized
+unit/projection/source/range bindings enter the candidate accumulator.
+
+The reference admits only Original with StandardTokenizer and the existing
+`original@1`, `standard-v1`, `lowercase-v1` lexical identity. It refuses filters,
+embedding queries and a zero requested result count. The caller must publish
+the selected persistent lexical index separately; Raw Markdown ingestion does
+not activate or populate this derived route. T0 independently censuses the
+primary Chunk envelopes and confirms current Original body and manifest
+evidence for every Active row.
+Unproved Active rows, tokenless inputs and missing or mismatched lexical
+publication refuse the operation. Non-active rows do not rank; their primary
+storage still consumes census budget. Strict B1 decodes the flat value once,
+matches the complete normalized publication, and builds only requested
+postings. Strict B0 remains an independent control, not a preliminary replay.
+
+The ceiling is 128 primary rows, 256 KiB primary payload, 4 KiB query and 32
+terms, 256 KiB flat payload, 8,192 expected token occurrences and up to 8,192
+constructed and visited postings each. Point projection, unit and manifest
+reads have fixed 64 KiB limits and manifest checks are capped at 32 records per
+read. At most 16 candidates are admitted; at most 16 CAS attempts and 8 MiB
+of whole-object verification can produce at most 256 KiB of owned bytes.
+Lowered budgets never permit fallback or partial success. These are bounds
+on the stated work, not a heap or latency SLA.
+
+After T0, CAS verification retains the whole ranked window privately. T1
+requires the same MDBX environment and unchanged native revision before the
+operation releases final top-K. The product response carries only unit IDs and
+verified bytes; scores, provenance details, counters and raw diagnostics are
+not emitted. Typed query, authority, budget, publication/frontier and source
+refusals all carry an empty hit list; an independently covered genuine miss
+may return empty `Complete`. Hosts requiring revocation or side-channel
+isolation must not use this profile.
+
+The [public C++17 consumer](../packaging/consumers/common/mdbx_kb0_product_bm25_consumer.cpp)
+imports a real fixture, closes its writer, reopens the store, and exercises the
+same route from normal and relocated package prefixes. Its `--measure` mode
+times only full facade calls (authority checks, primary census, publication
+matching, scoring, admission, CAS and T1); import, reopen, validation of the
+returned hit and CSV formatting are outside the timed interval. After the
+initial correctness call and four warmups, it emits 50 raw samples for one
+fixed Chunk, one fixed query and `K=1`.
+
+Two Windows x64 GNU 15.2 Release repetitions on that fixture yielded nearest-
+rank p50/p95 of 2.55/44.67 ms with a compiler running and 4.05/316.02 ms
+without one visible at start. The unstable upper tail is observational only:
+these are repeated samples, not independent workload coverage or a
+performance comparison. The raw local CSV files are
+`full-facade-concurrent-smoke.csv` (SHA-256 `21d86d7607e1415548db78d2879d46e9c3b07f00d794f62cddb1f847d83b74f3`)
+and `full-facade-no-compiler-visible.csv` (SHA-256 `fa3eb96642621e375849ed6e3be6c38ba775e59801bb9d5873c9d78c4f80d364`).
+No matched full-route B0/B1 performance claim follows. Runtime cancellation,
+high-load coverage/race qualification, and dynamic host policy remain open.
 
 ## Fail-closed acceptance matrix
 

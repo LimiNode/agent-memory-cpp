@@ -64,6 +64,7 @@ public:
     void set_candidate_hook_for_testing(std::function<void()> hook);
 
 private:
+    friend class MdbxKb0RetrievalFacade;
     std::shared_ptr<MdbxStorageContext> m_context;
     ScopeId m_scope_id;
     ITokenizer* m_tokenizer;
