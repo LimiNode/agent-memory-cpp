@@ -1,5 +1,6 @@
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStoreInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
 #include "exact_generation_fixture.hpp"
 
@@ -8,6 +9,8 @@
 #include <cstdlib>
 #include <future>
 #include <limits>
+#include <map>
+#include <set>
 #include <system_error>
 #include <utility>
 
@@ -110,6 +113,88 @@ void check_generation_budget(const std::shared_ptr<MdbxStorageContext>& context,
     rows.insert_or_assign(keys[2], original[2]);
     expect(read(bytes).generation_payload_bytes == bytes, "budget controls changed restored generation accounting");
 }
+
+void check_expected_population(const std::filesystem::path& path, const ExactIndexSpaceDescriptor& d) {
+    auto context = MdbxStorageContext::open((path / "population.mdbx").string());
+    const auto cas = path / "population-cas";
+    create(context, cas);
+    import(context, cas, d.scope_id, "resource:c", "# Gamma\n\nIndependent current source.\n");
+    const auto all = ids(context, d.scope_id);
+    expect(all.size() == 3, "expected three current members for population comparison");
+
+    MdbxExactIndexGenerationStore store(context, "test");
+    store.begin("selected", d, 2);
+    store.append("selected", {{all[0], 1, {10, 0}}, {all[1], 1, {1, 0}}});
+    store.complete("selected");
+    store.activate("selected", d);
+
+    MdbxKnowledgeUnitStoreOptions unit_options;
+    unit_options.context = context;
+    MdbxKnowledgeUnitStore units(unit_options);
+    MdbxProjectionStoreOptions projection_options;
+    projection_options.context = context;
+    MdbxProjectionStore projections(projection_options);
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto revision = mdbx_txn_id(read.handle());
+    std::array<KnowledgeUnitEnvelope, 3> current;
+    std::array<SearchProjection, 3> originals;
+    for(std::size_t i = 0; i < all.size(); ++i) {
+        current[i] = units.find_in_transaction(all[i], read).value();
+        const auto values = projections.list_in_transaction(d.scope_id, all[i], read, ProjectionKind::Original);
+        expect(values.size() == 1, "expected one independently obtained Original per member");
+        originals[i] = values.front();
+    }
+
+    using Population = std::map<KnowledgeUnitId, MdbxExactDotExpectedMember>;
+    const auto member = [&](std::size_t i) { return MdbxExactDotExpectedMember{current[i], originals[i]}; };
+    // The fixture declares a two-member semantic population, not the whole
+    // alpha scope. The independently obtained third row is the replacement control.
+    const Population expected{{all[0], member(0)}, {all[1], member(1)}};
+    const std::set<KnowledgeUnitId> only_second{all[1]};
+    const MdbxExactDotPopulationLimits limits{test_generation_budget, 64U * 1024U, d.dimensions};
+    const auto score = [&](const Population& population, const std::set<KnowledgeUnitId>& allowed,
+                           MdbxExactDotPopulationLimits budget) {
+        return MdbxExactDotReadAccess::capture_population(
+            store, read, "agent_memory", d, {1, 0}, population, allowed, budget);
+    };
+    const auto result = score(expected, only_second, limits);
+    ++controls;
+    expect(result.generation_id == "selected" && result.retained_count == 2 &&
+               result.binding_input_bytes > 0 && result.scored_coordinates == 2 && result.hits.size() == 1 &&
+               result.hits.front().unit == all[1] && result.hits.front().score == 1,
+           "denied leader was scored, spent the score budget, or changed the winning hit");
+    rejects_generation_budget([&] { (void)score(expected, {all[0], all[1]}, limits); });
+    const Population expanded{{all[0], member(0)}, {all[1], member(1)}, {all[2], member(2)}};
+    rejects(IndexGenerationFailure::Incomplete, [&] { (void)score(expanded, only_second, limits); });
+    const Population wrong_member{{all[2], member(2)}, {all[1], member(1)}};
+    rejects(IndexGenerationFailure::Incomplete, [&] { (void)score(wrong_member, only_second, limits); });
+    rejects(IndexGenerationFailure::Incomplete, [&] { (void)score(wrong_member, {}, limits); });
+    rejects(IndexGenerationFailure::InvalidInput, [&] { (void)score(expected, {all[2]}, limits); });
+    auto changed = current[0];
+    changed.sources.front().uri += "?other-edition";
+    const Population wrong_binding{{all[0], {changed, originals[0]}}, {all[1], member(1)}};
+    rejects(IndexGenerationFailure::StaleBinding, [&] { (void)score(wrong_binding, only_second, limits); });
+    rejects(IndexGenerationFailure::Incompatible, [&] {
+        (void)MdbxExactDotReadAccess::capture_population(
+            store, read, "other_prefix", d, {1, 0}, expected, only_second, limits);
+    });
+
+    auto less = limits;
+    less.generation_payload_bytes = result.generation_payload_bytes - 1;
+    rejects_generation_budget([&] { (void)score(expected, only_second, less); });
+    less = limits;
+    less.binding_input_bytes = result.binding_input_bytes - 1;
+    rejects_generation_budget([&] { (void)score(expected, only_second, less); });
+    less.binding_input_bytes = result.binding_input_bytes;
+    less.score_coordinates = 0;
+    rejects_generation_budget([&] { (void)score(expected, only_second, less); });
+    const auto no_eligible = score(expected, {}, less);
+    ++controls;
+    expect(no_eligible.retained_count == 2 && no_eligible.scored_coordinates == 0 &&
+               no_eligible.hits.empty() && mdbx_txn_id(read.handle()) == revision,
+           "an empty eligible set did not preserve the checked population or supplied snapshot");
+    read.commit();
+}
 } // namespace
 
 int main() try {
@@ -119,6 +204,7 @@ int main() try {
     const auto db = path / "knowledge.mdbx", cas = path / "cas";
     const auto allow = [](const KnowledgeUnitEnvelope&) { return true; };
     const auto d = descriptor();
+    check_expected_population(path, d);
     std::optional<ExactIndexGenerationSnapshot> pinned;
     KnowledgeUnitId a, b;
     std::string canonical;

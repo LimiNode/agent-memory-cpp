@@ -21,6 +21,7 @@ namespace agent_memory {
 namespace {
 using Failure = IndexGenerationFailure;
 constexpr std::size_t max_binding_bytes = 65536;
+constexpr std::size_t max_generation_rows = 1024;
 constexpr std::size_t max_generation_id_bytes = 128;
 constexpr std::size_t max_space_text_bytes = 256;
 constexpr std::size_t max_profile_text_bytes = 64;
@@ -187,7 +188,8 @@ Row decode_row(std::string_view value, const ExactIndexSpaceDescriptor& d) {
 std::pair<std::size_t, std::size_t> decode_counts(std::string_view payload) {
     Reader reader(payload);
     const auto expected = reader.number(), actual = reader.number(); reader.end();
-    if(expected == 0 || expected > 1024 || actual > expected) fail(Failure::Corrupt, "invalid build counts");
+    if(expected == 0 || expected > max_generation_rows || actual > expected)
+        fail(Failure::Corrupt, "invalid build counts");
     return {static_cast<std::size_t>(expected), static_cast<std::size_t>(actual)};
 }
 
@@ -219,6 +221,64 @@ void sort_hits(std::vector<ExactIndexHit>& hits) {
     std::sort(hits.begin(), hits.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
         return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
     });
+}
+
+double score_row(const std::vector<float>& query, const Row& row, bool dot) {
+    double score = 0;
+    for(std::size_t i = 0; i < query.size(); ++i) {
+        const double a = query[i], b = row.input.values[i];
+        score += dot ? a * b : -(a - b) * (a - b);
+    }
+    return score;
+}
+
+MDBX_txn* require_dot_read(
+    MDBX_env* environment, const mdbxc::Transaction& txn,
+    const ExactIndexSpaceDescriptor& expected
+) {
+    const auto handle = txn.handle();
+    const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0 ||
+       mdbx_txn_env(handle) != environment || mdbx_txn_id(handle) == 0) {
+        fail(Failure::InvalidInput, "capture requires an active read-only transaction from the exact index environment");
+    }
+    if(expected.metric != "dot") fail(Failure::Incompatible, "capture requires the exact dot descriptor");
+    return handle;
+}
+
+void check_expected_binding(
+    const Row& row, const MdbxExactDotExpectedMember& member,
+    const ExactIndexSpaceDescriptor& space, std::size_t& bytes_left
+) {
+    const auto& unit = member.unit;
+    const auto& projection = member.original;
+    if(unit.id != row.input.unit_id || unit.revision != row.input.unit_revision ||
+       unit.scope_id != space.scope_id || unit.kind != KnowledgeUnitKind::Chunk ||
+       unit.lifecycle_state != KnowledgeUnitLifecycleState::Active || unit.sources.size() != 1 ||
+       projection.scope_id != unit.scope_id || projection.unit_id != unit.id ||
+       projection.kind != space.projection_kind || projection.version.unit_revision_at_build != unit.revision ||
+       projection.version.projection_revision != unit.revision || projection.version.derivation_generation != 1) {
+        fail(Failure::StaleBinding, "retained row disagrees with the expected canonical identity");
+    }
+    const auto& source = unit.sources.front();
+    if(source.reference_mode != SourceReferenceMode::RevisionBoundQuote || !source.resource_revision)
+        fail(Failure::StaleBinding, "expected canonical member has no exact source revision");
+    const auto charge = [&bytes_left](std::size_t size) {
+        if(size > bytes_left)
+            throw MdbxExactDotReadBudgetExceeded("exact dot population exceeds its binding input byte budget");
+        bytes_left -= size;
+    };
+    for(const auto size : {unit.scope_id.value().size(), projection.scope_id.value().size(), unit.primary_text.size(),
+                           source.resource_id.value().size(), source.resource_revision->resource_id.value().size(),
+                           source.uri.size(), source.preview.size(), projection.version.derivation_fingerprint.size(),
+                           projection.body.size()}) {
+        charge(size);
+    }
+    if(projection.version.derivation_fingerprint != "m0.original.primary_text.v1" ||
+       projection.body != unit.primary_text || !is_valid_search_projection(projection) ||
+       !is_valid_source_ref_summary(source) || binding_for(unit, projection) != row.binding) {
+        fail(Failure::StaleBinding, "retained row disagrees with the expected canonical binding");
+    }
 }
 } // namespace
 
@@ -369,11 +429,7 @@ public:
         for(const auto& row : data.rows) {
             auto evidence = current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
             if(!evidence || evidence->second != row.binding || (authorize && !(*authorize)(evidence->first))) continue;
-            double score = 0;
-            for(std::size_t i = 0; i < vector.size(); ++i) {
-                const double a = vector[i], b = row.input.values[i];
-                score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
-            }
+            const auto score = score_row(vector, row, data.descriptor.metric == "dot");
             result.push_back(ExactIndexHit{std::move(evidence->first), score});
         }
         return result;
@@ -402,7 +458,7 @@ MdbxExactIndexGenerationStore::~MdbxExactIndexGenerationStore() = default;
 
 void MdbxExactIndexGenerationStore::begin(const std::string& generation, const ExactIndexSpaceDescriptor& d,
                                          std::size_t expected_count) {
-    if(generation.empty() || expected_count == 0 || expected_count > 1024)
+    if(generation.empty() || expected_count == 0 || expected_count > max_generation_rows)
         fail(Failure::InvalidInput, "invalid generation identity or cardinality");
     const auto encoded = encode_descriptor(d);
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
@@ -492,13 +548,7 @@ MdbxExactDotCapture MdbxExactDotReadAccess::capture(
     const ExactIndexSpaceDescriptor& expected, const std::vector<float>& vector,
     std::size_t max_generation_payload_bytes) {
     const auto& impl = *store.m_impl;
-    const auto handle = txn.handle();
-    const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
-    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0 ||
-       mdbx_txn_env(handle) != impl.context->connection()->env_handle() || mdbx_txn_id(handle) == 0) {
-        fail(Failure::InvalidInput, "capture requires an active read-only transaction from the exact index environment");
-    }
-    if(expected.metric != "dot") fail(Failure::Incompatible, "capture requires the exact dot descriptor");
+    const auto handle = require_dot_read(impl.context->connection()->env_handle(), txn, expected);
     const auto encoded = encode_descriptor(expected);
     validate_vector(vector, expected);
     BoundedGenerationRead read(handle, impl.table.dbi_name(), max_generation_payload_bytes);
@@ -506,6 +556,54 @@ MdbxExactDotCapture MdbxExactDotReadAccess::capture(
     auto hits = impl.score_current(*data, vector, txn, nullptr);
     sort_hits(hits);
     return {std::move(data->generation), std::move(data->frontier), data->rows.size(), read.charged(), std::move(hits)};
+}
+
+MdbxExactDotPopulationCapture MdbxExactDotReadAccess::capture_population(
+    const MdbxExactIndexGenerationStore& store, const mdbxc::Transaction& txn,
+    std::string_view table_prefix, const ExactIndexSpaceDescriptor& expected, const std::vector<float>& vector,
+    const std::map<KnowledgeUnitId, MdbxExactDotExpectedMember>& population,
+    const std::set<KnowledgeUnitId>& eligible, MdbxExactDotPopulationLimits limits
+) {
+    const auto& impl = *store.m_impl;
+    const auto handle = require_dot_read(impl.context->connection()->env_handle(), txn, expected);
+    if(table_prefix != impl.prefix)
+        fail(Failure::Incompatible, "exact dot population belongs to another namespace");
+    const auto encoded = encode_descriptor(expected);
+    validate_vector(vector, expected);
+    if(population.size() > max_generation_rows || eligible.size() > population.size())
+        fail(Failure::InvalidInput, "invalid exact dot population or eligible cardinality");
+    for(const auto id : eligible) {
+        if(population.find(id) == population.end())
+            fail(Failure::InvalidInput, "eligible member is outside the expected exact dot population");
+    }
+    if(eligible.size() > limits.score_coordinates / vector.size())
+        throw MdbxExactDotReadBudgetExceeded("exact dot population exceeds its scoring coordinate budget");
+
+    BoundedGenerationRead read(handle, impl.table.dbi_name(), limits.generation_payload_bytes);
+    const auto data = impl.load_selected(encoded, txn, read);
+    if(data->rows.size() != population.size())
+        fail(Failure::Incomplete, "retained generation does not cover the expected exact dot population");
+    auto binding_bytes_left = limits.binding_input_bytes;
+    for(const auto& row : data->rows) {
+        const auto member = population.find(row.input.unit_id);
+        if(member == population.end())
+            fail(Failure::Incomplete, "retained generation has an unexpected exact dot member");
+        check_expected_binding(row, member->second, data->descriptor, binding_bytes_left);
+    }
+
+    std::vector<MdbxExactDotPopulationHit> hits;
+    hits.reserve(eligible.size());
+    std::size_t scored_coordinates = 0;
+    for(const auto& row : data->rows) {
+        if(eligible.find(row.input.unit_id) == eligible.end()) continue;
+        scored_coordinates += vector.size();
+        hits.push_back({row.input.unit_id, score_row(vector, row, true)});
+    }
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) {
+        return a.score != b.score ? a.score > b.score : a.unit < b.unit;
+    });
+    return {std::move(data->generation), std::move(data->frontier), data->rows.size(), read.charged(),
+            limits.binding_input_bytes - binding_bytes_left, scored_coordinates, std::move(hits)};
 }
 
 void MdbxExactIndexGenerationStore::set_before_activation_commit_hook_for_testing(std::function<void()> hook) {
