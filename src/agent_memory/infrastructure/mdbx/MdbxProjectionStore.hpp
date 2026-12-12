@@ -7,6 +7,7 @@
 
 #include <agent_memory/storage/IProjectionStore.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -56,6 +57,12 @@ namespace agent_memory {
             const mdbxc::Transaction& transaction,
             std::optional<ProjectionKind> kind = std::nullopt
         ) const;
+
+        /// Reads an exact projection revision without enumerating other revisions.
+        /// Refuses to decode a serialized record exceeding the supplied byte ceiling.
+        [[nodiscard]] std::optional<SearchProjection> find_revision_in_transaction(
+            const ScopeId&, KnowledgeUnitId, ProjectionKind, std::uint64_t projection_revision,
+            const mdbxc::Transaction&, std::size_t max_payload_bytes) const;
 
         [[nodiscard]] bool delete_revision(
             const ScopeId& scope_id,
