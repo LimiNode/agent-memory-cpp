@@ -7,6 +7,7 @@ or quality parity; downstream packed scorers consume the frozen candidate IDs.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 from pathlib import Path
@@ -32,7 +33,9 @@ def sha256(path: Path) -> str:
 
 def bounded_document_scores(documents: np.memmap, candidates: np.ndarray,
                             query: np.ndarray, limit: int = MAX_RETAINED_CANDIDATES,
-                            chunk_rows: int = 16384) -> tuple[np.ndarray, np.ndarray]:
+                            chunk_rows: int = 16384, *,
+                            score_block: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None
+                            ) -> tuple[np.ndarray, np.ndarray]:
     """Score a posting union without materializing its full FP32 matrix."""
     if candidates.size == 0 or limit <= 0 or chunk_rows <= 0:
         raise ValueError("candidate and chunk limits must be positive")
@@ -41,8 +44,11 @@ def bounded_document_scores(documents: np.memmap, candidates: np.ndarray,
     for begin in range(0, candidates.size, chunk_rows):
         chunk_ids = candidates[begin:min(begin + chunk_rows, candidates.size)]
         values = np.asarray(documents[chunk_ids], dtype="float32").copy()
-        values /= np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-30)
-        scores = values @ query
+        if score_block is None:
+            values /= np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-30)
+            scores = values @ query
+        else:
+            scores = score_block(values, query)
         if not np.all(np.isfinite(scores)):
             raise RouteRefusal("nonfinite document score")
         take = min(limit, scores.size)

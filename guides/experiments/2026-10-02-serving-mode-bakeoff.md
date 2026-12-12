@@ -202,3 +202,15 @@ The existing `native_thq_ivf_bakeoff` and older IVF notes remain historical
 diagnostics because they use scalar/FP32 reranking and a different timing
 contract. They are useful for route hypotheses, not evidence for this matched
 codec matrix.
+
+### 2026-12-12 fixed-reduction diagnostic
+
+The audit replay additionally evaluates a row-local binary64 pairwise tree
+for dot product and squared norm. Pairings are fixed by the dimension, not
+tile size; scores round to FP32 after division. The 16,385 identical rows
+returned `[0,1]` with bits `[1031990564,1031990564]` at all three tile sizes.
+On one Windows NumPy 2.4.6 run, at tile 16,384, scoring the fixture took
+0.131 s versus 0.044 s with the historical reduction. These are single
+diagnostic samples, not stable latency estimates or a release recommendation.
+The existing route CLI, centroid computation, default reduction and
+historical receipts are unchanged. No historical quality loss is inferred.
