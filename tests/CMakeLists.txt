@@ -25,6 +25,7 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/index/SharedInt8ScoringInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -531,6 +532,9 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     add_test(NAME agent_memory_explicit_cosine_scorer_oracle
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/index/explicit_cosine_scorer_oracle.py"
             "$<TARGET_FILE:agent_memory_explicit_cosine_scorer_control>")
+    add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
+    target_link_libraries(agent_memory_shared_int8_scoring_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
 endif()
 
 add_executable(agent_memory_retrieval_contracts_test
