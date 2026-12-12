@@ -472,8 +472,6 @@ public:
     void finalize(const Intent& intent) {
         auto txn = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
         const auto pending = intents.find(intent.request.binding_id.value(), txn);
-        if(!pending || !same_intent(decode_intent(*pending), intent.request, intent.artifact))
-            throw std::runtime_error("artifact finalization no longer owns its original intent");
         const auto record = load_binding(intent.request.binding_id, txn);
         if(!record) throw std::runtime_error("cannot finalize missing artifact binding");
         if(record->artifact.id != intent.artifact.id ||
@@ -484,6 +482,18 @@ public:
            record->binding.original_name != intent.request.original_name ||
            record->binding.bound_at_ms != intent.request.bound_at_ms)
             throw std::runtime_error("artifact finalization binding no longer matches its intent");
+        // A second recovery worker may have finalized the exact same proposal
+        // after the first worker's snapshot. Treat that transition as an
+        // idempotent replay, but never accept a missing or different proposal.
+        if(!pending) {
+            if(record->receipt_finalized) {
+                txn.commit();
+                return;
+            }
+            throw std::runtime_error("artifact finalization no longer owns its original intent");
+        }
+        if(!same_intent(decode_intent(*pending), intent.request, intent.artifact))
+            throw std::runtime_error("artifact finalization no longer owns its original intent");
         receipts.insert_or_assign(intent.request.binding_id.value(), encode_receipt(*record), txn);
         intents.erase(intent.request.binding_id.value(), txn);
         txn.commit();
@@ -593,6 +603,11 @@ ArtifactCatalogResult MdbxArtifactCatalog::ingest(
         if(const auto pending = m_impl->intents.find(request.binding_id.value(), txn))
             pending_intent = decode_intent(*pending);
         if(existing) {
+            if(pending_intent && !Impl::same_intent(*pending_intent, request, artifact)) {
+                txn.rollback();
+                return failure(ArtifactCatalogStatus::Corrupt,
+                               "catalog binding has a conflicting pending intent");
+            }
             if(existing->artifact.id != artifact.id ||
                existing->binding.source_revision_id != request.source_revision_id ||
                existing->binding.role != request.role ||
