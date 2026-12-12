@@ -48,6 +48,11 @@ enum class ArtifactCatalogFaultPoint : std::uint8_t {
     BeforeRecoveryCatalogTransition
 };
 
+/// Synchronous, non-reentrant callback for diagnostics and fault testing.
+/// It must not access the invoking catalog, directly or indirectly.
+/// At `BeforeIntent`, the native MDBX write transaction is already held.
+/// At that point it must not open a write transaction or write by any route
+/// to the same MDBX environment, or wait for work that needs its writer.
 using ArtifactCatalogFaultInjector =
     std::function<void(ArtifactCatalogFaultPoint)>;
 
