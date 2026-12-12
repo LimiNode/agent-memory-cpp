@@ -152,28 +152,7 @@ jobs:
 
       - name: Build dependency packages
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $repo = (Get-Location).Path
-          $mdbxSource = Join-Path $repo 'external/libmdbx'
-          if (-not (Test-Path (Join-Path $mdbxSource 'CMakeLists.txt'))) {
-            throw "libmdbx submodule is not initialized: $mdbxSource"
-          }
-          $providerBuild = Join-Path $repo '.build/mdbx-provider'
-          $providerPrefix = Join-Path $repo '.build/mdbx-provider-prefix'
-          cmake -S (Join-Path $repo 'packaging/test-dependencies/mdbx-provider') -B $providerBuild -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release "-DMDBX_SOURCE_DIR=$mdbxSource"
-          cmake --build $providerBuild --target mdbx-static --parallel
-          cmake --install $providerBuild --prefix $providerPrefix
-
-          $containersBuild = Join-Path $repo '.build/mdbx-containers'
-          $containersPrefix = Join-Path $repo '.build/mdbx-containers-prefix'
-          cmake -S (Join-Path $repo 'external/mdbx-containers') -B $containersBuild -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$containersPrefix" `
-            "-DCMAKE_PREFIX_PATH=$providerPrefix" -DMDBXC_DEPS_MODE=SYSTEM `
-            -DMDBXC_BUILD_EXAMPLES=OFF -DMDBXC_BUILD_TESTS=OFF -DMDBXC_BUILD_BENCHMARKS=OFF -DMDBXC_USE_ASAN=OFF
-          cmake --build $containersBuild --parallel
-          cmake --install $containersBuild
+        run: ./packaging/test-dependencies/install-mdbx-providers.ps1
 
       - name: Build and verify installed MDBX package
         shell: pwsh
@@ -323,13 +302,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'JSON installed consumer failed' }
 
   zstd-installed-consumer:
-    name: Zstd installed consumer (ubuntu-latest)
+    name: Zstd installed consumer (ubuntu-latest, MDBX ${{ matrix.mdbx }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mdbx: ['OFF', 'ON']
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Build and install the pinned MDBX providers
+        if: matrix.mdbx == 'ON'
+        shell: pwsh
+        run: ./packaging/test-dependencies/install-mdbx-providers.ps1
 
       - name: Build and install the pinned Zstd provider
         shell: pwsh
@@ -350,33 +338,46 @@ jobs:
 
       - name: Build and verify the installed Zstd-enabled package
         shell: pwsh
+        env:
+          PACKAGE_MDBX: ${{ matrix.mdbx }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $repo = (Get-Location).Path
           $providerPrefix = Join-Path $repo '.build/zstd-provider-prefix'
+          $providers = @($providerPrefix)
+          if ($env:PACKAGE_MDBX -eq 'ON') {
+            $providers += (Join-Path $repo '.build/mdbx-containers-prefix')
+            $providers += (Join-Path $repo '.build/mdbx-provider-prefix')
+          }
           $packageBuild = Join-Path $repo '.build/packaging-zstd'
           $packagePrefix = Join-Path $repo '.build/packaging-prefix-zstd'
           cmake -S $repo -B $packageBuild -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DAGENT_MEMORY_ENABLE_MDBX=OFF -DAGENT_MEMORY_ENABLE_JSON=OFF `
+            "-DAGENT_MEMORY_ENABLE_MDBX=$env:PACKAGE_MDBX" -DAGENT_MEMORY_ENABLE_JSON=OFF `
             -DAGENT_MEMORY_ENABLE_ZSTD=ON -DAGENT_MEMORY_BUILD_TESTS=OFF `
             -DAGENT_MEMORY_BUILD_EXAMPLES=OFF -DAGENT_MEMORY_BUILD_BENCHMARKS=OFF `
             -DAGENT_MEMORY_BUILD_RESEARCH_TESTS=OFF
           cmake --build $packageBuild --parallel
           cmake --install $packageBuild --prefix $packagePrefix
 
+          $exportFiles = Get-ChildItem -Recurse $packagePrefix -File -Include '*.cmake'
+          $forbidden = $exportFiles | Select-String -Pattern '_deps|external/(libmdbx|mdbx-containers|zstd)|\.build/'
+          if ($forbidden) { throw 'installed package contains a source/build dependency path' }
+
           $consumerBuild = Join-Path $repo '.build/packaging-consumer-zstd'
-          $prefixPath = "$packagePrefix`;$providerPrefix"
+          $prefixPath = (@($packagePrefix) + $providers) -join ';'
           cmake -S (Join-Path $repo 'packaging/consumers/zstd-installed') -B $consumerBuild -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefixPath"
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefixPath" `
+            "-DAGENT_MEMORY_CONSUMER_EXPECT_MDBX=$env:PACKAGE_MDBX"
           cmake --build $consumerBuild --parallel
-          & (Join-Path $consumerBuild 'agent_memory_zstd_installed_consumer')
-          if ($LASTEXITCODE -ne 0) { throw 'Zstd installed consumer failed' }
+          ctest --test-dir $consumerBuild --output-on-failure --no-tests=error
 
           $relocatedPrefix = Join-Path $repo '.build/packaging-prefix-zstd-relocated'
-          Copy-Item -Recurse -Force $packagePrefix $relocatedPrefix
+          Move-Item -LiteralPath $packagePrefix -Destination $relocatedPrefix
           $relocatedBuild = Join-Path $repo '.build/packaging-consumer-zstd-relocated'
+          $relocatedPath = (@($relocatedPrefix) + $providers) -join ';'
           cmake -S (Join-Path $repo 'packaging/consumers/zstd-installed') -B $relocatedBuild -G Ninja `
-            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPrefix`;$providerPrefix"
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath" `
+            "-DAGENT_MEMORY_CONSUMER_EXPECT_MDBX=$env:PACKAGE_MDBX"
           cmake --build $relocatedBuild --parallel
-          & (Join-Path $relocatedBuild 'agent_memory_zstd_installed_consumer')
-          if ($LASTEXITCODE -ne 0) { throw 'Relocated Zstd installed consumer failed' }
+          ctest --test-dir $relocatedBuild --output-on-failure --no-tests=error
