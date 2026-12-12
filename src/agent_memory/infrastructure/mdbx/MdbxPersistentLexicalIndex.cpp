@@ -4,6 +4,7 @@
 
 #include "MdbxPersistentLexicalReadInternal.hpp"
 
+#include <agent_memory/lexical/FlatLexicalReplayInternal.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
@@ -399,7 +400,27 @@ void validate_descriptor_match(
     }
 }
 
+void validate_replay_header(const StoredState& state) {
+    // Decode has admitted row shape, limits, membership and dictionary
+    // bijection/high-water. Both replay paths require an Original, supported
+    // layout and the text order of the writer's exported dictionary.
+    if(state.descriptor.ref.projection_kind != ProjectionKind::Original) {
+        throw std::invalid_argument("flat lexical index supports only the Original projection");
+    }
+    const auto& layouts = state.descriptor.supported_posting_layout_versions;
+    if(std::find(layouts.begin(), layouts.end(), state.snapshot.posting_layout_version)
+            == layouts.end()) {
+        throw std::invalid_argument("unsupported lexical posting layout");
+    }
+    const auto& dictionary = state.token_dictionary;
+    if(!std::is_sorted(dictionary.begin(), dictionary.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; })) {
+        throw std::runtime_error("persistent lexical token dictionary failed replay validation");
+    }
+}
+
 FlatLexicalIndex rebuild_index(const StoredState& state) {
+    validate_replay_header(state);
     FlatLexicalIndex index{state.descriptor, state.snapshot.posting_layout_version};
     index.restore_token_dictionary_for_storage(
         state.token_dictionary, state.next_token_id);
@@ -428,6 +449,102 @@ LexicalReadFrontier make_frontier(const StoredState& state) {
         throw std::runtime_error("persistent lexical frontier failed admission");
     }
     return frontier;
+}
+
+mdbx_detail::SelectedPersistentLexicalView materialize_selected(
+    const StoredState& state,
+    const std::vector<Token>& query_terms,
+    std::size_t payload_bytes
+) {
+    validate_replay_header(state);
+    const auto& dictionary = state.token_dictionary;
+
+    mdbx_detail::SelectedPersistentLexicalView view;
+    view.frontier = make_frontier(state);
+    view.work.payload_bytes = payload_bytes;
+    view.work.decoded_rows = state.units.size();
+    std::map<std::string_view, std::size_t> slots;
+    std::vector<TokenId> ids;
+    for(const auto& term : query_terms) {
+        const auto found = std::lower_bound(dictionary.begin(), dictionary.end(),
+            std::string_view{term.text}, [](const auto& entry, std::string_view text) {
+                return std::string_view{entry.first} < text;
+            });
+        if(found != dictionary.end() && found->first == term.text &&
+                slots.emplace(found->first, ids.size()).second) {
+            ids.push_back(found->second);
+            view.token_ids.emplace(found->first, found->second);
+            view.terms.try_emplace(found->second);
+        }
+    }
+
+    std::map<KnowledgeUnitId, const FlatLexicalUnitInput*> seen;
+    std::vector<std::uint32_t> frequencies(ids.size());
+    std::vector<std::size_t> touched;
+    touched.reserve(ids.size());
+    for(const auto& unit : state.units) {
+        const auto length = static_cast<std::uint32_t>(unit.normalized_tokens.size());
+        view.work.decoded_tokens += length;
+        const auto inserted = seen.emplace(unit.unit_id, &unit);
+        if(!inserted.second) {
+            flat_lexical_detail::require_replay_noop(*inserted.first->second, unit);
+            continue;
+        }
+        // uint32 framing bounds per-unit TF by length and DF by row count.
+        // Total length and any CF (also off-query) are at most
+        // (2^32-1)^2 < UINT64_MAX, before the tighter configured limits.
+        // Replay starts generation at one and advances only on a new unit.
+        view.collection.total_token_count += length;
+        for(const auto& token : unit.normalized_tokens) {
+            const auto term = slots.find(token);
+            if(term == slots.end()) continue;
+            const auto slot = term->second;
+            if(frequencies[slot]++ == 0) touched.push_back(slot);
+        }
+        if(!touched.empty()) {
+            view.units.emplace(unit.unit_id, mdbx_detail::SelectedPersistentLexicalView::Unit{
+                unit.resource_id, unit.resource_generation, unit.unit_revision,
+                unit.projection_version, length});
+        }
+        for(const auto slot : touched) {
+            const auto id = ids[slot];
+            auto& term = view.terms.at(id);
+            const auto frequency = frequencies[slot];
+            if(!term.statistics) term.statistics = FlatLexicalTokenStats{id, 0, 0};
+            ++term.statistics->document_frequency;
+            term.statistics->collection_frequency += frequency;
+            term.postings.push_back({id, unit.unit_id, unit.resource_id,
+                unit.resource_generation, unit.projection_version, frequency});
+            ++view.work.postings_constructed;
+            frequencies[slot] = 0;
+        }
+        touched.clear();
+    }
+
+    view.collection.unit_count = seen.size();
+    for(auto& entry : view.terms) {
+        auto& postings = entry.second.postings;
+        std::sort(postings.begin(), postings.end(), [](const auto& a, const auto& b) {
+            return a.unit_id < b.unit_id;
+        });
+    }
+    return view;
+}
+
+MDBX_txn* require_lexical_read_transaction(
+    const MdbxStorageContext& context,
+    const mdbxc::Transaction& transaction
+) {
+    auto* handle = transaction.handle();
+    if(!handle || mdbx_txn_env(handle) != context.connection()->env_handle()) {
+        throw std::invalid_argument("lexical read transaction is inactive or belongs to another environment");
+    }
+    const auto flags = mdbx_txn_flags(handle);
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
+       (flags & MDBX_TXN_RDONLY) == 0) {
+        throw std::invalid_argument("lexical capture requires an active read-only transaction");
+    }
+    return handle;
 }
 
 } // namespace
@@ -483,7 +600,8 @@ public:
         return state;
     }
 
-    StoredState read_state_bounded(MDBX_txn* transaction) const {
+    StoredState read_state_bounded(MDBX_txn* transaction,
+                                   std::size_t* payload_bytes = nullptr) const {
         MDBX_dbi dbi;
         mdbxc::check_mdbx(mdbx_dbi_open(transaction, table.dbi_name().c_str(),
                                        MDBX_DB_DEFAULTS, &dbi),
@@ -496,6 +614,7 @@ public:
         mdbxc::check_mdbx(status, "Failed to retrieve persistent lexical state");
         // Check the mapped value size before decoding or allocating its rows.
         // No view into MDBX escapes this call.
+        if(payload_bytes) *payload_bytes = value.iov_len;
         return decode_state({static_cast<const char*>(value.iov_base), value.iov_len});
     }
 
@@ -777,16 +896,37 @@ mdbx_detail::OwnedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess
     const mdbxc::Transaction& transaction
 ) {
     auto& impl = *source.m_impl;
-    auto* handle = transaction.handle();
-    if(!handle || mdbx_txn_env(handle) != impl.context->connection()->env_handle()) {
-        throw std::invalid_argument("lexical read transaction is inactive or belongs to another environment");
-    }
-    const auto flags = mdbx_txn_flags(handle);
-    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
-       (flags & MDBX_TXN_RDONLY) == 0) {
-        throw std::invalid_argument("lexical capture requires an active read-only transaction");
-    }
+    auto* handle = require_lexical_read_transaction(*impl.context, transaction);
     return impl.materialize(impl.read_state_bounded(handle));
+}
+
+mdbx_detail::SelectedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess::capture_selected(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::vector<Token>& query_terms
+) {
+    auto& impl = *source.m_impl;
+    auto* handle = require_lexical_read_transaction(*impl.context, transaction);
+    std::size_t payload_bytes = 0;
+    const auto state = impl.read_state_bounded(handle, &payload_bytes);
+    auto view = materialize_selected(state, query_terms, payload_bytes);
+    const auto fault = std::exchange(impl.statistics_fault, FlatLexicalStatisticsFaultPoint::None);
+    if(fault == FlatLexicalStatisticsFaultPoint::None) return view;
+    const auto term = view.terms.find(impl.statistics_fault_token);
+    if(term != view.terms.end() && term->second.statistics) {
+        auto& value = term->second.statistics;
+        switch(fault) {
+        case FlatLexicalStatisticsFaultPoint::None: break;
+        case FlatLexicalStatisticsFaultPoint::RemoveTokenStatistics: value.reset(); break;
+        case FlatLexicalStatisticsFaultPoint::DocumentFrequencyTooHigh:
+            ++value->document_frequency;
+            break;
+        case FlatLexicalStatisticsFaultPoint::DocumentFrequencyTooLow:
+            --value->document_frequency;
+            break;
+        }
+    }
+    return view;
 }
 
 void MdbxPersistentLexicalIndex::set_failure_injection_for_testing(
