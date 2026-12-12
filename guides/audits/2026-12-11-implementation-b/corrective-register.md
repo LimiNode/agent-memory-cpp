@@ -23,26 +23,28 @@ original audit and does not close a finding merely because a PR exists.
 
 | Finding | Current disposition | Evidence / next gate |
 | --- | --- | --- |
-| CODE-101 — Raw Catalog prefix enumeration | **OPEN** | The audit reproducer finds a 255-byte binding by point read but not by revision enumeration. No corrective PR is integrated. Fix only compatible bytewise cursor bounds; test 254/255/256-byte IDs, adjacent revisions, reopen and ambiguity. |
-| CODE-103 — physical key geometry after intent | **OPEN** | The audit reproducer leaves an intent that prevents reopen on a 102-byte native key limit. Preflight every eventual key before intent, preserve old rows, and add exact-limit/limit+1 controls. Existing damaged intents need a separate owner-controlled recovery procedure. |
-| CODE-104 — competing Catalog reservation | **FIX_IMPLEMENTED (characterization only)** | #765 (`bd24cfb6`) reproduces the lost-intent ordering, but does not fix production code. Treat CODE-104 and #765 as one finding. Corrective implementation must compare the complete proposal inside the writer transaction and recheck finalization/recovery. |
-| CODE-202 — R1/R2 logical accounting | **FIX_IMPLEMENTED, not integrated** | R2 corrective branches add frontier/sequence conformance and publication-ordinal charge; the audit additionally identifies missing ordinal charge during admission and persisted retained-counter compatibility. Require one checked charge mechanism, independent 310/311/318/319 boundary oracle, and a fresh-only or explicitly versioned policy for old experimental journals. |
-| CODE-301 — retired lexical term | **FIX_IMPLEMENTED, not integrated** | #735 (`b54c1eb0`) contains the targeted retired-token fix and 38 successful/skipped hosted checks, but remains OPEN. Merge only after exact-head review; retain the mutant/retired-term controls. |
+| CODE-101 — Raw Catalog prefix enumeration | **FIX_IMPLEMENTED** | [#776](https://github.com/LimiNode/agent-memory-cpp/pull/776) `2b94cba8` replaces the range bound without changing key bytes. GNU Release catalog CTest 1/1; pin the full boundary/ambiguity/reopen matrix and rerun the independent audit control. |
+| CODE-103 — physical key geometry after intent | **FIX_IMPLEMENTED** | #776 preflights key sizes before reservation and exercises the 144-byte composite-key refusal. Exact-limit/limit+1 evidence and a diagnostic-only disposition for legacy intents remain acceptance items. |
+| CODE-104 — competing Catalog reservation | **FIX_IMPLEMENTED; acceptance open** | #765 (`bd24cfb6`) is characterization, not another finding. #776 fences reservation and recovery; the reviewed `2b94cba8` still compares a pending intent with the contender before checking saved binding consistency. A valid unfinalized publication must reject a different contender as Conflict, not Corrupt. Require full proposal checks at each transition, no silent cleanup of inconsistent rows, and interprocess inventory/no-CAS-mutation controls. |
+| CODE-202 — R1/R2 logical accounting | **OPEN for R2; R1 extraction tested** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) `e03b8e5a` adds shared accounting and the independent 310/311/318/319 control. R1 CTest 1/1; the isolated arithmetic-only trial passed 2/2 on fresh disposable R1/R2 fixtures and audited R2 failed at 311. The published PR does not change R2. Ask the owner whether to adopt fresh-only `AMDR0002` with unchanged refusal of `AMDR0001`; persisted retained-charge verification in recovery is open. |
+| CODE-301 — retired lexical term | **FIX_IMPLEMENTED** | #735 (`b54c1eb0`) contains the targeted retired-token fix and remains Draft, behind `main`. Search owns exact integration-tree review and the retired-term/corrupt-statistics controls. |
 
 ## P2/P3 findings with actionable status
 
 | Finding | Current disposition | Evidence / next gate |
 | --- | --- | --- |
-| CODE-003 — installed Zstd package closure | **OPEN** | Audit reproducer shows a Zstd-enabled installed consumer cannot resolve `zstd::libzstd_static` without an ambient package. Add a self-contained Zstd-enabled installed/relocated consumer or explicitly remove that profile from the advertised package. |
-| CODE-006 — AMCE/AMXR helper cleanup | **OPEN** | Local maintenance/REUSE finding; no corrective evidence recorded. Keep AMCE/AMXR wire and digest contracts unchanged. |
-| CODE-101/103/104 tests | **OPEN** | Existing tests do not cover the valid boundary, physical preflight or competing writer order. Corrective tests must fail on the original audited behavior and pass on the fix. |
-| CODE-102 — duplicate Raw CAS verification | **OPEN** | Audit counts two digest passes for full-body catalog reads. #745 supplies bounded binary primitives but does not by itself repair the catalog path. Preserve one complete verification and exact metadata semantics. |
-| CODE-105 — identity retirement reserve | **OPEN** | Audit reproduces allocation proportional to the whole namespace for one-document retirement. Remove only the unjustified global reserve; preserve staged matching, bounds and atomic retirement. |
-| CODE-106 — catalog fault test can skip injection | **OPEN** | The seven-stage test passes with the hook disabled. Require an observed fault point and a failing mutant; distinguish exception, process exit, native commit error and device failure. |
-| CODE-201 — R1 concurrency evidence | **OPEN** | Audit's deferred/sequential mutant still passes. Add phase evidence proving overlap, winner/Conflict and old-pin/new-cut behavior; do not infer a production race solely from this test gap. |
-| CODE-203 — D1 reconciliation budget | **OPEN / contract-dependent** | Per-operation limits are not an end-to-end reconciliation ceiling. Define aggregate work and evidence-unavailable behavior before claiming bounded recovery. |
+| CODE-001 — stack reconciliation | **OPEN** | R2, D1 and cohabitation candidates still have different dependency cuts. Qualify scoped prospective trees against current `main`; do not promote results from the historical adapter package to the current stack. |
+| CODE-002 — Current research oracle | **DEFERRED_WITH_REASON** | #716 must compare the same historical frontier and discriminate the exact refusal. Keep this in the Current research line. |
+| CODE-003 — installed Zstd package closure | **FIX_IMPLEMENTED** | [#778](https://github.com/LimiNode/agent-memory-cpp/pull/778) `f13535c9` resolves `zstd::libzstd_static`; the [Ubuntu installed and relocated consumer](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48905974061/job/150408868301) passed. This is profile-specific evidence, not an all-platform package guarantee or approval of the combined PR. |
+| CODE-004/005 — dead private helpers and AMCE/AMXR repeated work | **OPEN** | Keep cleanup and encode sizing separate from state-machine fixes; preserve wire and digest contracts. |
+| CODE-006 — repeated lexical postings work | **DEFERRED_WITH_REASON / owned by search line** | Track and qualify in the lexical writer, not in the AMCE/AMXR cleanup. |
+| CODE-102 — duplicate Raw CAS verification | **OPEN** | Audit counts two digest passes for full-body catalog reads. #770 adds exact-size verification using #745's existing read core. Coordinate reuse rather than a parallel CAS patch: load metadata once, check budgets, verify expected size and digest through one open, and move the owning result. Include valid empty blobs and both directions of catalog/file size mismatch; the legacy range read alone does not establish exact full size. |
+| CODE-105 — identity retirement reserve | **FIX_IMPLEMENTED** | [#774](https://github.com/LimiNode/agent-memory-cpp/pull/774) `3b5c5224` removes the namespace-wide reserve without changing staged matching or atomic retirement. GNU Release MDBX CTest 1/1; independent allocation control remains open. |
+| CODE-106 — catalog fault test can skip injection | **FIX_IMPLEMENTED; acceptance open** | #778 requires hook observation and interruption in the seven-stage loop. Complete dedicated-exception, pre-replay inventory and disabled-hook evidence on the corrected Catalog composition. Do not equate exception, process exit, native commit refusal and device failure. |
+| CODE-201 — R1 concurrency evidence | **FIX_IMPLEMENTED** | #778 adds a pending-writer witness, a watchdog and pre/post frontier checks. Local GNU Release passed; deferred-launch mutant failed. The published combined PR still has an MSVC Release failure in a separate importer diagnostic assertion. |
+| CODE-203 — D1 reconciliation budget | **FIX_IMPLEMENTED for receipt item admission** | [#779](https://github.com/LimiNode/agent-memory-cpp/pull/779) `1d669d02` preflights original receipt items. Default budget 64 admits 64; 65 is refused without mutating the journal unless explicitly configured. GNU Release CTest 1/1 with R2 `79e80fa2` and ADELIA `30a27a22`; old adapter fails the new control. Byte/work and aggregate guarantees, and current #747/#764 composition, are open. |
 | CODE-204 — Current repeated work | **DEFERRED_WITH_REASON** | Conversation Current remains a separate HOLD with unchanged serving gates. Do not restart the broad Current matrix without a concrete consumer and measured bottleneck. |
-| CODE-205 — R2 verification-only scans | **FIX_IMPLEMENTED in #762, not integrated** | `VerifyOnly` exists in the recovery candidate. Reuse it for strict prefix/guard paths only after measuring rows, decoded bytes, hashes, allocations and unchanged integrity coverage. |
+| CODE-205 — R2 verification-only scans | **FIX_IMPLEMENTED** | [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results. GNU Release MDBX CTest 2/2; large allocation requests fell from 536 KiB to 0 for the fixture's head/receipt paths. No speed or RSS claim; retest after R2 and recovery restack. |
 | CODE-302/303/304/305/306/307 — search/numerical research | **DEFERRED_WITH_REASON / owned by search line** | Existing researcher PRs #767–#773 own these experiments. Do not duplicate implementation in Runtime/Core corrective branches. Integrate only through their exact contracts and independent qualification. |
 
 ## Integration candidates and boundaries
@@ -60,6 +62,14 @@ original audit and does not close a finding merely because a PR exists.
   exact ordered bindings and replay evidence; it does not resolve source
   authority, establish Current, create a KnowledgeUnit or provide retrieval.
 
+At #778 `f13535c9`, the [MSVC Release MDBX job](https://github.com/LimiNode/agent-memory-cpp/actions/runs/48905974182/job/150408958841)
+checked out merge `24271ca3d17abb9e66810381ea647cd64bd60073`. The changed R1
+and Catalog tests passed; the only failure (123/124) was
+`agent_memory_mdbx_resource_importer_test`: `diagnostic compare timer did not
+record a comparison`. This is an assertion failure, not the historical #691
+process crash. Do not count it as #691 reproduction or resolution; #691
+remains `ROOT_CAUSE_UNKNOWN`.
+
 ## Required corrective order
 
 1. CODE-101/103/104 Catalog corrective implementation and independent
@@ -69,8 +79,8 @@ original audit and does not close a finding merely because a PR exists.
 4. CODE-003 installed Zstd package closure if that profile is in release
    scope; otherwise record the explicit exclusion.
 5. Requalify #747, #758/#760, #762 and #764 on the resulting exact tree.
-6. Merge #735 only after its exact-head checks and scoped review; do not
-   reimplement its search fix in this repository line.
+6. Prepare #735 for owner disposition after the exact integration-tree checks
+   and scoped review; do not reimplement its search fix in this repository line.
 
 No finding in this register authorizes migration, default activation, device
 durability claims or release. A green check proves only the property exercised
