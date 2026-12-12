@@ -84,3 +84,14 @@ The expanded-population control inserts a strictly smaller numeric ID tied
 for first at the canonical layer, without replacing the generation. The
 all-probe query still returns `ExhaustiveInGeneration` and misses that leader.
 No generation-local check can promote this to current-universe completeness.
+
+A separate offline fitted check freezes two normalized centroids built from
+groups `[(1,0),(2,1)]` and `[(1,3),(0,1)]`: sum independently unit-normalized
+rows per group, normalize the sum, round each coordinate to binary32. The
+indexed row `(9,10)` and three queries are held out of the fit. Reopen the
+binary generation and require all-probe rank/score agreement with the
+independent exhaustive cosine oracle on every query. A single cell finds the
+same leader on `(4,1)` and `(1,4)`, but deliberately misses the full-search
+leader `(9,10)` on query `(10,9)`. The narrower request remains approximate.
+This solves a small train/freeze/live-query conformance case; the historical
+centroid bytes are not reproduced and corpus quality is unmeasured.

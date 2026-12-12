@@ -155,6 +155,44 @@ void check_cancellation() {
           "centroid scoring lost the cancellation residual before probe selection");
 }
 
+void check_frozen_training_fixture() {
+    using Status = ivf::PrIvfReadStatus;
+    // Frozen once by independently normalizing two training groups, summing
+    // unit rows and then normalizing each centroid. The fifth indexed row
+    // (ordinal 2) and all three search queries are held out of training.
+    const ivf::PrIvfDataset data{{"offline-centroid-fit-v1", ScopeId{"scope"}, "fixture-2d", "spherical-means-v1", 2},
+        {row(10, {1, 0}), row(9, {2, 1}), row(2, {9, 10}), row(50, {0, 1}), row(100, {1, 3})},
+        {{{{0.9732490181922913F, 0.22975291311740875F}}, {0, 1}},
+         {{{0.16018223762512207F, 0.9870874285697937F}}, {2, 3, 4}}}};
+    const auto claim = observe(data);
+    const auto input = ivf::freeze_pr_ivf_reference(data);
+    const auto expected = digest_bytes(input);
+    FixtureFile disk;
+    disk.write(view(input));
+    const auto copy = disk.read(input.size());
+    const auto generation = ivf::PrIvfReferenceGeneration::reopen(
+        view(copy), input.size(), expected, data.descriptor, claim);
+    const std::array<Embedding, 3> queries{Embedding{{4, 1}}, Embedding{{1, 4}}, Embedding{{10, 9}}};
+    const std::array<std::uint64_t, 3> approx_winners{9, 100, 9};
+    const std::array<std::size_t, 3> visits{2, 3, 2};
+    for(std::size_t i = 0; i < queries.size(); ++i) {
+        const auto expected_rank = oracle(data, queries[i].values);
+        const auto full = generation.search(queries[i], 2, 5, {2, 5, 5}, claim);
+        const auto partial = generation.search(queries[i], 1, 1, {2, 5, 5}, claim);
+        check(full.status == Status::ExhaustiveInGeneration && full.hits.size() == expected_rank.size(),
+              "frozen fitted generation failed exhaustive control");
+        for(std::size_t j = 0; j < full.hits.size(); ++j) {
+            check(full.hits[j].binding.unit.value() == expected_rank[j].first &&
+                  std::abs(full.hits[j].score - expected_rank[j].second) < 1e-14L,
+                  "frozen fitted generation disagrees with exhaustive cosine oracle");
+        }
+        check(partial.status == Status::Approximate && partial.hits.size() == 1 &&
+              partial.hits[0].binding.unit.value() == approx_winners[i] && partial.postings_visited == visits[i] &&
+              (partial.hits[0].binding.unit.value() == expected_rank[0].first) == (i != 2),
+              "one-probe control lost routing or hid its intended recall miss");
+    }
+}
+
 void run() {
     using Status = ivf::PrIvfReadStatus;
     const auto data = fixture();
@@ -292,6 +330,7 @@ void run() {
           active.search({{1, 0}}, 1, 1, exact, observe(next)).hits.front().binding.unit.value() == 2,
           "replacement and pinned generations did not remain independent");
     check_cancellation();
+    check_frozen_training_fixture();
 }
 
 } // namespace
