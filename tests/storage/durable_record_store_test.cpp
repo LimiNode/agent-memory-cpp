@@ -52,6 +52,7 @@ struct AppendProbe final {
     std::size_t before_lock = 0;
     bool writer_entered = false;
     bool release_writer = false;
+    bool publication_locked = false;
     bool saw_pending_writer = false;
     bool timed_out = false;
 };
@@ -63,11 +64,16 @@ void append_phase_probe(am::detail::RecordStoreAppendPhaseForTest phase) {
     if(!probe) return;
     std::unique_lock<std::mutex> lock(probe->mutex);
     if(phase == am::detail::RecordStoreAppendPhaseForTest::BeforeLock) {
-        ++probe->before_lock;
+        const auto arrival = ++probe->before_lock;
         probe->changed.notify_all();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         if(probe->mode == AppendProbeMode::Writers) {
-            if(!probe->changed.wait_until(lock, deadline, [&] { return probe->before_lock >= 2; }))
+            // Both calls must start; release the second only once the first
+            // holds the mutex at the publication boundary.
+            if(!probe->changed.wait_until(lock, deadline, [&] {
+                return probe->timed_out ||
+                    (arrival == 1 ? probe->before_lock == 2 : probe->publication_locked);
+            }))
                 probe->timed_out = true;
         } else {
             probe->writer_entered = true;
@@ -77,16 +83,21 @@ void append_phase_probe(am::detail::RecordStoreAppendPhaseForTest phase) {
         }
     } else if(phase == am::detail::RecordStoreAppendPhaseForTest::WaitingForLock &&
               probe->mode == AppendProbeMode::Writers) {
-        // This callback is reached only after try_lock observed the first
-        // writer's held mutex.  It is the direct pending-contender witness.
-        probe->saw_pending_writer = true;
+        // The second call can attempt the mutex while the first call is
+        // parked under it. A spurious try_lock failure outside that window
+        // is not a contention witness.
+        probe->saw_pending_writer = probe->publication_locked;
         probe->changed.notify_all();
     } else if(phase == am::detail::RecordStoreAppendPhaseForTest::BeforePublication &&
               probe->mode == AppendProbeMode::Writers) {
         // Hold the first writer in its critical section until the second
         // writer has demonstrably failed to acquire the mutex.
+        probe->publication_locked = true;
+        probe->changed.notify_all();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        if(!probe->changed.wait_until(lock, deadline, [&] { return probe->saw_pending_writer; }))
+        if(!probe->changed.wait_until(lock, deadline, [&] {
+            return probe->timed_out || probe->saw_pending_writer;
+        }))
             probe->timed_out = true;
         probe->changed.notify_all();
     }
@@ -512,7 +523,7 @@ void test_concurrent_reader_sees_one_publication_cut() {
     reader_probe.mode = AppendProbeMode::Reader;
     g_append_probe = &reader_probe;
     am::detail::RecordStoreTestAccess::set_append_phase_hook(store, append_phase_probe);
-    auto reader = std::async(std::launch::async, [&] {
+    auto writer = std::async(std::launch::async, [&] {
         return store.append_batch(batch);
     });
     {
@@ -531,12 +542,14 @@ void test_concurrent_reader_sees_one_publication_cut() {
         reader_probe.release_writer = true;
     }
     reader_probe.changed.notify_all();
-    check(reader.get() == Status::Committed, "concurrent writer commits");
+    check(writer.get() == Status::Committed, "concurrent writer commits");
     am::detail::RecordStoreTestAccess::set_append_phase_hook(store, nullptr);
     g_append_probe = nullptr;
     check(!reader_probe.timed_out, "reader/writer phase latch timed out");
     const auto after = capture(store);
     check(store.read_exact(batch.appends.front().ref, {}, &before).status == Read::NotFound &&
+        store.read_exact(batch.appends.back().ref, {}, &before).status == Read::NotFound &&
+        store.lookup_commit(batch.id, {}, &before).status == Read::NotFound &&
         store.read_exact(batch.appends.front().ref, {}, &after).status == Read::Found &&
         store.read_exact(batch.appends.back().ref, {}, &after).status == Read::Found &&
         store.lookup_commit(batch.id, {}, &after).status == Read::Found,
