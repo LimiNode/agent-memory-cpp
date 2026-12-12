@@ -492,7 +492,10 @@ Result FileRawBlobStore::read_verified_range(
     if(expected_size && physical_size != *expected_size) {
         return read_failure(RawBlobStatus::Corrupt, "CAS body size does not match the catalog");
     }
-    if(verification_budget_bytes == 0 || physical_size > verification_budget_bytes) {
+    // The internal exact-size verifier can reserve exactly zero bytes for an
+    // empty object. It still opens the file and checks the empty SHA-256.
+    if((verification_budget_bytes == 0 && !expected_size) ||
+       physical_size > verification_budget_bytes) {
         return read_failure(
             RawBlobStatus::VerificationBudgetExceeded,
             "complete CAS verification exceeds the configured byte budget");
