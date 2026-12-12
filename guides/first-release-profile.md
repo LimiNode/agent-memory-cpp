@@ -138,3 +138,10 @@ profile.
 ANN, graph traversal, embedded LLM inference, OCR/ASR connectors, late
 chunking, complex rerankers and a universal agent coordinator are not required
 for this profile.
+
+Owner decision (2026-12-11): the
+[current release program](compact-search-release-plan.md) includes a separately
+qualified opt-in Compact Search profile (Modern R4, PR-IVF, THQ/ADC and compact
+representations). This schedules work in the same release cycle; it does not
+add ANN to the normalized-first profile's mandatory surface or to the frozen
+Markdown-only preview, and it does not select a production default.

@@ -216,3 +216,12 @@ setup. No quality/latency qualification or release eligibility is claimed here.
 | Persistent lexical product mode | candidate/scoring subset | no | no | no |
 | Exact semantic product mode | existing algorithm/storage subset | no | no | no |
 | PRR/PR-IVF + THQ product mode | research components only | no | no | no |
+
+## Current release program (2026-12-11)
+
+The [owner decision and compact search API review](compact-search-release-plan.md)
+supersede the earlier serial work order. Product Search, THQ/ADC and compact
+codes, PR-IVF/Modern R4, and generation publication can proceed in parallel.
+Shared identity, admission, coverage and publication contracts gate their
+integration. Exact remains an independent control, not a required backend
+shape. The status table above and all product/release gates remain unchanged.
