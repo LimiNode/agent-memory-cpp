@@ -20,6 +20,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -439,9 +440,14 @@ void test_product_bm25(
     MdbxPersistentLexicalIndex lexical(index_options);
     MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
     MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
+    MdbxResourceManifestStorage manifests(
+        preflight_store_options<MdbxResourceManifestStorageOptions>(context));
+    MdbxResourceArtifactBindingStore joins(
+        preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
     auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
     catalog_options.raw_cas_root = cas;
     MdbxArtifactCatalog catalog(catalog_options);
+    const MdbxKb0ProductSources sources{lexical, units, projections, manifests, joins, catalog};
     mdbxc::KeyValueTable<std::string, std::string> unrelated{
         context->connection(), "raw_catalog_test_product_unrelated"};
     StandardTokenizer tokenizer;
@@ -452,7 +458,7 @@ void test_product_bm25(
     MdbxKb0TrustedLocalGrant grant{
         "authenticated-reader", "local-consumer", index_options.table_prefix,
         index_options.descriptor.ref, query.text, query.limit,
-        std::chrono::steady_clock::time_point::max(), true, {}
+        std::chrono::steady_clock::time_point::max(), true, true, {}
     };
 
     std::vector<FlatLexicalUnitInput> publication;
@@ -480,7 +486,7 @@ void test_product_bm25(
 
     const auto run = [&](const MdbxKb0TrustedLocalGrant* evidence,
                          const MdbxKb0ProductLimits& limits = {}) {
-        return facade.retrieve_product_bm25(query, lexical, catalog, evidence, limits);
+        return facade.retrieve_product_bm25(query, sources, evidence, limits);
     };
     const auto expect_hit = [&](const MdbxKb0ProductResponse& response, std::size_t i) {
         expect(response.status == Status::Complete && response.hits.size() == 1 &&
@@ -520,6 +526,22 @@ void test_product_bm25(
     MdbxKb0ProductLimits one_candidate;
     one_candidate.candidates = 1;
     expect_hit(run(&allowed_only, one_candidate), 1);
+    {
+        // A second native writer already owns the environment's write lock.
+        // The entire authorized request must finish before that lock is released.
+        auto writer = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        expect(writer.handle() != nullptr, "write-lock control did not begin its transaction");
+        unrelated.insert_or_assign("uncommitted-writer", "pending", writer);
+        auto concurrent_read = std::async(std::launch::async, [&] {
+            return run(&allowed_only, one_candidate);
+        });
+        const auto ended = concurrent_read.wait_for(std::chrono::seconds{5});
+        writer.rollback();
+        const auto result = concurrent_read.get();
+        expect(ended == std::future_status::ready, "product read waited for the MDBX writer");
+        expect_hit(result, 1);
+        expect(!unrelated.find("uncommitted-writer"), "write-lock control unexpectedly committed");
+    }
     expect_refusal(run(&grant, one_candidate), Status::BudgetExceeded,
                    "candidate overflow was reported as complete");
     expect_refusal(run(nullptr), Status::AuthorityUnavailable,
@@ -528,6 +550,10 @@ void test_product_bm25(
     no_population.permits_ranking_population = false;
     expect_refusal(run(&no_population), Status::AuthorityUnavailable,
                    "source permission substituted for ranking-population permission");
+    auto no_environment = allowed_only;
+    no_environment.permits_environment_influence = false;
+    expect_refusal(run(&no_environment), Status::AuthorityUnavailable,
+                   "ranking permission substituted for whole-environment acceptance");
     auto expired = allowed_only;
     expired.valid_until = {};
     expect_refusal(run(&expired), Status::AuthorityUnavailable,
@@ -542,20 +568,29 @@ void test_product_bm25(
                    "authority detached from the approved query was accepted");
     auto unsupported = query;
     unsupported.metadata_filters.push_back({"topic", "evidence"});
-    expect_refusal(facade.retrieve_product_bm25(unsupported, lexical, catalog, &allowed_only),
+    expect_refusal(facade.retrieve_product_bm25(unsupported, sources, &allowed_only),
         Status::UnsupportedQuery, "unsupported filters were not rejected before ranking");
 
     auto no_match = query;
     no_match.text = "notsupplied";
     auto no_match_grant = allowed_only;
     no_match_grant.approved_query = no_match.text;
-    expect_refusal(facade.retrieve_product_bm25(no_match, lexical, catalog, &no_match_grant),
+    expect_refusal(facade.retrieve_product_bm25(no_match, sources, &no_match_grant),
         Status::Complete, "an independently covered genuine miss did not complete");
     auto foreign_index_options = index_options;
     foreign_index_options.table_prefix = "foreign_lexical_product";
     MdbxPersistentLexicalIndex foreign_lexical(foreign_index_options);
-    expect_refusal(facade.retrieve_product_bm25(query, foreign_lexical, catalog, &allowed_only),
+    const MdbxKb0ProductSources foreign_index{foreign_lexical, units, projections, manifests, joins, catalog};
+    expect_refusal(facade.retrieve_product_bm25(query, foreign_index, &allowed_only),
         Status::Unavailable, "a same-environment foreign lexical namespace was accepted");
+    auto foreign_unit_options = preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context);
+    foreign_unit_options.table_prefix = foreign_index_options.table_prefix;
+    MdbxKnowledgeUnitStore foreign_units(foreign_unit_options);
+    const MdbxKb0ProductSources foreign_canonical{lexical, foreign_units, projections, manifests, joins, catalog};
+    expect_refusal(facade.retrieve_product_bm25(query, foreign_canonical, &allowed_only),
+        Status::Unavailable, "a same-environment foreign canonical namespace was accepted");
+    expect_refusal(facade.retrieve_product_bm25(query, foreign_canonical, &no_environment),
+        Status::AuthorityUnavailable, "source validation preceded environment consent");
 
     auto short_verification = one_candidate;
     short_verification.verification_bytes = bodies[1].size() - 1;
@@ -584,7 +619,7 @@ void test_product_bm25(
     auto short_visits = one_candidate;
     short_visits.constructed_postings = 2;
     short_visits.visited_postings = 3;
-    expect_refusal(facade.retrieve_product_bm25(repeated, lexical, catalog, &repeated_grant, short_visits),
+    expect_refusal(facade.retrieve_product_bm25(repeated, sources, &repeated_grant, short_visits),
         Status::BudgetExceeded, "repeated terms did not debit actual posting visits");
 
     // Even an unselected denied row is part of the approved BM25 population.
@@ -603,6 +638,31 @@ void test_product_bm25(
     facade.set_candidate_hook_for_testing({});
     expect(committed && unrelated.find("unrelated-write").value_or("") == "committed",
            "KB0 T1 test writer did not commit");
+    expect_hit(run(&allowed_only, one_candidate), 1);
+
+    // The local environment approval is meaningful even if no write occurs
+    // during the operation: a different scope consumes primary physical rows.
+    auto census_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto physical = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+        census_read, {one_candidate.primary_rows, one_candidate.primary_bytes});
+    expect(physical.status == MdbxCanonicalCensusStatus::Complete && physical.units.size() == 2,
+           "whole-environment census control could not measure its initial bound");
+    census_read.commit();
+    auto exact_census = one_candidate;
+    exact_census.primary_rows = physical.primary_rows_examined;
+    expect_hit(run(&allowed_only, exact_census), 1);
+    expect_refusal(run(&no_environment, exact_census), Status::AuthorityUnavailable,
+                   "pre-import census outcome leaked without environment consent");
+    const auto out_of_scope = ingestion.import(ObservedResource{
+        ScopeId{"other-product-scope"}, ResourceId{"kb0-product:other"},
+        "https://example.test/other-product-scope.md", "# Other\n\nAnother scope.\n",
+        SourceTextOrigin::OriginalText, std::nullopt, 1});
+    expect(out_of_scope.status == RawMarkdownProductImportStatus::Published,
+           "whole-environment census control did not import its unrelated Chunk");
+    expect_refusal(run(&allowed_only, exact_census), Status::BudgetExceeded,
+                   "other-scope primary rows did not consume the physical budget");
+    expect_refusal(run(&no_environment, exact_census), Status::AuthorityUnavailable,
+                   "post-import census outcome leaked without environment consent");
     expect_hit(run(&allowed_only, one_candidate), 1);
 }
 

@@ -2,7 +2,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
-#include "MdbxKnowledgeUnitStore.hpp"
+#include "MdbxKnowledgeUnitReadInternal.hpp"
 #include "MdbxPersistentLexicalReadInternal.hpp"
 #include "MdbxProjectionReadInternal.hpp"
 #include "MdbxRawMarkdownSourceReadInternal.hpp"
@@ -59,15 +59,6 @@ bool matches_target(const MdbxKb0ProductTarget& target, const SourceRefSummary& 
            target.range.length == source.excerpt.length;
 }
 
-template<typename Options>
-Options product_store_options(const std::shared_ptr<MdbxStorageContext>& context,
-                              const std::string& prefix) {
-    Options out;
-    out.context = context;
-    out.table_prefix = prefix;
-    return out;
-}
-
 ProductStatus source_status(mdbx_detail::RawMarkdownSourceStatus status) noexcept {
     using SourceStatus = mdbx_detail::RawMarkdownSourceStatus;
     if(status == SourceStatus::BudgetExceeded) return ProductStatus::BudgetExceeded;
@@ -105,8 +96,7 @@ RevisionBoundRetrievalResponse MdbxKb0RetrievalFacade::retrieve_detailed(
 
 MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
     const RetrievalQuery& query,
-    const MdbxPersistentLexicalIndex& lexical,
-    const MdbxArtifactCatalog& catalog,
+    const MdbxKb0ProductSources& sources,
     const MdbxKb0TrustedLocalGrant* grant,
     const MdbxKb0ProductLimits& limits
 ) const {
@@ -117,11 +107,13 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
         return {ProductStatus::BudgetExceeded, {}};
     const auto& context = m_retriever.m_context;
     const auto& prefix = m_retriever.m_table_prefix;
+    const auto& lexical = sources.lexical;
     const auto& descriptor = lexical.descriptor();
     if(!grant || !unexpired(*grant) || grant->authenticated_subject.empty() ||
        grant->authenticated_subject.size() > 256 || grant->audience.empty() ||
        grant->audience.size() > 256 || grant->table_prefix != prefix ||
-       !grant->permits_ranking_population || grant->population != descriptor.ref ||
+       !grant->permits_ranking_population || !grant->permits_environment_influence ||
+       grant->population != descriptor.ref ||
        grant->population.scope_id != m_scope_id ||
        grant->approved_limit != query.limit || grant->approved_query != query.text ||
        grant->targets.size() > kMaxAuthorityTargets) {
@@ -135,8 +127,17 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
     }
 
     try {
-        if(!PersistentLexicalReadAccess::matches_namespace(lexical, *context, prefix))
+        const auto& units = sources.units;
+        const auto& projections = sources.projections;
+        const auto& manifests = sources.manifests;
+        const auto& joins = sources.joins;
+        const auto& catalog = sources.catalog;
+        if(!PersistentLexicalReadAccess::matches_namespace(lexical, *context, prefix) ||
+           !KnowledgeUnitReadAccess::matches_namespace(units, *context, prefix) ||
+           !ProjectionReadAccess::matches_namespace(projections, *context, prefix) ||
+           !ResourceManifestReadAccess::matches_namespace(manifests, *context, prefix)) {
             return {ProductStatus::Unavailable, {}};
+        }
         std::map<KnowledgeUnitId, const MdbxKb0ProductTarget*> allowed;
         for(const auto& target : grant->targets) {
             if(target.unit.empty() || target.resource.resource_id.empty() ||
@@ -155,12 +156,6 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
         if(terms.empty()) return {ProductStatus::UnsupportedQuery, {}};
         if(terms.size() > kMaxQueryTerms) return {ProductStatus::BudgetExceeded, {}};
 
-        MdbxKnowledgeUnitStore units(product_store_options<MdbxKnowledgeUnitStoreOptions>(context, prefix));
-        MdbxProjectionStore projections(product_store_options<MdbxProjectionStoreOptions>(context, prefix));
-        MdbxResourceManifestStorage manifests(
-            product_store_options<MdbxResourceManifestStorageOptions>(context, prefix));
-        MdbxResourceArtifactBindingStore joins(
-            product_store_options<MdbxResourceArtifactBindingStoreOptions>(context, prefix));
         const auto connection = context->connection();
         auto* const environment = connection->env_handle();
         if(!environment) return {ProductStatus::Unavailable, {}};

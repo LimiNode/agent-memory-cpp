@@ -136,6 +136,15 @@ or substitute a smaller unrestricted window. An authorized-corpus statistics
 profile is separate. Neither an exact audit nor score omission establishes
 timing or completion-category isolation.
 
+For the bounded MDBX reference, the host must also affirmatively accept the
+environment's influence on timing and coarse outcomes for this audience.
+The primary census charges physical rows outside the ranking population and
+the conservative T1 witness may reject after an unrelated write. Permission
+to use one ranking population does not authorize either form of influence.
+Absent this distinct approval, the route refuses before T0. Hosts needing
+isolation must not expose this reference to a hostile observer. The approval
+does not expand the exact result allowlist or the set of fields disclosed.
+
 Apply final K after canonical admission, bounded verified hydration, and
 deduplication. No result can claim complete current top-K without both
 coverage of the admissible universe and the data and authority proofs. A
