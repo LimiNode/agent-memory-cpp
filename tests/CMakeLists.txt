@@ -507,16 +507,22 @@ target_link_libraries(agent_memory_exact_vector_index_test
 add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_vector_index_test)
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_stable_dot_reference_test
+        index/stable_dot_reference_test.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ExactCosineScoringInternal.cpp)
+    target_link_libraries(agent_memory_stable_dot_reference_test PRIVATE agent_memory::agent_memory)
     add_executable(agent_memory_explicit_cosine_scorer_control
         index/explicit_cosine_scorer_control.cpp
         ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ExactCosineScoringInternal.cpp)
     target_link_libraries(agent_memory_explicit_cosine_scorer_control PRIVATE agent_memory::agent_memory)
-    if(MSVC)
-        target_compile_options(agent_memory_explicit_cosine_scorer_control PRIVATE /W4 /fp:strict)
-    else()
-        target_compile_options(agent_memory_explicit_cosine_scorer_control PRIVATE
-            -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off)
-    endif()
+    foreach(control agent_memory_stable_dot_reference_test agent_memory_explicit_cosine_scorer_control)
+        if(MSVC)
+            target_compile_options(${control} PRIVATE /W4 /fp:strict)
+        else()
+            target_compile_options(${control} PRIVATE -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off)
+        endif()
+    endforeach()
+    add_test(NAME agent_memory_stable_dot_reference_test COMMAND agent_memory_stable_dot_reference_test)
     add_test(NAME agent_memory_explicit_cosine_scorer_oracle
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/index/explicit_cosine_scorer_oracle.py"
             "$<TARGET_FILE:agent_memory_explicit_cosine_scorer_control>")
