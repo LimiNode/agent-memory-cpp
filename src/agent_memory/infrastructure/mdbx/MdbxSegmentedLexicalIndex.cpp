@@ -1273,14 +1273,14 @@ public:
         for(std::size_t offset = 0, segment_id = 0; offset < postings.size();
             offset += segment_limit, ++segment_id) {
             const auto end = std::min(postings.size(), offset + segment_limit);
-            FlatLexicalPostingSegment segment;
+            LexicalSegmentRow row;
+            auto& segment = row.segment;
             segment.statistics_epoch = descriptor.ref.statistics_epoch;
             segment.statistics_generation = generation;
             segment.posting_layout_version = layout_version();
             segment.token_id = token_id;
             segment.segment_id = static_cast<std::uint32_t>(segment_id);
             segment.postings.assign(postings.begin() + offset, postings.begin() + end);
-            LexicalSegmentRow row;
             row.key.scope_id = descriptor.ref.scope_id;
             row.key.projection_kind = descriptor.ref.projection_kind;
             row.key.statistics_epoch = descriptor.ref.statistics_epoch;
@@ -1289,7 +1289,6 @@ public:
             row.key.segment_id = segment.segment_id;
             row.key.posting_layout_version = layout_version();
             row.membership_witness = witness;
-            row.segment = segment;
             const auto encoded = encode_lexical_segment_row(row, limits);
             if(!encoded.complete()) {
                 throw std::runtime_error("incremental segmented row encoding failed");
@@ -1688,7 +1687,7 @@ public:
             const auto token_id = entry.second;
             const auto postings = index.postings(token_id);
             if(postings.empty()) continue;
-            const auto segments = index.posting_segments(
+            auto segments = index.posting_segments(
                 token_id, limits.max_postings_per_segment);
             const auto witness = lexical_posting_membership_witness(
                 postings, layout_version());
@@ -1703,7 +1702,7 @@ public:
                 row_key(prefix, kWitness, std::to_string(token_id.value())),
                 std::string(reinterpret_cast<const char*>(witness.data()), witness.size()),
                 txn);
-            for(const auto& segment : segments) {
+            for(auto& segment : segments) {
                 LexicalSegmentRow row;
                 row.key.scope_id = descriptor.ref.scope_id;
                 row.key.projection_kind = descriptor.ref.projection_kind;
@@ -1713,7 +1712,7 @@ public:
                 row.key.segment_id = segment.segment_id;
                 row.key.posting_layout_version = segment.posting_layout_version;
                 row.membership_witness = witness;
-                row.segment = segment;
+                row.segment = std::move(segment);
                 const auto encoded = encode_lexical_segment_row(row, limits);
                 if(!encoded.complete()) {
                     throw std::runtime_error("segmented lexical row encoding failed");
@@ -1721,7 +1720,7 @@ public:
                 insert_row(
                     row_key(prefix, kSegment,
                         std::to_string(token_id.value()) + ":"
-                        + std::to_string(segment.segment_id)),
+                        + std::to_string(row.key.segment_id)),
                     encoded.bytes, txn);
             }
         }
