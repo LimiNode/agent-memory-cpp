@@ -17,6 +17,7 @@
 #include <utility>
 
 #include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/storage/FileRawBlobStoreInternal.hpp>
 
 namespace agent_memory {
 namespace {
@@ -855,26 +856,24 @@ ArtifactCatalogResult MdbxArtifactCatalog::read_source_revision(
 
 ArtifactCatalogReadResult MdbxArtifactCatalog::read_body(
     const ArtifactBindingId& binding_id) const {
-    const auto record = read_binding(binding_id);
+    const auto record = read_binding_metadata(binding_id);
     if(record.status != ArtifactCatalogStatus::Ok || !record.record)
         return read_failure(record.status, record.diagnostic);
+    const auto& artifact = record.record->artifact;
     const auto cas_limit = m_impl->cas.max_read_range_bytes();
-    if(record.record->artifact.size_bytes > m_impl->max_full_body_bytes ||
-       record.record->artifact.size_bytes > cas_limit)
+    if(artifact.size_bytes > m_impl->max_full_body_bytes ||
+       artifact.size_bytes > cas_limit)
         return read_failure(ArtifactCatalogStatus::InvalidArgument,
                             "full-body materialization exceeds the catalog or CAS range budget");
-    if(record.record->artifact.size_bytes >
+    if(artifact.size_bytes >
        static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()))
         return read_failure(ArtifactCatalogStatus::InvalidArgument,
                             "full-body materialization exceeds size_t");
-    std::string bytes;
-    bytes.reserve(static_cast<std::size_t>(record.record->artifact.size_bytes));
-    const auto part = m_impl->cas.read_range(
-        record.record->artifact.id, 0, record.record->artifact.size_bytes);
-    if(part.status != RawBlobStatus::Ok)
-        return read_failure(map_raw_status(part.status), part.diagnostic);
-    bytes = part.bytes;
-    return ArtifactCatalogReadResult{ArtifactCatalogStatus::Ok, std::move(bytes), {}};
+    auto body = detail::RawBlobVerificationAccess::read_full_expected_size(
+        m_impl->cas, artifact.id, artifact.size_bytes);
+    if(body.status != RawBlobStatus::Ok)
+        return read_failure(map_raw_status(body.status), std::move(body.diagnostic));
+    return ArtifactCatalogReadResult{ArtifactCatalogStatus::Ok, std::move(body.bytes), {}};
 }
 
 ArtifactCatalogReadResult MdbxArtifactCatalog::read_body_range(

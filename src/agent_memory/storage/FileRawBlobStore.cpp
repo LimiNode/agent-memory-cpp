@@ -583,4 +583,16 @@ RawBlobBytesReadResult detail::RawBlobVerificationAccess::read_expected_size(
         artifact_id, offset, length, expected_size, expected_size, &work);
 }
 
+RawBlobReadResult detail::RawBlobVerificationAccess::read_full_expected_size(
+    const FileRawBlobStore& store,
+    const ArtifactId& artifact_id,
+    std::uint64_t expected_size
+) {
+    // The exact-size check admits an empty body without changing the public
+    // bounded reader's explicit zero-budget rejection.
+    const auto budget = std::max<std::uint64_t>(1, expected_size);
+    return store.read_verified_range<RawBlobReadResult>(
+        artifact_id, 0, expected_size, budget, expected_size);
+}
+
 } // namespace agent_memory
