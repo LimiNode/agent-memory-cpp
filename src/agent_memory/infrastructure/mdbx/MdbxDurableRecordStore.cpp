@@ -3,6 +3,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/storage/DurableRecordRecoveryInternal.hpp>
+#include <agent_memory/storage/RecordLogicalCharge.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
@@ -14,7 +15,7 @@
 namespace agent_memory::experimental {
 namespace {
 
-constexpr std::string_view kMarker = "AMDR0001";
+constexpr std::string_view kMarker = "AMDR0002";
 constexpr std::size_t kMaxName = 256;
 constexpr std::size_t kMaxCount = 1U << 20;
 constexpr std::size_t kMaxBytes = 512U * 1024U * 1024U;
@@ -231,37 +232,7 @@ Writer name_key(char family, std::string_view name, std::optional<std::uint64_t>
     return result;
 }
 
-bool add_charge(std::size_t& total, std::size_t amount, std::size_t limit) noexcept {
-    if (amount > limit - total) return false;
-    total += amount;
-    return true;
-}
-
-std::size_t id_charge(const ScopeId& scope, std::string_view name) noexcept {
-    return 32 + scope.value().size() + name.size();
-}
-std::size_t digest_charge(const QualifiedRecordDigest& digest) noexcept {
-    return 48 + digest.profile.name.size();
-}
-std::size_t head_charge(const RecordStreamHead& head) noexcept {
-    return id_charge(head.stream.scope, head.stream.name) + 16 +
-        (head.last_digest ? digest_charge(*head.last_digest) : 0);
-}
-std::size_t ref_charge(const RecordRef& ref) noexcept {
-    return id_charge(ref.stream.scope, ref.stream.name) + 8;
-}
-std::size_t record_charge(const RecordEnvelope& record, const RecordBatchId& id,
-                          std::size_t payload_bytes) noexcept {
-    return id_charge(record.ref.stream.scope, record.ref.stream.name) + digest_charge(record.content_digest) +
-        (record.predecessor ? digest_charge(*record.predecessor) : 0) +
-        payload_bytes + id_charge(id.scope, id.name) + 32;
-}
-std::size_t receipt_charge(const RecordCommit& receipt) noexcept {
-    auto result = id_charge(receipt.batch.scope, receipt.batch.name) + sizeof(std::uint64_t);
-    for (const auto& guard : receipt.expected_heads) result += head_charge(guard);
-    for (const auto& record : receipt.ordered_records) result += ref_charge(record);
-    return result;
-}
+namespace charge = record_logical_charge;
 
 struct Work final {
     std::size_t rows;
@@ -363,7 +334,7 @@ struct MdbxDurableRecordStore::Impl final {
         std::uint64_t ordinal;
 
         std::size_t output_charge() const noexcept {
-            return record_charge(metadata.envelope, metadata.membership.batch, payload.size());
+            return charge::record_charge(metadata.envelope, metadata.membership.batch, payload.size());
         }
 
         StoredRecord materialize() && {
@@ -378,6 +349,7 @@ struct MdbxDurableRecordStore::Impl final {
     Digest binding{};
     std::shared_ptr<const void> instance = std::make_shared<const bool>(true);
     void (*write_checkpoint)(WriteStage) = nullptr;
+    bool break_native_commit = false;
 
     static constexpr std::string_view kDescriptorKey = "D";
     static constexpr std::string_view kStateKey = "S";
@@ -730,8 +702,10 @@ MdbxDurableRecordStore::MdbxDurableRecordStore(MdbxDurableRecordOptions options,
 
 MdbxDurableRecordStore::~MdbxDurableRecordStore() = default;
 
-void MdbxDurableRecordStore::set_write_checkpoint_for_test(void (*checkpoint)(WriteStage)) noexcept {
+void MdbxDurableRecordStore::set_write_checkpoint_for_test(void (*checkpoint)(WriteStage),
+                                                          bool break_native_commit) noexcept {
     m_impl->write_checkpoint = checkpoint;
+    m_impl->break_native_commit = break_native_commit;
 }
 
 RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& batch) {
@@ -753,25 +727,27 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
             const QualifiedRecordDigest* last = nullptr;
         };
         std::map<std::string_view, Guard> guards;
-        std::size_t charge = 0;
-        if (!add_charge(charge, id_charge(batch.id.scope, batch.id.name) + batch.id.name.size(), limits.max_batch_bytes))
+        charge::Admission logical_charge{charge::receipt_base_charge(batch.id)};
+        if (logical_charge.receipt > limits.max_batch_bytes)
             return Status::ResourceLimit;
         for (const auto& guard : batch.expected_heads) {
             if (!store.accepts(guard.stream) || !valid_head(guard) ||
                 !guards.emplace(guard.stream.name, Guard{&guard, guard.next_sequence, &guard.last_digest}).second)
                 return Status::InvalidRequest;
-            if (!add_charge(charge, head_charge(guard), limits.max_batch_bytes)) return Status::ResourceLimit;
+            if (!charge::add_expected_head(logical_charge, guard, limits.max_batch_bytes))
+                return Status::ResourceLimit;
         }
         for (const auto& record : batch.appends) {
             if (!store.accepts(record.ref.stream) || !record.ref.sequence || !valid_digest(record.content_digest) ||
                 (record.predecessor && !valid_digest(*record.predecessor)) || !guards.count(record.ref.stream.name))
                 return Status::InvalidRequest;
             if (record.ref.sequence == kMaxOrdinal || record.canonical_payload.size() > limits.max_record_bytes ||
-                !add_charge(charge, ref_charge(record.ref), limits.max_batch_bytes) ||
-                !add_charge(charge, record_charge(record, batch.id, record.canonical_payload.size()),
-                            limits.max_batch_bytes))
+                !charge::add_record(logical_charge, record, batch.id, limits.max_batch_bytes))
                 return Status::ResourceLimit;
         }
+        std::size_t batch_bytes = 0;
+        if (!charge::total_without_new_streams(logical_charge, batch.id, limits.max_batch_bytes, batch_bytes))
+            return Status::ResourceLimit;
 
         auto transaction = options.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
         auto* tx = transaction.handle();
@@ -810,21 +786,23 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
                 return Status::IntegrityMismatch;
             if (guard.next == 1) {
                 ++new_streams;
-                if (!add_charge(charge, id_charge(record.ref.stream.scope, record.ref.stream.name),
-                    limits.max_batch_bytes)) return Status::ResourceLimit;
+                if (!charge::add_new_stream(batch_bytes, record.ref.stream, limits.max_batch_bytes))
+                    return Status::ResourceLimit;
             }
             ++guard.next;
             guard.last = &record.content_digest;
         }
+        auto retained_bytes = static_cast<std::size_t>(state.retained_bytes);
         if (new_streams > limits.max_streams - state.stream_count ||
             batch.appends.size() > limits.max_records - state.record_count ||
-            state.frontier >= limits.max_commits || charge > limits.max_retained_bytes - state.retained_bytes)
+            state.frontier >= limits.max_commits ||
+            !charge::checked_add(retained_bytes, batch_bytes, limits.max_retained_bytes))
             return Status::ResourceLimit;
 
         ++state.frontier;
         state.stream_count += new_streams;
         state.record_count += batch.appends.size();
-        state.retained_bytes += charge;
+        state.retained_bytes = retained_bytes;
         store.checkpoint(WriteStage::BeforeWrites);
         for (std::size_t i = 0; i < batch.appends.size(); ++i) {
             store.write_row(tx, batch, i, state.frontier);
@@ -837,6 +815,9 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
         store.write_receipt(tx, batch, state.frontier);
         store.write_state(tx, state);
         store.checkpoint(WriteStage::BeforeCommit);
+        // The private fixture arms MDBX's native broken-transaction state.
+        // Still call commit through the ordinary wrapper and classify its result.
+        if (store.break_native_commit) check(mdbx_txn_break(tx));
         committing = true;
         transaction.commit();
         store.checkpoint(WriteStage::AfterCommit);
@@ -876,7 +857,7 @@ RecordHeadResult MdbxDurableRecordStore::head(const RecordStreamId& stream, cons
         const auto state = store.snapshot(txn.handle(), work);
         auto found = store.scan(txn.handle(), stream, state, work,
             [](const Impl::VerifiedRow&) { return true; });
-        if (!limits.max_items || head_charge(found) > limits.max_output_bytes)
+        if (!limits.max_items || charge::head_charge(found) > limits.max_output_bytes)
             return refusal<RecordHeadResult>(RecordReadStatus::BudgetExhausted);
         return RecordHeadResult{RecordReadStatus::Found, std::move(found)};
     });
@@ -897,7 +878,7 @@ RecordCommitResult MdbxDurableRecordStore::lookup_commit(const RecordBatchId& id
         if (!found || (pin && found->publication_ordinal > *pin))
             return refusal<RecordCommitResult>(RecordReadStatus::NotFound);
         if (found->expected_heads.size() + found->ordered_records.size() > limits.max_items ||
-            receipt_charge(*found) > limits.max_output_bytes)
+            !charge::receipt_fits(*found, limits.max_output_bytes))
             return refusal<RecordCommitResult>(RecordReadStatus::BudgetExhausted);
         store.verify_receipt(txn.handle(), *found, state, work);
         return RecordCommitResult{RecordReadStatus::Found, std::move(found)};
@@ -981,13 +962,13 @@ RecordRangeResult MdbxDurableRecordStore::read_range(const RecordStreamId& strea
         const auto state = store.snapshot(txn.handle(), work);
         if (*pin > state.frontier) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
         auto result = refusal<RecordRangeResult>(RecordReadStatus::NotFound);
-        std::size_t charge = 0;
+        std::size_t returned_bytes = 0;
         store.scan(txn.handle(), stream, state, work, [&](Impl::VerifiedRow row) {
             if (row.ordinal > *pin) return false;
             const auto sequence = row.metadata.envelope.ref.sequence;
             if (sequence < first) return true;
             if (result.records.size() == limits.max_items ||
-                !add_charge(charge, row.output_charge(), limits.max_output_bytes)) {
+                !charge::checked_add(returned_bytes, row.output_charge(), limits.max_output_bytes)) {
                 result.status = result.records.empty() ? RecordReadStatus::BudgetExhausted : RecordReadStatus::Partial;
                 result.next_sequence = sequence;
                 return false;
@@ -1026,12 +1007,30 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
             if (slot) corrupt();
             slot = std::move(receipt);
         });
+        std::size_t verified_retained_bytes = 0;
+        const auto& limits = store.options.limits;
         for (const auto& receipt : ordered) {
             if (!receipt) corrupt();
             audit.begin_commit(*receipt);
-            for (const auto& ref : receipt->ordered_records) {
-                audit.accept_member(store.read_row(tx, ref, state, work, &*receipt).metadata);
+            charge::Admission logical_charge{charge::receipt_base_charge(receipt->batch)};
+            for (const auto& guard : receipt->expected_heads) {
+                if (!charge::add_expected_head(logical_charge, guard, limits.max_batch_bytes)) corrupt();
             }
+            std::size_t new_stream_bytes = 0;
+            for (const auto& ref : receipt->ordered_records) {
+                const auto row = store.read_row(tx, ref, state, work, &*receipt);
+                audit.accept_member(row.metadata);
+                // Membership and the payload digest passed above. Recount the
+                // verified borrowed wire payload, not the empty owning buffer.
+                if (!charge::add_record(logical_charge, row.metadata.envelope, receipt->batch,
+                        row.payload.size(), limits.max_batch_bytes) ||
+                    (ref.sequence == 1 && !charge::add_new_stream(new_stream_bytes, ref.stream,
+                        limits.max_batch_bytes))) corrupt();
+            }
+            std::size_t batch_bytes = 0;
+            if (!charge::total_without_new_streams(logical_charge, receipt->batch, limits.max_batch_bytes, batch_bytes) ||
+                !charge::checked_add(batch_bytes, new_stream_bytes, limits.max_batch_bytes) ||
+                !charge::checked_add(verified_retained_bytes, batch_bytes, limits.max_retained_bytes)) corrupt();
             audit.finish_commit();
         }
 
@@ -1054,6 +1053,7 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
         // snapshot() checked State's row counts against the actual MDBX DBI
         // statistics. Equality here rules out orphan record rows, not just gaps.
         audit.check_coverage(state.frontier, static_cast<std::size_t>(state.record_count), heads);
+        if (verified_retained_bytes != state.retained_bytes) corrupt();
         return {Status::Complete, std::move(audit).finish(make_frontier(store.instance, state.frontier))};
     } catch (const agent_memory::detail::RecordRecoveryFailure& failure) {
         return {failure.status, std::nullopt};

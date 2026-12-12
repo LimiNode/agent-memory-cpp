@@ -63,7 +63,7 @@ public:
 private:
     friend struct detail::MdbxRecordTestAccess;
     enum class WriteStage { BeforeWrites, AfterFirstRecord, BeforeCommit, AfterCommit };
-    void set_write_checkpoint_for_test(void (*)(WriteStage)) noexcept;
+    void set_write_checkpoint_for_test(void (*)(WriteStage), bool break_native_commit = false) noexcept;
 
     struct Impl;
     std::unique_ptr<Impl> m_impl;
