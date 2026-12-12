@@ -135,9 +135,19 @@ complements the hosted Ubuntu checks on #778; it is not release qualification.
 
 The [#776 exact-head receipt](https://github.com/LimiNode/agent-memory-cpp/pull/776#issuecomment-7652887772)
 records pinned MinGW Release 5/5, CODE-101/103 original recipes, rejection of
-the old reservation and disabled hooks. The old CODE-104 single-process probe
-deliberately reenters from `BeforeIntent`; on the fixed implementation use the
-separate-process control rather than trying to reacquire the same writer.
+the old reservation and disabled hooks. The same Audit B fixture objects were
+linked against the cumulative archive: CODE-101 passes and the baseline Catalog
+object substituted into that archive loses the 255-byte row; CODE-103 rejects
+the 144-byte key up front and reopens, while the baseline throws
+`MDBX_BAD_VALSIZE` on both steps (the diagnostic executable itself exits zero).
+The original CODE-104 single-process probe reproduces substitution only with
+the old Catalog object; it deliberately reenters from `BeforeIntent` and is
+not valid under the corrected callback contract. The separate-process control
+passes unchanged and rejects the substituted old object because its callback
+does not hold the native writer. For CODE-106, both a disabled `BeforeIntent`
+hook and an isolated runner bypassing all seven hooks fail with the expected
+missing-interruption diagnostic. These are matched regression controls, not
+an independent external sign-off or restored legacy user data.
 Hosted CI and Packaging are checked per PR head, not attributed to the
 synthetic cumulative commit. The applicable checks completed successfully on
 the heads in the table (including #776 `ef2341ee` and #778 `8b74e558`). Require
