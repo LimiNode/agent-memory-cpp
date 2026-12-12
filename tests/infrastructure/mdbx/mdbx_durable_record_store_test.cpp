@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace am = agent_memory;
 namespace ex = am::experimental;
@@ -379,6 +380,78 @@ void historical_guard_evidence(const std::filesystem::path& root) {
         "whole-journal audit accepted wrong historical guard evidence");
 }
 
+void verified_payload_reads(const std::filesystem::path& root) {
+    const auto opt = options(root / "verified-payload.mdbx");
+    ex::MdbxDurableRecordStore store(opt, Mode::CreateOnly);
+    const auto member = [](const am::RecordStreamHead& head, std::size_t size, std::uint8_t salt) {
+        am::ByteBuffer payload(size);
+        for (std::size_t i = 0; i < size; ++i)
+            payload[i] = static_cast<std::uint8_t>(i + salt);
+        auto digest = am::digest_record_payload({"borrowed-payload", 1}, {payload.data(), payload.size()});
+        return am::RecordEnvelope{{head.stream, head.next_sequence}, std::move(digest),
+            std::move(payload), head.last_digest};
+    };
+    const am::RecordStreamHead empty{workflow, 1, std::nullopt};
+    constexpr std::size_t prefix_bytes = 512 * 1024, target_bytes = 8 * 1024;
+    const auto first = member(empty, prefix_bytes, 17);
+    require(store.append_batch({{scope, "payload-first"}, {empty}, {first}}) == Write::Committed,
+        "large prefix fixture refused");
+    const auto old = store.capture_frontier();
+    require(old.status == Read::Found && old.frontier, "old payload frontier missing");
+    const am::RecordStreamHead after_first{workflow, 2, first.content_digest};
+    const auto target = member(after_first, target_bytes, 59);
+    const am::RecordStreamHead after_target{workflow, 3, target.content_digest};
+    const auto last = member(after_target, 16 * 1024, 101);
+    const am::RecordBatch batch{{scope, "payload-page"}, {after_first}, {target, last}};
+    require(store.append_batch(batch) == Write::Committed, "valid large historical guard refused");
+    const auto head = store.head(workflow);
+    const auto receipt = store.lookup_commit(batch.id);
+    const am::RecordHistoricalFrontier historical{opt.identity, batch.id, 2};
+    require(head.status == Read::Found && head.head && head.head->next_sequence == 4 &&
+        head.head->last_digest == last.content_digest && receipt.status == Read::Found &&
+        receipt.commit && receipt.commit->publication_ordinal == 2 &&
+        receipt.commit->ordered_records == std::vector<am::RecordRef>{target.ref, last.ref} &&
+        store.resolve_frontier(historical).status == Read::Found,
+        "verification-only readers lost head, receipt or historical frontier evidence");
+    const auto live = store.capture_frontier();
+    require(live.status == Read::Found && live.frontier, "current payload frontier missing");
+    require(store.read_exact(target.ref, {}, &*old.frontier).status == Read::NotFound &&
+        store.read_range(workflow, target.ref.sequence, *old.frontier).status == Read::NotFound,
+        "payload row escaped pinned visibility cut");
+    am::RecordReadLimits output;
+    output.max_output_bytes = target_bytes;
+    const auto rejected = store.read_exact(target.ref, output);
+    const auto rejected_page = store.read_range(workflow, target.ref.sequence, *live.frontier, output);
+    require(rejected.status == Read::BudgetExhausted && !rejected.record &&
+        rejected_page.status == Read::BudgetExhausted && rejected_page.records.empty() &&
+        rejected_page.next_sequence == target.ref.sequence,
+        "output charge did not include full verified payload bytes");
+    output = {};
+    output.max_items = 1;
+    const auto exact = store.read_exact(target.ref, output);
+    const auto page = store.read_range(workflow, target.ref.sequence, *live.frontier, output);
+    require(exact.status == Read::Found && exact.record &&
+        exact.record->envelope.canonical_payload == target.canonical_payload &&
+        exact.record->membership.batch == batch.id && page.status == Read::Partial &&
+        page.next_sequence == last.ref.sequence && page.records.size() == 1 &&
+        page.records.front().envelope.canonical_payload == target.canonical_payload,
+        "admitted exact/page payloads are not exact owning results");
+    output.max_work_bytes = prefix_bytes;
+    require(store.read_exact(target.ref, output).status == Read::BudgetExhausted &&
+        store.read_range(workflow, target.ref.sequence, *live.frontier, output).status == Read::BudgetExhausted,
+        "verification-only prefix escaped physical work charging");
+
+    erase(opt, "fixture_dr_records_exp1", workflow_key('R', 1), false);
+    const am::RecordStreamHead after_last{workflow, 4, last.content_digest};
+    require(store.head(workflow).status == Read::Corrupt && store.lookup_commit(batch.id).status == Read::Corrupt &&
+        store.resolve_frontier(historical).status == Read::Corrupt &&
+        store.read_exact(target.ref).status == Read::Corrupt &&
+        store.read_range(workflow, target.ref.sequence, *live.frontier).status == Read::Corrupt &&
+        store.append_batch({{scope, "payload-refused"}, {after_last}, {member(after_last, 8, 77)}}) ==
+            Write::IntegrityMismatch,
+        "verification-only prefix hid corruption from a reader or append guard");
+}
+
 void recovery_audit(const std::filesystem::path& root) {
     const auto path = root / "recovery-audit.mdbx";
     const am::RecordStreamId extra{scope, "outside-session"};
@@ -730,6 +803,7 @@ int main(int argc, char** argv) try {
     malformed_rows(root);
     inconsistent_sealed_rows(root);
     historical_guard_evidence(root);
+    verified_payload_reads(root);
     recovery_audit(root);
     recovery_orphan_and_ordinal_controls(root);
     indeterminate_acknowledgment(root);
