@@ -42,9 +42,17 @@ enum class ArtifactCatalogFaultPoint : std::uint8_t {
     AfterCasPublication,
     BeforeCatalogCommit,
     AfterCatalogCommit,
-    BeforeReceiptFinalization
+    BeforeReceiptFinalization,
+    /// Invoked after a recovery snapshot and CAS validation, immediately
+    /// before the ownership-checked recovery transition.
+    BeforeRecoveryCatalogTransition
 };
 
+/// Synchronous, non-reentrant callback for diagnostics and fault testing.
+/// It must not access the invoking catalog, directly or indirectly.
+/// At `BeforeIntent`, the native MDBX write transaction is already held.
+/// At that point it must not open a write transaction or write by any route
+/// to the same MDBX environment, or wait for work that needs its writer.
 using ArtifactCatalogFaultInjector =
     std::function<void(ArtifactCatalogFaultPoint)>;
 
@@ -151,7 +159,8 @@ public:
     ) const;
 
     /// Reconciles durable intents after a process or publication failure.
-    /// Missing CAS bodies remain pending and are safe to retry with ingest().
+    /// Valid reservations without a CAS body remain pending for ingest().
+    /// Contradictory or unreplayable intents are reported without repair.
     void recover();
 
     /// Returns materialized artifacts which have no catalog binding. This is a
@@ -161,6 +170,11 @@ public:
     [[nodiscard]] const FileRawBlobStore& raw_cas() const noexcept;
 
 private:
+    friend class MdbxRecoveryArtifactHolds;
+    [[nodiscard]] const std::shared_ptr<MdbxStorageContext>& storage_context() const noexcept;
+    [[nodiscard]] const std::string& table_prefix() const noexcept;
+    [[nodiscard]] ArtifactCatalogResult read_binding_for_hold(
+        const ArtifactBindingId&, const mdbxc::Transaction&) const;
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };

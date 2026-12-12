@@ -1386,6 +1386,41 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_artifact_catalog_test
         COMMAND agent_memory_mdbx_artifact_catalog_test
     )
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(agent_memory_mdbx_artifact_catalog_process_test
+            infrastructure/mdbx/mdbx_artifact_catalog_process_test.cpp)
+        target_link_libraries(agent_memory_mdbx_artifact_catalog_process_test
+            PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        add_test(NAME agent_memory_mdbx_artifact_catalog_process_test
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_artifact_catalog_process.py
+                $<TARGET_FILE:agent_memory_mdbx_artifact_catalog_process_test>)
+        set_tests_properties(agent_memory_mdbx_artifact_catalog_process_test PROPERTIES TIMEOUT 90)
+    endif()
+    add_executable(agent_memory_mdbx_recovery_artifact_holds_test
+        infrastructure/mdbx/mdbx_recovery_artifact_holds_test.cpp
+    )
+    target_link_libraries(agent_memory_mdbx_recovery_artifact_holds_test
+        PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
+    )
+    add_test(
+        NAME agent_memory_mdbx_recovery_artifact_holds_test
+        COMMAND agent_memory_mdbx_recovery_artifact_holds_test
+    )
+    add_executable(agent_memory_mdbx_recovery_storage_cohabitation_test
+        infrastructure/mdbx/mdbx_recovery_storage_cohabitation_test.cpp)
+    target_link_libraries(agent_memory_mdbx_recovery_storage_cohabitation_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_recovery_storage_cohabitation_test
+        COMMAND agent_memory_mdbx_recovery_storage_cohabitation_test)
+    set_tests_properties(agent_memory_mdbx_recovery_storage_cohabitation_test PROPERTIES TIMEOUT 90)
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME agent_memory_mdbx_recovery_artifact_holds_restart_test
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_recovery_artifact_holds.py
+                $<TARGET_FILE:agent_memory_mdbx_recovery_artifact_holds_test>)
+        set_tests_properties(agent_memory_mdbx_recovery_artifact_holds_restart_test PROPERTIES TIMEOUT 120)
+    endif()
     add_executable(agent_memory_mdbx_verified_artifact_hydration_test
         infrastructure/mdbx/mdbx_verified_artifact_hydration_test.cpp
     )

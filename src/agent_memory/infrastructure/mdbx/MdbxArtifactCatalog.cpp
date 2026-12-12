@@ -26,6 +26,11 @@ constexpr std::string_view kBindingVersion = "agent_memory.artifact_binding.v1";
 constexpr std::string_view kIntentVersion = "agent_memory.artifact_intent.v1";
 constexpr std::string_view kReceiptVersion = "agent_memory.artifact_receipt.v1";
 
+class InvalidPublicationState final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class Writer final {
 public:
     void string(std::string_view value) {
@@ -52,23 +57,23 @@ public:
         const auto size = u64();
         if(size > static_cast<std::uint64_t>(m_value.size() - m_offset) ||
            size > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max()))
-            throw std::runtime_error("artifact catalog payload string is truncated");
+            throw InvalidPublicationState("artifact catalog payload string is truncated");
         std::string result(m_value.data() + m_offset, static_cast<std::size_t>(size));
         m_offset += static_cast<std::size_t>(size);
         return result;
     }
     std::array<std::uint8_t, 32> digest() {
-        if(remaining() < 32U) throw std::runtime_error("artifact digest is truncated");
+        if(remaining() < 32U) throw InvalidPublicationState("artifact digest is truncated");
         std::array<std::uint8_t, 32> result{};
         for(auto& byte : result) byte = static_cast<std::uint8_t>(m_value[m_offset++]);
         return result;
     }
     std::uint8_t u8() {
-        if(remaining() < 1U) throw std::runtime_error("artifact payload is truncated");
+        if(remaining() < 1U) throw InvalidPublicationState("artifact payload is truncated");
         return static_cast<std::uint8_t>(m_value[m_offset++]);
     }
     std::uint64_t u64() {
-        if(remaining() < 8U) throw std::runtime_error("artifact payload integer is truncated");
+        if(remaining() < 8U) throw InvalidPublicationState("artifact payload integer is truncated");
         std::uint64_t result = 0;
         for(unsigned shift = 0; shift < 64U; shift += 8U)
             result |= static_cast<std::uint64_t>(
@@ -76,7 +81,7 @@ public:
         return result;
     }
     void end() const {
-        if(m_offset != m_value.size()) throw std::runtime_error("artifact payload has trailing bytes");
+        if(m_offset != m_value.size()) throw InvalidPublicationState("artifact payload has trailing bytes");
     }
 private:
     [[nodiscard]] std::size_t remaining() const noexcept { return m_value.size() - m_offset; }
@@ -86,7 +91,7 @@ private:
 
 void version(Writer& writer, std::string_view value) { writer.string(value); }
 void expect_version(Reader& reader, std::string_view expected) {
-    if(reader.string() != expected) throw std::runtime_error("unsupported artifact catalog payload version");
+    if(reader.string() != expected) throw InvalidPublicationState("unsupported artifact catalog payload version");
 }
 
 std::string safe_part(std::string value) {
@@ -120,6 +125,32 @@ std::string revision_key(
                  binding_id.value().size());
     key += std::move(writer).finish();
     return key;
+}
+
+std::optional<std::string> bytewise_prefix_successor(std::string prefix) {
+    while(!prefix.empty() && static_cast<unsigned char>(prefix.back()) == 0xffU)
+        prefix.pop_back();
+    if(prefix.empty()) return std::nullopt;
+    prefix.back() = static_cast<char>(static_cast<unsigned char>(prefix.back()) + 1U);
+    return prefix;
+}
+
+bool checked_add(std::size_t& total, std::size_t value) noexcept {
+    if(value > std::numeric_limits<std::size_t>::max() - total) return false;
+    total += value;
+    return true;
+}
+
+std::optional<std::size_t> max_catalog_key_bytes(
+    const ArtifactCatalogIngestRequest& request,
+    const Artifact& artifact) {
+    std::size_t revision = 0;
+    if(!checked_add(revision, sizeof(std::uint64_t)) ||
+       !checked_add(revision, request.source_revision_id.value().size()) ||
+       !checked_add(revision, sizeof(std::uint64_t)) ||
+       !checked_add(revision, request.binding_id.value().size())) return std::nullopt;
+    return std::max({request.binding_id.value().size(), request.source_revision_id.value().size(),
+        artifact.id.value().size(), revision});
 }
 
 bool known_retention(ArtifactRetentionClass value) noexcept {
@@ -197,7 +228,7 @@ Artifact decode_artifact(const std::string& payload) {
     expect_version(reader, kArtifactVersion);
     Artifact artifact{ArtifactId(reader.string()), decode_digest(reader), reader.u64()};
     reader.end();
-    if(!is_valid_artifact(artifact)) throw std::runtime_error("invalid artifact catalog identity");
+    if(!is_valid_artifact(artifact)) throw InvalidPublicationState("invalid artifact catalog identity");
     return artifact;
 }
 
@@ -231,14 +262,16 @@ ArtifactBinding decode_binding(const std::string& payload) {
     binding.bound_at_ms = reader.u64();
     reader.end();
     if(!is_valid_artifact_binding(binding) || !known_retention(binding.retention))
-        throw std::runtime_error("invalid artifact binding identity");
+        throw InvalidPublicationState("invalid artifact binding identity");
     return binding;
 }
+
+enum class IntentPhase : std::uint8_t { Reserved = 0, CatalogPublished = 1 };
 
 struct Intent final {
     ArtifactCatalogIngestRequest request;
     Artifact artifact;
-    std::uint8_t phase = 0;
+    IntentPhase phase = IntentPhase::Reserved;
 };
 
 std::string encode_intent(const Intent& intent) {
@@ -256,7 +289,7 @@ std::string encode_intent(const Intent& intent) {
     writer.string(intent.artifact.id.value());
     encode_digest(writer, intent.artifact.digest);
     writer.u64(intent.artifact.size_bytes);
-    writer.u8(intent.phase);
+    writer.u8(static_cast<std::uint8_t>(intent.phase));
     return std::move(writer).finish();
 }
 
@@ -274,13 +307,15 @@ Intent decode_intent(const std::string& payload) {
     intent.artifact.id = ArtifactId(reader.string());
     intent.artifact.digest = decode_digest(reader);
     intent.artifact.size_bytes = reader.u64();
-    intent.phase = reader.u8();
+    intent.phase = static_cast<IntentPhase>(reader.u8());
     reader.end();
     if(!is_valid_artifact(intent.artifact) ||
        intent.request.source_revision_id.empty() ||
        intent.request.binding_id.empty() || intent.request.role.empty() ||
-       !known_retention(intent.request.retention))
-        throw std::runtime_error("invalid artifact ingest intent");
+       !known_retention(intent.request.retention) ||
+       intent.request.retention == ArtifactRetentionClass::ReferenceOnly ||
+       (intent.phase != IntentPhase::Reserved && intent.phase != IntentPhase::CatalogPublished))
+        throw InvalidPublicationState("invalid artifact ingest intent");
     return intent;
 }
 
@@ -297,7 +332,7 @@ std::string encode_receipt(const ArtifactCatalogRecord& record) {
 void validate_record(const Artifact& artifact, const ArtifactBinding& binding) {
     if(!is_valid_artifact(artifact) || !is_valid_artifact_binding(binding) ||
        binding.artifact_id != artifact.id)
-        throw std::runtime_error("artifact catalog record identity mismatch");
+        throw InvalidPublicationState("artifact catalog record identity mismatch");
 }
 
 } // namespace
@@ -328,10 +363,35 @@ public:
         if(fault_injector) fault_injector(point);
     }
 
+    ArtifactCatalogStatus validate_key_geometry(
+        const ArtifactCatalogIngestRequest& request,
+        const Artifact& artifact,
+        std::string& diagnostic) const {
+        const auto required = max_catalog_key_bytes(request, artifact);
+        if(!required) {
+            diagnostic = "artifact catalog key size arithmetic overflow";
+            return ArtifactCatalogStatus::InvalidArgument;
+        }
+        const auto limit = mdbx_env_get_maxkeysize_ex(
+            context->connection()->env_handle(), MDBX_DB_DEFAULTS);
+        if(limit < 0) {
+            diagnostic = "artifact catalog could not read the native MDBX key limit";
+            return ArtifactCatalogStatus::IoError;
+        }
+        if(*required > static_cast<std::size_t>(limit)) {
+            diagnostic = "artifact catalog key requires " + std::to_string(*required) +
+                " bytes; the current MDBX key limit is " + std::to_string(limit) + " bytes";
+            return ArtifactCatalogStatus::InvalidArgument;
+        }
+        return ArtifactCatalogStatus::Ok;
+    }
+
     static bool same_intent(
         const Intent& stored,
-        const ArtifactCatalogIngestRequest& request,
-        const Artifact& artifact) noexcept {
+        const Intent& expected) noexcept {
+        // A proposal retains its identity when its durable phase advances.
+        const auto& request = expected.request;
+        const auto& artifact = expected.artifact;
         return stored.artifact.id == artifact.id &&
             stored.artifact.digest.value == artifact.digest.value &&
             stored.artifact.size_bytes == artifact.size_bytes &&
@@ -342,6 +402,20 @@ public:
             stored.request.media_type == request.media_type &&
             stored.request.original_name == request.original_name &&
             stored.request.bound_at_ms == request.bound_at_ms;
+    }
+
+    static bool same_record(const ArtifactCatalogRecord& record,
+                            const Intent& intent) noexcept {
+        return record.artifact.id == intent.artifact.id &&
+            record.artifact.digest.value == intent.artifact.digest.value &&
+            record.artifact.size_bytes == intent.artifact.size_bytes &&
+            record.binding.source_revision_id == intent.request.source_revision_id &&
+            record.binding.id == intent.request.binding_id &&
+            record.binding.role == intent.request.role &&
+            record.binding.retention == intent.request.retention &&
+            record.binding.media_type == intent.request.media_type &&
+            record.binding.original_name == intent.request.original_name &&
+            record.binding.bound_at_ms == intent.request.bound_at_ms;
     }
 
     static ArtifactCatalogRecord record_from(const Artifact& artifact,
@@ -362,49 +436,83 @@ public:
         const auto binding_payload = bindings.find(id.value(), txn);
         if(!binding_payload) return std::nullopt;
         const auto binding = decode_binding(*binding_payload);
+        if(binding.id != id) throw InvalidPublicationState("artifact binding key mismatch");
         const auto artifact_payload = artifacts.find(binding.artifact_id.value(), txn);
-        if(!artifact_payload) throw std::runtime_error("artifact binding references missing artifact");
+        if(!artifact_payload) throw InvalidPublicationState("artifact binding references missing artifact");
         const auto artifact = decode_artifact(*artifact_payload);
         const auto revision_binding = revisions.find(
             revision_key(binding.source_revision_id, binding.id), txn);
         if(!revision_binding || *revision_binding != binding.id.value())
-            throw std::runtime_error("artifact source revision index mismatch");
+            throw InvalidPublicationState("artifact source revision index mismatch");
         const auto receipt = receipts.find(binding.id.value(), txn);
         if(receipt) {
             Reader reader(*receipt);
             expect_version(reader, kReceiptVersion);
             if(reader.string() != binding.id.value() || reader.string() != artifact.id.value())
-                throw std::runtime_error("artifact receipt identity mismatch");
+                throw InvalidPublicationState("artifact receipt identity mismatch");
             const auto state = static_cast<BindingBodyState>(reader.u8());
-            static_cast<void>(reader.u64());
+            const auto bound_at_ms = reader.u64();
             reader.end();
             if(state != BindingBodyState::Materialized)
-                throw std::runtime_error("artifact receipt body state mismatch");
+                throw InvalidPublicationState("artifact receipt body state mismatch");
+            if(bound_at_ms != binding.bound_at_ms)
+                throw InvalidPublicationState("artifact receipt binding time mismatch");
         }
         return record_from(artifact, binding, receipt.has_value());
     }
 
-    void publish_catalog(const Intent& intent, const mdbxc::Transaction& txn) {
-        const auto existing = load_binding(intent.request.binding_id, txn);
-        if(existing) {
-            if(existing->artifact.id != intent.artifact.id ||
-               existing->binding.source_revision_id != intent.request.source_revision_id ||
-               existing->binding.role != intent.request.role ||
-               existing->binding.retention != intent.request.retention ||
-               existing->binding.media_type != intent.request.media_type ||
-               existing->binding.original_name != intent.request.original_name ||
-               existing->binding.bound_at_ms != intent.request.bound_at_ms)
-                throw std::runtime_error("artifact binding identity conflict");
-            intents.insert_or_assign(intent.request.binding_id.value(),
-                                     encode_intent(Intent{intent.request, intent.artifact, 1U}), txn);
-            return;
+    struct Publication final {
+        std::optional<ArtifactCatalogRecord> binding;
+        std::optional<Intent> pending;
+    };
+
+    Publication load_publication(const ArtifactBindingId& id, const mdbxc::Transaction& txn) const {
+        Publication publication;
+        publication.binding = load_binding(id, txn);
+        if(const auto payload = intents.find(id.value(), txn))
+            publication.pending = decode_intent(*payload);
+        const auto& binding = publication.binding;
+        const auto& pending = publication.pending;
+        if(pending && pending->request.binding_id != id)
+            throw InvalidPublicationState("artifact intent key mismatch");
+        if(!binding) {
+            if(receipts.find(id.value(), txn))
+                throw InvalidPublicationState("artifact receipt has no binding");
+            if(pending && pending->phase != IntentPhase::Reserved)
+                throw InvalidPublicationState("published artifact intent has no binding");
+        } else if(binding->receipt_finalized) {
+            if(pending)
+                throw InvalidPublicationState("finalized artifact binding still has a pending intent");
+        } else if(!pending || pending->phase != IntentPhase::CatalogPublished ||
+                  !same_record(*binding, *pending)) {
+            throw InvalidPublicationState("unfinalized artifact binding has no matching published intent");
+        }
+        return publication;
+    }
+
+    enum class CatalogTransition : std::uint8_t { LostReservation, NeedsFinalization, Finalized };
+
+    CatalogTransition publish_catalog(const Intent& intent) {
+        // CAS publication may take place between transactions. Re-check the
+        // durable proposal here before writing any catalog rows or advancing it.
+        auto txn = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        const auto publication = load_publication(intent.request.binding_id, txn);
+        if(publication.binding) {
+            txn.rollback();
+            if(!same_record(*publication.binding, intent)) return CatalogTransition::LostReservation;
+            return publication.binding->receipt_finalized ? CatalogTransition::Finalized
+                                                          : CatalogTransition::NeedsFinalization;
+        }
+        if(!publication.pending || !same_intent(*publication.pending, intent)) {
+            txn.rollback();
+            return CatalogTransition::LostReservation;
         }
         const auto existing_artifact = artifacts.find(intent.artifact.id.value(), txn);
         if(existing_artifact) {
             const auto stored = decode_artifact(*existing_artifact);
             if(stored.digest.value != intent.artifact.digest.value ||
                stored.size_bytes != intent.artifact.size_bytes)
-                throw std::runtime_error("artifact digest identity collision");
+                throw InvalidPublicationState("artifact digest identity collision");
         } else {
             artifacts.insert_or_assign(intent.artifact.id.value(), encode_artifact(intent.artifact), txn);
         }
@@ -424,16 +532,27 @@ public:
             binding.id.value(),
             txn);
         intents.insert_or_assign(binding.id.value(),
-                                 encode_intent(Intent{intent.request, intent.artifact, 1U}), txn);
+            encode_intent(Intent{intent.request, intent.artifact, IntentPhase::CatalogPublished}), txn);
+        txn.commit();
+        return CatalogTransition::NeedsFinalization;
     }
 
-    void finalize(const Intent& intent) {
+    bool finalize(const Intent& intent) {
         auto txn = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        const auto record = load_binding(intent.request.binding_id, txn);
-        if(!record) throw std::runtime_error("cannot finalize missing artifact binding");
+        const auto publication = load_publication(intent.request.binding_id, txn);
+        const auto& record = publication.binding;
+        if(!record || !same_record(*record, intent)) {
+            txn.rollback();
+            return false;
+        }
+        if(record->receipt_finalized) {
+            txn.rollback();
+            return true;
+        }
         receipts.insert_or_assign(intent.request.binding_id.value(), encode_receipt(*record), txn);
         intents.erase(intent.request.binding_id.value(), txn);
         txn.commit();
+        return true;
     }
 
     void initialize_schema() {
@@ -463,15 +582,22 @@ public:
             txn.commit();
         }
         for(const auto& row : pending) {
-            const auto intent = decode_intent(row.second);
-            if(row.first != intent.request.binding_id.value())
-                throw std::runtime_error("artifact intent key mismatch");
+            // The enumeration only discovers work. Re-read the live proposal
+            // and its binding together; an earlier worker may have finished it.
             auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-            const auto existing = load_binding(intent.request.binding_id, read);
-            read.commit();
+            const auto publication = load_publication(ArtifactBindingId(row.first), read);
+            read.rollback();
+            if(!publication.pending) continue;
+            const auto& intent = *publication.pending;
+            std::string geometry_diagnostic;
+            if(validate_key_geometry(intent.request, intent.artifact, geometry_diagnostic) !=
+               ArtifactCatalogStatus::Ok) {
+                throw InvalidPublicationState("artifact catalog cannot replay stored intent: " +
+                    geometry_diagnostic + "; intent preserved for owner inspection");
+            }
             const auto probe = cas.probe(intent.artifact.id);
             if(probe.status == RawBlobStatus::NotFound) {
-                if(existing) {
+                if(publication.binding) {
                     throw std::runtime_error("published artifact binding lost its Raw CAS body");
                 }
                 continue;
@@ -480,12 +606,10 @@ public:
                probe.metadata->size_bytes != intent.artifact.size_bytes) {
                 throw std::runtime_error("artifact intent CAS body failed recovery validation");
             }
-            if(!existing) {
-                auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-                publish_catalog(intent, write);
-                write.commit();
-            }
-            finalize(intent);
+            inject(ArtifactCatalogFaultPoint::BeforeRecoveryCatalogTransition);
+            const auto transition = publish_catalog(intent);
+            if(transition == CatalogTransition::NeedsFinalization)
+                static_cast<void>(finalize(intent));
         }
     }
 
@@ -508,6 +632,14 @@ MdbxArtifactCatalog::MdbxArtifactCatalog(MdbxArtifactCatalogOptions options)
 
 MdbxArtifactCatalog::~MdbxArtifactCatalog() = default;
 
+const std::shared_ptr<MdbxStorageContext>& MdbxArtifactCatalog::storage_context() const noexcept {
+    return m_impl->context;
+}
+
+const std::string& MdbxArtifactCatalog::table_prefix() const noexcept {
+    return m_impl->prefix;
+}
+
 ArtifactCatalogResult MdbxArtifactCatalog::ingest(
     const ArtifactCatalogIngestRequest& request) {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
@@ -522,56 +654,64 @@ ArtifactCatalogResult MdbxArtifactCatalog::ingest(
     digest.value = sha256(request.body);
     const Artifact artifact{artifact_id_for_digest(digest), digest,
                             static_cast<std::uint64_t>(request.body.size())};
-    Intent intent{request, artifact, 0U};
-    std::optional<Intent> pending_intent;
+    const Intent intent{request, artifact, IntentPhase::Reserved};
+    std::string geometry_diagnostic;
+    if(const auto status = m_impl->validate_key_geometry(request, artifact, geometry_diagnostic);
+       status != ArtifactCatalogStatus::Ok)
+        return failure(status, geometry_diagnostic);
 
-    {
-        auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        const auto existing = m_impl->load_binding(request.binding_id, txn);
-        if(const auto pending = m_impl->intents.find(request.binding_id.value(), txn))
-            pending_intent = decode_intent(*pending);
-        txn.commit();
-        if(existing) {
-            if(existing->artifact.id != artifact.id ||
-               existing->binding.source_revision_id != request.source_revision_id ||
-               existing->binding.role != request.role ||
-               existing->binding.retention != request.retention ||
-               existing->binding.media_type != request.media_type ||
-               existing->binding.original_name != request.original_name ||
-               existing->binding.bound_at_ms != request.bound_at_ms)
-                return failure(ArtifactCatalogStatus::Conflict, "artifact binding already points elsewhere");
-            const auto probe = m_impl->cas.probe(existing->artifact.id);
-            const auto probe_result = probe_status(
-                probe.status, probe.metadata, existing->artifact.size_bytes);
-            if(probe_result != ArtifactCatalogStatus::Ok)
-                return failure(probe_result,
-                               "existing artifact binding has no verified Raw CAS body");
-            auto result = *existing;
-            if(!result.receipt_finalized) {
-                if(!pending_intent || !Impl::same_intent(*pending_intent, request, artifact))
-                    return failure(ArtifactCatalogStatus::Corrupt,
-                                   "catalog binding has an unfinalized receipt without its intent");
-                m_impl->finalize(*pending_intent);
-                result.receipt_finalized = true;
-            }
-            return ArtifactCatalogResult{ArtifactCatalogStatus::Ok, std::move(result), {}};
-        }
-    }
-
-    if(pending_intent) {
-        if(!Impl::same_intent(*pending_intent, request, artifact))
-            return failure(ArtifactCatalogStatus::Conflict,
-                           "binding id already has a different pending ingest intent");
-        intent = *pending_intent;
-    }
-
-    const bool created_intent = !pending_intent.has_value();
-    if(created_intent) {
-        m_impl->inject(ArtifactCatalogFaultPoint::BeforeIntent);
+    Impl::Publication publication;
+    bool created_intent = false;
+    try {
+        // Reservation and its conflict decision are one writer transaction.
+        // This is the cross-process ownership boundary; no stale read result
+        // is used to justify an unconditional upsert.
         auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        m_impl->intents.insert_or_assign(request.binding_id.value(), encode_intent(intent), txn);
-        txn.commit();
+        publication = m_impl->load_publication(request.binding_id, txn);
+        if(publication.binding) {
+            txn.rollback();
+            if(!Impl::same_record(*publication.binding, intent))
+                return failure(ArtifactCatalogStatus::Conflict, "artifact binding already points elsewhere");
+        } else if(publication.pending) {
+            txn.rollback();
+            if(!Impl::same_intent(*publication.pending, intent))
+                return failure(ArtifactCatalogStatus::Conflict,
+                               "binding id already has a different pending ingest intent");
+        } else {
+            m_impl->inject(ArtifactCatalogFaultPoint::BeforeIntent);
+            if(!m_impl->intents.insert(request.binding_id.value(), encode_intent(intent), txn)) {
+                txn.rollback();
+                return failure(ArtifactCatalogStatus::Conflict,
+                               "binding reservation was concurrently claimed");
+            }
+            created_intent = true;
+            txn.commit();
+        }
+    } catch(const InvalidPublicationState& error) {
+        return failure(ArtifactCatalogStatus::Corrupt, error.what());
+    }
+    if(created_intent) {
         m_impl->inject(ArtifactCatalogFaultPoint::AfterIntent);
+    }
+
+    if(publication.binding) {
+        auto& existing = *publication.binding;
+        const auto probe = m_impl->cas.probe(existing.artifact.id);
+        const auto probe_result = probe_status(
+            probe.status, probe.metadata, existing.artifact.size_bytes);
+        if(probe_result != ArtifactCatalogStatus::Ok)
+            return failure(probe_result, "existing artifact binding has no verified Raw CAS body");
+        if(!existing.receipt_finalized) {
+            try {
+                if(!m_impl->finalize(intent))
+                    return failure(ArtifactCatalogStatus::Conflict,
+                                   "artifact finalization no longer owns its binding");
+            } catch(const InvalidPublicationState& error) {
+                return failure(ArtifactCatalogStatus::Corrupt, error.what());
+            }
+            existing.receipt_finalized = true;
+        }
+        return ArtifactCatalogResult{ArtifactCatalogStatus::Ok, std::move(existing), {}};
     }
     m_impl->inject(ArtifactCatalogFaultPoint::BeforeCasPublication);
     const auto stored = m_impl->cas.put(request.body);
@@ -582,14 +722,22 @@ ArtifactCatalogResult MdbxArtifactCatalog::ingest(
         return failure(ArtifactCatalogStatus::Corrupt, "Raw CAS publication identity mismatch");
     m_impl->inject(ArtifactCatalogFaultPoint::AfterCasPublication);
     m_impl->inject(ArtifactCatalogFaultPoint::BeforeCatalogCommit);
-    {
-        auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        m_impl->publish_catalog(intent, txn);
-        txn.commit();
+    try {
+        if(m_impl->publish_catalog(intent) == Impl::CatalogTransition::LostReservation) {
+            return failure(ArtifactCatalogStatus::Conflict, "artifact publication no longer owns its intent");
+        }
+    } catch(const InvalidPublicationState& error) {
+        return failure(ArtifactCatalogStatus::Corrupt, error.what());
     }
     m_impl->inject(ArtifactCatalogFaultPoint::AfterCatalogCommit);
     m_impl->inject(ArtifactCatalogFaultPoint::BeforeReceiptFinalization);
-    m_impl->finalize(intent);
+    try {
+        if(!m_impl->finalize(intent))
+            return failure(ArtifactCatalogStatus::Conflict,
+                           "artifact finalization no longer owns its binding");
+    } catch(const InvalidPublicationState& error) {
+        return failure(ArtifactCatalogStatus::Corrupt, error.what());
+    }
     return ArtifactCatalogResult{ArtifactCatalogStatus::Ok,
                                  Impl::record_from(artifact,
                                                    ArtifactBinding{request.binding_id,
@@ -659,6 +807,15 @@ ArtifactCatalogResult MdbxArtifactCatalog::read_binding_in_transaction(
         return failure(ArtifactCatalogStatus::InvalidArgument,
                        "empty artifact binding id");
     std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return read_binding_for_hold(binding_id, transaction);
+}
+
+ArtifactCatalogResult MdbxArtifactCatalog::read_binding_for_hold(
+    const ArtifactBindingId& binding_id,
+    const mdbxc::Transaction& transaction
+) const {
+    // The overlay already owns a shared-context transaction. It must not take
+    // the catalog operation mutex while holding the MDBX writer lock.
     try {
         const auto record = m_impl->load_binding(binding_id, transaction);
         if(!record)
@@ -679,14 +836,17 @@ ArtifactCatalogCollectionResult MdbxArtifactCatalog::read_source_revision_bindin
     ArtifactCatalogCollectionResult result;
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     const auto prefix = revision_prefix(source_revision_id);
-    auto upper = prefix;
-    upper.push_back(static_cast<char>(0xff));
+    const auto upper = bytewise_prefix_successor(prefix);
+    if(!upper) {
+        txn.commit();
+        return ArtifactCatalogCollectionResult{
+            ArtifactCatalogStatus::NotFound, {}, "source revision was not found"};
+    }
     m_impl->revisions.for_each_range(
-        prefix,
-        upper,
-        [&](const std::string& key, const std::string& binding_id) {
-            if(key.size() <= prefix.size() || key.compare(0, prefix.size(), prefix) != 0)
-                throw std::runtime_error("artifact revision index key is outside its prefix");
+        prefix, *upper, [&](const std::string& key, const std::string& binding_id) {
+            if(key.compare(0, prefix.size(), prefix) != 0) return false;
+            if(key.size() == prefix.size())
+                throw InvalidPublicationState("artifact revision index key has no binding suffix");
             const ArtifactBindingId id(binding_id);
             const auto record = m_impl->load_binding(id, txn);
             if(!record || record->binding.source_revision_id != source_revision_id)
