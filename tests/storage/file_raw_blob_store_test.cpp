@@ -186,6 +186,13 @@ void check_binary_cas(const std::filesystem::path& workspace) {
     const auto missing = store.read_range_bytes_bounded(id, 0, 1, body.size());
     expect(missing.status == RawBlobStatus::NotFound && missing.bytes.empty(),
            "binary CAS failed to distinguish a missing object");
+    expect(std::filesystem::create_directory(path), "could not replace test body with a directory");
+    const auto invalid_binary = store.read_range_bytes_bounded(id, 0, 1, body.size());
+    const auto invalid_text = store.read_range_bounded(id, 0, 1, body.size());
+    expect(store.probe(id).status == RawBlobStatus::Corrupt &&
+               invalid_binary.status == RawBlobStatus::Corrupt && invalid_binary.bytes.empty() &&
+               invalid_text.status == RawBlobStatus::Corrupt && invalid_text.bytes.empty(),
+           "CAS probe and verified readers must distinguish a directory from a missing object");
 
     const auto unavailable = workspace / "not-a-directory";
     { std::ofstream output(unavailable); output << "owned fixture"; }

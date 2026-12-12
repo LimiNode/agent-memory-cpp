@@ -493,6 +493,12 @@ void test_full_body_verification() {
     expect(missing.status == Status::NotFound && missing.bytes.empty(),
            "missing CAS body exposed body bytes or lost its missing status");
     expect_cap_refusal();
+    expect(std::filesystem::create_directory(cas_file),
+           "failed to replace the removed body with a directory");
+    const auto invalid_type = catalog.read_body(input.binding_id);
+    expect(invalid_type.status == Status::Corrupt && invalid_type.bytes.empty(),
+           "directory at the canonical CAS path was mistaken for a missing object");
+    expect_cap_refusal();
 }
 
 } // namespace

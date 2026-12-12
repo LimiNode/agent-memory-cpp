@@ -142,6 +142,36 @@ RawBlobResult failure(RawBlobStatus status, std::string diagnostic) {
     return result;
 }
 
+std::optional<RawBlobResult> inspect_body_file(const std::filesystem::path& path) {
+    const auto inspection_error = [&path](const std::error_code& error) {
+        return is_missing_path_error(error)
+            ? failure(RawBlobStatus::NotFound, "CAS body was not found")
+            : failure(RawBlobStatus::IoError,
+                      path_diagnostic("failed to inspect CAS body", path, error));
+    };
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(path, error);
+    if(error) return inspection_error(error);
+    if(status.type() == std::filesystem::file_type::not_found)
+        return failure(RawBlobStatus::NotFound, "CAS body was not found");
+    if(!std::filesystem::status_known(status))
+        return failure(RawBlobStatus::IoError,
+                       path_diagnostic("failed to inspect CAS body", path, {}));
+    if(std::filesystem::is_regular_file(status)) {
+#ifdef _WIN32
+        // Some reparse tags are not represented as symlinks by filesystem.
+        const auto attributes = GetFileAttributesW(path.c_str());
+        if(attributes == INVALID_FILE_ATTRIBUTES)
+            return inspection_error(std::error_code(
+                static_cast<int>(GetLastError()), std::system_category()));
+        if((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) return std::nullopt;
+#else
+        return std::nullopt;
+#endif
+    }
+    return failure(RawBlobStatus::Corrupt, "CAS body is not a safe regular file");
+}
+
 enum class ExclusiveWriteResult { Created, AlreadyExists, Failed };
 
 #ifdef _WIN32
@@ -401,16 +431,7 @@ RawBlobResult FileRawBlobStore::probe(const ArtifactId& artifact_id) const {
             path_diagnostic("CAS root is not a safe directory", m_root, {}));
     }
     const auto path = path_for(artifact_id);
-    std::error_code error;
-    const auto status = std::filesystem::symlink_status(path, error);
-    if(error && !is_missing_path_error(error)) {
-        return failure(
-            RawBlobStatus::IoError,
-            path_diagnostic("failed to inspect CAS body", path, error));
-    }
-    if(error || !std::filesystem::exists(status)) {
-        return failure(RawBlobStatus::NotFound, "CAS body was not found");
-    }
+    if(auto refusal = inspect_body_file(path)) return std::move(*refusal);
     if(has_link_component(path.parent_path())) {
         return failure(RawBlobStatus::Corrupt, "CAS path contains a symlink or reparse point");
     }
@@ -479,9 +500,8 @@ Result FileRawBlobStore::read_verified_range(
     if(has_link_component(path.parent_path())) {
         return read_failure(RawBlobStatus::Corrupt, "CAS path contains a symlink or reparse point");
     }
-    if(!safe_regular_file(path)) {
-        return read_failure(RawBlobStatus::NotFound, "CAS body was not found");
-    }
+    if(auto refusal = inspect_body_file(path))
+        return read_failure(refusal->status, std::move(refusal->diagnostic));
     std::error_code size_error;
     const auto physical_size = std::filesystem::file_size(path, size_error);
     if(size_error) {
