@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp>
+#include <mdbx_containers/common.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -136,6 +137,27 @@ int main() {
         expect(catalog.ingest(first_request).status == ArtifactCatalogStatus::Ok,
                "original pending intent could not be resumed");
     }
+    TempTree competing_tree("competing");
+    {
+        auto first_options = options(competing_tree);
+        auto shared_context = MdbxStorageContext::open(first_options.path);
+        first_options.context = shared_context;
+        first_options.fault_injector = [](ArtifactCatalogFaultPoint point) {
+            if(point == ArtifactCatalogFaultPoint::AfterIntent)
+                throw std::runtime_error("intent reserved before CAS");
+        };
+        MdbxArtifactCatalog first(std::move(first_options));
+        try { static_cast<void>(first.ingest(first_request)); } catch(const std::runtime_error&) {}
+        auto second_request = first_request;
+        second_request.body = "competing bytes";
+        auto second_options = options(competing_tree);
+        second_options.context = shared_context;
+        MdbxArtifactCatalog second(std::move(second_options));
+        expect(second.ingest(second_request).status == ArtifactCatalogStatus::Conflict,
+               "competing instance replaced a pending reservation");
+        expect(second.ingest(first_request).status == ArtifactCatalogStatus::Ok,
+               "original reservation was not resumable after a conflict");
+    }
     {
         MdbxArtifactCatalog reopened(options(tree));
         const auto body = reopened.read_body(first_request.binding_id);
@@ -221,6 +243,54 @@ int main() {
         expect(catalog.read_body_range(first_request.binding_id, 1000, 1).status ==
                    ArtifactCatalogStatus::InvalidArgument,
                "out-of-range body read was accepted");
+    }
+
+    TempTree geometry_tree("geometry");
+    auto geometry_options = options(geometry_tree);
+    mdbxc::Config geometry;
+    geometry.pathname = geometry_options.path;
+    geometry.no_subdir = true;
+    geometry.max_dbs = 32;
+    geometry.page_size = 256;
+    geometry_options.context = MdbxStorageContext::attach(mdbxc::Connection::create(geometry));
+    auto geometry_request = request("geometry-limited");
+    geometry_request.source_revision_id = SourceRevisionId(std::string(64, 'r'));
+    geometry_request.binding_id = ArtifactBindingId(std::string(64, 'b'));
+    {
+        MdbxArtifactCatalog catalog(geometry_options);
+        expect(catalog.ingest(geometry_request).status == ArtifactCatalogStatus::InvalidArgument,
+               "catalog accepted a composite key beyond the native geometry");
+    }
+    {
+        MdbxArtifactCatalog reopened(geometry_options);
+        expect(reopened.read_binding(geometry_request.binding_id).status ==
+                   ArtifactCatalogStatus::NotFound,
+               "geometry refusal left a durable intent or binding");
+    }
+
+    TempTree boundary_tree("boundary");
+    auto boundary_options = options(boundary_tree);
+    mdbxc::Config boundary_config;
+    boundary_config.pathname = boundary_options.path;
+    boundary_config.no_subdir = true;
+    boundary_config.max_dbs = 32;
+    boundary_config.page_size = 4096;
+    boundary_options.context = MdbxStorageContext::attach(mdbxc::Connection::create(boundary_config));
+    {
+        MdbxArtifactCatalog catalog(boundary_options);
+        for(const auto length : {254U, 255U, 256U}) {
+            auto boundary = request("boundary-" + std::to_string(length));
+            boundary.source_revision_id = SourceRevisionId("boundary@" + std::to_string(length));
+            boundary.binding_id = ArtifactBindingId(std::string(length, static_cast<char>('a' + (length % 3))));
+            expect(catalog.ingest(boundary).status == ArtifactCatalogStatus::Ok,
+                   "boundary binding ingest failed");
+            const auto listed = catalog.read_source_revision_bindings(boundary.source_revision_id);
+            expect(listed.status == ArtifactCatalogStatus::Ok && listed.records.size() == 1U,
+                   "source revision enumeration lost a boundary binding");
+            expect(catalog.read_source_revision(boundary.source_revision_id).status ==
+                       ArtifactCatalogStatus::Ok,
+                   "single boundary binding was not uniquely readable");
+        }
     }
 
     TempTree foreign_tree("foreign");
