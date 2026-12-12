@@ -92,11 +92,59 @@ void test() {
     rejects([&] { static_cast<void>(Thq4IntervalAdc({{0, -1, 1}})); });
     rejects([&] { static_cast<void>(Thq4IntervalAdc({{0, 1, bad}})); });
 }
+
+void test_bound() {
+    Thq4IntervalAdc::Digest transform{};
+    transform[0] = 42;
+    // Independent SHA-256 over the tagged bytes and LE <Ifff> (1,-1,0,1).
+    const Thq4IntervalAdc::Digest golden{
+        0xfb, 0xb5, 0x77, 0xfa, 0xcd, 0x23, 0x9b, 0x16, 0x4f, 0x21, 0x4c, 0x6c, 0xd3, 0xbe, 0x2f, 0x01,
+        0xfa, 0x87, 0xca, 0xb5, 0xa9, 0xf6, 0xc8, 0xc7, 0x1f, 0x49, 0x81, 0x98, 0x9c, 0x60, 0x1f, 0xc2};
+    check(Thq4IntervalAdc({{-1, 0, 1}}).profile_id(transform) == golden,
+          "THQ profile identity wire bytes changed");
+    auto other_transform = transform;
+    other_transform[0] ^= 1U;
+    for(const std::size_t dim : {1U, 4U, 5U, 7U, 384U}) {
+        std::vector<Thq4IntervalAdc::Thresholds> thresholds;
+        std::vector<float> query;
+        for(std::size_t i = 0; i < dim; ++i) {
+            const auto x = static_cast<float>(i % 7);
+            thresholds.push_back({x - 3.125F, x + 0.1F, x + 1.25F});
+            query.push_back(static_cast<float>(i % 9) * 0.31415927F);
+        }
+        const Thq4IntervalAdc model(thresholds);
+        const auto id = model.profile_id(transform);
+        check(id == Thq4IntervalAdc(thresholds).profile_id(transform), "profile identity is not stable");
+        thresholds.front()[0] -= 1.0F;
+        const Thq4IntervalAdc other_model(thresholds);
+        const auto prepared = model.prepare_bound(query, transform);
+        ByteBuffer codes;
+        for(std::size_t row = 0; row < 17; ++row) {
+            std::vector<float> input(dim);
+            for(std::size_t i = 0; i < dim; ++i) input[i] = static_cast<float>((i + 3 * row) % 17) - 6.25F;
+            const auto code = model.encode(input);
+            codes.insert(codes.end(), code.begin(), code.end());
+        }
+        const auto expected = Thq4IntervalAdc::score(model.prepare(query), view(codes), 17, codes.size());
+        check(expected && Thq4IntervalAdc::score_bound(prepared, id, view(codes), 17, codes.size()) == expected,
+              "bound packed scan differs from scalar coordinate order");
+        check(!Thq4IntervalAdc::score_bound(prepared, other_model.profile_id(transform), view(codes), 17, codes.size()) &&
+              !Thq4IntervalAdc::score_bound(prepared, model.profile_id(other_transform), view(codes), 17, codes.size()) &&
+              !Thq4IntervalAdc::score_bound(prepared, id, view(codes), 17, codes.size() - 1),
+              "bound scan ignored model, thresholds or byte budget");
+        if(dim % 4 != 0) {
+            codes.back() |= 0x80;
+            check(!Thq4IntervalAdc::score_bound(prepared, id, view(codes), 17, codes.size()),
+                  "bound scan accepted nonzero tail padding");
+        }
+    }
+}
 } // namespace
 
 int main() {
     try {
         test();
+        test_bound();
     } catch(const std::exception& e) {
         std::cerr << e.what() << '\n';
         return EXIT_FAILURE;
