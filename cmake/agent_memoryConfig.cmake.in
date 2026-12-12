@@ -3,6 +3,7 @@
 include(CMakeFindDependencyMacro)
 
 set(agent_memory_ENABLE_MDBX @AGENT_MEMORY_ENABLE_MDBX@)
+set(agent_memory_ENABLE_ZSTD @AGENT_MEMORY_ENABLE_ZSTD@)
 set(agent_memory_ENABLE_JSON @AGENT_MEMORY_ENABLE_JSON@)
 set(agent_memory_PACKAGE_VERSION "@PROJECT_VERSION@")
 
@@ -12,6 +13,19 @@ if(agent_memory_ENABLE_MDBX)
         add_library(agent_memory_mdbx_dependency INTERFACE IMPORTED)
         set_property(TARGET agent_memory_mdbx_dependency PROPERTY
             INTERFACE_LINK_LIBRARIES mdbx_containers::mdbx_containers)
+    endif()
+endif()
+
+if(agent_memory_ENABLE_ZSTD)
+    # The exported static target carries a link-only reference to the
+    # provider.  Resolve that provider before loading agent_memoryTargets.cmake
+    # so installed consumers fail with an actionable dependency diagnostic
+    # instead of an opaque missing-target error.
+    find_dependency(zstd CONFIG)
+    if(NOT TARGET zstd::libzstd_static)
+        message(FATAL_ERROR
+            "agent_memory was installed with Zstd support, but the selected "
+            "Zstd package does not provide zstd::libzstd_static")
     endif()
 endif()
 

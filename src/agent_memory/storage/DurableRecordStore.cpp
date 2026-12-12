@@ -182,6 +182,7 @@ struct InMemoryDurableRecordStore::Impl final {
     std::size_t m_record_count = 0;
     std::size_t m_retained_charge = 0;
     std::optional<std::size_t> m_fail_after_prepare;
+    detail::RecordStoreAppendPhaseHookForTest m_append_phase_hook = nullptr;
 };
 
 InMemoryDurableRecordStore::InMemoryDurableRecordStore(RecordStoreOptions options) {
@@ -218,7 +219,13 @@ RecordHeadResult InMemoryDurableRecordStore::head(const RecordStreamId& id,
 }
 
 RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch& batch) {
+    if(const auto hook = m_impl->m_append_phase_hook) {
+        hook(detail::RecordStoreAppendPhaseForTest::BeforeLock);
+    }
     std::lock_guard<std::mutex> lock(m_impl->m_mutex);
+    if(const auto hook = m_impl->m_append_phase_hook) {
+        hook(detail::RecordStoreAppendPhaseForTest::AfterLock);
+    }
     const auto& opt = m_impl->m_options;
     const auto batch_count = batch.appends.size();
     if(!m_impl->accepts_id(batch.id) || !batch_count || batch.expected_heads.empty()) {
@@ -357,6 +364,11 @@ RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch&
 void InMemoryDurableRecordStore::fail_after_preparing_records_for_test(std::size_t count) {
     std::lock_guard<std::mutex> lock(m_impl->m_mutex);
     m_impl->m_fail_after_prepare = count;
+}
+
+void InMemoryDurableRecordStore::set_append_phase_hook_for_test(
+    const detail::RecordStoreAppendPhaseHookForTest hook) noexcept {
+    m_impl->m_append_phase_hook = hook;
 }
 
 RecordFrontierResult InMemoryDurableRecordStore::capture_frontier(const RecordReadLimits& limits) const {

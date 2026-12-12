@@ -117,7 +117,8 @@ int main() {
     TempTree pending_tree("pending");
     {
         auto fault_options = options(pending_tree);
-        fault_options.fault_injector = [](ArtifactCatalogFaultPoint point) {
+        bool injected = false;
+        fault_options.fault_injector = [&injected](ArtifactCatalogFaultPoint point) {
             if(point == ArtifactCatalogFaultPoint::AfterIntent)
                 throw std::runtime_error("injected pending intent fault");
         };
@@ -125,7 +126,9 @@ int main() {
             MdbxArtifactCatalog faulty(std::move(fault_options));
             static_cast<void>(faulty.ingest(first_request));
         } catch(const std::runtime_error&) {
+            injected = true;
         }
+        expect(injected, "pending-intent fault fixture did not interrupt");
     }
     {
         MdbxArtifactCatalog catalog(options(pending_tree));
@@ -159,12 +162,19 @@ int main() {
                 throw std::runtime_error("injected artifact publication fault");
             }
         };
+        bool interrupted = false;
         try {
             MdbxArtifactCatalog faulty(std::move(fault_options));
             static_cast<void>(faulty.ingest(first_request));
         } catch(const std::runtime_error&) {
-            expect(injected, "fault injector did not run");
+            interrupted = true;
         }
+        // A recovery loop that silently runs with a disabled hook would still
+        // observe a healthy publication and report a false pass.  Require the
+        // selected stage to be reached and to interrupt the operation before
+        // opening the recovered instance.
+        expect(interrupted && injected,
+               "selected artifact fault point was not reached");
         auto recovered_options = options(recovery_tree);
         MdbxArtifactCatalog recovered(std::move(recovered_options));
         if(point == ArtifactCatalogFaultPoint::BeforeIntent ||

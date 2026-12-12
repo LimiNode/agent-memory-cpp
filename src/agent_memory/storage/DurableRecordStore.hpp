@@ -251,7 +251,17 @@ struct RecordStoreOptions final {
     std::optional<RecordStoreIdentity> identity = std::nullopt;
 };
 
-namespace detail { struct RecordStoreTestAccess; }
+namespace detail {
+struct RecordStoreTestAccess;
+
+/// Internal scheduling seam used only by the R1 concurrency qualification.
+/// It is not part of the durable-record API or a production execution hook.
+enum class RecordStoreAppendPhaseForTest : std::uint8_t {
+    BeforeLock,
+    AfterLock
+};
+using RecordStoreAppendPhaseHookForTest = void (*)(RecordStoreAppendPhaseForTest);
+} // namespace detail
 
 /// \brief Serialized reference implementation: immutable admitted data and atomic local publication.
 /// \throws std::invalid_argument In the constructor for an unsupported scope or quota configuration.
@@ -283,6 +293,8 @@ public:
 private:
     friend struct detail::RecordStoreTestAccess;
     void fail_after_preparing_records_for_test(std::size_t);
+    void set_append_phase_hook_for_test(
+        detail::RecordStoreAppendPhaseHookForTest) noexcept;
 
     struct Impl;
     std::unique_ptr<Impl> m_impl;

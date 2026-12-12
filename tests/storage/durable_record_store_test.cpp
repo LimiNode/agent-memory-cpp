@@ -3,18 +3,27 @@
 #include "durable_record_store_conformance.hpp"
 
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <future>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <new>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace agent_memory::detail {
 struct RecordStoreTestAccess final {
     static void fail_after_preparing(InMemoryDurableRecordStore& store, std::size_t count) {
         store.fail_after_preparing_records_for_test(count);
+    }
+    static void set_append_phase_hook(
+        InMemoryDurableRecordStore& store,
+        RecordStoreAppendPhaseHookForTest hook) noexcept {
+        store.set_append_phase_hook_for_test(hook);
     }
 };
 } // namespace agent_memory::detail
@@ -32,6 +41,47 @@ const am::RecordStreamId kAuthority{kScope, "owner/authority-evidence"};
 
 void check(bool condition, const char* message) {
     if(!condition) throw std::runtime_error(message);
+}
+
+enum class AppendProbeMode { Writers, Reader };
+
+struct AppendProbe final {
+    std::mutex mutex;
+    std::condition_variable changed;
+    AppendProbeMode mode = AppendProbeMode::Writers;
+    std::size_t before_lock = 0;
+    bool writer_entered = false;
+    bool release_writer = false;
+    bool saw_pending_writer = false;
+    bool timed_out = false;
+};
+
+AppendProbe* g_append_probe = nullptr;
+
+void append_phase_probe(am::detail::RecordStoreAppendPhaseForTest phase) {
+    auto* probe = g_append_probe;
+    if(!probe) return;
+    std::unique_lock<std::mutex> lock(probe->mutex);
+    if(phase == am::detail::RecordStoreAppendPhaseForTest::BeforeLock) {
+        ++probe->before_lock;
+        probe->changed.notify_all();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        if(probe->mode == AppendProbeMode::Writers) {
+            if(!probe->changed.wait_until(lock, deadline, [&] { return probe->before_lock >= 2; }))
+                probe->timed_out = true;
+        } else {
+            probe->writer_entered = true;
+            probe->changed.notify_all();
+            if(!probe->changed.wait_until(lock, deadline, [&] { return probe->release_writer; }))
+                probe->timed_out = true;
+        }
+    } else if(probe->mode == AppendProbeMode::Writers) {
+        // The first writer can only reach this point after both calls have
+        // passed the pre-lock gate.  The second call is therefore pending on
+        // the store mutex while the first operation is publishing.
+        probe->saw_pending_writer = probe->before_lock >= 2;
+        probe->changed.notify_all();
+    }
 }
 
 am::RecordEnvelope make_record(am::RecordStreamId stream, std::uint64_t sequence,
@@ -221,10 +271,17 @@ void test_quotas_and_concurrent_writers() {
     am::InMemoryDurableRecordStore store({kScope});
     const auto a = start_batch(store, "writer-a");
     const auto b = start_batch(store, "writer-b");
+    AppendProbe writer_probe;
+    g_append_probe = &writer_probe;
+    am::detail::RecordStoreTestAccess::set_append_phase_hook(store, append_phase_probe);
     auto first = std::async(std::launch::async, [&] { return store.append_batch(a); });
     auto second = std::async(std::launch::async, [&] { return store.append_batch(b); });
     const auto outcome_a = first.get();
     const auto outcome_b = second.get();
+    am::detail::RecordStoreTestAccess::set_append_phase_hook(store, nullptr);
+    g_append_probe = nullptr;
+    check(!writer_probe.timed_out && writer_probe.before_lock == 2 &&
+        writer_probe.saw_pending_writer, "writers did not overlap at the append phase gate");
     check((outcome_a == Status::Committed && outcome_b == Status::Conflict) ||
         (outcome_b == Status::Committed && outcome_a == Status::Conflict), "one CAS winner");
     const auto& winning_id = outcome_a == Status::Committed ? a.id : b.id;
@@ -443,24 +500,39 @@ void test_randomized_independent_state_model() {
 void test_concurrent_reader_sees_one_publication_cut() {
     am::InMemoryDurableRecordStore store({kScope});
     const auto batch = start_batch(store, "reader-writer");
-    std::promise<void> start;
-    const auto ready = start.get_future().share();
+    AppendProbe reader_probe;
+    reader_probe.mode = AppendProbeMode::Reader;
+    g_append_probe = &reader_probe;
+    am::detail::RecordStoreTestAccess::set_append_phase_hook(store, append_phase_probe);
     auto reader = std::async(std::launch::async, [&] {
-        ready.wait();
-        for(unsigned pass = 0; pass < 128; ++pass) {
-            const auto pin = capture(store);
-            const auto before = store.read_exact(batch.appends.front().ref, {}, &pin);
-            const auto after = store.read_exact(batch.appends.back().ref, {}, &pin);
-            const auto commit = store.lookup_commit(batch.id, {}, &pin);
-            check(before.status == after.status && after.status == commit.status,
-                "reader using a shared pin cannot observe half a commit");
-        }
+        return store.append_batch(batch);
     });
-    // Release the reader before executing potential assertions in the writer.
-    start.set_value();
-    check(store.append_batch(batch) == Status::Committed, "concurrent writer commits");
-    reader.get();
-    check(store.lookup_commit(batch.id).status == Read::Found, "latest receipt remains visible");
+    {
+        std::unique_lock<std::mutex> lock(reader_probe.mutex);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        check(reader_probe.changed.wait_until(lock, deadline, [&] { return reader_probe.writer_entered; }),
+            "writer did not reach the pre-lock gate");
+    }
+    // The writer is deliberately parked before acquiring the store mutex.  A
+    // pre-commit pin must remain empty while the pending writer is blocked.
+    const auto before = capture(store);
+    check(store.read_exact(batch.appends.front().ref, {}, &before).status == Read::NotFound,
+        "pre-commit pin observed a pending writer");
+    {
+        std::lock_guard<std::mutex> lock(reader_probe.mutex);
+        reader_probe.release_writer = true;
+    }
+    reader_probe.changed.notify_all();
+    check(reader.get() == Status::Committed, "concurrent writer commits");
+    am::detail::RecordStoreTestAccess::set_append_phase_hook(store, nullptr);
+    g_append_probe = nullptr;
+    check(!reader_probe.timed_out, "reader/writer phase latch timed out");
+    const auto after = capture(store);
+    check(store.read_exact(batch.appends.front().ref, {}, &before).status == Read::NotFound &&
+        store.read_exact(batch.appends.front().ref, {}, &after).status == Read::Found &&
+        store.read_exact(batch.appends.back().ref, {}, &after).status == Read::Found &&
+        store.lookup_commit(batch.id, {}, &after).status == Read::Found,
+        "old and new pins did not expose distinct complete publication cuts");
 }
 
 void test_digest_primitive() {
