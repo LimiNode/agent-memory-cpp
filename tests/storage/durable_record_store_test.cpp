@@ -75,11 +75,19 @@ void append_phase_probe(am::detail::RecordStoreAppendPhaseForTest phase) {
             if(!probe->changed.wait_until(lock, deadline, [&] { return probe->release_writer; }))
                 probe->timed_out = true;
         }
-    } else if(probe->mode == AppendProbeMode::Writers) {
-        // The first writer can only reach this point after both calls have
-        // passed the pre-lock gate.  The second call is therefore pending on
-        // the store mutex while the first operation is publishing.
-        probe->saw_pending_writer = probe->before_lock >= 2;
+    } else if(phase == am::detail::RecordStoreAppendPhaseForTest::WaitingForLock &&
+              probe->mode == AppendProbeMode::Writers) {
+        // This callback is reached only after try_lock observed the first
+        // writer's held mutex.  It is the direct pending-contender witness.
+        probe->saw_pending_writer = true;
+        probe->changed.notify_all();
+    } else if(phase == am::detail::RecordStoreAppendPhaseForTest::BeforePublication &&
+              probe->mode == AppendProbeMode::Writers) {
+        // Hold the first writer in its critical section until the second
+        // writer has demonstrably failed to acquire the mutex.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        if(!probe->changed.wait_until(lock, deadline, [&] { return probe->saw_pending_writer; }))
+            probe->timed_out = true;
         probe->changed.notify_all();
     }
 }

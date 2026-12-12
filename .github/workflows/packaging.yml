@@ -321,3 +321,62 @@ jobs:
           cmake --build $consumerBuild --parallel
           & (Join-Path $consumerBuild 'agent_memory_json_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'JSON installed consumer failed' }
+
+  zstd-installed-consumer:
+    name: Zstd installed consumer (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build and install the pinned Zstd provider
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
+          $zstdSource = Join-Path $repo 'external/zstd'
+          if (-not (Test-Path (Join-Path $zstdSource 'build/cmake/CMakeLists.txt'))) {
+            throw "Zstd submodule is not initialized: $zstdSource"
+          }
+          $providerBuild = Join-Path $repo '.build/zstd-provider'
+          $providerPrefix = Join-Path $repo '.build/zstd-provider-prefix'
+          cmake -S (Join-Path $zstdSource 'build/cmake') -B $providerBuild -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release -DZSTD_BUILD_STATIC=ON -DZSTD_BUILD_SHARED=OFF `
+            -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF
+          cmake --build $providerBuild --target libzstd_static --parallel
+          cmake --install $providerBuild --prefix $providerPrefix
+
+      - name: Build and verify the installed Zstd-enabled package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
+          $providerPrefix = Join-Path $repo '.build/zstd-provider-prefix'
+          $packageBuild = Join-Path $repo '.build/packaging-zstd'
+          $packagePrefix = Join-Path $repo '.build/packaging-prefix-zstd'
+          cmake -S $repo -B $packageBuild -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DAGENT_MEMORY_ENABLE_MDBX=OFF -DAGENT_MEMORY_ENABLE_JSON=OFF `
+            -DAGENT_MEMORY_ENABLE_ZSTD=ON -DAGENT_MEMORY_BUILD_TESTS=OFF `
+            -DAGENT_MEMORY_BUILD_EXAMPLES=OFF -DAGENT_MEMORY_BUILD_BENCHMARKS=OFF `
+            -DAGENT_MEMORY_BUILD_RESEARCH_TESTS=OFF
+          cmake --build $packageBuild --parallel
+          cmake --install $packageBuild --prefix $packagePrefix
+
+          $consumerBuild = Join-Path $repo '.build/packaging-consumer-zstd'
+          $prefixPath = "$packagePrefix`;$providerPrefix"
+          cmake -S (Join-Path $repo 'packaging/consumers/zstd-installed') -B $consumerBuild -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefixPath"
+          cmake --build $consumerBuild --parallel
+          & (Join-Path $consumerBuild 'agent_memory_zstd_installed_consumer')
+          if ($LASTEXITCODE -ne 0) { throw 'Zstd installed consumer failed' }
+
+          $relocatedPrefix = Join-Path $repo '.build/packaging-prefix-zstd-relocated'
+          Copy-Item -Recurse -Force $packagePrefix $relocatedPrefix
+          $relocatedBuild = Join-Path $repo '.build/packaging-consumer-zstd-relocated'
+          cmake -S (Join-Path $repo 'packaging/consumers/zstd-installed') -B $relocatedBuild -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPrefix`;$providerPrefix"
+          cmake --build $relocatedBuild --parallel
+          & (Join-Path $relocatedBuild 'agent_memory_zstd_installed_consumer')
+          if ($LASTEXITCODE -ne 0) { throw 'Relocated Zstd installed consumer failed' }

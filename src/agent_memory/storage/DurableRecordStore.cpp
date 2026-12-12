@@ -222,7 +222,13 @@ RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch&
     if(const auto hook = m_impl->m_append_phase_hook) {
         hook(detail::RecordStoreAppendPhaseForTest::BeforeLock);
     }
-    std::lock_guard<std::mutex> lock(m_impl->m_mutex);
+    std::unique_lock<std::mutex> lock(m_impl->m_mutex, std::defer_lock);
+    if(!lock.try_lock()) {
+        if(const auto hook = m_impl->m_append_phase_hook) {
+            hook(detail::RecordStoreAppendPhaseForTest::WaitingForLock);
+        }
+        lock.lock();
+    }
     if(const auto hook = m_impl->m_append_phase_hook) {
         hook(detail::RecordStoreAppendPhaseForTest::AfterLock);
     }
@@ -349,6 +355,10 @@ RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch&
     }
     prepared_commits.emplace(batch.id.name, Impl::PublishedCommit{std::move(receipt), receipt_charge});
     fail_if_requested(batch_count + 1);
+
+    if(const auto hook = m_impl->m_append_phase_hook) {
+        hook(detail::RecordStoreAppendPhaseForTest::BeforePublication);
+    }
 
     m_impl->m_streams.merge(prepared_streams);
     for(auto& stream : prepared_streams) {

@@ -258,7 +258,9 @@ struct RecordStoreTestAccess;
 /// It is not part of the durable-record API or a production execution hook.
 enum class RecordStoreAppendPhaseForTest : std::uint8_t {
     BeforeLock,
-    AfterLock
+    WaitingForLock,
+    AfterLock,
+    BeforePublication
 };
 using RecordStoreAppendPhaseHookForTest = void (*)(RecordStoreAppendPhaseForTest);
 } // namespace detail
