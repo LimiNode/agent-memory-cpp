@@ -212,5 +212,12 @@ returned `[0,1]` with bits `[1031990564,1031990564]` at all three tile sizes.
 On one Windows NumPy 2.4.6 run, at tile 16,384, scoring the fixture took
 0.131 s versus 0.044 s with the historical reduction. These are single
 diagnostic samples, not stable latency estimates or a release recommendation.
-The existing route CLI, centroid computation, default reduction and
-historical receipts are unchanged. No historical quality loss is inferred.
+For new document-rerank qualification, select
+`--document-reduction binary64-row-pairwise-v1` explicitly and retain its
+`document_reduction_policy` in the new manifest. Verify the replay with
+`check-prototype-ivf-tile-reproducibility.py --require-fixed`: it reports the
+historical result but gates the opted-in policy, including the candidate
+stream cutoff. The legacy default and previous receipts are unchanged.
+This policy assumes fixed query coordinates and candidate IDs. It does not
+qualify query normalization, centroid training/scoring, posting assignment,
+or cross-platform route quality. No historical quality loss is inferred.

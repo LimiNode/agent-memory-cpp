@@ -17,6 +17,8 @@ import numpy as np
 
 DEFAULT_WORK_LIMIT = 262_144
 MAX_RETAINED_CANDIDATES = 8192
+HISTORICAL_DOCUMENT_REDUCTION = "historical-fp32-blas"
+FIXED_DOCUMENT_REDUCTION = "binary64-row-pairwise-v1"
 
 
 class RouteRefusal(ValueError):
@@ -29,6 +31,23 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def pairwise_row_sum(values: np.ndarray) -> np.ndarray:
+    while values.shape[1] > 1:
+        even = 2 * (values.shape[1] // 2)
+        merged = values[:, :even:2] + values[:, 1:even:2]
+        values = (np.concatenate((merged, values[:, -1:]), axis=1)
+                  if even != values.shape[1] else merged)
+    return values[:, 0]
+
+
+def fixed_document_scores(values: np.ndarray, normalized_query: np.ndarray) -> np.ndarray:
+    """Use a dimension-fixed tree, independently of the size of the document tile."""
+    wide = values.astype("float64")
+    dot = pairwise_row_sum(wide * normalized_query.astype("float64"))
+    norm = np.sqrt(pairwise_row_sum(wide * wide))
+    return (dot / np.maximum(norm, 1e-30)).astype("float32")
 
 
 def bounded_document_scores(documents: np.memmap, candidates: np.ndarray,
@@ -82,7 +101,9 @@ def posting_union(postings: list[list[int]], cells: np.ndarray, *,
 def build_candidate_stream(documents: np.memmap, queries: np.ndarray, centroid_scores: np.ndarray,
                            postings: list[list[int]], nprobe: int, candidate_k: int, *,
                            max_postings_visited: int,
-                           max_candidates_scored: int) -> tuple[np.ndarray, list[dict[str, int]]]:
+                           max_candidates_scored: int,
+                           score_block: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None
+                           ) -> tuple[np.ndarray, list[dict[str, int]]]:
     """Return only an entirely populated v1 rectangle; refuse rather than pad any short row."""
     ids = np.full((len(queries), candidate_k), -1, dtype="<i4")
     work = []
@@ -95,7 +116,8 @@ def build_candidate_stream(documents: np.memmap, queries: np.ndarray, centroid_s
             if candidates.size < candidate_k:
                 raise RouteRefusal(
                     f"short posting union: need {candidate_k} unique candidates, found {candidates.size}")
-            ranked_ids, _ = bounded_document_scores(documents, candidates, query, limit=candidate_k)
+            ranked_ids, _ = bounded_document_scores(
+                documents, candidates, query, limit=candidate_k, score_block=score_block)
             if ranked_ids.size != candidate_k:
                 raise RouteRefusal("scorer did not fill the candidate row")
             ids[query_index] = ranked_ids
@@ -204,6 +226,9 @@ def main() -> None:
                         help="maximum selected posting memberships per query before deduplication")
     parser.add_argument("--max-candidates-scored", type=int, default=DEFAULT_WORK_LIMIT,
                         help="maximum unique document vectors scored per query")
+    parser.add_argument("--document-reduction", choices=(HISTORICAL_DOCUMENT_REDUCTION, FIXED_DOCUMENT_REDUCTION),
+                        default=HISTORICAL_DOCUMENT_REDUCTION,
+                        help="document rerank arithmetic only; does not change centroid or assignment numerics")
     parser.add_argument("--train-rows", type=int, default=25000)
     parser.add_argument("--query-count", type=int, default=152)
     args = parser.parse_args()
@@ -249,10 +274,12 @@ def main() -> None:
     query_values /= np.maximum(np.linalg.norm(query_values, axis=1, keepdims=True), 1e-30)
     centroid_scores = query_values @ centroids.T
     nprobe = min(args.nprobe, args.nlist)
+    fixed_rerank = args.document_reduction == FIXED_DOCUMENT_REDUCTION
     try:
         ids, work = build_candidate_stream(
             documents, query_values, centroid_scores, postings, nprobe, candidate_k,
-            max_postings_visited=args.max_postings_visited, max_candidates_scored=args.max_candidates_scored)
+            max_postings_visited=args.max_postings_visited, max_candidates_scored=args.max_candidates_scored,
+            score_block=fixed_document_scores if fixed_rerank else None)
     except RouteRefusal as error:
         parser.exit(1, f"Prototype-IVF route refused: {error}\n")
     raw_counts = [row["unique_candidates"] for row in work]
@@ -286,6 +313,9 @@ def main() -> None:
         "query_work": work,
         "limitations": ["routing-only receipt; packed codec scoring and quality parity are separate gates"],
     }
+    if fixed_rerank:
+        manifest["document_reduction_policy"] = FIXED_DOCUMENT_REDUCTION
+        manifest["limitations"].append("fixed reduction applies only to document rerank with a supplied normalized query")
     args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(manifest, sort_keys=True))
 
