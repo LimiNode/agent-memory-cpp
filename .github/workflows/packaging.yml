@@ -150,6 +150,14 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Checkout pinned D1 consumer source
+        uses: actions/checkout@v4
+        with:
+          repository: LimiNode/adelia-cpp
+          ref: 30a27a22e4163e505ee7b6cae04667b7dd6d3186
+          path: .tmp/adelia-d1-source
+          persist-credentials: false
+
       - name: Build dependency packages
         shell: pwsh
         run: |
@@ -222,6 +230,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation build failed' }
             & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
+            $d1Build = Join-Path $repo '.build/packaging-d1-reconciliation'
+            cmake -S (Join-Path $repo 'tools/adelia-d1-record-adapter') -B $d1Build -G Ninja `
+              -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath" `
+              "-DADELIA_SOURCE_DIR=$(Join-Path $repo '.tmp/adelia-d1-source')"
+            if ($LASTEXITCODE -ne 0) { throw 'D1 installed C++17 consumer configure failed' }
+            cmake --build $d1Build --parallel
+            if ($LASTEXITCODE -ne 0) { throw 'D1 installed C++17 consumer build failed' }
+            ctest --test-dir $d1Build --output-on-failure --no-tests=error
+            if ($LASTEXITCODE -ne 0) { throw 'D1 aggregate and process restart controls failed' }
           } finally {
             Move-Item -LiteralPath $relocatedPrefix -Destination $packagePrefix
           }

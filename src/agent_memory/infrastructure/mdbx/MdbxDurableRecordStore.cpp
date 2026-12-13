@@ -245,6 +245,17 @@ struct Work final {
     }
 };
 
+template<typename Result, typename Function>
+Result metered_read_call(const RecordReadLimits& limits, Function&& operation) {
+    Work work{limits.max_work_items, limits.max_work_bytes};
+    RecordReadUsage usage;
+    auto result = read_call<Result>([&] { return operation(work, usage); });
+    usage.work_items = limits.max_work_items - work.rows;
+    usage.work_bytes = limits.max_work_bytes - work.remaining_bytes;
+    result.usage = usage;
+    return result;
+}
+
 std::optional<std::string_view> get(MDBX_txn* tx, MDBX_dbi table, std::string_view key, Work& work) {
     auto input = raw(key);
     MDBX_val value{};
@@ -869,9 +880,8 @@ RecordCommitResult MdbxDurableRecordStore::lookup_commit(const RecordBatchId& id
     if (!store.accepts(id) || !valid_limits(limits)) return {};
     const auto pin = frontier ? match_frontier(*frontier, store.instance) : std::nullopt;
     if (frontier && !pin) return refusal<RecordCommitResult>(RecordReadStatus::InvalidFrontier);
-    return read_call<RecordCommitResult>([&] {
+    return metered_read_call<RecordCommitResult>(limits, [&](Work& work, RecordReadUsage& usage) {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(txn.handle(), work);
         if (pin && *pin > state.frontier) return refusal<RecordCommitResult>(RecordReadStatus::InvalidFrontier);
         auto found = store.receipt(txn.handle(), id, state, work);
@@ -881,6 +891,10 @@ RecordCommitResult MdbxDurableRecordStore::lookup_commit(const RecordBatchId& id
             !charge::receipt_fits(*found, limits.max_output_bytes))
             return refusal<RecordCommitResult>(RecordReadStatus::BudgetExhausted);
         store.verify_receipt(txn.handle(), *found, state, work);
+        usage.output_items = found->expected_heads.size() + found->ordered_records.size();
+        usage.output_bytes = charge::receipt_base_charge(found->batch);
+        for(const auto& guard : found->expected_heads) usage.output_bytes += charge::head_charge(guard);
+        for(const auto& ref : found->ordered_records) usage.output_bytes += charge::ref_charge(ref);
         return RecordCommitResult{RecordReadStatus::Found, std::move(found)};
     });
 }
@@ -891,9 +905,8 @@ ExactRecordResult MdbxDurableRecordStore::read_exact(const RecordRef& ref, const
     if (!store.accepts(ref.stream) || !ref.sequence || ref.sequence == kMaxOrdinal || !valid_limits(limits)) return {};
     const auto pin = frontier ? match_frontier(*frontier, store.instance) : std::nullopt;
     if (frontier && !pin) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
-    return read_call<ExactRecordResult>([&] {
+    return metered_read_call<ExactRecordResult>(limits, [&](Work& work, RecordReadUsage& usage) {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(txn.handle(), work);
         if (pin && *pin > state.frontier) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
         auto result = refusal<ExactRecordResult>(RecordReadStatus::NotFound);
@@ -902,7 +915,12 @@ ExactRecordResult MdbxDurableRecordStore::read_exact(const RecordRef& ref, const
             if (row.metadata.envelope.ref.sequence < ref.sequence) return true;
             if (!limits.max_items || row.output_charge() > limits.max_output_bytes)
                 result.status = RecordReadStatus::BudgetExhausted;
-            else result = {RecordReadStatus::Found, std::move(row).materialize()};
+            else {
+                const auto output_bytes = row.output_charge();
+                result = {RecordReadStatus::Found, std::move(row).materialize()};
+                usage.output_items = 1;
+                usage.output_bytes = output_bytes;
+            }
             return false;
         });
         return result;
@@ -921,10 +939,11 @@ RecordFrontierResult MdbxDurableRecordStore::capture_frontier(const RecordReadLi
     if (!valid_limits(limits)) return {};
     if (!allows_frontier_verification(limits))
         return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
-    return read_call<RecordFrontierResult>([&] {
+    return metered_read_call<RecordFrontierResult>(limits, [&](Work& work, RecordReadUsage& usage) {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(txn.handle(), work);
+        usage.output_items = 1;
+        usage.output_bytes = kFrontierOutputCharge;
         return RecordFrontierResult{RecordReadStatus::Found, make_frontier(store.instance, state.frontier)};
     });
 }

@@ -148,6 +148,132 @@ bool same_digest(const std::optional<adelia::QualifiedDigest>& a, const std::opt
         a->profile.algorithm_id == b->profile.algorithm_id && a->profile.algorithm_revision == b->profile.algorithm_revision;
 }
 
+am::RecordReadLimits measured_reconciliation(ex::MdbxDurableRecordStore& store,
+    const d1::DurableBatch& proposal) {
+    am::RecordReadLimits total{0, 0, 0, 0};
+    const auto charge = [&](const auto& result) {
+        require(result.status == am::RecordReadStatus::Found && result.usage,
+            "complete fixture must report backend read charges");
+        total.max_items += result.usage->output_items;
+        total.max_output_bytes += result.usage->output_bytes;
+        total.max_work_items += result.usage->work_items;
+        total.max_work_bytes += result.usage->work_bytes;
+    };
+    const auto captured = store.capture_frontier();
+    charge(captured);
+    require(captured.frontier.has_value(), "measured frontier missing");
+    const auto found = store.lookup_commit({scope, proposal.batch_id.value()}, {}, &*captured.frontier);
+    charge(found);
+    require(found.commit.has_value(), "measured receipt missing");
+    for (const auto& ref : found.commit->ordered_records)
+        charge(store.read_qualified({identity, ref}, {}, &*captured.frontier));
+    return total;
+}
+
+void check_reconciliation_boundaries(ex::MdbxDurableRecordStore& store, const d1::DurableBatch& proposal) {
+    const auto exact = measured_reconciliation(store, proposal);
+    require(Adapter(store, scope, identity, exact).reconcile(proposal) == Reconciliation::OriginalCommitted,
+        "exact aggregate reconciliation allowance refused the original proposal");
+    for (const auto dimension : {&am::RecordReadLimits::max_items, &am::RecordReadLimits::max_output_bytes,
+             &am::RecordReadLimits::max_work_items, &am::RecordReadLimits::max_work_bytes}) {
+        auto short_limit = exact;
+        require(short_limit.*dimension != 0, "fixture did not charge a budget dimension");
+        --(short_limit.*dimension);
+        require(Adapter(store, scope, identity, short_limit).reconcile(proposal) == Reconciliation::EvidenceUnavailable,
+            "minus-one aggregate allowance authenticated the original proposal");
+    }
+    auto other = proposal;
+    other.appends.front() = record(other.appends.front().stream_id, other.appends.front().stream_sequence,
+        other.appends.front().canonical_profile, "different", other.appends.front().storage_predecessor);
+    require(Adapter(store, scope, identity, exact).reconcile(other) == Reconciliation::DifferentProposal,
+        "different exact bytes were mistaken for original publication");
+}
+
+void check_byte_admission(const std::filesystem::path& directory) {
+    std::filesystem::create_directory(directory);
+    const auto proposal = reconciliation_boundary(1, "byte-gap");
+    {
+        ex::MdbxDurableRecordStore store(options(directory), Mode::CreateOnly);
+        for (const auto bytes : {std::size_t{8}, std::size_t{184}, std::size_t{385}}) {
+            am::RecordReadLimits limits;
+            limits.max_output_bytes = bytes;
+            Adapter bounded(store, scope, identity, limits);
+            const auto refused = bounded.append(proposal);
+            require(!refused && refused.error().code == adelia::FailureCode::budget_exceeded &&
+                !bounded.requires_reconciliation() &&
+                store.lookup_commit({scope, "byte-gap"}).status == am::RecordReadStatus::NotFound &&
+                value(Adapter(store, scope, identity).head(proposal.appends.front().stream_id), "empty head").next_sequence == 1,
+                "known impossible complete evidence allowance published a batch");
+        }
+        am::RecordReadLimits fit;
+        fit.max_output_bytes = 386;
+        require(value(Adapter(store, scope, identity, fit).append(proposal), "exact byte admission").status ==
+            d1::MutationStatus::Committed, "exact complete-evidence byte allowance refused");
+        const auto costs = measured_reconciliation(store, proposal);
+        require(costs.max_output_bytes == 386 && costs.max_work_items == 15 && costs.max_work_bytes == 1819,
+            "independent one-member charge oracle changed");
+        am::RecordReadLimits old_caps;
+        old_caps.max_output_bytes = 194;
+        old_caps.max_work_items = 7;
+        old_caps.max_work_bytes = 846;
+        require(Adapter(store, scope, identity, old_caps).reconcile(proposal) == Reconciliation::EvidenceUnavailable,
+            "historical per-call allowances still authenticate aggregate work");
+        check_reconciliation_boundaries(store, proposal);
+    }
+    ex::MdbxDurableRecordStore reopened(options(directory), Mode::ExistingOnly);
+    check_reconciliation_boundaries(reopened, proposal);
+    const auto receipt = reopened.lookup_commit({scope, "byte-gap"});
+    require(receipt.commit && receipt.commit->publication_ordinal == 1, "budget checks silently retried append");
+    auto absent = reconciliation_boundary(2, "unpublished-budget-control");
+    require(Adapter(reopened, scope, identity).reconcile(absent) == Reconciliation::OriginalAbsent,
+        "bounded verified absence did not remain distinguishable");
+    am::RecordReadLimits absence_cost{0, 0, 0, 0};
+    const auto charge_absence = [&](const auto& observed) {
+        require(observed.usage.has_value(), "absence read must report work");
+        absence_cost.max_items += observed.usage->output_items;
+        absence_cost.max_output_bytes += observed.usage->output_bytes;
+        absence_cost.max_work_items += observed.usage->work_items;
+        absence_cost.max_work_bytes += observed.usage->work_bytes;
+    };
+    const auto absent_cut = reopened.capture_frontier();
+    require(absent_cut.status == am::RecordReadStatus::Found && absent_cut.frontier, "absence cut missing");
+    charge_absence(absent_cut);
+    const auto absent_member = reopened.read_qualified({identity,
+        {{scope, absent.appends.front().stream_id.value()}, 1}}, {}, &*absent_cut.frontier);
+    const auto absent_receipt = reopened.lookup_commit({scope, absent.batch_id.value()}, {}, &*absent_cut.frontier);
+    require(absent_member.status == am::RecordReadStatus::NotFound &&
+        absent_receipt.status == am::RecordReadStatus::NotFound, "negative fixture unexpectedly published");
+    charge_absence(absent_member);
+    charge_absence(absent_receipt);
+    require(Adapter(reopened, scope, identity, absence_cost).reconcile(absent) == Reconciliation::OriginalAbsent,
+        "exact aggregate allowance did not admit verified absence");
+    for (const auto dimension : {&am::RecordReadLimits::max_items, &am::RecordReadLimits::max_output_bytes,
+             &am::RecordReadLimits::max_work_items, &am::RecordReadLimits::max_work_bytes}) {
+        auto short_limit = absence_cost;
+        require(short_limit.*dimension != 0, "absence fixture has zero allowance");
+        --(short_limit.*dimension);
+        require(Adapter(reopened, scope, identity, short_limit).reconcile(absent) == Reconciliation::EvidenceUnavailable,
+            "incomplete absence work was authenticated as OriginalAbsent");
+    }
+    am::RecordReadLimits no_work;
+    no_work.max_work_items = 0;
+    require(Adapter(reopened, scope, identity, no_work).reconcile(absent) == Reconciliation::EvidenceUnavailable,
+        "unverifiable absence became OriginalAbsent");
+}
+
+void check_aggregate_only(const std::filesystem::path& directory) {
+    ex::MdbxDurableRecordStore store(options(directory), Mode::CreateOnly);
+    const auto proposal = reconciliation_boundary(1, "byte-gap");
+    require(value(Adapter(store, scope, identity).append(proposal), "aggregate seed").status ==
+        d1::MutationStatus::Committed, "cannot seed independent aggregate control");
+    am::RecordReadLimits limits;
+    limits.max_output_bytes = 194;
+    limits.max_work_items = 7;
+    limits.max_work_bytes = 846;
+    require(Adapter(store, scope, identity, limits).reconcile(proposal) == Reconciliation::EvidenceUnavailable,
+        "independent aggregate control accepted the old per-call ceilings");
+}
+
 void corrupt_first_workflow_row(const ex::MdbxDurableRecordOptions& opt) {
     auto txn = opt.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     MDBX_dbi db = 0;
@@ -222,14 +348,14 @@ void parity(const std::filesystem::path& directory) {
     require(adapter.reconcile(changed) == Reconciliation::DifferentProposal, "changed canonical bytes accepted");
     require(adapter.reconcile(proposal) == Reconciliation::OriginalCommitted, "original proposal not reconciled");
 
-    // The adapter's default receipt budget is 64 items.  A receipt counts
-    // both original guards and ordered members, so 63 guards + one member is
-    // the item ceiling, while 64 guards + one member must be rejected
+    // The complete operation counts capture, receipt operands and each
+    // returned member: 61 guards + one member costs 64 output items,
+    // while 62 guards + one member must be rejected
     // before the journal is mutated.
     const auto boundary_directory = directory / "reconciliation-boundary";
     std::filesystem::create_directories(boundary_directory);
-    const auto accepted = reconciliation_boundary(63, "boundary-64");
-    const auto over_default = reconciliation_boundary(64, "boundary-65");
+    const auto accepted = reconciliation_boundary(61, "boundary-64");
+    const auto over_default = reconciliation_boundary(62, "boundary-65");
     am::RecordReadLimits expanded_limits;
     expanded_limits.max_items = 65;
     {
@@ -292,6 +418,7 @@ void parity(const std::filesystem::path& directory) {
     require(!sequence_refusal && sequence_refusal.error().code == adelia::FailureCode::sequence_exhausted,
             "reserved terminal sequence did not receive a typed refusal");
 
+    check_reconciliation_boundaries(neutral, proposal);
     corrupt_first_workflow_row(opt);
     require(value(adapter.read({workflow, 2}), "late corrupt read").status == d1::StorageReadStatus::Corrupt &&
         value(adapter.read({workflow, 100}), "absence behind corruption").status == d1::StorageReadStatus::Corrupt &&
@@ -347,7 +474,9 @@ int main(int argc, char** argv) try {
     std::string line;
     require(static_cast<bool>(std::getline(marker, line)) && line == "agent-memory R3/B scratch",
             "fixture requires an isolated, marked scratch directory");
-    if (std::string_view{argv[1]} == "parity") parity(directory);
+    if (std::string_view{argv[1]} == "budget") check_byte_admission(directory / "byte-admission");
+    else if (std::string_view{argv[1]} == "aggregate") check_aggregate_only(directory);
+    else if (std::string_view{argv[1]} == "parity") parity(directory);
     else restart(argv[1], directory);
 } catch (const std::exception& error) {
     std::cerr << "R3/B fixture: " << error.what() << '\n';

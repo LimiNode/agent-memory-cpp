@@ -13,10 +13,17 @@ def run(executable, mode, directory, expected=0):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="agent-memory-r3b-") as temporary:
         root = Path(temporary)
-        for case in ("parity", "before", "after", "ack-error"):
+        for case in ("budget", "aggregate", "parity", "before", "after", "ack-error"):
             directory = root / case
             directory.mkdir()
             (directory / "r3b-fixture.marker").write_text("agent-memory R3/B scratch\n", encoding="ascii")
+        if sys.argv[2:] == ["--aggregate-only"]:
+            run(sys.argv[1], "aggregate", root / "aggregate")
+            sys.exit(0)
+        if sys.argv[2:]:
+            raise RuntimeError("unknown fixture option")
+        run(sys.argv[1], "budget", root / "budget")
+        run(sys.argv[1], "aggregate", root / "aggregate")
         run(sys.argv[1], "parity", root / "parity")
         for phase, observed in (("before", "absent"), ("after", "committed")):
             run(sys.argv[1], "seed", root / phase)

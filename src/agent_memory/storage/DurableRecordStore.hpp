@@ -156,6 +156,28 @@ struct RecordReadLimits final {
     std::size_t max_work_bytes = 128U * 1024U * 1024U;
 };
 
+/// Charges consumed by one read, including work on absence or refusal.
+/// Output counts only returned evidence; work counts the backend's admitted
+/// verification work, not heap usage, elapsed time or physical device I/O.
+struct RecordReadUsage final {
+    std::size_t output_items = 0;
+    std::size_t output_bytes = 0;
+    std::size_t work_items = 0;
+    std::size_t work_bytes = 0;
+};
+
+/// Atomically subtracts reported usage. Missing or excessive usage refuses
+/// without changing the allowance; an unmetered adapter is not zero-cost.
+[[nodiscard]] bool consume_record_read_usage(
+    RecordReadLimits& remaining, const std::optional<RecordReadUsage>& usage) noexcept;
+
+/// Necessary output allowance for capture + original receipt + each member
+/// read once. Uses shared logical charges, without exposing their formulas.
+/// Does not predict history-dependent backend work, admission success or a
+/// future reconciliation outcome. Found means only this preflight passed.
+[[nodiscard]] RecordReadStatus preflight_record_reconciliation(
+    const RecordBatch&, const RecordReadLimits&) noexcept;
+
 struct RecordHeadResult final {
     RecordReadStatus status = RecordReadStatus::InvalidRequest;
     std::optional<RecordStreamHead> head;
@@ -164,11 +186,15 @@ struct RecordHeadResult final {
 struct ExactRecordResult final {
     RecordReadStatus status = RecordReadStatus::InvalidRequest;
     std::optional<StoredRecord> record;
+    /// Missing means unmetered; callers sharing an allowance must refuse it.
+    std::optional<RecordReadUsage> usage = std::nullopt;
 };
 
 struct RecordCommitResult final {
     RecordReadStatus status = RecordReadStatus::InvalidRequest;
     std::optional<RecordCommit> commit;
+    /// R1/R2 meter successful and absent lookups and attempted verification work.
+    std::optional<RecordReadUsage> usage = std::nullopt;
 };
 
 struct RecordRangeResult final {
@@ -196,6 +222,8 @@ private:
 struct RecordFrontierResult final {
     RecordReadStatus status = RecordReadStatus::InvalidRequest;
     std::optional<RecordFrontier> frontier;
+    /// Capture is metered by R1/R2; unmetered extensions leave this absent.
+    std::optional<RecordReadUsage> usage = std::nullopt;
 };
 
 enum class RecordRecoveryStatus {

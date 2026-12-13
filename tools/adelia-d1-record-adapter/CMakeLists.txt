@@ -33,6 +33,8 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(adelia_d1_record_adapter_test fixture.cpp)
 target_link_libraries(adelia_d1_record_adapter_test PRIVATE
     adelia_d1_record_adapter adelia::workflow mdbx_containers::mdbx_containers)
+set_target_properties(adelia_d1_record_adapter adelia_d1_record_adapter_test PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 enable_testing()
 add_test(NAME adelia_d1_record_adapter COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/check_adapter.py" "$<TARGET_FILE:adelia_d1_record_adapter_test>")

@@ -23,15 +23,20 @@ that stronger claim. The adapter does not replace backend recovery.
   profile and revision. Unknown semantic profiles remain opaque.
 - At most 256 records, 256 guards, 2 MiB per payload and 16 MiB combined raw
   payload per proposal. Backend quotas include metadata as applicable and
-  may be stricter. `RecordReadLimits` applies per neutral operation. Receipt
-  reconciliation has a bounded number of such operations (at most one
-  qualified read per member, one pin capture and one receipt lookup), not a
-  shared end-to-end budget. Raising backend or caller limits is not implicit.
-  Before append, the adapter requires `expected_heads.size() + appends.size()`
-  to fit `max_items` (default 64), returning a non-retryable `budget_exceeded`
-  without writing otherwise. This preflight addresses receipt item count;
-  output bytes and verification work remain independent. Previously admitted
-  receipts can still be reconciled with explicitly chosen larger limits.
+  may be stricter. Reconciliation shares one `RecordReadLimits` allowance
+  across capture, qualified member reads and receipt lookup. Each read gets
+  the remainder; reported output items/bytes and backend work items/bytes are
+  subtracted before accepting evidence, including absence. Missing or excessive
+  usage refuses the whole operation, without authenticating a partial result.
+  Raising backend or caller limits is not implicit. Before append, the public
+  `preflight_record_reconciliation()` checks necessary complete-evidence
+  output allowance using the private shared accounting implementation.
+  Items count capture, all receipt guards/references and one read per member:
+  `1 + guards + 2 * members` (default 64). Impossible output bytes or items
+  refuse without writing. History-dependent verification work may still
+  exhaust the allowance later: preflight is not a reservation or guarantee
+  that any future reconciliation will complete. Previously admitted receipts
+  can be reconciled with explicitly chosen larger limits.
 - `append` preserves every guard (including guard-only heads) and exact
   member order in one atomic neutral batch. Only neutral `Committed` and
   `Conflict` return corresponding D1 mutation receipts. Invalid input,
@@ -99,13 +104,15 @@ static archive: `a76f6a11abfc10fc8dec448ee6957e4484d252f509c7069b8d2e0c73b03670e
 fixture executable: `f2c3b5d587dcad43931d0156c7b4bb5ac3230db4b2f783b9a738b594a0cb6d61`.
 This is a new receipt, not a relabeling of the original run.
 
-At 256 members the current per-call ceilings compose to at most 258 calls:
+Historically, at 256 members the per-call ceilings composed to at most 258 calls:
 one capture, one receipt lookup and 256 exact reads. The default 16,384
 items and 128 MiB of work per call therefore permit up to 4,227,072 charged
 items and 32.25 GiB of charged work across a single reconciliation, not
 necessarily distinct physical bytes. A smaller meaningful end-to-end ceiling
-needs shared verified accounting or a batch read in one snapshot; do not
-report the per-call numbers as an aggregate service budget.
+needed shared verified accounting or a batch read in one snapshot. The current
+candidate fixes the budget reset; these historical numbers do not describe
+its aggregate bound. Backend physical/logical work charges remain distinct
+from CPU time, RSS, or device I/O; core wire/profile bytes are unchanged.
 
 Separately, on the unmodified ADELIA checkout and the same compiler,
 `adelia.d1_durable_protocol` and `adelia.fixed_workflow_recovery` passed (2/2).

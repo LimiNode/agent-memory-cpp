@@ -221,12 +221,10 @@ Result<d1::MutationReceipt> Adapter::append(const d1::DurableBatch& proposal) tr
     if (m_requires_reconciliation)
         return fail<T>(FailureCode::backend_unavailable, "adapter frozen after unknown publication");
     auto batch = to_neutral(proposal, m_scope);
-    // Refuse proposals whose original receipt would exceed the configured
-    // output item budget. Byte and history-dependent work limits are separate.
-    if (batch.expected_heads.size() > m_limits.max_items ||
-        batch.appends.size() > m_limits.max_items - batch.expected_heads.size())
-        return fail<T>(FailureCode::budget_exceeded,
-                       "reconciliation receipt exceeds adapter item budget");
+    // Necessary complete-evidence output bounds are knowable before publication.
+    // Future backend/history work is not: it can still refuse reconciliation.
+    const auto preflight = am::preflight_record_reconciliation(batch, m_limits);
+    if (preflight != am::RecordReadStatus::Found) return read_refusal<T>(preflight);
     const am::RecordRef probe{batch.appends.front().ref.stream, 1};
     const auto verified = m_store.read_qualified({m_identity, probe}, m_limits);
     if (!verified_position(verified, probe))
@@ -264,21 +262,26 @@ Reconciliation Adapter::reconcile(const d1::DurableBatch& proposal) const try {
     using R = Reconciliation;
     using S = am::RecordReadStatus;
     const auto expected = to_neutral(proposal, m_scope);
-    const auto captured = m_store.capture_frontier(m_limits);
-    if (captured.status != S::Found || !captured.frontier) return R::EvidenceUnavailable;
+    auto remaining = m_limits;
+    const auto captured = m_store.capture_frontier(remaining);
+    if (!am::consume_record_read_usage(remaining, captured.usage) ||
+        captured.status != S::Found || !captured.frontier) return R::EvidenceUnavailable;
     const auto* pin = &*captured.frontier;
     // A qualified read, even when absent, checks identity before an absence verdict.
-    const auto first = m_store.read_qualified({m_identity, expected.appends.front().ref}, m_limits, pin);
-    if (!verified_position(first, expected.appends.front().ref)) return R::EvidenceUnavailable;
-    const auto found = m_store.lookup_commit(expected.id, m_limits, pin);
+    const auto first = m_store.read_qualified({m_identity, expected.appends.front().ref}, remaining, pin);
+    if (!am::consume_record_read_usage(remaining, first.usage) ||
+        !verified_position(first, expected.appends.front().ref)) return R::EvidenceUnavailable;
+    const auto found = m_store.lookup_commit(expected.id, remaining, pin);
+    if (!am::consume_record_read_usage(remaining, found.usage)) return R::EvidenceUnavailable;
     if (found.status == S::NotFound) {
         // Do not accept absence with unreadable or contradictory member evidence.
         if (found.commit || (first.record && first.record->membership.batch == expected.id))
             return R::EvidenceUnavailable;
         for (std::size_t i = 1; i < expected.appends.size(); ++i) {
             const auto& ref = expected.appends[i].ref;
-            const auto member = m_store.read_qualified({m_identity, ref}, m_limits, pin);
-            if (!verified_position(member, ref) || (member.record && member.record->membership.batch == expected.id))
+            const auto member = m_store.read_qualified({m_identity, ref}, remaining, pin);
+            if (!am::consume_record_read_usage(remaining, member.usage) ||
+                !verified_position(member, ref) || (member.record && member.record->membership.batch == expected.id))
                 return R::EvidenceUnavailable;
         }
         return R::OriginalAbsent;
@@ -295,8 +298,9 @@ Reconciliation Adapter::reconcile(const d1::DurableBatch& proposal) const try {
         if (!(receipt.ordered_records[i] == expected.appends[i].ref)) return R::DifferentProposal;
     }
     for (std::size_t i = 0; i < receipt.ordered_records.size(); ++i) {
-        const auto following = i ? m_store.read_qualified({m_identity, receipt.ordered_records[i]}, m_limits, pin)
+        const auto following = i ? m_store.read_qualified({m_identity, receipt.ordered_records[i]}, remaining, pin)
                                  : am::ExactRecordResult{};
+        if (i && !am::consume_record_read_usage(remaining, following.usage)) return R::EvidenceUnavailable;
         const auto& item = i ? following : first;
         if (item.status != S::Found || !item.record || !(item.record->membership.batch == expected.id) ||
             item.record->membership.record_index != i ||
