@@ -20,13 +20,13 @@ namespace am = agent_memory;
 namespace r4 = agent_memory::index_detail;
 
 constexpr std::size_t kGroups = 64;
-constexpr std::uint32_t kPerGroup = 65;
+constexpr std::uint32_t kPerGroup = 81;
 constexpr std::uint32_t kDocuments = kGroups * kPerGroup;
 constexpr std::size_t kDimensions = 4;
 constexpr std::size_t kLanes = 32;
 constexpr std::size_t kRepresentatives = 16;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-static_assert(kDocuments > 4096 && kDocuments <= r4::kMaxR4ReferenceDocuments);
+static_assert(kDocuments > 5000 && kDocuments <= r4::kMaxR4ReferenceDocuments);
 
 struct Document final {
     am::KnowledgeUnitId unit;
@@ -211,6 +211,50 @@ void check_query(const Generation& built, std::size_t direction) {
            "post-dedup result escaped a raw membership-visit budget refusal");
 }
 
+void check_historical_target(const Generation& built) {
+    constexpr std::size_t target = 5000;
+    constexpr std::size_t unique = 62 * kPerGroup;
+    constexpr std::size_t visits = (62 + 32 + 32) * kPerGroup;
+    constexpr std::size_t overshoot = unique - target;
+    const am::Embedding query{{1, 0, 0, 0}};
+    const r4::R4ReferenceLimits limits{kGroups, target, overshoot, 3 * kGroups,
+        3 * kGroups * kRepresentatives, visits, unique};
+    const auto routed = built.route.generate(query.values, limits);
+    expect(routed.status == r4::R4ReferenceStatus::TargetReached && routed.unique_accepted == unique &&
+           routed.overshoot == overshoot, "5,000 target did not preserve the whole posting");
+    expect(routed.work[0].opened_postings == 62 && routed.work[1].opened_postings == 32 &&
+           routed.work[2].opened_postings == 32, "5,000 target did not charge duplicate postings");
+    std::set<std::uint32_t> actual(routed.candidates.begin(), routed.candidates.end());
+    expect(actual.size() == unique && routed.candidates.size() == unique, "duplicate at 5,000 target");
+    for(std::uint32_t ordinal = 0; ordinal < kDocuments; ++ordinal) {
+        // All positive groups precede zero-score groups 16..47. With the
+        // first seed winning equal heads, groups 46 and 47 remain unopened.
+        const auto group = ordinal / kPerGroup;
+        expect(actual.count(ordinal) == (group != 46 && group != 47), "wrong 5,000-target membership");
+    }
+    std::vector<r4::SharedInt8Row> candidates;
+    for(const auto ordinal : routed.candidates) {
+        const auto& code = built.by_ordinal.at(ordinal);
+        candidates.push_back({code.unit, {code.bytes.data(), code.bytes.size()}});
+    }
+    const auto ranked = r4::rank_shared_int8(query, candidates, 5, unique * kDimensions);
+    expect(ranked && ranked->size() == 5, "5,000-target INT8 scoring failed");
+    for(std::uint32_t i = 0; i < ranked->size(); ++i) {
+        const auto ordinal = i == 0 ? 63U * kPerGroup + 1U : 16U * kPerGroup - i;
+        expect((*ranked)[i].unit.value() == 1000U + 7U * (kDocuments - ordinal) &&
+               (*ranked)[i].score == 1, "wrong 5,000-target INT8 leaders");
+    }
+
+    for(auto bound : {&r4::R4ReferenceLimits::max_posting_entries, &r4::R4ReferenceLimits::max_candidates,
+                      &r4::R4ReferenceLimits::max_overshoot}) {
+        auto tighter = limits;
+        --(tighter.*bound);
+        const auto rejected = built.route.generate(query.values, tighter);
+        expect(rejected.status == r4::R4ReferenceStatus::BudgetExceeded && rejected.candidates.empty(),
+               "one-short 5,000-target budget leaked a candidate window");
+    }
+}
+
 } // namespace
 
 int main() try {
@@ -218,6 +262,7 @@ int main() try {
     expect(built.by_ordinal.size() == kDocuments, "generation did not store exactly one code per document");
     check_query(built, 0);
     check_query(built, 3); // The winning group lives in the second K1 tile.
+    check_historical_target(built);
     auto invalid = population();
     invalid.back().unit = invalid.front().unit;
     rejects([&] { (void)build(invalid); }, "builder accepted two ordinals for one unit");
@@ -226,7 +271,7 @@ int main() try {
     rejects([&] { (void)build(invalid); }, "builder accepted a zero document vector");
     invalid.resize(r4::kMaxR4ReferenceDocuments + 1);
     rejects([&] { (void)build(invalid); }, "builder accepted a population beyond the document cap");
-    std::cout << "4160 documents, 195/130 posting visits, 130 unique rows, 520 INT8 bytes per fresh query\n";
+    std::cout << "5184 documents; 5000 target, 10206 visits, 5022 unique, 22 whole-posting overshoot\n";
     return 0;
 } catch(const std::exception& error) {
     std::cerr << error.what() << '\n';

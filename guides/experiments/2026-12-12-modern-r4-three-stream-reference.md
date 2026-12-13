@@ -71,7 +71,7 @@ exact published [#791](https://github.com/LimiNode/agent-memory-cpp/pull/791)
 `623e2c6c74571d71b26b2fee8d6983b22a6631c5` and
 [#789](https://github.com/LimiNode/agent-memory-cpp/pull/789)
 `1dd9c6c79907f23116840f2221be268ce3570993` (local dependency merge `2b74e98e`).
-It builds from 4,160 deterministic four-dimensional unit vectors and three
+It builds from 5,184 deterministic four-dimensional unit vectors and three
 supplied per-document address assignments. K1 uses per-dimension signed INT8
 quantization of address means. K16 uses the first 16 actual rows per address
 in input order, in the existing biased INT8 + LE FP32-scale representation.
@@ -81,17 +81,25 @@ indexed by ordinal and bound to its sparse numeric unit ID. The input FP32
 document vectors are released before either query.
 
 Two fresh query directions each scan 192 K1 addresses and score 48 K16
-representatives. The first opens three 65-member postings. One entire posting
-is repeated: 195 visits yield 130 distinct ordinals. The second query has
+representatives. The first opens three 81-member postings. One entire posting
+is repeated: 243 visits yield 162 distinct ordinals. The second query has
 tied K1 means in the winning direction, but K16 gives seed 2 the lead. It
-opens only two postings and reaches ordinal 4,159. Both queries overshoot the
-soft 129 target by one. The existing
-shared cosine scorer reads 520 code bytes per query, and its top five match
+opens only two postings and reaches ordinal 5,183. Both queries overshoot the
+soft 161 target by one. The existing
+shared cosine scorer reads 648 code bytes per query, and its top five match
 the independent expected IDs and scores. The control checks the exact cap
 and a one-short refusal for both posting visits and scorer code bytes. It
 also checks duplicate unit IDs, zero vectors and over-cap input refusal.
 The internal route document cap is raised to 8,192; per-query limits and
 the K1/K16 arithmetic, tie order and fusion are unchanged.
+
+A separate query with full per-stream refinement tests the historical soft
+target size, not historical quality. It consumes 10,206 membership visits,
+including repeated postings, and admits 5,022 unique documents. Test oracles
+independently check the member set, the 22-document whole-posting overshoot,
+and the final INT8 top five. A one-short posting, unique, or overshoot cap
+refuses the entire window rather than skipping the posting or returning a
+partial hit set.
 
 Windows x64: GNU 15.2 Release and MSVC 19.44 Release (`/fp:strict` for the
 route) each passed the three focused CTests below, with MDBX and JSON disabled.
