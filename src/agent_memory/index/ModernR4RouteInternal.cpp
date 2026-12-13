@@ -17,7 +17,6 @@ namespace {
 constexpr std::size_t kLanes = 32;
 constexpr std::size_t kMaxDimension = 384;
 constexpr std::size_t kMaxReferenceAddresses = 1024;
-constexpr std::size_t kMaxReferenceDocuments = 4096;
 constexpr std::size_t kMaxRepresentativesPerAddress = 16;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
@@ -37,7 +36,7 @@ float fp32_le(const std::uint8_t* bytes) {
 
 void validate(const R4ReferenceInput& input) {
     require(!input.generation_id.empty() && input.generation_id.size() <= 128 &&
-            input.document_count > 0 && input.document_count <= kMaxReferenceDocuments,
+            input.document_count > 0 && input.document_count <= kMaxR4ReferenceDocuments,
             "invalid Modern R4 reference generation identity or document count");
     const auto dimensions = input.seeds[0].k1_dimension_scales.size();
     require(dimensions > 0 && dimensions <= kMaxDimension, "invalid Modern R4 dimension");

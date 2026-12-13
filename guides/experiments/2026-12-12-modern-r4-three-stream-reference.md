@@ -63,3 +63,47 @@ cmake -S . -B C:/tmp/am-r4-three-stream-replay -DAGENT_MEMORY_ENABLE_MDBX=OFF -D
 cmake --build C:/tmp/am-r4-three-stream-replay --config Release --target agent_memory_r4_three_stream_reference_test
 ctest --test-dir C:/tmp/am-r4-three-stream-replay -C Release --output-on-failure -R '^agent_memory_r4_three_stream_reference_test$'
 ```
+
+## Native build-to-query control beyond 4,096 rows
+
+The [builder control](../../tests/index/r4_built_int8_control.cpp) composes the
+exact published [#791](https://github.com/LimiNode/agent-memory-cpp/pull/791)
+`623e2c6c74571d71b26b2fee8d6983b22a6631c5` and
+[#789](https://github.com/LimiNode/agent-memory-cpp/pull/789)
+`1dd9c6c79907f23116840f2221be268ce3570993` (local dependency merge `2b74e98e`).
+It builds from 4,160 deterministic four-dimensional unit vectors and three
+supplied per-document address assignments. K1 uses per-dimension signed INT8
+quantization of address means. K16 uses the first 16 actual rows per address
+in input order, in the existing biased INT8 + LE FP32-scale representation.
+This prefix is a synthetic builder rule, not historical representative
+training. The final-code table owns one signed INT8 code per document,
+indexed by ordinal and bound to its sparse numeric unit ID. The input FP32
+document vectors are released before either query.
+
+Two fresh query directions each scan 192 K1 addresses and score 48 K16
+representatives. The first opens three 65-member postings. One entire posting
+is repeated: 195 visits yield 130 distinct ordinals. The second query has
+tied K1 means in the winning direction, but K16 gives seed 2 the lead. It
+opens only two postings and reaches ordinal 4,159. Both queries overshoot the
+soft 129 target by one. The existing
+shared cosine scorer reads 520 code bytes per query, and its top five match
+the independent expected IDs and scores. The control checks the exact cap
+and a one-short refusal for both posting visits and scorer code bytes. It
+also checks duplicate unit IDs, zero vectors and over-cap input refusal.
+The internal route document cap is raised to 8,192; per-query limits and
+the K1/K16 arithmetic, tie order and fusion are unchanged.
+
+Windows x64: GNU 15.2 Release and MSVC 19.44 Release (`/fp:strict` for the
+route) each passed the three focused CTests below, with MDBX and JSON disabled.
+
+All byte counts are logical work, not physical I/O or timed evidence. This
+control builds and queries one in-memory generation, not a persisted seal,
+canonical snapshot, trained R0 path, historical sidecar replay or quality
+claim. Its builder stays in the test target until there is another consumer.
+
+```powershell
+$build = '.build/r4-built-int8-control'
+cmake -S . -B $build -DAGENT_MEMORY_ENABLE_MDBX=OFF -DAGENT_MEMORY_ENABLE_JSON=OFF -DAGENT_MEMORY_BUILD_TESTS=ON -DAGENT_MEMORY_BUILD_RESEARCH_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build $build --config Release --target agent_memory_r4_built_int8_control agent_memory_r4_three_stream_reference_test agent_memory_shared_int8_scoring_test
+ctest --test-dir $build -C Release -V -R '^agent_memory_(r4_built_int8_control|r4_three_stream_reference_test|shared_int8_scoring_test)$'
+```
