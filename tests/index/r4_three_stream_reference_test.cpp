@@ -1,6 +1,7 @@
 #include <agent_memory/index/ModernR4RouteInternal.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -27,6 +28,19 @@ void representative(r4::R4ReferenceSeed& seed, int x, int y, bool halve = false)
     seed.k16_records.insert(seed.k16_records.end(), {
         static_cast<std::uint8_t>(x + 127), static_cast<std::uint8_t>(y + 127), 0, 0,
         static_cast<std::uint8_t>(halve ? 0 : 128), 63});
+}
+
+void set_negative_representatives(r4::R4ReferenceSeed& seed, float scale) {
+    const auto dimensions = seed.k1_dimension_scales.size();
+    const auto record_bytes = dimensions + sizeof(float);
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &scale, sizeof(bits));
+    for(std::size_t offset = 0; offset < seed.k16_records.size(); offset += record_bytes) {
+        seed.k16_records[offset] = 0; // signed code -127 in the query dimension
+        for(unsigned byte = 0; byte < sizeof(bits); ++byte)
+            seed.k16_records[offset + dimensions + byte] =
+                static_cast<std::uint8_t>(bits >> (8U * byte));
+    }
 }
 
 r4::R4ReferenceInput fixture() {
@@ -170,12 +184,27 @@ void test() {
             stream.addresses.front().documents.push_back(i);
         }
     }
+    auto negative = maximum;
     const r4::ModernR4ReferenceRoute full_extent(std::move(maximum));
     result = full_extent.generate({1, 0}, {1, 15, 1, 3, 48, 16, 16});
     check(result.status == Status::TargetReached && result.candidates.size() == 16 &&
           result.work[0].representatives == 16 && result.work[1].representatives == 16 &&
           result.work[2].representatives == 16 && result.work[2].opened_postings == 1,
           "full K16 count or highest final representative did not govern cross-seed order");
+
+    // The historical sentinel -1e30F is below neither all finite FP32 scores
+    // nor the declared sidecar domain. These three streams deliberately score
+    // below it, with seed 2 still the least-negative winner. A clamp to the
+    // sentinel would make all heads tie and select seed 0 instead.
+    set_negative_representatives(negative.seeds[0], 1.0e13F);
+    set_negative_representatives(negative.seeds[1], 1.0e12F);
+    set_negative_representatives(negative.seeds[2], 1.0e11F);
+    const r4::ModernR4ReferenceRoute negative_scores(std::move(negative));
+    result = negative_scores.generate({1.0e20F, 0.0F}, {1, 1, 15, 3, 48, 16, 16});
+    check(result.status == Status::TargetReached && result.unique_accepted == 16 &&
+          result.work[0].opened_postings == 0 && result.work[1].opened_postings == 0 &&
+          result.work[2].opened_postings == 1,
+          "finite negative K16 scores below the sentinel were not ordered by their true maximum");
 }
 
 } // namespace

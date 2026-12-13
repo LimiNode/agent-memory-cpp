@@ -119,7 +119,7 @@ float refine(
     const R4ReferenceSeed& seed, const R4ReferenceAddress& address, const std::vector<float>& query
 ) {
     const auto record_bytes = query.size() + sizeof(float);
-    float maximum = -1.0e30F; // Historical K16-max initial value, not learned R0.
+    float maximum = -std::numeric_limits<float>::infinity();
     for(std::size_t slot = 0; slot < address.representative_count; ++slot) {
         const auto row = seed.k16_records.data() + (address.first_representative + slot) * record_bytes;
         const auto scale = fp32_le(row + query.size());
