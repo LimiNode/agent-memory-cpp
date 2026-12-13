@@ -50,7 +50,7 @@ remain tied to the audit base and original candidate trees.
 | CODE-105 — identity retirement reserve | **INDEPENDENTLY_VERIFIED on the audit fixture** | [#774](https://github.com/LimiNode/agent-memory-cpp/pull/774) `3b5c5224` removes the namespace-wide reserve without changing staged matching or atomic retirement. The matched allocation control below confirms removal of namespace-size staging for a document without matching block rows. Not integrated. |
 | CODE-106 — catalog fault test can skip injection | **TESTED; not integrated** | #776 owns the stronger seven-stage control: typed interruption, observed phase, metadata/CAS snapshot before reopen and finalized replay. #778 `8b74e558` does not touch the Catalog test. Disabled hooks are detected by the fixture; this is distinct from the separate-process runner and from device failure. |
 | CODE-201 — R1 concurrency evidence | **FIX_IMPLEMENTED** | #778 `8b74e558` retains the pending-writer witness, watchdog and pre/post frontier checks of `99d4d245`. The production lock path is unchanged. Local MinGW Release passed five runs; the deferred-launch control failed as expected at the earlier head with the same R1 sources. |
-| CODE-203 — D1 reconciliation budget | **TESTED in #779; not integrated** | #779 `62bf6e1a` now targets #799 and checks complete-evidence byte/item admission plus one shared output/work allowance. Exact-fit and minus-one controls, multiple members, absence, conflicts, corruption and reopen pass. R1/R2 2/2 on MinGW and MSVC Release; relocated strict C++17 D1 consumer 1/1 on public ADELIA `30a27a22`. The original `1d669d02` logic fails separate admission and aggregate controls. Hosted checks on the new head are pending; session integration/ownership remain separate. |
+| CODE-203 — D1 reconciliation budget | **TESTED locally in #779; not integrated** | #779 `49de0b26` targets #799 and checks complete-evidence byte/item admission plus one shared output/work allowance. Exact-fit/minus-one, multiple members, absence, conflicts, corruption and reopen pass. R1/R2 2/2 on MinGW and MSVC Release; relocated strict C++17 D1 consumer 1/1 on published private ADELIA `30a27a22`. Original `1d669d02` fails separate admission and aggregate controls. Hosted cross-repository D1 is NOT RUN pending private-source access; session integration/ownership remain separate. |
 | CODE-204 — Current repeated work | **DEFERRED_WITH_REASON** | Conversation Current remains a separate HOLD with unchanged serving gates. Do not restart the broad Current matrix without a concrete consumer and measured bottleneck. |
 | CODE-205 — R2 verification-only scans | **FIX_IMPLEMENTED** | [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results. GNU Release MDBX CTest 2/2; large allocation requests fell from 536 KiB to 0 for the fixture's head/receipt paths. No speed or RSS claim; retest after R2 and recovery restack. |
 | CODE-302/303/304/305/306/307 — search/numerical research | **DEFERRED_WITH_REASON / owned by search line** | Existing researcher PRs #767–#773 own these experiments. Do not duplicate implementation in Runtime/Core corrective branches. Integrate only through their exact contracts and independent qualification. |
@@ -236,7 +236,7 @@ build or acceptance receipt.
 | #747 `6bba3808` | Integrated R1 already available in main; CODE-202 corrective not installed into R2 | `c4e68b6af0570000b6db52b6cd2e512602676adf` |
 | #766 `7b7b8322` | Shares older R2 `fa4e41b5` with #747; preserve the native refusal control by scoped transfer | `1d124e489c16912d47e1812a16f946cd229d220d` |
 | #762 `be38713b` → #780 `240dc200` | Both contain #747 `6bba3808`; #780 is a separate read-path change | `a63d70bbeb2484d19e71f64b84003552b5c8fcf5` for #762; `4f922a24208808f60ca89d0c5a79986680eab7a9` for #780 |
-| #750 `eaee4870` → historical #779 `1d669d02` | Original standalone D1 fixture; preserved as source evidence | Superseded for promotion by #779 `62bf6e1a`, based on current #799 rather than the old R2 stack |
+| #750 `eaee4870` → historical #779 `1d669d02` | Original standalone D1 fixture; preserved as source evidence | Superseded for promotion by #779 `49de0b26`, based on current #799 rather than the old R2 stack |
 | #764 `df1f1e84` | Contains #750, but uses earlier Verified Recovery `29b83713` and earlier R2 `fa4e41b5` | `5aa63d82b8e3f2af6a95d493b4eb6289c29b67f4` |
 | #758 `8efd1d28` → #760 `fbb783d2` | #760 contains #758, not current #747 or the Catalog corrective; the old MSVC timeout is not a proven production deadlock | `d9997c09f467b7603f192168e60306a3af7aa490` for #758; `e40a0aa2c015b014b7b6fb6c4e6a4c4e9f927850` for #760 |
 | #761 `37e74a84` | Exact-source storage; no searchable publication or current-eligibility claim | `9ec5661e4c1939855dd205a56dc74dd78e5d15ce` |
@@ -316,11 +316,12 @@ is described in the follow-up receipt below.
 
 Updated the existing [#779](https://github.com/LimiNode/agent-memory-cpp/pull/779),
 without a new Draft or rewriting its old history. Head
-`62bf6e1a78876560c727603c567167d3538aa9b0`, tree
-`c38d7c54f4687a3d255858ce320dd7abc74807d1`, targets #799. It contains an
+`49de0b26c9d2381b15ae4d7b5537f6b6e641bbdf`, tree
+`832cb2ab46c55e8933bd70a8c8bf3013ed3268c3`, targets #799. It contains an
 explicit merge retaining the old `1d669d02` consumer and corrected AMDR0002,
 then implementation `b9c4cc5ebd02a181c3515a1af22be386155e941a`; the final
-commit changes only its compact qualification note.
+follow-ups change qualification documentation and CI private-access handling,
+not the tested native implementation.
 
 Core now provides checked usage subtraction and necessary complete-evidence
 preflight using the private shared logical accounting. The D1 operation
@@ -335,13 +336,19 @@ capture, original guards/references and member output, not merely the receipt.
 
 MinGW Release R1/R2 passed 2/2 in 2.67 s; MSVC 19.44 Release passed 2/2 in
 2.05 s. A physically relocated installed strict C++17 consumer passed 1/1 in
-1.27 s with clean published ADELIA `30a27a22`, including before/after-commit
+1.27 s with clean published private ADELIA `30a27a22`, including before/after-commit
 process restart. Separate matched controls compile the unchanged `1d669d02`
 adapter logic against the same package and fail on admission and aggregate
 reset respectively. The [bounded receipt](../../experiments/2026-12-14-d1-aggregate-reconciliation.md)
 records package SHA, flags, controls and excluded invalid MSVC configurations.
-The packaging workflow now executes this consumer against the public pin.
-New hosted results are not yet claimed. This is not the unpublished session
+The first hosted attempt on `62bf6e1a` failed on ADELIA checkout, before D1
+compilation. Repository visibility is PRIVATE; the earlier description of
+this pin as public was incorrect. The ordinary repository token cannot read
+the second private repository. Current workflow supports explicit owner
+opt-in with read-only `AGENT_MEMORY_ADELIA_READ_TOKEN` and variable
+`AGENT_MEMORY_ADELIA_D1_CI_ENABLED=true`; without it, D1 is **NOT RUN** and
+ordinary green MDBX packaging does not qualify it. No access was provisioned.
+This is not the unpublished session
 seam, external effects or host writer fencing; future verification work is
 not reserved by admission preflight.
 
@@ -428,3 +435,12 @@ The unique cleanup journal and seven movement/prune logs are now also retained
 under local `.artifacts/cleanup-2026-12-12/`. Each copy was checked against its
 `.tmp` original by SHA-256. These records preserve the prior cleanup history;
 this follow-up does not repeat the deletion or rewrite old experiment receipts.
+
+The owner explicitly approved the eight ordered merges (the six Audit B slices,
+#783 and #801). The first ordinary merge was stopped by GitHub's strict
+up-to-date requirement: #781 is ready for review but remains unmerged. Main
+is unchanged at `5febb349`. No admin bypass was attempted. Continue by updating
+branches and waiting for their mandatory checks, or by obtaining explicit
+authorization for admin merging only the exact qualified heads/trees.
+The user will coordinate the ADELIA owner; a checked local handoff archive
+contains the minimal seam patch/bundle, current D1 reference and acceptance TZ.
