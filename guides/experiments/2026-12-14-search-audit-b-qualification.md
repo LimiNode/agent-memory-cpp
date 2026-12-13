@@ -32,6 +32,36 @@ integration-only draft. A public installed and physically relocated C++17
 consumer passed there; the measured query repetitions do not characterize
 population scaling or compare full-route B0 and B1.
 
+## Follow-up controls on 2026-12-14
+
+- [#806](https://github.com/LimiNode/agent-memory-cpp/pull/806) `68f4a4b9`
+  replays the original CODE-306 Audit B mixed-coordinate case against
+  #795 `ac222dae` with unchanged scorer source. GNU and MSVC focused
+  direct-link controls accepted the regular scorer and rejected both
+  fixed-coordinate and fixed-LUT mutants (wrong scores 22 and 5 versus
+  expected 10). [Receipt](https://github.com/LimiNode/agent-memory-cpp/blob/68f4a4b9fb6f171dffa9c0ce0e12e124febff980/guides/audits/2026-12-11-implementation-b/search/adc_check.txt)
+  SHA-256: `54dad38e5d2ebfd290c62085eac318a2efddb38d98b95acfa4264091616b9342`.
+  This is focused mutation evidence, not a full CTest or quality pass.
+- [#786](https://github.com/LimiNode/agent-memory-cpp/pull/786) `d1adf91b`
+  now exposes `binary64-row-pairwise-v1` as an explicit research document
+  rerank policy. The 16,385-row counterexample returns candidate 16384 under
+  the legacy policy and candidate 0 under the fixed policy. Three tile sizes
+  return identical fixed-policy `[0, 1]` and FP32 score bits. The FAISS CLI
+  smoke confirmed explicit legacy and default candidate files and manifests
+  were byte-identical; the opt-in manifest names the selected policy. This
+  does not qualify training, centroid scoring, posting assignment or quality.
+- [#796](https://github.com/LimiNode/agent-memory-cpp/pull/796) `5fc99b0c`
+  shares cumulative metadata bytes across admission, repeated manifest
+  reads, canonical census and CAS source planning. Lexical work and CAS
+  payload bytes have separately named ceilings. GNU and MSVC each passed
+  seven focused tests, including exact allowance and one-byte refusal with
+  no hits. The local matched B0/B1 full-facade probe reproduced IDs, scores,
+  bindings and exact source bytes for five queries at each of 8 and 12 pinned
+  documents. At 16 documents both arms refused the common query under the
+  candidate ceiling, not the census or metadata ceiling. Repeats and phase
+  probes are local characterization, not independent samples or quality and
+  release qualification; the combined preflight remains non-mergeable by policy.
+
 ## Retained raw evidence
 
 The files below are relative to the primary checkout's
@@ -47,6 +77,20 @@ rewritten.
 | `product-package-evidence/full-facade-no-compiler-visible.csv` | `fa3eb96642621e375849ed6e3be6c38ba775e59801bb9d5873c9d78c4f80d364` |
 | `full-facade-host-opened-smoke.csv` | `a50ce50b5f3be00bf8964a48c6a56ae98250d84941462eb2936a28b41de2d0c4` |
 | `flat-v2-results-v2/receipt.json` | `d7a82350cf2e0c6a7925a22cd5a2e760a5c480b9901e0e73cc9a565a86038c82` |
+| `raw/code307-opt-in-replay.json` | `55718d20c14070545689617390130045ffb295010a87b999455991065b860686` |
+| `raw/code307-cli-default.json`, `raw/code307-cli-explicit-legacy.json` | `a3c6969867906fc41c8687c567dfb117a15bd13e540045029991a6b3bb2e61a6` |
+| `raw/code307-cli-fixed.json` | `9776eb9eda4fe8819e80f94e8441d344922c04ef6134299f490bb77615068b89` |
+
+Matched product receipts live under `.artifacts/kb0-bm25-matched-5fc99b0c/`
+with raw CSVs and runnable probe source:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `scale-08/receipt.json` | `0c31e89d11804f4c4e5748551625e380c724d91c8aeeb0b1a7648809fb887c32` |
+| `scale-12/receipt.json` | `b6b7fa1242c1a86695728d7183ac0c5194c411c30f314ea534c4f39f639227ce` |
+| `scale-16/receipt.json` | `e0db93eef5786bda3cf12cc3dfc4fb6583459ed7c6ba7898d5921d13b9ccbdad` |
+| `profile-08/receipt.json` | `5a20bded44e838b82f0694255dfa5ea60c10c4a3b2007ecf36c9947a2e08508b` |
+| `profile-12/receipt.json` | `aa8a0bd3c5b563a900e0875d325309d93f7232761290aa40de2fba7d2b881c61` |
 
 No schema, default, training corpus, or production activation follows from this
 register.
