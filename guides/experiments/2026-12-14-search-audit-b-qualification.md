@@ -78,6 +78,16 @@ population scaling or compare full-route B0 and B1.
   builds and queries a test-local non-learned K1/K16-max INT8 generation
   over 4,160 synthetic documents (GNU/MSVC 3/3 each). This qualifies
   native routing and budget controls, not historical learned R0 or quality.
+- The [#794](https://github.com/LimiNode/agent-memory-cpp/pull/794) follow-up
+  held historical supplied candidate IDs, row mapping and the final scalar
+  INT8 scorer fixed. All four THQ shortlist sizes (64/128/256/512) retained
+  80/80 direct INT8 leaders across eight previously exposed queries. Common
+  final scores matched bitwise, keep-all matched the direct arm and eight
+  corruption controls refused. GNU/MSVC each measured 144 local samples
+  over the same 40,085 candidate occurrences. THQ adds 25% code payload
+  relative to the 384-byte INT8 control (excluding keys, metadata and
+  sidecars). These runs do not establish live-route or held-out qrels quality,
+  production SIMD performance, resident memory or persisted layout cost.
 
 ## Retained raw evidence
 
@@ -108,6 +118,14 @@ with raw CSVs and runnable probe source:
 | `scale-16/receipt.json` | `e0db93eef5786bda3cf12cc3dfc4fb6583459ed7c6ba7898d5921d13b9ccbdad` |
 | `profile-08/receipt.json` | `5a20bded44e838b82f0694255dfa5ea60c10c4a3b2007ecf36c9947a2e08508b` |
 | `profile-12/receipt.json` | `aa8a0bd3c5b563a900e0875d325309d93f7232761290aa40de2fba7d2b881c61` |
+
+Supplied compact receipts under `.artifacts/2026-12-14-r4-supplied-compact/`:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `gnu.receipt.json` | `4925d2853d6e6af1bbe24dc6c420e16a782822cc6cd4fd79c5564e39469656a8` |
+| `msvc.receipt.json` | `becae3f8d2c108ef96848d161e0a85f538213c6d28fdf247845db6ad2e55e2d5` |
+| `audit.json` | `9f74c0f5fd04b2b2ed475b8dc9e00d6d94d4602852109aa3085d35be5b064e96` |
 
 No schema, default, training corpus, or production activation follows from this
 register.
