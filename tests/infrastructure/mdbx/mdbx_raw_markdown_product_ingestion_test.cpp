@@ -329,7 +329,8 @@ void check_operation_read(
            "same-T0 persistent candidate window was not complete");
     const auto& hit = window.candidates.front();
     const auto admitted = admit_persistent_lexical_candidate_in_transaction(
-        hit, scope, *context, units, projections, manifests, read, admission);
+        hit, scope, *context, "raw_catalog_test", units, projections, manifests, read, admission,
+        {16384, 16384, 16384, 16});
     expect(admitted.freshness == RevisionBoundFreshness::Current && admitted.knowledge_unit_id == id &&
                admitted.source && admitted.source->resource_revision,
            "same-T0 canonical admission lost the persistent source");
@@ -817,8 +818,8 @@ int main() {
         expect(first.source_revision_id && first.artifact_binding_id &&
                first.resource_artifact_binding,
                "published import omitted provenance identities");
-        test_aggregate_source_budget(ingestion, context, cas);
         check_operation_read(context, cas, scope, first.resource->raw_units.at(0), body_v1);
+        test_aggregate_source_budget(ingestion, context, cas);
         test_product_bm25(ingestion, context, cas);
 
         const auto replay = ingestion.import(ObservedResource{
