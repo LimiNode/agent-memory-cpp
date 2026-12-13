@@ -39,7 +39,7 @@ jobs:
           tu=src/agent_memory/index/BinarySignature.cpp
           git show "HEAD^:$tu" > evidence/old.cpp
           old_exit=0
-          "$CXX" -std=c++17 -Isrc -fsyntax-only evidence/old.cpp > evidence/old.log 2>&1 || old_exit=$?
+          "$CXX" -std=c++17 -Isrc -Isrc/agent_memory/index -fsyntax-only evidence/old.cpp > evidence/old.log 2>&1 || old_exit=$?
           printf 'old=%s\n' "$old_exit"
           test "$old_exit" -eq 1
           grep -F "'nodiscard' attribute cannot be applied to types" evidence/old.log
