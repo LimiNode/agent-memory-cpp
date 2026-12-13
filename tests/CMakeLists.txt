@@ -25,6 +25,7 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/index/SharedInt8ScoringInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -516,6 +517,10 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
         target_compile_options(agent_memory_r4_three_stream_reference_test PRIVATE -fno-fast-math -ffp-contract=off)
     endif()
     add_test(NAME agent_memory_r4_three_stream_reference_test COMMAND agent_memory_r4_three_stream_reference_test)
+
+    add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
+    target_link_libraries(agent_memory_shared_int8_scoring_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
 endif()
 
 add_executable(agent_memory_retrieval_contracts_test
