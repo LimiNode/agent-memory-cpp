@@ -1,6 +1,6 @@
 # Independent Audit B — corrective register
 
-Status: **review register, current as of 2026-12-12**. The source audit is
+Status: **review register, current as of 2026-12-14**. The source audit is
 the immutable evidence at `ab55a79d39c3c92d1b4709c93db06b50cd25d553`,
 against main `f2045ba62a22bf5edb85a2e023d72f954190eae1` (tree
 `4ac50afa5fc95b525e5849ad21b1d7a713bc5f63`). This file does not alter the
@@ -32,7 +32,7 @@ remain tied to the audit base and original candidate trees.
 | --- | --- | --- |
 | CODE-101 — Raw Catalog prefix enumeration | **TESTED; not integrated** | [#776](https://github.com/LimiNode/agent-memory-cpp/pull/776) `ef2341ee` replaces the range bound without changing key bytes. The original Audit B probe loses the 255-byte row on the baseline and passes on the corrected candidate, including reopen and ambiguous binding refusal. |
 | CODE-103 — physical key geometry after intent | **TESTED; not integrated** | The original geometry probe hits `MDBX_BAD_VALSIZE` on ingest and reopen on the baseline (144-byte key, 102-byte native limit). The corrected candidate refuses before intent/CAS publication and reopens cleanly. The legacy impossible intent is diagnosed and retained; no repair is performed. |
-| CODE-104 — competing Catalog reservation | **TESTED; acceptance open** | #765 (`bd24cfb6`) is characterization, not another finding. #776 `ef2341ee` documents non-reentry and the native writer held at `BeforeIntent`. The baseline fails the separate-process writer witness; the corrected candidate passes reserved/published/recovery stages for both proposal orders with exact inventory and no competing CAS body. Recovery Holds compatibility remains open. |
+| CODE-104 — competing Catalog reservation | **TESTED; not integrated** | #765 (`bd24cfb6`) is characterization, not another finding. #776 `ef2341ee` documents non-reentry and the native writer held at `BeforeIntent`. The baseline fails the separate-process writer witness; the corrected candidate passes reserved/published/recovery stages for both proposal orders with exact inventory and no competing CAS body. #800 checks Holds compatibility in the selected 18/34 DBI profile; wider combinations are not an integration prerequisite. |
 | CODE-202 — R1/R2 logical accounting | **TESTED in fresh-only Draft; not integrated** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) `e03b8e5a` adds shared accounting. [#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) applies it to fresh-only `AMDR0002`, including the verified borrowed payload length. R1/R2 passed 2/2 each in MinGW and MSVC on implementation `cc86d19a`, with 310/311/318/319 and 950-byte controls. Historical `AMDR0001` remains intact. |
 | CODE-301 — retired lexical term | **FIX_IMPLEMENTED** | #735 (`b54c1eb0`) contains the targeted retired-token fix and remains Draft, behind `main`. Search owns exact integration-tree review and the retired-term/corrupt-statistics controls. |
 
@@ -50,7 +50,7 @@ remain tied to the audit base and original candidate trees.
 | CODE-105 — identity retirement reserve | **INDEPENDENTLY_VERIFIED on the audit fixture** | [#774](https://github.com/LimiNode/agent-memory-cpp/pull/774) `3b5c5224` removes the namespace-wide reserve without changing staged matching or atomic retirement. The matched allocation control below confirms removal of namespace-size staging for a document without matching block rows. Not integrated. |
 | CODE-106 — catalog fault test can skip injection | **TESTED; not integrated** | #776 owns the stronger seven-stage control: typed interruption, observed phase, metadata/CAS snapshot before reopen and finalized replay. #778 `8b74e558` does not touch the Catalog test. Disabled hooks are detected by the fixture; this is distinct from the separate-process runner and from device failure. |
 | CODE-201 — R1 concurrency evidence | **FIX_IMPLEMENTED** | #778 `8b74e558` retains the pending-writer witness, watchdog and pre/post frontier checks of `99d4d245`. The production lock path is unchanged. Local MinGW Release passed five runs; the deferred-launch control failed as expected at the earlier head with the same R1 sources. |
-| CODE-203 — D1 reconciliation budget | **FIX_IMPLEMENTED for receipt item admission** | [#779](https://github.com/LimiNode/agent-memory-cpp/pull/779) `1d669d02` preflights original receipt items. Default budget 64 admits 64; 65 is refused without mutating the journal unless explicitly configured. GNU Release CTest 1/1 with R2 `79e80fa2` and ADELIA `30a27a22`; old adapter fails the new control. The standalone adapter consumes installed headers: `RecordLogicalCharge.hpp` is private, so reuse requires a narrow supported boundary, not a second formula or exposing the private header. Byte/work and aggregate guarantees, plus current #747/#764 composition, remain open. |
+| CODE-203 — D1 reconciliation budget | **TESTED in #779; not integrated** | #779 `62bf6e1a` now targets #799 and checks complete-evidence byte/item admission plus one shared output/work allowance. Exact-fit and minus-one controls, multiple members, absence, conflicts, corruption and reopen pass. R1/R2 2/2 on MinGW and MSVC Release; relocated strict C++17 D1 consumer 1/1 on public ADELIA `30a27a22`. The original `1d669d02` logic fails separate admission and aggregate controls. Hosted checks on the new head are pending; session integration/ownership remain separate. |
 | CODE-204 — Current repeated work | **DEFERRED_WITH_REASON** | Conversation Current remains a separate HOLD with unchanged serving gates. Do not restart the broad Current matrix without a concrete consumer and measured bottleneck. |
 | CODE-205 — R2 verification-only scans | **FIX_IMPLEMENTED** | [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results. GNU Release MDBX CTest 2/2; large allocation requests fell from 536 KiB to 0 for the fixture's head/receipt paths. No speed or RSS claim; retest after R2 and recovery restack. |
 | CODE-302/303/304/305/306/307 — search/numerical research | **DEFERRED_WITH_REASON / owned by search line** | Existing researcher PRs #767–#773 own these experiments. Do not duplicate implementation in Runtime/Core corrective branches. Integrate only through their exact contracts and independent qualification. |
@@ -195,6 +195,14 @@ has tested tree `1f2309eda4571dd29dfc81cb7de72021cf05fb85` on current main, and 
 The latter keeps both private-header install exclusions. This dry-run is not
 a hosted acceptance result or permission to merge.
 
+The follow-up recheck found the same main and all six HEADs, with successful
+CI/Packaging on each individual head. Every prospective cumulative tree above
+was reproduced byte-for-byte; the 125/125 receipts therefore remain attached
+to the same tree and have not been relabeled. Adding #801 `3a3e0203` after
+#783 gives prospective tree `89358b2e9c5a916d803aafd2f407fab2e7b23915`.
+No owner-authorized remote merge has been performed. #783 and #801 also have
+successful hosted checks on their exact listed heads.
+
 A separate local #784 + #776 composition (`d393effb9760934d944f1ea2fe1dc1c35128665f`)
 resolves the pre-existing Catalog overlap with #770, retaining the shared
 bounded metadata reads and the reservation/recovery fencing. MinGW 15.2
@@ -228,7 +236,7 @@ build or acceptance receipt.
 | #747 `6bba3808` | Integrated R1 already available in main; CODE-202 corrective not installed into R2 | `c4e68b6af0570000b6db52b6cd2e512602676adf` |
 | #766 `7b7b8322` | Shares older R2 `fa4e41b5` with #747; preserve the native refusal control by scoped transfer | `1d124e489c16912d47e1812a16f946cd229d220d` |
 | #762 `be38713b` → #780 `240dc200` | Both contain #747 `6bba3808`; #780 is a separate read-path change | `a63d70bbeb2484d19e71f64b84003552b5c8fcf5` for #762; `4f922a24208808f60ca89d0c5a79986680eab7a9` for #780 |
-| #750 `eaee4870` → #779 `1d669d02` | Historical D1 fixture; port the three-file corrective delta, not the old R2 implementation | Conflict in root and test CMake files and the DBI manifest |
+| #750 `eaee4870` → historical #779 `1d669d02` | Original standalone D1 fixture; preserved as source evidence | Superseded for promotion by #779 `62bf6e1a`, based on current #799 rather than the old R2 stack |
 | #764 `df1f1e84` | Contains #750, but uses earlier Verified Recovery `29b83713` and earlier R2 `fa4e41b5` | `5aa63d82b8e3f2af6a95d493b4eb6289c29b67f4` |
 | #758 `8efd1d28` → #760 `fbb783d2` | #760 contains #758, not current #747 or the Catalog corrective; the old MSVC timeout is not a proven production deadlock | `d9997c09f467b7603f192168e60306a3af7aa490` for #758; `e40a0aa2c015b014b7b6fb6c4e6a4c4e9f927850` for #760 |
 | #761 `37e74a84` | Exact-source storage; no searchable publication or current-eligibility claim | `9ec5661e4c1939855dd205a56dc74dd78e5d15ce` |
@@ -249,6 +257,21 @@ its nonempty journal. Using the full verified history, recovery rejects sealed
 counters 311, 318 and 320 at the known 319-byte charge despite successful
 profile/frontier/receipt checks; 319 yields recovery evidence. Current head
 differs only in the seven guide files from the documentation-only main update.
+
+Hosted CI/Packaging on #799 `aac19863` have now passed, including MSVC
+Release 125/125. A clean prospective integration of that head after the six
+Audit B slices, #783 and #801 has tree
+`689daa8122fec533596afd4285e59925054f95ad`. Relative to the six-slice tree,
+the R2 delta is 21 files: the backend, Verified Recovery, scoped native failure
+controls, profile documentation, tests, and package wiring. It does not
+replace integrated R1 or Binary CAS wholesale. This tree composition is
+verified, not yet a new executed integration receipt or a remote merge.
+Use #799 as the consolidated promotion candidate after Audit B; retarget to
+main and check the exact merge tree at that point. #747, #762 and #780 are
+historical dependency cuts superseded for promotion by this candidate, not
+additional AMDR0001 integration steps. Keep their source refs and fixtures
+for reproduction; do not delete stacked branches or close dependent work
+before it is retargeted. #766 contributes only its scoped native control.
 
 On that exact head, the two focused durable-record CTests passed under
 Linux x86-64 (WSL) ASan/UBSan in 8.74 s, with `ENABLE_ASAN=ON` and
@@ -285,6 +308,43 @@ preflight and a common reconciliation allowance; neither follows from the
 retained-byte recount, and copying native charge constants into D1 would
 not account for history-dependent work.
 
+These are historical controls on #779 `1d669d02`, not a statement that every
+later #779 head still has these defects. The current bounded D1 corrective
+is described in the follow-up receipt below.
+
+#### Bounded D1 corrective
+
+Updated the existing [#779](https://github.com/LimiNode/agent-memory-cpp/pull/779),
+without a new Draft or rewriting its old history. Head
+`62bf6e1a78876560c727603c567167d3538aa9b0`, tree
+`c38d7c54f4687a3d255858ce320dd7abc74807d1`, targets #799. It contains an
+explicit merge retaining the old `1d669d02` consumer and corrected AMDR0002,
+then implementation `b9c4cc5ebd02a181c3515a1af22be386155e941a`; the final
+commit changes only its compact qualification note.
+
+Core now provides checked usage subtraction and necessary complete-evidence
+preflight using the private shared logical accounting. The D1 operation
+passes only the remainder to capture, exact/qualified reads and receipt lookup.
+It refuses unmetered or excessive reports and unavailable evidence, never
+authenticating a partial result. The public/private header boundary and
+AMDR0002 bytes are unchanged. Before append, 8, 184 and 385 output bytes
+refuse without publishing; 386 admits the one-member fixture. Its combined
+386/15/1819 allowance passes, and minus one in each dimension refuses before
+and after reopen. Output items are aggregate too: the default 64 now covers
+capture, original guards/references and member output, not merely the receipt.
+
+MinGW Release R1/R2 passed 2/2 in 2.67 s; MSVC 19.44 Release passed 2/2 in
+2.05 s. A physically relocated installed strict C++17 consumer passed 1/1 in
+1.27 s with clean published ADELIA `30a27a22`, including before/after-commit
+process restart. Separate matched controls compile the unchanged `1d669d02`
+adapter logic against the same package and fail on admission and aggregate
+reset respectively. The [bounded receipt](../../experiments/2026-12-14-d1-aggregate-reconciliation.md)
+records package SHA, flags, controls and excluded invalid MSVC configurations.
+The packaging workflow now executes this consumer against the public pin.
+New hosted results are not yet claimed. This is not the unpublished session
+seam, external effects or host writer fencing; future verification work is
+not reserved by admission preflight.
+
 [Draft #800](https://github.com/LimiNode/agent-memory-cpp/pull/800) publishes
 the exact opt-in cohabitation evidence tree: head `44baf2b0`, tree
 `0dfef9ee2f0b0811846f62a095d5ddfd13235295`, with #799, Catalog #776 and scoped
@@ -294,6 +354,13 @@ recovery before and after reopen in the actual shared environment, including
 the empty guard-only head. It observed 18/34 named DBIs, 16 free, and a 2022-byte
 native key limit on 4 KiB pages. This is not qualification of the expanded
 cohabitation profile, writer fencing or any destructive GC path.
+
+Hosted CI/Packaging on #800 `44baf2b0` have now passed, including MSVC
+Release 129/129. The selected profile is sufficient for the present reference
+consumer; a theoretical expansion of the DBI matrix is not a remaining gate.
+#800 and #798 are evidence compositions, not additional independent fixes to
+merge. Promote scoped Holds changes #758/#760 after the corrected R2 and
+Catalog; coordinate #755/#770 before advancing CAS #784.
 
 ### ConversationEpisode follow-up (independent of R2)
 
@@ -331,9 +398,10 @@ qualify a fresh cross-project checkout.
 | --- | --- | --- |
 | Integrated Conversation API, R1, Binary CAS | **INTEGRATED** | Preserve scoped fixes and existing profiles. No automatic release decision. |
 | General Raw Catalog writer/recovery | **TESTED; not integrated** | Exact-head and cumulative checks cover the corrective path. Owner disposition and separate Recovery Holds cohabitation remain required. |
-| Bounded experimental R2 / Verified Recovery | **TESTED in #799; not integrated** | Shared accounting, refusal of incompatible profiles and retained-charge recount are exercised. Hosted exact-head qualification and owner integration decision remain; no migration or default activation. |
-| D1 / ADELIA session | **HOLD** | Local install/restart compatibility passed. D1 byte admission and aggregate reconciliation work remain open; the ADELIA seam is not published. The host must fence one logical writer across recovery and session execution; a recovery cut is not a lease. |
-| Recovery Holds / cohabitation | **TESTED in #800 subset; not integrated** | Exact shared-context and restart checks on corrected Catalog/R2. Expanded profile, full writer ownership and integration still separate; no destructive GC. |
+| Bounded experimental R2 / Verified Recovery | **TESTED in #799; ready for owner integration decision** | Local and hosted exact-head qualification passed. Prospective promotion is documented; no migration or default activation. D1 completion is not an R2 integration prerequisite. |
+| D1 storage facade | **TESTED in #779; not integrated** | Admission and aggregate output/work bounds pass on current AMDR0002 and a relocated public-pinned consumer. New hosted-head checks and review remain; this is not full ADELIA session recovery. |
+| ADELIA session | **HOLD** | The exact session seam is still unpublished (HTTP 422). Publish the ADELIA-owned seam, then qualify actual session restart with the current D1 facade and logical-session writer ownership. A recovery cut is not a lease; do not hold a global MDBX transaction across LLM waits. |
+| Recovery Holds / cohabitation | **TESTED in #800 selected profile; not integrated** | Local and hosted shared-context/restart checks passed. Promote scoped changes after R2/Catalog; writer ownership remains separate. No expanded-profile prerequisite or destructive GC. |
 | Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
 | Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Fail-closed completion and cumulative source budget pass locally and in a relocated consumer. Destination-work limits, host authority/fencing, RuntimeEpisode, mixed inputs and a complete search index remain open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
@@ -344,8 +412,9 @@ qualify a fresh cross-project checkout.
    owner reviews the exact tree and checks; keep CODE-106 in #776.
 2. Review the fresh-only #799 candidate and the bounded #800 cohabitation
    evidence against their exact heads; do not promote the historical stack wholesale.
-3. Qualify D1 receipt-byte admission and aggregate work independently, then
-   reproduce the ADELIA session with published sources. Keep writer fencing
+3. Review the current #779 admission and aggregate controls and its hosted
+   installed consumer. Publish the ADELIA-owned session seam and reproduce
+   session recovery with that exact source and current D1; keep writer fencing
    separate from recovery.
 4. Continue CODE-102 and searchable derived-memory qualification independently.
 5. Prepare #735 for owner disposition after the exact integration-tree checks
@@ -354,3 +423,8 @@ qualify a fresh cross-project checkout.
 No finding in this register authorizes migration, default activation, device
 durability claims or release. A green check proves only the property exercised
 by that check on its exact source tree.
+
+The unique cleanup journal and seven movement/prune logs are now also retained
+under local `.artifacts/cleanup-2026-12-12/`. Each copy was checked against its
+`.tmp` original by SHA-256. These records preserve the prior cleanup history;
+this follow-up does not repeat the deletion or rewrite old experiment receipts.
