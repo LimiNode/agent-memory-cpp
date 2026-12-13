@@ -184,7 +184,14 @@ The ceiling is 128 primary rows, 256 KiB primary payload, 4 KiB query and 32
 terms, 256 KiB flat payload, 8,192 expected token occurrences and up to 8,192
 constructed and visited postings each. Point projection, unit and manifest
 reads have fixed 64 KiB limits and manifest checks are capped at 32 records per
-read. At most 16 candidates are admitted; at most 16 CAS attempts and 8 MiB
+read. In addition, a single 256 KiB metadata allowance covers the primary
+census, Original projection and manifest reads, repeated point reads during
+admission, and the typed join and artifact catalog. Each serialized lookup
+key and accepted value is charged before decoding; repeating a read charges
+it again. The census takes the lesser of the remaining aggregate allowance
+and its own cap. The flat lexical payload keeps its separate allowance.
+T1 needs only a same-environment native snapshot identity check, no extra
+metadata decode. At most 16 candidates are admitted; at most 16 CAS attempts and 8 MiB
 of whole-object verification can produce at most 256 KiB of owned bytes.
 Lowered budgets never permit fallback or partial success. These are bounds
 on the stated work, not a heap or latency SLA.

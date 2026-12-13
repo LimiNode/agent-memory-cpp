@@ -12,6 +12,7 @@
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <mdbx_containers/common.hpp>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <utility>
@@ -168,12 +169,17 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
             return {ProductStatus::Unavailable, {}};
         }
 
+        RawMarkdownSourceBudget budget{limits.metadata_bytes, limits.cas_opens,
+            limits.verification_bytes, limits.result_bytes};
         const auto census = units.primary_census_in_transaction(m_scope_id, KnowledgeUnitKind::Chunk,
-            t0, {limits.primary_rows, limits.primary_bytes});
+            t0, {limits.primary_rows, std::min(limits.primary_bytes, budget.metadata_bytes)});
         if(census.status != MdbxCanonicalCensusStatus::Complete) {
             return {census.status == MdbxCanonicalCensusStatus::BudgetExceeded
                 ? ProductStatus::BudgetExceeded : ProductStatus::Unavailable, {}};
         }
+        budget.metadata_bytes -= census.bytes_examined;
+        auto admission_limits = kAdmissionLimits;
+        admission_limits.remaining_metadata_bytes = &budget.metadata_bytes;
 
         // Build the strict population from primary canonical evidence, not from
         // either derived membership table. This is bounded O(primary population).
@@ -194,7 +200,7 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
             const OriginalProjectionListReader read_projection = [&](const ScopeId& scope,
                     const KnowledgeUnitId& id, ProjectionKind) {
                 auto point = ProjectionReadAccess::find_original(projections, scope, id, unit.revision,
-                    t0, kAdmissionLimits.projection_payload_bytes);
+                    t0, admission_limits.projection_payload_bytes, admission_limits.remaining_metadata_bytes);
                 std::vector<SearchProjection> match;
                 if(point) {
                     version = point->version;
@@ -204,7 +210,8 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
             };
             const OriginalManifestReader read_manifest = [&](const ResourceId& resource) {
                 return ResourceManifestReadAccess::find_bounded(manifests, resource, t0,
-                    kAdmissionLimits.manifest_payload_bytes, kAdmissionLimits.manifest_records);
+                    admission_limits.manifest_payload_bytes, admission_limits.manifest_records,
+                    admission_limits.remaining_metadata_bytes);
             };
             if(!has_current_original_projection_with_readers(unit, read_projection, read_manifest, m_options))
                 return {ProductStatus::InconsistentSnapshot, {}};
@@ -248,7 +255,7 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
         admitted.reserve(ranked.candidates.size());
         for(const auto& candidate : ranked.candidates) {
             auto hit = admit_persistent_lexical_candidate_in_transaction(candidate, m_scope_id, *context,
-                prefix, units, projections, manifests, t0, m_options, kAdmissionLimits);
+                prefix, units, projections, manifests, t0, m_options, admission_limits);
             const auto authority = allowed.find(hit.knowledge_unit_id);
             if(hit.freshness != RevisionBoundFreshness::Current || !hit.source ||
                authority == allowed.end() ||
@@ -260,8 +267,6 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
 
         std::optional<RawMarkdownSourcePlan> plan;
         if(!admitted.empty()) {
-            RawMarkdownSourceBudget budget{limits.metadata_bytes, limits.cas_opens,
-                limits.verification_bytes, limits.result_bytes};
             auto prepared = RawMarkdownSourceReadAccess::prepare(
                 m_scope_id, prefix, admitted, joins, catalog, t0, budget);
             if(prepared.status != RawMarkdownSourceStatus::Ready || !prepared.plan)

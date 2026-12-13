@@ -181,14 +181,16 @@ struct PersistentLexicalAdmissionLimits final {
     std::size_t projection_payload_bytes = 0;
     std::size_t manifest_payload_bytes = 0;
     std::size_t manifest_records = 0;
+    std::size_t* remaining_metadata_bytes = nullptr;
 };
 
 // Revalidates one full persistent observation in the supplied operation
 // snapshot. All stores must match the configured canonical DBI prefix and
 // context. The caller must select the lexical index from that same profile.
-// Limits are literal per candidate, before materialization; exceeding one
-// throws ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale. The caller
-// retains the original full version observation and owns the query budget.
+// Limits are literal per candidate, before materialization. The optional
+// remaining metadata budget is shared with the caller across all candidates
+// and other stages. Exceeding any limit throws
+// ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale.
 // Neither admission nor its output proves coverage, authority or CAS bytes.
 [[nodiscard]] RevisionBoundRetrievalResult admit_persistent_lexical_candidate_in_transaction(
     const PersistentLexicalCandidate& candidate,
