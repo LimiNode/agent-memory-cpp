@@ -76,10 +76,12 @@ population scaling or compare full-route B0 and B1.
   checks compact generation lifecycle (GNU/MSVC 1/1 each). It rejects
   stale activation, uncommitted reads and corrupt requested blocks, but
   does not implement typed source admission or persistent search.
-- [#807](https://github.com/LimiNode/agent-memory-cpp/pull/807) `5fb322c1`
+- [#807](https://github.com/LimiNode/agent-memory-cpp/pull/807) `92b2f284`
   builds and queries a test-local non-learned K1/K16-max INT8 generation
-  over 4,160 synthetic documents (GNU/MSVC 3/3 each). This qualifies
-  native routing and budget controls, not historical learned R0 or quality.
+  over 5,184 synthetic documents (GNU/MSVC 3/3 each). The soft target
+  5,000 produces 5,022 unique rows after 10,206 membership visits; separate
+  one-short caps refuse without results. This qualifies native route and
+  budget controls, not historical learned R0 or quality.
 - The [#794](https://github.com/LimiNode/agent-memory-cpp/pull/794) follow-up
   held historical supplied candidate IDs, row mapping and the final scalar
   INT8 scorer fixed. All four THQ shortlist sizes (64/128/256/512) retained
