@@ -52,7 +52,7 @@ remain tied to the audit base and original candidate trees.
 | CODE-201 — R1 concurrency evidence | **FIX_IMPLEMENTED** | #778 `8b74e558` retains the pending-writer witness, watchdog and pre/post frontier checks of `99d4d245`. The production lock path is unchanged. Local MinGW Release passed five runs; the deferred-launch control failed as expected at the earlier head with the same R1 sources. |
 | CODE-203 — D1 reconciliation budget | **TESTED in #779; not integrated** | #779 `49de0b26` targets #799 and checks complete-evidence byte/item admission plus one shared output/work allowance. Exact-fit/minus-one, multiple members, absence, conflicts, corruption and reopen pass. R1/R2 2/2 on MinGW and MSVC Release; relocated strict C++17 D1 consumer 1/1 on published private ADELIA `30a27a22`. Core CI/Packaging passed (MSVC 125/125); original `1d669d02` fails separate admission and aggregate controls. Hosted cross-repository D1 is NOT RUN pending private-source access; session integration/ownership remain separate. |
 | CODE-204 — Current repeated work | **DEFERRED_WITH_REASON** | Conversation Current remains a separate HOLD with unchanged serving gates. Do not restart the broad Current matrix without a concrete consumer and measured bottleneck. |
-| CODE-205 — R2 verification-only scans | **FIX_IMPLEMENTED** | [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results. GNU Release MDBX CTest 2/2; large allocation requests fell from 536 KiB to 0 for the fixture's head/receipt paths. No speed or RSS claim; retest after R2 and recovery restack. |
+| CODE-205 — R2 verification-only scans | **TESTED in #799; not integrated** | Historical [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results; its original GNU 2/2 and 536 KiB to 0 individual-allocation control remain tied to that cut, not speed/RSS. Current #799 includes the fix with retained-charge recovery and passed local/hosted qualification. The prospective standalone promotion tree `689daa81` additionally passes R1/R2 2/2 and a relocated C++17 journal consumer; do not merge the historical stack wholesale. |
 | CODE-302/303/304/305/306/307 — search/numerical research | **DEFERRED_WITH_REASON / owned by search line** | Existing researcher PRs #767–#773 own these experiments. Do not duplicate implementation in Runtime/Core corrective branches. Integrate only through their exact contracts and independent qualification. |
 
 ## Independent CODE-105 allocation control
@@ -68,7 +68,13 @@ baseline and 24 / 24 / 24 bytes after the fix. Each case retired one document
 with zero matching blocks; this measures the largest individual request,
 not elapsed time, total committed memory or peak RSS.
 
-## Integration candidates and boundaries
+## Historical candidate boundaries (original audit checkpoint)
+
+This section preserves the audit-time candidate boundaries. It is not a second
+set of current dispositions: the tables and subsequent #799/#779/#785 sections
+record the corrected candidates. In particular, historical #747/#762/#780 are
+superseded for standalone R2 promotion by #799; they are not extra merges or
+unresolved prerequisites to reimplement.
 
 - R2 #747 remains a Draft experimental backend. Its hosted checks may be
   successful, but CODE-202 and the fresh-only persisted-charge policy remain
@@ -166,13 +172,13 @@ register; #783 and #784 are separate candidates, not part of this tree.
 
 ### Rehearsal against `5febb349`
 
-Recomputed the same six merges against the current base, rather than
+Recomputed the same six merges against that rehearsal base, rather than
 relabeling the earlier cumulative tree. None conflicts. The difference from
 `dd0ebf0d` is seven guide files from #692 and #721; project sources, tests,
 workflow files and dependency pins are unchanged. `git diff --check` passes
-against the current base.
+against that rehearsal base.
 
-| Step | Exact PR head prefix | Cumulative tree on current base |
+| Step | Exact PR head prefix | Cumulative tree on rehearsal base |
 | --- | --- | --- |
 | #781 | `6527f91f` | `8851529b4cedf9b806a8f4973828a02ba26a29af` |
 | #774 | `3b5c5224` | `539d51692d9d3f87cf72d493be73644ea9bd075e` |
@@ -190,7 +196,7 @@ Generated CMake exports held none of the checked source/build paths. These
 are new local receipts for `5b74db4d`, not hosted runs or the earlier
 `dd0ebf0d` receipts.
 #783 can be reviewed and promoted independently: published head `602aade2`
-has tested tree `1f2309eda4571dd29dfc81cb7de72021cf05fb85` on current main, and tree
+has tested tree `1f2309eda4571dd29dfc81cb7de72021cf05fb85` on `5febb349`, and tree
 `eed0ba5ed8db1d6d7890b657e17394b2998f503a` if composed after the six slices.
 The latter keeps both private-header install exclusions. This dry-run is not
 a hosted acceptance result or permission to merge.
@@ -200,7 +206,8 @@ CI/Packaging on each individual head. Every prospective cumulative tree above
 was reproduced byte-for-byte; the 125/125 receipts therefore remain attached
 to the same tree and have not been relabeled. Adding #801 `3a3e0203` after
 #783 gives prospective tree `89358b2e9c5a916d803aafd2f407fab2e7b23915`.
-No owner-authorized remote merge has been performed. #783 and #801 also have
+At that rehearsal checkpoint no owner-authorized remote merge had been
+performed. Actual integration is recorded below. #783 and #801 also had
 successful hosted checks on their exact listed heads.
 
 A separate local #784 + #776 composition (`d393effb9760934d944f1ea2fe1dc1c35128665f`)
@@ -393,8 +400,8 @@ does not span this operation. The acceptance control is a separate writer
 attempt at both the source-fold/marker and destination-snapshot/unit-read
 boundaries, plus wrong binding, unavailable protection and exceptional
 release. Do not claim protection against writers that bypass that host.
-The follow-up `ace9d95662298e1a086d574c54793df99e8facc5` (tree
-`2fe015ee879578eb0f1596d4fcf52b8783464ce6`) now qualifies this cooperative
+Latest follow-up `10f28371f1d48170537f0308d85808807e8b1e4d` (tree
+`b7ecfa8588df725987baf8daa6d4ca7c972b9ad8`) qualifies this cooperative
 host-reference control and one shared source/destination allowance. All nine
 destination row families are size-checked in mapped views before owning decode;
 the exact old public baseline fails the self-controlled allocation regression.
@@ -404,8 +411,17 @@ destination snapshot closes before source callbacks. The process fixture
 covers wrong binding, busy admission, competing source/destination writers,
 unrelated logical-owner progress in the same MDBX and exception/crash release.
 It is not a library lease, a dynamic ACL engine, protection against bypass
-writers or qualification of actual ADELIA ownership. Hosted checks on this
-new HEAD are pending; the earlier green HEAD is not substituted.
+writers or qualification of actual ADELIA ownership. A new counterexample on
+the preceding `ace9d956` also showed a missing manifest-bound source input or
+fresh Current could become successful absence/partial hits. The latest delta
+refuses both with no hits, while historical inspection still works without
+Current when exact inputs exist. All three local 6/6 and relocated 3/3 results
+were rerun for this delta. The interface-level absence control is not a native
+physical-row deletion test. Earlier ace9d956 Packaging passed on actual
+checkout `0377af1d`, including relocated before-copy/host processes. Only its
+unfinished superseded CI was cancelled after the new publication; historical
+logs/artifacts remain. New-head hosted checks are pending, not replaced by the
+older PASS.
 
 The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
 `mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
@@ -425,7 +441,7 @@ qualify a fresh cross-project checkout.
 | ADELIA session | **HOLD** | The exact session seam is still unpublished (HTTP 422). Publish the ADELIA-owned seam, then qualify actual session restart with the current D1 facade and logical-session writer ownership. A recovery cut is not a lease; do not hold a global MDBX transaction across LLM waits. |
 | Recovery Holds / cohabitation | **TESTED in #800 selected profile; not integrated** | Local and hosted shared-context/restart checks passed. Promote scoped changes after R2/Catalog; writer ownership remains separate. No expanded-profile prerequisite or destructive GC. |
 | Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
-| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | `ace9d956` adds pre-copy destination limits, shared whole-read accounting and the cooperative host reference described above. Local three-platform 6/6 and relocated consumer 3/3 passed; new hosted checks are pending. Actual ADELIA fencing, RuntimeEpisode, mixed inputs and a complete candidate index remain open. |
+| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Latest `10f28371` retains pre-copy destination/shared read limits and the cooperative host reference, and refuses missing required exact/Current evidence instead of successful absence. Three local platforms pass 6/6 again; relocated consumers pass 3/3. Historical ace9d956 Packaging passed, but new-head checks are pending. Actual ADELIA fencing, RuntimeEpisode, mixed inputs and a complete candidate index remain open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
 
 ## Required corrective order
