@@ -27,7 +27,8 @@ struct ProjectionReadAccess final {
         KnowledgeUnitId unit_id,
         std::uint64_t projection_revision,
         const mdbxc::Transaction& transaction,
-        std::size_t max_payload_bytes);
+        std::size_t max_payload_bytes,
+        std::size_t* remaining_metadata_bytes = nullptr);
 };
 
 } // namespace agent_memory::mdbx_detail

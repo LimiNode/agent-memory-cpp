@@ -23,7 +23,8 @@ struct ResourceManifestReadAccess final {
         const ResourceId& resource,
         const mdbxc::Transaction& transaction,
         std::size_t max_payload_bytes,
-        std::size_t max_records);
+        std::size_t max_records,
+        std::size_t* remaining_metadata_bytes = nullptr);
 };
 
 } // namespace agent_memory::mdbx_detail

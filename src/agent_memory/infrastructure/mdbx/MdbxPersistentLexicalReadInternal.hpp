@@ -71,6 +71,11 @@ struct SelectedPersistentLexicalView final {
 };
 
 struct PersistentLexicalReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxPersistentLexicalIndex& source,
+        const MdbxStorageContext& context,
+        std::string_view table_prefix);
+
     // The operation owns an active read transaction on the calling thread.
     // The returned view owns its data and does not pin the transaction.
     [[nodiscard]] static OwnedPersistentLexicalView capture(
@@ -132,6 +137,7 @@ void require_persistent_read_transaction(
 struct ReferenceLexicalScoringLimits final {
     std::size_t max_query_bytes;
     std::size_t max_posting_visits;
+    std::uint64_t max_postings_constructed = std::numeric_limits<std::uint64_t>::max();
 };
 
 // Only for a view whose entire ranking population the trusted host has
@@ -159,6 +165,17 @@ struct ReferenceLexicalScoringLimits final {
     const std::set<KnowledgeUnitId>& eligible_ids,
     ReferenceLexicalScoringLimits limits);
 
+// Explicit tokens already admitted by the trusted local product route.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_reference_terms(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
+    const std::vector<Token>& terms,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
+
 // Explicit opt-in; the public candidate adapter still uses full replay.
 [[nodiscard]] PersistentLexicalCandidateResponse score_selected_persistent_lexical_window(
     const MdbxPersistentLexicalIndex& source,
@@ -173,14 +190,16 @@ struct PersistentLexicalAdmissionLimits final {
     std::size_t projection_payload_bytes = 0;
     std::size_t manifest_payload_bytes = 0;
     std::size_t manifest_records = 0;
+    std::size_t* remaining_metadata_bytes = nullptr;
 };
 
 // Revalidates one full persistent observation in the supplied operation
 // snapshot. All stores must match the configured canonical DBI prefix and
 // context. The caller must select the lexical index from that same profile.
-// Limits are literal per candidate, before materialization; exceeding one
-// throws ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale. The caller
-// retains the original full version observation and owns the query budget.
+// Limits are literal per candidate, before materialization. The optional
+// remaining metadata budget is shared with the caller across all candidates
+// and other stages. Exceeding any limit throws
+// ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale.
 // Neither admission nor its output proves coverage, authority or CAS bytes.
 [[nodiscard]] RevisionBoundRetrievalResult admit_persistent_lexical_candidate_in_transaction(
     const PersistentLexicalCandidate& candidate,
