@@ -233,6 +233,11 @@ void MdbxCompactGeneration::seal_and_activate(const mdbxc::Transaction& write, s
 std::optional<CompactBlockRead> MdbxCompactGeneration::read_active(
     const mdbxc::Transaction& read, const CompactDigest& expected_profile,
     const std::vector<CompactBlockAddress>& addresses, std::size_t& bytes_remaining) const {
+    const auto handle = read.handle();
+    const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0 ||
+       mdbx_txn_id(handle) == 0)
+        throw std::invalid_argument("compact read requires an active read-only transaction");
     if(addresses.size() > max_blocks) throw std::invalid_argument("too many compact block addresses");
     const auto dbi = table(*m_context, m_name, read);
     if(!dbi) return std::nullopt;

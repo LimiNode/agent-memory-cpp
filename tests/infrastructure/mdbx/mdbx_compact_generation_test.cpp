@@ -122,6 +122,7 @@ int main() try {
             stage(store, write, 2, 18);
             auto remaining = test_budget;
             store.seal_and_activate(write, 2, remaining);
+            rejects("active read-only transaction", [&] { (void)active(store, write); });
             // Deliberately abort after staging the new seal and selector.
         }
         {
@@ -159,6 +160,13 @@ int main() try {
                    "exact aggregate budget did not admit two reads");
             remaining = 40 + 52 + 4 * 32 + 3;
             rejects("byte budget exceeded", [&] { (void)store.read_active(read, layout.profile, repeated, remaining); });
+            read.commit();
+            rejects("active read-only transaction", [&] { (void)active(store, read); });
+        }
+        {
+            const auto elsewhere = MdbxStorageContext::open((sandbox.path / "elsewhere.mdbx").string(), false, 4);
+            auto read = elsewhere->connection()->transaction(TransactionMode::READ_ONLY);
+            rejects("different environment", [&] { (void)active(store, read); });
         }
         {
             auto write = context->connection()->transaction(TransactionMode::WRITABLE);

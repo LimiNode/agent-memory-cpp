@@ -2,8 +2,9 @@
 
 This testable storage slice is not a search backend or a persisted format
 admission. It allocates one bytewise-ordered DBI only on explicit build in a
-caller-owned write transaction. Reads use the caller's transaction and do
-not create the DBI. The fixture uses an isolated environment with explicit
+caller-owned write transaction. Reads require a caller-owned active read-only
+transaction and cannot export staged bytes. They do not create the DBI. The
+fixture uses an isolated environment with explicit
 `max_dbs=4`; the library default and all existing tables are unchanged. The
 expanded numeric profile would need a separate capacity decision before use.
 

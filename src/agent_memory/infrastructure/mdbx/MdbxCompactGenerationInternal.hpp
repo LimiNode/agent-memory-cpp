@@ -51,6 +51,7 @@ public:
     void seal_and_activate(const mdbxc::Transaction& write, std::uint64_t generation,
                            std::size_t& bytes_remaining) const;
 
+    // Requires an active read-only transaction; cannot export staged bytes.
     // No DBI creation or writer acquisition. The budget counts sealed metadata
     // and block record bytes, before copying or hashing them. Repeated addresses
     // are charged repeatedly. Return owned bytes, never MDBX-backed pointers.
