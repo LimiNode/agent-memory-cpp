@@ -151,12 +151,14 @@ jobs:
           submodules: recursive
 
       - name: Checkout pinned D1 consumer source
+        if: vars.AGENT_MEMORY_ADELIA_D1_CI_ENABLED == 'true'
         uses: actions/checkout@v4
         with:
           repository: LimiNode/adelia-cpp
           ref: 30a27a22e4163e505ee7b6cae04667b7dd6d3186
           path: .tmp/adelia-d1-source
           persist-credentials: false
+          token: ${{ secrets.AGENT_MEMORY_ADELIA_READ_TOKEN }}
 
       - name: Build dependency packages
         shell: pwsh
@@ -185,6 +187,8 @@ jobs:
 
       - name: Build and verify installed MDBX package
         shell: pwsh
+        env:
+          ADELIA_D1_CI_ENABLED: ${{ vars.AGENT_MEMORY_ADELIA_D1_CI_ENABLED }}
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = (Get-Location).Path
@@ -230,15 +234,21 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation build failed' }
             & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
-            $d1Build = Join-Path $repo '.build/packaging-d1-reconciliation'
-            cmake -S (Join-Path $repo 'tools/adelia-d1-record-adapter') -B $d1Build -G Ninja `
-              -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath" `
-              "-DADELIA_SOURCE_DIR=$(Join-Path $repo '.tmp/adelia-d1-source')"
-            if ($LASTEXITCODE -ne 0) { throw 'D1 installed C++17 consumer configure failed' }
-            cmake --build $d1Build --parallel
-            if ($LASTEXITCODE -ne 0) { throw 'D1 installed C++17 consumer build failed' }
-            ctest --test-dir $d1Build --output-on-failure --no-tests=error
-            if ($LASTEXITCODE -ne 0) { throw 'D1 aggregate and process restart controls failed' }
+            if ($env:ADELIA_D1_CI_ENABLED -eq 'true') {
+              $d1Build = Join-Path $repo '.build/packaging-d1-reconciliation'
+              cmake -S (Join-Path $repo 'tools/adelia-d1-record-adapter') -B $d1Build -G Ninja `
+                -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath" `
+                "-DADELIA_SOURCE_DIR=$(Join-Path $repo '.tmp/adelia-d1-source')"
+              if ($LASTEXITCODE -ne 0) { throw 'D1 installed C++17 consumer configure failed' }
+              cmake --build $d1Build --parallel
+              if ($LASTEXITCODE -ne 0) { throw 'D1 installed C++17 consumer build failed' }
+              ctest --test-dir $d1Build --output-on-failure --no-tests=error
+              if ($LASTEXITCODE -ne 0) { throw 'D1 aggregate and process restart controls failed' }
+            } else {
+              $notRun = 'D1 cross-repository consumer: NOT RUN (private ADELIA access is not enabled). MDBX packaging success does not qualify D1.'
+              Write-Host $notRun
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $notRun
+            }
           } finally {
             Move-Item -LiteralPath $relocatedPrefix -Destination $packagePrefix
           }

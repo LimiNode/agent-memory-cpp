@@ -52,13 +52,13 @@ There is no automatic append retry, even following verified absence.
 
 MinGW 15.2 Release, Windows x64, MDBX ON and JSON/Zstd OFF: the two focused
 record-store CTests passed. The standalone adapter consumed a physically
-relocated installed package and clean public ADELIA source
+relocated installed package and clean published ADELIA source
 `30a27a22e4163e505ee7b6cae04667b7dd6d3186`. Its fixture passed including real
 process termination/reopen. This is the D1 storage facade, not an actual
 `BoundedWorkflowSession` restart or a session writer fence.
 
-The packaging workflow now runs this same strict C++17 installed consumer
-against that pinned public ADELIA checkout and a relocated Agent Memory prefix.
+The packaging workflow supports this same strict C++17 installed consumer
+against that pinned ADELIA checkout and a relocated Agent Memory prefix.
 Hosted results must be tied to the published candidate HEAD; local results
 are not hosted acceptance. Additional platform results and negative-control
 outcomes are recorded with the candidate when completed.
@@ -70,7 +70,7 @@ relocated standalone consumer passed 1/1 in 1.27 s, including the independent
 aggregate-only control, exact/minus-one verified absence and process restart.
 Its installed archive SHA-256 is
 `1357ff6b9cdd2c81256f7f8b0e4b153a39e501b85d32c8f231b6906e7aa28325`.
-Pins remain libmdbx `fc8b8e4`, mdbx-containers `b28ce3a` and the public
+Pins remain libmdbx `fc8b8e4`, mdbx-containers `b28ce3a` and the published
 ADELIA commit above. The private logical-charge header is not installed;
 the DBI manifest and packaging YAML checks pass.
 
@@ -87,6 +87,22 @@ qualification run failed both tests with unreleased-lock/transaction symptoms.
 Both are excluded from PASS evidence. With the normal MSVC exception/RTTI
 flags preserved and `/Zc:__cplusplus` added, the focused suite passes. Logs
 are retained locally. This is not a reproduction or diagnosis of #691.
+
+Hosted access finding: ADELIA is **private**, although its published pin can
+be inspected with the local authenticated account. The first hosted packaging
+attempt at `62bf6e1a` failed on checkout, before compiling D1:
+[job 151242859038](https://github.com/LimiNode/agent-memory-cpp/actions/runs/49165158995/job/151242859038).
+The default repository token cannot read a different private repository.
+Earlier use of "public ADELIA" for this pin was incorrect; no publicly
+reproducible or hosted D1 qualification is claimed.
+
+The cross-repository consumer is explicitly opt-in. The owner must supply
+`AGENT_MEMORY_ADELIA_READ_TOKEN`, limited to reading ADELIA, and set repository
+variable `AGENT_MEMORY_ADELIA_D1_CI_ENABLED=true`. Credentials are not persisted,
+and the local account token is not copied into CI. Without opt-in, the job
+summary reports **NOT RUN**; a green ordinary MDBX packaging job is not D1
+acceptance. When enabled, checkout/build/test errors fail the job. No token,
+repository permission, secret or opt-in variable was created by this change.
 
 AMDR0002 profile bytes, AMCE/AMXR, DBI count and defaults are unchanged.
 No migration, destructive GC, effect recovery or new ADELIA session seam is
