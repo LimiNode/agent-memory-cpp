@@ -521,6 +521,17 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
     target_link_libraries(agent_memory_shared_int8_scoring_test PRIVATE agent_memory::agent_memory)
     add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
+
+    add_executable(agent_memory_r4_built_int8_control
+        index/r4_built_int8_control.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ModernR4RouteInternal.cpp)
+    target_link_libraries(agent_memory_r4_built_int8_control PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_r4_built_int8_control PRIVATE /fp:strict)
+    else()
+        target_compile_options(agent_memory_r4_built_int8_control PRIVATE -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_r4_built_int8_control COMMAND agent_memory_r4_built_int8_control)
 endif()
 
 add_executable(agent_memory_retrieval_contracts_test

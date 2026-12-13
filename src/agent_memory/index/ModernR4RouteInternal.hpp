@@ -13,6 +13,7 @@
 namespace agent_memory::index_detail {
 
 inline constexpr std::array<std::uint32_t, 3> kModernR4SeedOrder{2026082701U, 2026082702U, 2026082703U};
+inline constexpr std::size_t kMaxR4ReferenceDocuments = 8192;
 
 struct R4ReferenceAddress final {
     std::uint32_t numeric_address;
