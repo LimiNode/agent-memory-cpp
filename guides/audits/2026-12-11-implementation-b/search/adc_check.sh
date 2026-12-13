@@ -6,7 +6,14 @@ source="$root/src/agent_memory/index/Thq4IntervalAdcInternal.cpp"
 test="$root/tests/index/thq4_interval_adc_test.cpp"
 mixed="$root/guides/audits/2026-12-11-implementation-b/search/adc_mixed.cpp"
 sha="$root/src/agent_memory/domain/Sha256.cpp"
-work="$(mktemp -d)"
+if [ "$#" -ge 2 ]; then
+    scratch="$2"
+else
+    common_dir="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
+    scratch="$(dirname "$common_dir")/.tmp"
+fi
+mkdir -p "$scratch"
+work="$(mktemp -d "$scratch/agent-memory-adc-XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 cp "$source" "$work/original.cpp"
@@ -29,7 +36,7 @@ for variant in original fixed-coordinate fixed-lut; do
         test "$base" -eq 0
         test "$mixed_exit" -eq 0
     else
-        test "$base" -ne 0
-        test "$mixed_exit" -ne 0
+        test "$base" -eq 1
+        test "$mixed_exit" -eq 1
     fi
 done
