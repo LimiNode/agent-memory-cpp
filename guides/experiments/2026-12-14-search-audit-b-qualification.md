@@ -64,10 +64,12 @@ population scaling or compare full-route B0 and B1.
   candidate ceiling, not the census or metadata ceiling. Repeats and phase
   probes are local characterization, not independent samples or quality and
   release qualification; the combined preflight remains non-mergeable by policy.
-- [#808](https://github.com/LimiNode/agent-memory-cpp/pull/808) `2780d7ee`
+- [#808](https://github.com/LimiNode/agent-memory-cpp/pull/808) `66471e97`
   carries the scoped Product BM25 changes over only the named bounded read,
   admission and CAS dependencies. The composed GNU MDBX tests passed 6/6,
   and the C++17 installed consumer passed 1/1 after physical relocation.
+  Those local runs used `2780d7ee`; the successor changes only Packaging
+  exit-code checks to preserve the original failure diagnostic.
   The older combined reference stays open as evidence; the #808 base is
   not a branch to merge into main.
 - [#805](https://github.com/LimiNode/agent-memory-cpp/pull/805) `a6357993`
