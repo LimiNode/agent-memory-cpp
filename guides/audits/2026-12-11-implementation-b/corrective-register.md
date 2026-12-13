@@ -348,6 +348,10 @@ the second private repository. Current workflow supports explicit owner
 opt-in with read-only `AGENT_MEMORY_ADELIA_READ_TOKEN` and variable
 `AGENT_MEMORY_ADELIA_D1_CI_ENABLED=true`; without it, D1 is **NOT RUN** and
 ordinary green MDBX packaging does not qualify it. No access was provisioned.
+Core CI and Packaging have now passed on `49de0b26`: runs `49165828401` and
+`49165828424`, with exact-head MSVC Release 125/125 in 406.68 s of CTest.
+The installed MDBX job log explicitly records D1 cross-repository **NOT RUN**.
+These generic green checks do not replace the missing hosted D1 lane.
 This is not the unpublished session
 seam, external effects or host writer fencing; future verification work is
 not reserved by admission preflight.
@@ -442,5 +446,13 @@ up-to-date requirement: #781 is ready for review but remains unmerged. Main
 is unchanged at `5febb349`. No admin bypass was attempted. Continue by updating
 branches and waiting for their mandatory checks, or by obtaining explicit
 authorization for admin merging only the exact qualified heads/trees.
+The first normal branch update produced #781 `7e2864615764f7ed84269b47a6e74ab351cf3a52`;
+its tree is exactly the qualified `8851529b4cedf9b806a8f4973828a02ba26a29af`.
+The required new-head checks are running; the original receipts and old HEAD
+remain recorded above rather than being renamed.
 The user will coordinate the ADELIA owner; a checked local handoff archive
 contains the minimal seam patch/bundle, current D1 reference and acceptance TZ.
+Local archive `.artifacts/adelia-handoff-2026-12-14.zip` is 70,461 bytes,
+SHA-256 `fd4d81b8412e3b02d917d93406dc292ef90d20fd5f345ff0c6fbb6c9dc40cb2d`.
+The seam bundle and patch were verified against ADELIA `30a27a22` without
+changing either ADELIA worktree; the archive contains no credentials or DBs.
