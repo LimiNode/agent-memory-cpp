@@ -34,14 +34,17 @@ population scaling or compare full-route B0 and B1.
 
 ## Follow-up controls on 2026-12-14
 
-- [#806](https://github.com/LimiNode/agent-memory-cpp/pull/806) `68f4a4b9`
+- [#806](https://github.com/LimiNode/agent-memory-cpp/pull/806) `dd6870f4`
   replays the original CODE-306 Audit B mixed-coordinate case against
   #795 `ac222dae` with unchanged scorer source. GNU and MSVC focused
   direct-link controls accepted the regular scorer and rejected both
   fixed-coordinate and fixed-LUT mutants (wrong scores 22 and 5 versus
   expected 10). [Receipt](https://github.com/LimiNode/agent-memory-cpp/blob/68f4a4b9fb6f171dffa9c0ce0e12e124febff980/guides/audits/2026-12-11-implementation-b/search/adc_check.txt)
   SHA-256: `54dad38e5d2ebfd290c62085eac318a2efddb38d98b95acfa4264091616b9342`.
-  This is focused mutation evidence, not a full CTest or quality pass.
+  The tightened wrappers were rerun on the same scorer/test blobs after
+  restacking; they require both control executables to reject the mutant
+  with exit 1, not merely a failed compile or crash. This is focused
+  mutation evidence, not a full CTest or quality pass.
 - [#786](https://github.com/LimiNode/agent-memory-cpp/pull/786) `d1adf91b`
   now exposes `binary64-row-pairwise-v1` as an explicit research document
   rerank policy. The 16,385-row counterexample returns candidate 16384 under
@@ -61,6 +64,20 @@ population scaling or compare full-route B0 and B1.
   candidate ceiling, not the census or metadata ceiling. Repeats and phase
   probes are local characterization, not independent samples or quality and
   release qualification; the combined preflight remains non-mergeable by policy.
+- [#808](https://github.com/LimiNode/agent-memory-cpp/pull/808) `2780d7ee`
+  carries the scoped Product BM25 changes over only the named bounded read,
+  admission and CAS dependencies. The composed GNU MDBX tests passed 6/6,
+  and the C++17 installed consumer passed 1/1 after physical relocation.
+  The older combined reference stays open as evidence; the #808 base is
+  not a branch to merge into main.
+- [#805](https://github.com/LimiNode/agent-memory-cpp/pull/805) `a6357993`
+  checks compact generation lifecycle (GNU/MSVC 1/1 each). It rejects
+  stale activation, uncommitted reads and corrupt requested blocks, but
+  does not implement typed source admission or persistent search.
+- [#807](https://github.com/LimiNode/agent-memory-cpp/pull/807) `5fb322c1`
+  builds and queries a test-local non-learned K1/K16-max INT8 generation
+  over 4,160 synthetic documents (GNU/MSVC 3/3 each). This qualifies
+  native routing and budget controls, not historical learned R0 or quality.
 
 ## Retained raw evidence
 
