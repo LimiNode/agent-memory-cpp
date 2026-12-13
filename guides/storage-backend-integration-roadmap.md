@@ -586,7 +586,7 @@ unselected new leader, ABA, foreign-context evidence, missing source bytes,
 reopen and cancellation, as specified by A03–A18 in the linked matrix. These
 are future gates, not executed or approved by this documentation change.
 
-### 6.3.2 Bounded canonical scope/kind census
+#### Bounded canonical scope/kind census
 
 The MDBX KnowledgeUnit store exposes a backend-coordinator census over its
 transactionally maintained scope/kind index. The coordinator lends one active
@@ -608,6 +608,40 @@ or certify coverage after out-of-protocol writes that bypass the index, and
 does not attest lexical, CAS, or host-authority completeness. In particular,
 prefix exhaustion cannot substitute for the authoritative-population check
 required by the Product Lexical frontier.
+
+#### Bounded artifact metadata reads
+
+The internal typed resource/artifact join and catalog readers take the same
+active local read-only transaction. Both validate mapped value length before
+copying a field or decoding a record. The catalog charges the lookup keys and
+accepted values for its schema marker, binding, artifact, revision index and
+receipt against a single byte limit. The returned charge is serialized input
+work, not heap usage; the coordinator can charge it against its operation
+budget. Refusals carry no decoded record.
+
+Missing metadata, malformed wire/identities, an incompatible layout,
+budget exhaustion and unavailable storage are separate outcomes. A found
+catalog entry can have an unfinished receipt. The readers neither prove CAS
+presence or integrity nor recover writer intents or acquire a publication
+lock. Existing schema, writes, recovery, retention and CAS behavior stay
+unchanged.
+
+#### Bounded Raw Markdown source verification
+
+The internal source step accepts a nonempty set of already-admitted Raw
+Markdown observations from the coordinator's T0. It uses the bounded join
+and catalog readers in that snapshot. The operation's remaining metadata
+budget is debited as reads occur. The plan reserves the entire batch's
+CAS-open attempts, physical verification bytes, and returned bytes before
+any CAS access. Refused preparation never grants a partial plan.
+
+After closing T0, the coordinator consumes that owning plan once using the
+existing Raw CAS reader. It checks catalog length against physical length
+and verifies the whole object digest and exact Chunk bytes. A failure at
+any range releases no bytes from the batch; reservations are conservative
+and not refunded. Limits account for work and output, not peak allocator
+bytes. A verified batch remains private until the coordinator's T1 and host
+release checks succeed; this seam is not current-universe or authority proof.
 
 ### 6.4 Cross-backend operation
 

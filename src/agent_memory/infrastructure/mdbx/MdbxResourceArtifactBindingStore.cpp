@@ -3,6 +3,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxArtifactMetadataReadInternal.hpp"
+
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <cctype>
@@ -198,6 +200,45 @@ MdbxResourceArtifactBindingStore::find_in_transaction(
     const auto value = m_impl->table.find(key_for(revision), transaction);
     if(!value) return std::nullopt;
     return decode(revision, *value);
+}
+
+bool mdbx_detail::TypedArtifactJoinReadAccess::matches_namespace(
+    const MdbxResourceArtifactBindingStore& store, std::string_view prefix,
+    const mdbxc::Transaction& transaction
+) {
+    constexpr std::string_view suffix = "_resource_artifact_bindings";
+    const std::string_view name = store.m_impl->table.dbi_name();
+    return name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix &&
+           name.substr(0, name.size() - suffix.size()) == prefix &&
+           ArtifactMetadataReader::matches_read_snapshot(*store.m_impl->context, transaction);
+}
+
+mdbx_detail::ArtifactMetadataReadResult<ResourceArtifactBinding>
+mdbx_detail::TypedArtifactJoinReadAccess::find(
+    const MdbxResourceArtifactBindingStore& store,
+    const ResourceRevisionRef& revision,
+    const mdbxc::Transaction& transaction,
+    ArtifactMetadataReadLimits limits
+) {
+    const auto& impl = *store.m_impl;
+    ArtifactMetadataReadResult<ResourceArtifactBinding> result;
+    ArtifactMetadataReader reader(*impl.context, transaction, limits, result.charge);
+    if(revision.resource_id.value().size() > limits.max_total_bytes) {
+        result.status = ArtifactMetadataReadStatus::BudgetExceeded;
+        return result;
+    }
+    const auto key = key_for(revision);
+    try {
+        const auto value = reader.find(impl.table.dbi_name(), key);
+        if(value) result.record = decode(revision, *value);
+        result.status = result.record ? ArtifactMetadataReadStatus::Found
+                                      : ArtifactMetadataReadStatus::Missing;
+    } catch(const ArtifactMetadataReadFailure& error) {
+        result.status = error.status;
+    } catch(const MdbxPersistedMetadataError&) {
+        result.status = ArtifactMetadataReadStatus::Malformed;
+    }
+    return result;
 }
 
 } // namespace agent_memory

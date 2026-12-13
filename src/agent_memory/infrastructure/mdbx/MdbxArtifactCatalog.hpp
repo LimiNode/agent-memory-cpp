@@ -25,6 +25,10 @@ class Transaction;
 
 namespace agent_memory {
 
+namespace mdbx_detail {
+struct ArtifactCatalogReadAccess;
+}
+
 enum class ArtifactCatalogStatus : std::uint8_t {
     Ok,
     InvalidArgument,
@@ -161,6 +165,7 @@ public:
     [[nodiscard]] const FileRawBlobStore& raw_cas() const noexcept;
 
 private:
+    friend struct mdbx_detail::ArtifactCatalogReadAccess;
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };
