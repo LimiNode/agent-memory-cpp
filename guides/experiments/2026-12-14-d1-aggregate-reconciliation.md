@@ -63,6 +63,31 @@ Hosted results must be tied to the published candidate HEAD; local results
 are not hosted acceptance. Additional platform results and negative-control
 outcomes are recorded with the candidate when completed.
 
+The tested implementation is `b9c4cc5ebd02a181c3515a1af22be386155e941a`
+(tree `3c14924205e39b6fffc476becb0907a5882e4c7d`). MinGW focused CTests:
+2/2 in 2.67 s; MSVC 19.44 x64 Release: 2/2 in 2.05 s. The strict C++17
+relocated standalone consumer passed 1/1 in 1.27 s, including the independent
+aggregate-only control, exact/minus-one verified absence and process restart.
+Its installed archive SHA-256 is
+`1357ff6b9cdd2c81256f7f8b0e4b153a39e501b85d32c8f231b6906e7aa28325`.
+Pins remain libmdbx `fc8b8e4`, mdbx-containers `b28ce3a` and the public
+ADELIA commit above. The private logical-charge header is not installed;
+the DBI manifest and packaging YAML checks pass.
+
+Two matched negative controls compile the unchanged #779 `1d669d02` adapter
+against the same new core/package and current fixture. The admission lane
+fails specifically because the impossible byte allowance published a batch;
+the separate aggregate lane fails because the independently reset 194/7/846
+allowances authenticated the original. These are logic controls, not a claim
+of binary ABI compatibility with an old installed package.
+
+The first local MSVC configure omitted `/Zc:__cplusplus` and libmdbx rejected
+compilation. A subsequent manual flag override omitted `/EHsc`; that invalid
+qualification run failed both tests with unreleased-lock/transaction symptoms.
+Both are excluded from PASS evidence. With the normal MSVC exception/RTTI
+flags preserved and `/Zc:__cplusplus` added, the focused suite passes. Logs
+are retained locally. This is not a reproduction or diagnosis of #691.
+
 AMDR0002 profile bytes, AMCE/AMXR, DBI count and defaults are unchanged.
 No migration, destructive GC, effect recovery or new ADELIA session seam is
 part of this change. ADELIA `cce89143` remains unpublished (API HTTP 422 when
