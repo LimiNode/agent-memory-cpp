@@ -47,8 +47,8 @@ prefix. Unit and projection writes precede the existing derived marker commit;
 this candidate claims neither cross-adapter atomicity nor orphan-free writes.
 No marker means no searchable unit; a missing/mismatched projection, canonical
 revision, lifecycle or exact source also suppresses the hit. Publication and
-projection are read together in one destination read transaction, while the
-typed unit and source use their own reads. Caller-held exclusive serialization
+projection and typed unit are read together in one destination read transaction;
+that transaction closes before any source callback. Caller-held exclusive serialization
 of relevant source and destination writers is required across each operation.
 The host also binds the configured allocation namespace to the correct
 logical Conversation history. The result is current for that observed,
@@ -59,9 +59,9 @@ protect against an unauthorized writer capable of rewriting all rows.
 At most eight selected message roots, 64 messages from one complete bounded
 fold, 1,024 body bytes, 16 caller-supplied candidates, and 256 query bytes are
 admitted. Each candidate uses an exact Summary projection point read, not a
-projection revision census. The point-read payload ceiling guards decode, but
-is applied after the MDBX-container's owned lookup copy. No bound on allocator
-use for arbitrary persisted rows is claimed. Retrieval tokenizes with `StandardTokenizer`,
+projection revision census. Destination values are checked in the native mapped
+view before owning decode. The application allowance is not a bound on total
+allocator use, RSS or MDBX page I/O. Retrieval tokenizes with `StandardTokenizer`,
 matches all query tokens and preserves candidate order. It does not claim a
 corpus-wide top-K or index completeness. No dense, compact or ANN bytes are
 required by the source or KnowledgeUnit contract.
@@ -96,6 +96,81 @@ charges. It does not measure storage probes absent from those counters,
 destination reads, allocator use or CPU time, and does not add a writer
 fence or a new authority contract. Publication and standalone inspection
 retain their original per-read limits.
+
+## Destination allowance and trusted-host reference
+
+The follow-up to `23611119` adds `ConversationEpisodeReadLimits` to the
+six-argument search overload. The old overloads retain their source cap and
+also apply the default whole-operation cap (65,536 visits, 200 MiB key/value
+and reported source bytes, 80 MiB destination values and source output).
+Each destination lookup consumes one visit and its key bytes, even on a miss;
+accepted values additionally consume their mapped length in both byte
+dimensions before decoding. Source reads receive the smaller remaining
+source/whole-operation allowance and report charges deducted without reset.
+Duplicate candidates are charged once. Zero whole-operation allowance cannot
+establish destination absence; refusal discards all provisional hits.
+This is the read-operation contract, not an allowance for store construction
+or publication setup. Standalone inspection applies the default whole-operation
+cap in addition to its original per-source-read ceilings.
+
+Private native point readers reuse the existing publication, projection and
+typed-unit codecs, identities, schema and no-reuse/index validation. They do
+not add tables, change stored bytes or install a private header. Publication
+body/manifest/marker, the exact projection, typed primary/schema/used marker
+and content/kind index rows all have pre-copy ceilings. No whole-table census
+is introduced. Publication still has separate preparatory writes and a final
+derived marker, not a cross-adapter transaction.
+
+The main fixture independently finds each candidate's minimum complete
+whole-operation allowance, then verifies their exact sum and sum-minus-one
+in each dimension in both orders. The existing independently summed source
+controls, missing/stale/denied distinctions, 64/65 boundary, historical
+references and no-partial-results controls remain. The dedicated copy fixture
+replaces each of nine destination row families in turn with 512 KiB, requires
+`Unavailable` without a comparably sized owning allocation, restores the exact
+row and verifies normal retrieval. Its allocating-string self-control must
+work; MinGW therefore links this test executable with static libstdc++/libgcc.
+This detects a large individual allocation, not all allocations or CPU work.
+
+The same fixture, compiled against the exact old public headers/library at
+`2361111926f3773c6d5b0c2ca47cb0e9e803216d`, fails specifically with
+`oversized destination copied before bounded validation`. The baseline archive
+SHA-256 is `1e39ebb25dd6f5bf3a67e386e673a706aa46bc17de4f18d32dac78215df9bad5`.
+Earlier probes without an allocator self-control are excluded from this claim.
+
+`episode_host_serialization_test.cpp` is a cooperative trusted-host reference,
+not an authorization engine or a library-issued lease. Its immutable logical
+owner binds source namespace/conversation, scope and destination prefix. Mutable
+handles never escape guarded operations. Nonblocking per-owner OS file locks
+cover source reads through marker publication, or destination/source reads
+through the owning query result. Deterministic parent/child pipe checkpoints
+show a same-owner source Correction and destination lifecycle writer refuse
+during the operation, then commit after release. The next query observes stale
+evidence. A different logical owner commits source and derived data in the
+same physical MDBX environment while the first operation is paused: no global
+MDBX transaction spans that pause. Wrong binding and busy admission return no
+evidence; exception and terminated-owner controls release ownership. Windows
+uses `LockFileEx`; POSIX uses `flock` with close-on-exec handles.
+
+Every relevant writer must use that host path. Raw database bypass, mutable
+policy revocation, actual ADELIA session ownership/restart, external effects,
+and corpus-wide candidate discovery are not qualified by this fixture.
+RuntimeEpisode and mixed-source retrieval remain separate follow-ups.
+
+MinGW 15.2 Release, MSVC 2022 Release and Linux x86-64 GCC 15.2 Release (WSL)
+each pass 6/6 focused CTests (typed units, projections, derived publication,
+Episode, before-copy control and host processes). MinGW additionally passes
+3/3 strict C++17 consumers against a physically relocated installed package.
+All three use MDBX ON, JSON/Zstd OFF and the existing dependency pins above;
+MSVC uses `/EHsc /GR /Zc:__cplusplus`. Builds live under
+`.build/episode-search-completion`, `.build/episode-completion-msvc` and
+`.build/episode-completion-linux-make`; the consumer build is
+`.build/episode-whole-budget-relocated-consumer`. The CTest selection is
+`episode_|mdbx_knowledge_unit_typed_store|mdbx_projection_store|mdbx_derived_publication_store`.
+An initial MSVC command named a nonexistent build target, and an initial Linux
+selection also included an unbuilt seventh test; neither is a runtime failure
+or counted as a passing qualification. The corrected six-test selections above
+passed. Green hosted checks on an earlier HEAD do not qualify this delta.
 
 The fixture uses the public Conversation MDBX profile and the existing typed
 unit, projection and derived stores. It checks full close/reopen, deterministic

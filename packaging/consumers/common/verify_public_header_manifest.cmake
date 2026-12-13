@@ -41,7 +41,8 @@ foreach(_agent_memory_include_dir IN LISTS _agent_memory_include_dirs)
         "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
         "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
         "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
-        "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp")
+        "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+        "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp")
         set(_agent_memory_internal_header
             "${_agent_memory_include_dir_abs}/${_agent_memory_internal_relative_header}")
         if(EXISTS "${_agent_memory_internal_header}")

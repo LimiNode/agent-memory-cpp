@@ -205,6 +205,43 @@ void check() {
             complete_empty(memory.search(history, access, {missing}, "orbit", {0, 0, 0})),
             "zero source allowance must refuse required evidence but not a destination-only miss");
 
+        // Measure each complete path independently, then prove a single shared
+        // allowance admits their sum but not sum-minus-one in either order.
+        ex::ConversationEpisodeReadLimits operation_sum{0, 0, 0};
+        for(const auto dimension : {&ex::ConversationEpisodeReadLimits::max_visited_records,
+             &ex::ConversationEpisodeReadLimits::max_decoded_bytes, &ex::ConversationEpisodeReadLimits::max_output_bytes}) {
+            for(const auto id : {original, crowded_unit}) {
+                ex::ConversationEpisodeReadLimits generous;
+                std::size_t lo = 0, hi = generous.*dimension;
+                while(lo < hi) {
+                    const auto mid = lo + (hi - lo) / 2;
+                    auto limited = generous;
+                    limited.*dimension = mid;
+                    const auto found = memory.search(history, access, {id}, "orbit", {}, limited);
+                    if(found.status == Search::Complete && found.hits.size() == 1) hi = mid;
+                    else { require(unavailable(found), "boundary search returned inconsistent evidence"); lo = mid + 1; }
+                }
+                operation_sum.*dimension += lo;
+            }
+        }
+        require(operation_sum.max_visited_records > combined.max_visited_records &&
+            operation_sum.max_decoded_bytes > combined.max_decoded_bytes &&
+            operation_sum.max_output_bytes > combined.max_output_bytes,
+            "whole-operation allowance did not include destination metadata");
+        const auto all_fit = memory.search(history, access, {original, original, crowded_unit}, "orbit", {}, operation_sum);
+        require(all_fit.status == Search::Complete && all_fit.hits.size() == 2,
+            "exact combined source/destination allowance refused complete evidence");
+        for(const auto dimension : {&ex::ConversationEpisodeReadLimits::max_visited_records,
+             &ex::ConversationEpisodeReadLimits::max_decoded_bytes, &ex::ConversationEpisodeReadLimits::max_output_bytes}) {
+            auto short_limit = operation_sum;
+            --(short_limit.*dimension);
+            require(unavailable(memory.search(history, access, {original, crowded_unit}, "orbit", {}, short_limit)) &&
+                unavailable(memory.search(history, access, {crowded_unit, original}, "orbit", {}, short_limit)),
+                "source/destination aggregate exhaustion leaked provisional hits");
+        }
+        require(unavailable(memory.search(history, access, {missing}, "orbit", {}, {0, 0, 0})),
+            "absence without even a destination lookup allowance became Complete");
+
         static_cast<void>(add_crowded_message(64));
         const auto beyond_cap = sink->history().read_current(access, crowded, fold_limit);
         require(beyond_cap.status == am::ConversationReadStatus::Partial && beyond_cap.continuation &&

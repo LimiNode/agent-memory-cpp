@@ -22,6 +22,8 @@ class Transaction;
 
 namespace agent_memory {
 
+    namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+
     struct MdbxResourceFrontierSnapshot;
 
     /// \brief Caller-owned metadata for one fenced derived publication.
@@ -119,6 +121,7 @@ namespace agent_memory {
         ) const;
 
     private:
+        friend struct mdbx_detail::BoundedDestinationReadAccess;
         class Impl;
         std::unique_ptr<Impl> m_impl;
     };

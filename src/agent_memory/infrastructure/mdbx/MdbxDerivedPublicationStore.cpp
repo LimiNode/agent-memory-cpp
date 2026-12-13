@@ -1,4 +1,5 @@
 #include "MdbxDerivedPublicationStore.hpp"
+#include "MdbxBoundedDestinationReadInternal.hpp"
 #include "MdbxResourceFrontierSnapshot.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
@@ -378,6 +379,15 @@ public:
         const auto body = table.find(field_key(publication_id, 'b'), txn);
         const auto manifest = table.find(field_key(publication_id, 'm'), txn);
         const auto marker = table.find(field_key(publication_id, 'a'), txn);
+        return decode_rows(access_scope, publication_id,
+            body ? std::optional<std::string_view>{*body} : std::nullopt,
+            manifest ? std::optional<std::string_view>{*manifest} : std::nullopt,
+            marker ? std::optional<std::string_view>{*marker} : std::nullopt);
+    }
+
+    DerivedPublicationReadResult decode_rows(const ScopeId& access_scope, const std::string& publication_id,
+        std::optional<std::string_view> body, std::optional<std::string_view> manifest,
+        std::optional<std::string_view> marker) const {
         if(!body && !manifest && !marker)
             return {DerivedPublicationReadStatus::NotFound, std::nullopt};
         if(!body || !manifest || !marker)
@@ -616,6 +626,18 @@ DerivedPublicationReadResult MdbxDerivedPublicationStore::read_in_transaction(
        publication_id.size() > kMaxPublicationIdBytes)
         throw std::invalid_argument("invalid derived publication read identity or byte budget");
     return m_impl->read_in_transaction(access_scope, publication_id, transaction);
+}
+
+DerivedPublicationReadResult mdbx_detail::BoundedDestinationReadAccess::publication(
+    const MdbxDerivedPublicationStore& store, const ScopeId& scope, const std::string& id,
+    const mdbxc::Transaction& txn, DestinationReadBudget& remaining) {
+    if(scope.empty() || id.empty() || scope.value().size() > kMaxScopeBytes || id.size() > kMaxPublicationIdBytes)
+        throw std::invalid_argument("invalid bounded publication identity");
+    const auto name = table_name(store.m_impl->table_prefix);
+    const auto body = bounded_destination_value(txn, name, field_key(id, 'b'), 128U * 1024U, remaining);
+    const auto manifest = bounded_destination_value(txn, name, field_key(id, 'm'), 128U * 1024U, remaining);
+    const auto marker = bounded_destination_value(txn, name, field_key(id, 'a'), kMaxMarkerBytes, remaining);
+    return store.m_impl->decode_rows(scope, id, body, manifest, marker);
 }
 
 } // namespace agent_memory

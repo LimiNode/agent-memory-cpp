@@ -22,6 +22,8 @@ class Transaction;
 
 namespace agent_memory {
 
+    namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+
     struct MdbxProjectionStoreOptions final {
         std::string path;
         std::string table_prefix = "agent_memory";
@@ -72,6 +74,7 @@ namespace agent_memory {
         ) override;
 
     private:
+        friend struct mdbx_detail::BoundedDestinationReadAccess;
         class Impl;
         std::unique_ptr<Impl> m_impl;
     };

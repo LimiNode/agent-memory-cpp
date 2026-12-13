@@ -1,4 +1,5 @@
 #include "MdbxProjectionStore.hpp"
+#include "MdbxBoundedDestinationReadInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -192,9 +193,11 @@ public:
                                         options.relative_to_exe,
                                         options.max_dbs
                                     )),
-          projections(context->connection(), table_name(options.table_prefix)) {}
+          name(table_name(options.table_prefix)),
+          projections(context->connection(), name) {}
 
     std::shared_ptr<MdbxStorageContext> context;
+    std::string name;
     mutable mdbxc::KeyValueTable<std::string, std::string> projections;
 };
 
@@ -300,12 +303,29 @@ std::optional<SearchProjection> MdbxProjectionStore::find_revision_in_transactio
     auto key = projection_prefix(scope, unit);
     append_u64(key, static_cast<std::uint16_t>(kind));
     append_u64(key, revision);
-    const auto value = m_impl->projections.find(key, txn);
+    mdbx_detail::DestinationReadBudget remaining{1, static_cast<std::size_t>(-1), max_payload_bytes};
+    const auto value = mdbx_detail::bounded_destination_value(txn, m_impl->name, key, max_payload_bytes, remaining);
     if(!value) return std::nullopt;
     if(value->size() > max_payload_bytes) throw std::runtime_error("projection exceeds exact read budget");
     auto projection = deserialize(*value);
     if(projection_key(projection) != key) throw std::runtime_error("search projection key and payload identity mismatch");
     return projection;
+}
+
+std::optional<SearchProjection> mdbx_detail::BoundedDestinationReadAccess::projection(
+    const MdbxProjectionStore& store, const ScopeId& scope, KnowledgeUnitId unit,
+    ProjectionKind kind, std::uint64_t revision, const mdbxc::Transaction& txn,
+    std::size_t max_value_bytes, DestinationReadBudget& remaining) {
+    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0)
+        throw std::invalid_argument("invalid bounded projection identity");
+    auto key = projection_prefix(scope, unit);
+    append_u64(key, static_cast<std::uint16_t>(kind));
+    append_u64(key, revision);
+    const auto value = bounded_destination_value(txn, store.m_impl->name, key, max_value_bytes, remaining);
+    if(!value) return std::nullopt;
+    auto result = deserialize(*value);
+    if(projection_key(result) != key) throw std::runtime_error("projection key and payload identity mismatch");
+    return result;
 }
 
 } // namespace agent_memory

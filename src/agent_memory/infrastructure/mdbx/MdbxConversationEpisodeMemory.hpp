@@ -10,6 +10,8 @@
 #include <string_view>
 #include <vector>
 
+namespace agent_memory::mdbx_detail { struct DestinationReadBudget; }
+
 namespace agent_memory::experimental {
 
 enum class EpisodeReadStatus { Current, Historical, Stale, NotFound, Denied, Unavailable };
@@ -50,6 +52,15 @@ struct ConversationEpisodeSourceLimits final {
     std::size_t max_output_bytes = 72U * 1024U * 1024U;
 };
 
+/// Shared Conversation reports plus destination point-read key/value charges.
+/// Every destination value is size-checked before owning decode. These are
+/// conservative application byte/work allowances, not heap/RSS or page I/O.
+struct ConversationEpisodeReadLimits final {
+    std::size_t max_visited_records = 65536;
+    std::size_t max_decoded_bytes = 200U * 1024U * 1024U;
+    std::size_t max_output_bytes = 80U * 1024U * 1024U;
+};
+
 /// A bounded recipe over selected live messages, not an authoritative Current service.
 /// Use an isolated typed-KnowledgeUnit/projection/publication prefix. The host
 /// owns authorization and serializes source and destination writers against
@@ -77,9 +88,14 @@ public:
     /// be verified within the remaining shared source allowance.
     [[nodiscard]] ConversationEpisodeSearchResult search(const IConversationHistory&, const ConversationStoreAccess&,
         const std::vector<KnowledgeUnitId>& candidates, std::string_view query, const ConversationEpisodeSourceLimits&) const;
+    /// Both source-specific and whole-operation allowances apply, without resets.
+    [[nodiscard]] ConversationEpisodeSearchResult search(const IConversationHistory&, const ConversationStoreAccess&,
+        const std::vector<KnowledgeUnitId>& candidates, std::string_view query,
+        const ConversationEpisodeSourceLimits&, const ConversationEpisodeReadLimits&) const;
 private:
     [[nodiscard]] ConversationEpisodeRead inspect_with_source_budget(const IConversationHistory&,
-        const ConversationStoreAccess&, KnowledgeUnitId, bool historical, ConversationEpisodeSourceLimits*) const;
+        const ConversationStoreAccess&, KnowledgeUnitId, bool historical, ConversationEpisodeSourceLimits*,
+        mdbx_detail::DestinationReadBudget*) const;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

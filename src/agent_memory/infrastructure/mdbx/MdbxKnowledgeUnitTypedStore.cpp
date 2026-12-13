@@ -1,4 +1,5 @@
 #include "MdbxKnowledgeUnitTypedStore.hpp"
+#include "MdbxBoundedDestinationReadInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -487,6 +488,34 @@ std::optional<KnowledgeUnitEnvelope> MdbxKnowledgeUnitTypedStore::find(
     }
     const auto envelope = m_impl->read_checked(id, txn);
     txn.commit();
+    return envelope;
+}
+
+std::optional<KnowledgeUnitEnvelope> mdbx_detail::BoundedDestinationReadAccess::unit(
+    const MdbxKnowledgeUnitTypedStore& store, KnowledgeUnitId id, const mdbxc::Transaction& txn,
+    DestinationReadBudget& remaining) {
+    if(id.empty()) return std::nullopt;
+    const auto& impl = *store.m_impl;
+    const auto find = [&](std::string_view suffix, std::string_view key, std::size_t cap) {
+        const bool numeric = suffix == "ku_typed_v1" || suffix == "ku_typed_v1_used";
+        return bounded_destination_value(txn, table_name(impl.prefix, suffix), key, cap, remaining,
+            numeric ? MDBX_INTEGERKEY : MDBX_DB_DEFAULTS);
+    };
+    const auto schema = find("ku_typed_v1_meta", kSchemaKey, kSchemaVersion.size());
+    if(!schema || *schema != kSchemaVersion) throw std::runtime_error("typed unit schema unavailable");
+    const auto number = id.value();
+    const auto key = destination_numeric_key(number);
+    const auto value = find("ku_typed_v1", key, 128U * 1024U);
+    if(!value) return std::nullopt;
+    auto envelope = MdbxKnowledgeUnitStore::decode_envelope_payload(*value);
+    if(envelope.id != id) throw std::runtime_error("typed unit key and envelope identity mismatch");
+    const auto marker = find("ku_typed_v1_used", key, kUsedMarker.size());
+    if(!marker || *marker != kUsedMarker) throw std::runtime_error("typed unit no-reuse ledger mismatch");
+    const auto content = content_key({envelope.kind, envelope.scope_id, envelope.content_hash});
+    const auto kind = index_row_key(envelope.scope_id, envelope.kind, id);
+    if(!destination_id_matches(find("ku_typed_v1_content", content, sizeof(number)), number) ||
+        !destination_id_matches(find("ku_typed_v1_kind", kind, sizeof(number)), number))
+        throw std::runtime_error("typed unit content/kind index mismatch");
     return envelope;
 }
 

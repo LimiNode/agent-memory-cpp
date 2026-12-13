@@ -30,6 +30,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -1307,6 +1308,24 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_test(NAME agent_memory_mdbx_conversation_episode_memory_test
         COMMAND agent_memory_mdbx_conversation_episode_memory_test)
     set_tests_properties(agent_memory_mdbx_conversation_episode_memory_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_episode_destination_copy_test
+        infrastructure/mdbx/episode_destination_copy_test.cpp)
+    target_link_libraries(agent_memory_episode_destination_copy_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    if(MINGW)
+        # Ensure std::string allocation calls reach the executable's replacement new.
+        target_link_options(agent_memory_episode_destination_copy_test PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    add_test(NAME agent_memory_episode_destination_copy_test COMMAND agent_memory_episode_destination_copy_test)
+    set_tests_properties(agent_memory_episode_destination_copy_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_episode_host_serialization_test
+        infrastructure/mdbx/episode_host_serialization_test.cpp)
+    target_link_libraries(agent_memory_episode_host_serialization_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_episode_host_serialization_test COMMAND agent_memory_episode_host_serialization_test)
+    set_tests_properties(agent_memory_episode_host_serialization_test PROPERTIES TIMEOUT 60)
 
     add_executable(agent_memory_mdbx_derived_publication_store_test
         infrastructure/mdbx/mdbx_derived_publication_store_test.cpp
