@@ -34,6 +34,42 @@ bool unavailable(const ex::ConversationEpisodeSearchResult& result) {
     return result.status == Search::Unavailable && result.hits.empty();
 }
 
+/// A bound dependency disappears after publication. This is not a missing candidate.
+class MissingRequiredSource final : public am::IConversationHistory {
+public:
+    MissingRequiredSource(const am::IConversationHistory& source, am::EntryRef target, bool fold)
+        : m_source(source), m_target(std::move(target)), m_fold(fold) {}
+    am::ConversationReadResult read_exact(const am::ConversationStoreAccess& request_access,
+        const am::EntryRef& ref, const am::ConversationReadLimits& limits) const override {
+        auto result = m_source.read_exact(request_access, ref, limits);
+        if(!m_fold && ref == m_target && result.status == am::ConversationReadStatus::Complete) {
+            result.status = am::ConversationReadStatus::NotFound;
+            result.records.clear();
+        }
+        return result;
+    }
+    am::ConversationReadResult read_history(const am::ConversationStoreAccess& request_access,
+        const am::ConversationRef& ref, const am::ConversationReadLimits& limits,
+        const std::optional<am::ConversationContinuation>& continuation) const override {
+        return m_source.read_history(request_access, ref, limits, continuation);
+    }
+    am::ConversationReadResult read_current(const am::ConversationStoreAccess& request_access,
+        const am::ConversationRef& ref, const am::ConversationReadLimits& limits,
+        const std::optional<am::ConversationContinuation>& continuation) const override {
+        auto result = m_source.read_current(request_access, ref, limits, continuation);
+        if(m_fold && ref == m_target.conversation && result.status == am::ConversationReadStatus::Complete) {
+            result.status = am::ConversationReadStatus::NotFound;
+            result.messages.clear();
+            result.continuation.reset();
+        }
+        return result;
+    }
+private:
+    const am::IConversationHistory& m_source;
+    const am::EntryRef m_target;
+    const bool m_fold;
+};
+
 void add_usage(ex::ConversationEpisodeSourceLimits& total, const am::ConversationReadResult& result, std::size_t count) {
     require(result.status == am::ConversationReadStatus::Complete && !result.continuation,
         "could not measure charges for complete source evidence");
@@ -161,6 +197,15 @@ void check() {
         };
         const auto crowded_ref = add_crowded_message(0);
         const auto crowded_unit = memory.publish(sink->history(), access, crowded, {crowded_ref.entry});
+        for(const bool fold : {false, true}) {
+            const MissingRequiredSource missing_source(sink->history(), first, fold);
+            for(const auto& candidates : {std::vector{original, crowded_unit}, std::vector{crowded_unit, original}})
+                require(unavailable(memory.search(missing_source, access, candidates, "orbit")),
+                    "missing required source evidence became successful absence or partial hits");
+            const auto historical = memory.inspect(missing_source, access, original, true);
+            require(historical.status == (fold ? State::Historical : State::Unavailable),
+                "historical exact evidence was confused with the availability of fresh Current");
+        }
         for (unsigned i = 1; i < 64; ++i) static_cast<void>(add_crowded_message(i));
         const am::ConversationReadLimits fold_limit{64, 512U * 1024U, 2048, 8U * 1024U * 1024U};
         const auto at_cap = sink->history().read_current(access, crowded, fold_limit);

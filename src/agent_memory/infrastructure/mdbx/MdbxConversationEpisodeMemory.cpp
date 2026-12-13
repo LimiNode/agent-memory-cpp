@@ -112,7 +112,7 @@ DerivedDirectInput input(const IConversationHistory& history, const Conversation
     const auto result = read_source([&](const auto& limits) { return history.read_exact(access, ref, limits); },
         {1, 128U * 1024U, 1, 128U * 1024U}, remaining, operation);
     if (result.status == ConversationReadStatus::Denied) throw SourceRefusal{EpisodeReadStatus::Denied};
-    if (result.status == ConversationReadStatus::NotFound) throw SourceRefusal{EpisodeReadStatus::NotFound};
+    // An absent bound input cannot establish the validity of a stored episode.
     if (result.status != ConversationReadStatus::Complete || result.records.size() != 1)
         throw SourceRefusal{EpisodeReadStatus::Unavailable};
     const auto& exact = result.records.front();
@@ -163,7 +163,7 @@ Derived derive(const IConversationHistory& history, const ConversationStoreAcces
     const auto current = read_source([&](const auto& limits) { return history.read_current(access, conversation, limits); },
         {64, 512U * 1024U, 2048, 8U * 1024U * 1024U}, remaining, operation);
     if (current.status == ConversationReadStatus::Denied) throw SourceRefusal{EpisodeReadStatus::Denied};
-    if (current.status == ConversationReadStatus::NotFound) throw SourceRefusal{EpisodeReadStatus::NotFound};
+    // Missing Current is not proof of staleness; only a complete fold can show that.
     if (current.status != ConversationReadStatus::Complete || current.continuation)
         throw SourceRefusal{EpisodeReadStatus::Unavailable};
     Derived result;

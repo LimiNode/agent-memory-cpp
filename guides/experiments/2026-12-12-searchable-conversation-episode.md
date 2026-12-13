@@ -172,6 +172,31 @@ selection also included an unbuilt seventh test; neither is a runtime failure
 or counted as a passing qualification. The corrected six-test selections above
 passed. Green hosted checks on an earlier HEAD do not qualify this delta.
 
+## Required source absence is not candidate absence
+
+A follow-up regression on `ace9d956` reproduces another completion distinction:
+an absent destination publication is an ordinary excluded candidate, but a
+missing exact input bound by an existing manifest cannot establish validity or
+staleness. Likewise, a missing fresh Current view is not a complete fold proving
+that the selected message is no longer live. Both source `NotFound` cases now
+refuse as `Unavailable`, discarding provisional hits in either candidate order.
+Denied access remains nondisclosing exclusion; a complete fold showing a
+deleted/changed selection remains stale exclusion.
+
+The fixture wraps the real durable history, preserving reported read charges,
+and independently removes one required exact result or the fresh Current view.
+It requires whole-search refusal in both candidate orders. Historical inspection
+also refuses when exact evidence is absent, but still works if only fresh
+Current is missing: historical identity does not require reconstructing Current.
+The unchanged production implementation at `ace9d956` fails specifically with
+`missing required source evidence became successful absence or partial hits`.
+The new fixture's normal absent-destination and stale/denied controls remain.
+The tightened source-absence delta passes the same six focused CTests on
+MinGW Release, MSVC Release and Linux GCC Release (WSL), plus 3/3 strict C++17
+consumers from a new physically relocated prefix. The earlier hosted package
+result on `ace9d956` remains historical evidence for that cut, not qualification
+of this subsequent refusal change.
+
 The fixture uses the public Conversation MDBX profile and the existing typed
 unit, projection and derived stores. It checks full close/reopen, deterministic
 replay, unrelated input, scope denial, projection absence, correction,

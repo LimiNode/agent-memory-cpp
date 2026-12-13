@@ -14,6 +14,8 @@ namespace agent_memory::mdbx_detail { struct DestinationReadBudget; }
 
 namespace agent_memory::experimental {
 
+/// NotFound describes absent destination publication, not a missing bound source.
+/// Required source absence is Unavailable; it cannot prove the episode stale.
 enum class EpisodeReadStatus { Current, Historical, Stale, NotFound, Denied, Unavailable };
 
 struct ConversationEpisodeSource final {
