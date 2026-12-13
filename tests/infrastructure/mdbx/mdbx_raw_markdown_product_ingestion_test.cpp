@@ -5,6 +5,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp>
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -518,6 +520,62 @@ void test_product_bm25(
            "strict B0 did not rank both inputs as expected");
     b0_read.commit();
 
+    // Measure the stages independently of the facade. Searching for the
+    // minimum via the facade itself would pass if a whole stage went uncharged.
+    const auto metadata_ceiling = MdbxKb0ProductLimits{}.metadata_bytes;
+    constexpr std::size_t per_value = 64U * 1024U;
+    std::size_t census_bytes = 0, publication_bytes = 0, admission_bytes = 0, source_bytes = 0;
+    {
+        using namespace mdbx_detail;
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto census = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+            read, {MdbxKb0ProductLimits{}.primary_rows, metadata_ceiling});
+        expect(census.status == MdbxCanonicalCensusStatus::Complete &&
+                   census.units.size() == bodies.size() && census.bytes_examined > 0,
+               "primary census did not fit its fresh metadata envelope");
+        census_bytes = census.bytes_examined;
+        const auto& target = grant.targets.at(1);
+        for(const auto& row : grant.targets) {
+            std::size_t remaining = metadata_ceiling;
+            const auto projection = ProjectionReadAccess::find_original(projections, scope,
+                row.unit, row.projection.projection_revision, read, per_value, &remaining);
+            expect(projection && metadata_ceiling - remaining > projection->body.size(),
+                   "Original point read did not charge its serialized metadata");
+            const auto after_projection = remaining;
+            const auto manifest = ResourceManifestReadAccess::find_bounded(
+                manifests, row.resource.resource_id, read, per_value, 32, &remaining);
+            expect(manifest && remaining < after_projection, "manifest read was not charged");
+            const auto canonical_points = metadata_ceiling - remaining;
+            publication_bytes += canonical_points;
+            if(row.unit == target.unit) {
+                const auto before_unit = remaining;
+                const auto unit = KnowledgeUnitReadAccess::find_bounded(
+                    units, row.unit, read, per_value, &remaining);
+                expect(unit && before_unit - remaining > unit->primary_text.size(),
+                       "candidate unit point read did not charge its serialized metadata");
+                admission_bytes = canonical_points + (before_unit - remaining);
+            }
+        }
+        std::size_t admission_remaining = metadata_ceiling;
+        const auto admitted = admit_persistent_lexical_candidate_in_transaction(
+            reference.candidates.at(1), scope, *context, index_options.table_prefix,
+            units, projections, manifests, read, admission,
+            {per_value, per_value, per_value, 32, &admission_remaining});
+        expect(admitted.freshness == RevisionBoundFreshness::Current && admitted.source,
+               "independent candidate admission failed");
+        expect(admission_bytes > 0 && metadata_ceiling - admission_remaining == admission_bytes,
+               "candidate admission did not charge each canonical point read");
+        RawMarkdownSourceBudget source_budget{
+            metadata_ceiling, 1, static_cast<std::uint64_t>(bodies[1].size()), bodies[1].size()};
+        const auto prepared = RawMarkdownSourceReadAccess::prepare(
+            scope, index_options.table_prefix, {admitted}, joins, catalog, read, source_budget);
+        expect(prepared.status == RawMarkdownSourceStatus::Ready && prepared.plan &&
+                   source_budget.metadata_bytes < metadata_ceiling,
+               "individual source metadata preparation did not fit its fresh envelope");
+        source_bytes = metadata_ceiling - source_budget.metadata_bytes;
+        read.commit();
+    }
+
     // Both rows are in the ranking population; only the second is eligible
     // in the bounded run. An unrestricted top-1 before eligibility loses it.
     expect_hit(run(&grant), 0);
@@ -604,6 +662,34 @@ void test_product_bm25(
     short_lexical_read.lexical_bytes = 1;
     expect_refusal(run(&allowed_only, short_lexical_read), Status::BudgetExceeded,
                    "lexical payload cap exposed a hit");
+
+    const auto at_metadata_cap = [&](std::size_t cap) {
+        auto limits = one_candidate;
+        limits.metadata_bytes = cap;
+        return limits;
+    };
+    const auto through_publication = census_bytes + publication_bytes;
+    const auto through_admission = through_publication + admission_bytes;
+    const auto complete_metadata = through_admission + source_bytes;
+    expect(complete_metadata <= metadata_ceiling, "cumulative metadata fixture exceeds route ceiling");
+    const auto miss = [&](std::size_t cap) {
+        return facade.retrieve_product_bm25(no_match, sources, &no_match_grant, at_metadata_cap(cap));
+    };
+    expect_refusal(miss(census_bytes - 1U), Status::BudgetExceeded,
+                   "census exceeded aggregate metadata before a no-match");
+    expect_refusal(miss(through_publication - 1U), Status::BudgetExceeded,
+                   "Original or manifest reads escaped the metadata cap on a no-match");
+    expect_refusal(miss(through_publication), Status::Complete,
+                   "exact metadata through publication should cover a genuine no-match");
+    expect_refusal(run(&allowed_only, at_metadata_cap(through_admission - 1U)), Status::BudgetExceeded,
+                   "candidate admission escaped the shared metadata cap");
+    expect_refusal(run(&allowed_only, at_metadata_cap(complete_metadata - 1U)), Status::BudgetExceeded,
+                   "a late source lookup escaped the shared metadata cap");
+    expect_hit(run(&allowed_only, at_metadata_cap(complete_metadata)), 1);
+    auto exact_metadata_short_cas = at_metadata_cap(complete_metadata);
+    exact_metadata_short_cas.verification_bytes = bodies[1].size() - 1U;
+    expect_refusal(run(&allowed_only, exact_metadata_short_cas), Status::BudgetExceeded,
+                   "CAS verification cap was masked by the metadata envelope");
     auto short_query = one_candidate;
     short_query.query_bytes = query.text.size() - 1;
     expect_refusal(run(&allowed_only, short_query), Status::BudgetExceeded,

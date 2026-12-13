@@ -176,7 +176,8 @@ RevisionBoundRetrievalResult mdbx_detail::admit_persistent_lexical_candidate_in_
 
     try {
         const auto unit = KnowledgeUnitReadAccess::find_bounded(
-            units, identity.knowledge_unit_id, transaction, limits.unit_payload_bytes);
+            units, identity.knowledge_unit_id, transaction, limits.unit_payload_bytes,
+            limits.remaining_metadata_bytes);
         if(!unit || unit->scope_id != scope || unit->lifecycle_state != KnowledgeUnitLifecycleState::Active) {
             return stale(scope, identity.score, identity.knowledge_unit_id, identity.unit_revision);
         }
@@ -193,7 +194,7 @@ RevisionBoundRetrievalResult mdbx_detail::admit_persistent_lexical_candidate_in_
                                                                   ProjectionKind) {
             auto projection = ProjectionReadAccess::find_original(
                 projections, id_scope, id, candidate.projection_version.projection_revision,
-                transaction, limits.projection_payload_bytes);
+                transaction, limits.projection_payload_bytes, limits.remaining_metadata_bytes);
             std::vector<SearchProjection> match;
             if(projection && same_projection_version(projection->version, candidate.projection_version)) {
                 match.push_back(std::move(*projection));
@@ -202,7 +203,8 @@ RevisionBoundRetrievalResult mdbx_detail::admit_persistent_lexical_candidate_in_
         };
         const OriginalManifestReader read_manifest = [&](const ResourceId& resource) {
             return ResourceManifestReadAccess::find_bounded(
-                manifests, resource, transaction, limits.manifest_payload_bytes, limits.manifest_records);
+                manifests, resource, transaction, limits.manifest_payload_bytes,
+                limits.manifest_records, limits.remaining_metadata_bytes);
         };
         if(!has_current_original_projection_with_readers(*unit, read_projection, read_manifest, options)) {
             return not_current();

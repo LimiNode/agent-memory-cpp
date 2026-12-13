@@ -79,6 +79,8 @@ struct MdbxKb0ProductLimits final {
     std::size_t constructed_postings = 8192;
     std::size_t visited_postings = 8192;
     std::size_t candidates = 16;
+    /// Aggregate metadata keys and accepted value bytes across all T0 reads
+    /// except the independently capped lexical index payload.
     std::size_t metadata_bytes = 256U * 1024U;
     std::size_t cas_opens = 16;
     std::uint64_t verification_bytes = 8U * 1024U * 1024U;
