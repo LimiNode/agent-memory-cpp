@@ -1,0 +1,31 @@
+Audit B CODE-306 final-tree receipt
+
+Source tree under test: PR #795 HEAD ac222dae (stacked on PR #771 HEAD 5ab8c76b)
+Target main observed for the stack: 8ec8cd47
+Scorer source: src/agent_memory/index/Thq4IntervalAdcInternal.cpp
+Independent fixture: adc_mixed.cpp
+Scorer SHA-256: c9185371c2dd60caded7087539b64e686f6923d5c10b407f39f374cf4a2452eb
+Regular test SHA-256: 3dbc82022fb7386f93bb090e9c35f89591ee092a89567ccde7cea0e075ffaca7
+Independent fixture SHA-256: a380a44252d31a435dbe11e2126e2d4a5977ec7f8b93b5f26350158ff46a49f3
+
+Contract: ordinals 0,1,2,3,2 with q=(1,0,3,0,-1) and thresholds (-1,0,1)
+must score 4+0+4+1+1 = 10. A fixed-coordinate mutant scores 22; a
+fixed-LUT mutant scores 5. The ordinary existing test and independent mixed
+fixture must pass for the unmutated source. On the final tree, the ordinary
+test itself includes the mixed-coordinate control, so both controls reject
+each mutant.
+
+GNU / GCC focused run (14 December 2026; GCC 15.2.0, O2, C++17, warnings enabled):
+  original existing_exit=0 mixed_exit=0
+  fixed-coordinate existing_exit=1 mixed_exit=1
+  fixed-lut existing_exit=1 mixed_exit=1
+
+MSVC / cl focused run (14 December 2026; MSVC 19.44.35228 x64, Release, C++17, /W4):
+  original existing_exit=0 mixed_exit=0
+  fixed-coordinate existing_exit=1 mixed_exit=1
+  fixed-lut existing_exit=1 mixed_exit=1
+
+Disposition: PASS. Both rejecting mutants are rejected on the final source
+tree; model-bound identity and mixed-coordinate controls remain in the regular
+thq4_interval_adc_test.cpp suite. No production defaults, API, persisted
+schema, or merge operation is changed by this audit.

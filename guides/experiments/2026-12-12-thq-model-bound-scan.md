@@ -17,3 +17,10 @@ dimensions 1, 4, 5, 7 and 384, a digest generated independently from the
 specified input bytes, rejection of equal-shape foreign transforms and
 thresholds, and malformed padding and byte-budget refusal. No model selection,
 trained-corpus quality, throughput, API stability, or durable layout is claimed.
+
+Audit B CODE-306 was replayed on this final tree with an independent mixed-
+coordinate fixture. The fixed-coordinate and fixed-LUT source mutants both
+fail the regular test and the independent fixture on GNU and MSVC; the
+unmutated source passes both. The exact commands and exits are retained in
+[`adc_check.txt`](../audits/2026-12-11-implementation-b/search/adc_check.txt),
+with source hashes and the model-bound identity controls above left unchanged.
