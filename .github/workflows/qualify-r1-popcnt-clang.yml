@@ -1,0 +1,76 @@
+name: R1 POPCNT Clang qualification
+on:
+  push:
+    branches: [ci/r1-popcnt-clang-20261213]
+permissions:
+  contents: read
+jobs:
+  clang:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 39261fe2bd97a15a5ba71f0354bb7b3702d8cfbb
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check portability and run the focused sanitizer suite
+        shell: bash
+        run: |
+          mkdir evidence
+          exec > >(tee evidence/run.log) 2>&1
+          set -euxo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = 39261fe2bd97a15a5ba71f0354bb7b3702d8cfbb
+          test "$(git rev-parse 'HEAD^{tree}')" = 374fd17da6fb4696cd2f0f6ce9bcddca57234ef7
+          test "$(git rev-parse HEAD^)" = 600de326a6310528042ef002cc3924037c7146df
+          if command -v clang++-17 >/dev/null; then
+            export CC=clang-17 CXX=clang++-17
+          else
+            export CC=clang CXX=clang++
+          fi
+          "$CXX" --version
+          cmake --version
+          ninja --version
+          grep -m1 -w popcnt /proc/cpuinfo > evidence/cpu-instructions.txt
+          tu=src/agent_memory/index/BinarySignature.cpp
+          git show "HEAD^:$tu" > evidence/old.cpp
+          old_exit=0
+          "$CXX" -std=c++17 -Isrc -fsyntax-only evidence/old.cpp > evidence/old.log 2>&1 || old_exit=$?
+          printf 'old=%s\n' "$old_exit"
+          test "$old_exit" -eq 1
+          grep -F "'nodiscard' attribute cannot be applied to types" evidence/old.log
+          "$CXX" -std=c++17 -Isrc -fsyntax-only "$tu" > evidence/candidate.log 2>&1
+          flags='-fsanitize=address,undefined -fno-omit-frame-pointer'
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            "-DCMAKE_CXX_FLAGS=$flags" -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined \
+            -DAGENT_MEMORY_BUILD_TESTS=ON -DAGENT_MEMORY_ENABLE_JSON=OFF \
+            -DAGENT_MEMORY_ENABLE_MDBX=OFF -DAGENT_MEMORY_ENABLE_ZSTD=OFF
+          targets=(
+            agent_memory_binary_signature_test
+            agent_memory_asymmetric_binary_signature_scorer_test
+            agent_memory_aggregate_binary_signature_test
+            agent_memory_flat_binary_signature_index_test
+            agent_memory_multi_probe_hamming_index_test
+            agent_memory_binary_signature_encoder_test
+            agent_memory_binary_signature_encoder_registry_test
+          )
+          cmake --build build --parallel 3 --target "${targets[@]}"
+          regex=$(IFS='|'; printf '^(%s)$' "${targets[*]}")
+          ctest --test-dir build -R "$regex" --no-tests=error -V --output-junit "$PWD/evidence/ctest.xml" | tee evidence/ctest.log
+          grep -F '100% tests passed, 0 tests failed out of 7' evidence/ctest.log
+          cp build/compile_commands.json evidence/
+          ninja -C build -t commands "${targets[@]}" > evidence/compile-link.txt
+          test -z "$(git status --porcelain --untracked-files=no)"
+          git rev-parse HEAD 'HEAD^{tree}' HEAD^ > evidence/identity.txt
+      - name: Record evidence digests
+        if: always()
+        run: cd evidence && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r1-popcnt-clang
+          path: evidence
