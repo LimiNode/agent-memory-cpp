@@ -14,8 +14,10 @@ document codes. Blocks use a big-endian generation ID and separate family
 and ordinal fields. No IDs are encoded in decimal. The seal contains ordered
 SHA-256 digests bound to the exact block keys. Publication verifies a
 complete ordered key run, then writes the seal and replaces the selector in
-one transaction. Aborting that transaction leaves the previous selector
-unchanged. A retired reader transaction still resolves its original selector.
+one transaction. The writer must name its expected active generation (or
+explicitly expect none); a late completion cannot replace a different
+selection. Aborting the transaction leaves the previous selector unchanged.
+A retired reader transaction still resolves its original selector.
 
 The reader validates the selector, seal, expected profile and the integrity
 of each requested block. It charges metadata and payload bytes before

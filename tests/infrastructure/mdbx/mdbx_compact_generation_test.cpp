@@ -93,7 +93,7 @@ int main() try {
         {
             auto write = context->connection()->transaction(TransactionMode::WRITABLE);
             auto remaining = test_budget;
-            rejects("incomplete compact generation", [&] { store.seal_and_activate(write, 1, remaining); });
+            rejects("incomplete compact generation", [&] { store.seal_and_activate(write, 1, std::nullopt, remaining); });
         }
         {
             auto read = context->connection()->transaction(TransactionMode::READ_ONLY);
@@ -108,7 +108,7 @@ int main() try {
             const ByteBuffer payload{17, 3};
             store.put(write, 1, addresses.back(), {payload.data(), payload.size()});
             auto remaining = test_budget;
-            store.seal_and_activate(write, 1, remaining);
+            store.seal_and_activate(write, 1, std::nullopt, remaining);
             expect(remaining == test_budget - 52 - 8, "activation did not account for all rows");
             write.commit();
         }
@@ -121,7 +121,7 @@ int main() try {
             auto write = context->connection()->transaction(TransactionMode::WRITABLE);
             stage(store, write, 2, 18);
             auto remaining = test_budget;
-            store.seal_and_activate(write, 2, remaining);
+            store.seal_and_activate(write, 2, 1, remaining);
             rejects("active read-only transaction", [&] { (void)active(store, write); });
             // Deliberately abort after staging the new seal and selector.
         }
@@ -130,7 +130,12 @@ int main() try {
             stage(store, write, 3, 19);
             mutate(write, 3, 1);
             auto remaining = test_budget;
-            rejects("extra compact block", [&] { store.seal_and_activate(write, 3, remaining); });
+            rejects("extra compact block", [&] { store.seal_and_activate(write, 3, 1, remaining); });
+        }
+        {
+            auto write = context->connection()->transaction(TransactionMode::WRITABLE);
+            stage(store, write, 3, 19);
+            write.commit();
         }
         {
             auto pinned = context->connection()->transaction(TransactionMode::READ_ONLY);
@@ -139,10 +144,17 @@ int main() try {
                 auto write = context->connection()->transaction(TransactionMode::WRITABLE);
                 stage(store, write, 2, 18);
                 auto remaining = test_budget;
-                store.seal_and_activate(write, 2, remaining);
+                store.seal_and_activate(write, 2, 1, remaining);
+                expect(remaining == test_budget - 40 - 52 - 8, "replacement did not account for the selector");
                 write.commit();
             }).get();
             check_active(store, pinned, 1, 17);
+        }
+        {
+            auto write = context->connection()->transaction(TransactionMode::WRITABLE);
+            auto remaining = test_budget;
+            rejects("selector changed", [&] { store.seal_and_activate(write, 3, 1, remaining); });
+            write.commit();
         }
     }
     {

@@ -109,6 +109,13 @@ std::optional<ByteView> lookup(const mdbxc::Transaction& txn, MDBX_dbi dbi, Byte
     return ByteView{static_cast<const std::uint8_t*>(value.iov_base), value.iov_len};
 }
 
+std::uint64_t selector_generation(ByteView selector) {
+    if(selector.size != 8 + digest_size) throw std::runtime_error("invalid compact selector");
+    const auto generation = read_uint(selector.data, 8);
+    if(!generation) throw std::runtime_error("invalid selected compact generation");
+    return generation;
+}
+
 ByteView charge(ByteView value, std::size_t maximum, std::size_t& bytes_remaining) {
     if(!value.size || value.size > maximum)
         throw std::runtime_error("missing or oversized compact record");
@@ -180,8 +187,14 @@ void MdbxCompactGeneration::put(const mdbxc::Transaction& write, std::uint64_t g
 }
 
 void MdbxCompactGeneration::seal_and_activate(const mdbxc::Transaction& write, std::uint64_t generation,
+                                             std::optional<std::uint64_t> expected_active,
                                              std::size_t& bytes_remaining) const {
     const auto dbi = open_existing(*m_context, m_name, write);
+    const auto selector_address = view(std::string_view(selector_key, 1));
+    const auto active = lookup(write, dbi, selector_address);
+    const auto observed = active ? std::optional<std::uint64_t>{selector_generation(
+        charge(*active, 8 + digest_size, bytes_remaining))} : std::nullopt;
+    if(observed != expected_active) throw std::runtime_error("compact activation selector changed");
     require_unsealed(write, dbi, generation);
     const auto descriptor = required(write, dbi, view(block_key(generation, 0)), descriptor_size, bytes_remaining);
     const auto layout = decode_layout(descriptor);
@@ -227,7 +240,7 @@ void MdbxCompactGeneration::seal_and_activate(const mdbxc::Transaction& write, s
     append_uint(selector, generation, 8);
     selector.insert(selector.end(), digest.begin(), digest.end());
     write_record(write, dbi, view(key), view(seal));
-    write_record(write, dbi, view(std::string_view(selector_key, 1)), view(selector), MDBX_UPSERT);
+    write_record(write, dbi, selector_address, view(selector), MDBX_UPSERT);
 }
 
 std::optional<CompactBlockRead> MdbxCompactGeneration::read_active(
@@ -245,9 +258,7 @@ std::optional<CompactBlockRead> MdbxCompactGeneration::read_active(
     const auto selected = lookup(read, *dbi, selector_key_view);
     if(!selected) return std::nullopt;
     const auto selector = charge(*selected, 8 + digest_size, bytes_remaining);
-    if(selector.size != 8 + digest_size) throw std::runtime_error("invalid compact selector");
-    const auto generation = read_uint(selector.data, 8);
-    if(!generation) throw std::runtime_error("invalid selected compact generation");
+    const auto generation = selector_generation(selector);
     const auto key = block_key(generation, seal_family);
     const auto seal = required(read, *dbi, view(key), descriptor_size + max_blocks * digest_size, bytes_remaining);
     const auto digest = bound_digest(view(key), seal);

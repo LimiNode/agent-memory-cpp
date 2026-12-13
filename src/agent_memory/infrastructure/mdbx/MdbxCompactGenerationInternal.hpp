@@ -48,8 +48,10 @@ public:
     void begin(const mdbxc::Transaction& write, std::uint64_t generation, const CompactBlockLayout& layout) const;
     void put(const mdbxc::Transaction& write, std::uint64_t generation, CompactBlockAddress address,
              ByteView payload) const;
+    // expected_active is the generation the builder observed before staging;
+    // nullopt explicitly requires that no generation has been published.
     void seal_and_activate(const mdbxc::Transaction& write, std::uint64_t generation,
-                           std::size_t& bytes_remaining) const;
+                           std::optional<std::uint64_t> expected_active, std::size_t& bytes_remaining) const;
 
     // Requires an active read-only transaction; cannot export staged bytes.
     // No DBI creation or writer acquisition. The budget counts sealed metadata
