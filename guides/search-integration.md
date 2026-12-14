@@ -1,18 +1,70 @@
 # Search integration
 
 Status: staged implementation; no release/default activation.
-Baseline: `acd5ad5545386b3feeaa79f8a587855b60801b4d`.
+Initial implementation baseline: `acd5ad5545386b3feeaa79f8a587855b60801b4d`.
 
 This work reuses existing algorithms in the product path. It does not promote
 research conclusions to production readiness or replace the normative
-[milestones](milestones.md). The only active functional goal is persistent
-lexical retrieval. Complete its independent correctness/qualification work
-before switching to exact semantic. If only approved metadata/access/publication
-contracts remain external, that documented dependency may remain open during
-the exact-semantic slice; it does not close lexical Phase 1. PRR/PR-IVF + THQ
-follows exact semantic, then explicit search composition.
+[milestones](milestones.md). Persistent lexical retrieval is the first
+functional integration target. The bounded Exact Dot profile can progress
+independently of B1/B2/B3 and cosine qualification, without claiming lexical
+Phase 1 closure. A hybrid or ANN adapter follows a functional exact path
+and reviewed common admission, not a new broad bakeoff.
 PRR means Prototype–Representative Routing; PR-IVF means
 Prototype–Representative Inverted File. Historical R4 is evidence, not a backend.
+
+## Product lexical path: contract review
+
+#683, #686 and #687 are integrated in
+`main@aea7d89f657c04b7b6388353530d9418a6a6ad81`. Final-main
+[CI 45063175376](https://github.com/LimiNode/agent-memory-cpp/actions/runs/45063175376)
+and [Packaging 45063175374](https://github.com/LimiNode/agent-memory-cpp/actions/runs/45063175374)
+succeeded. This qualifies the integrated component subset, not lexical Phase 1
+closure, authorization, source-backed product top-K or representative quality.
+
+The next slice is the [Product Lexical Path proposal](product-lexical-path-proposal.md):
+an interface audit, three canonical-owner requests, a minimal proposed API delta
+and fail-closed acceptance scenarios. Its status is **proposal only**. Shared
+generation/admission evidence is mandatory, not an optional performance feature.
+The first PR adds no production interfaces; implementation follows owner approval
+and independent review. The proposal also separates the existing bounded
+Markdown byte-hydration proof from the missing whole-query frontier.
+
+The 2026-11-30 follow-up synchronizes this Draft with
+`main@ee086a359dd0c1ed97b73843c2b5fa21e385e618` and records concrete proposed
+M/A/F profiles in the metadata, access and backend-integration specifications.
+Their [approval/evidence ledger](product-lexical-path-proposal.md#canonical-owner-decisions)
+remains OPEN: no metadata keys, policy reader or complete query change witness
+have been approved. A16 now includes BM25 score/statistic and aggregate-counter
+disclosure as well as identifiers, text and diagnostics. No new product test
+or implementation is implied by these specification edits.
+
+The [2026-12-11 implementation decision](product-lexical-path-proposal.md#canonical-owner-decisions)
+selects a no-filter Trusted Local Host profile and a conservative native MDBX
+T0/T1 witness under one continuously open context. The host must explicitly
+allow the ranking population; equal native IDs do not prove publication or
+authority. This remains a documentation change, not product qualification.
+The [research promotion ledger](experiments/2026-12-11-search-research-disposition.md)
+records source-bound research dispositions and integration gates.
+
+### Runtime and application boundary
+
+Conversation Core and Runtime Core own their authoritative records and
+artifact retention. Search consumes **explicitly published** canonical
+knowledge/projections with exact source references; it does not enumerate
+or index an authoritative runtime journal, checkpoint or opaque record
+automatically. The host owns the publication policy and serving authority.
+Corpus eligibility is declared per route: a semantic population also names
+its selected model/recipe and projection, so a non-indexed record need not
+be embedded. An eligible record missing from an active generation makes
+that route incomplete.
+
+The Raw Markdown profile is one source-backed consumer, not a generic
+provenance format. Keep source identity, revision and bounded byte
+verification as specific owner contracts. In a future runtime integration,
+do not require a Markdown locator, a resource ID or a conversation ID in
+every production retrieval result. Review the first actual runtime-derived
+publication with its owner before unifying sources or adding an API.
 
 ## R6 disposition (2026-11-21)
 
@@ -115,7 +167,7 @@ not process/crash recovery or proof of canonical admission.
 
 These are requests for the first agent's decision, not new competing APIs.
 They remain deferred dependencies, not a request to interrupt the first agent's
-Identity Architecture / AMXR work. Do not implement dependent authority paths
+current canonical/Conversation work. Do not implement dependent authority paths
 until their owner approves the contracts.
 
 1. **Metadata authority.** `KnowledgeUnitEnvelope` has no metadata map and the
@@ -135,6 +187,14 @@ until their owner approves the contracts.
    generic admission performs independent reads. The flat snapshot's opaque
    transaction owner cannot establish this join by itself. Do not claim Exact,
    pinned hydration or linearizability from this increment.
+
+The [detailed owner requests](product-lexical-path-proposal.md#canonical-owner-decisions)
+refine these three questions using the existing planned `RetrievalAccessContext`,
+exact-equality AND filter contract, and typed Markdown artifact binding. They
+also cover policy changes, trace redaction, source opening and snapshot lifetime.
+Scope membership and `Current` freshness are not authorization; `SummaryOnly`
+is not a hydrated product hit. The existing KB-0 completion semantics remain
+unchanged while the stricter product composition is under review.
 
 BM25F remains deferred: `FlatLexicalUnitStats` and postings lack per-field
 lengths/TF. Implementing title/heading/body today would require a reviewed

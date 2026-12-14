@@ -1,4 +1,5 @@
 #include "ExternalObjectRef.hpp"
+#include "ExternalObjectRefEncodingInternal.hpp"
 #include "Sha256.hpp"
 
 #include <algorithm>
@@ -261,12 +262,17 @@ bool operator<(const ExternalObjectRef& lhs, const ExternalObjectRef& rhs) {
     return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end());
 }
 
+std::size_t detail::checked_external_object_ref_size(const ExternalObjectRef& value) {
+    std::size_t size = 0;
+    if(!reference_size(value, size)) reject();
+    return size;
+}
+
 namespace {
 
 template<typename Buffer>
 Buffer encode_reference(const ExternalObjectRef& value) {
-    std::size_t size = 0;
-    if(!reference_size(value, size)) reject();
+    const auto size = detail::checked_external_object_ref_size(value);
     Buffer out;
     out.reserve(size);
     out.insert(out.end(), MAGIC.begin(), MAGIC.end());
