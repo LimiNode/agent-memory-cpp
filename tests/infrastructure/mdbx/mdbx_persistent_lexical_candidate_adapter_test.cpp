@@ -830,6 +830,114 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
                 allowed.response.candidates.front().identity.knowledge_unit_id == denied,
             "DAAT denied-leader fixture was not a leader before eligibility");
 
+    // The title is the first alpha of exactly one tied document. Re-use
+    // the flat TF/DF population for every formula, including both roles.
+    TitleFieldSplit fields;
+    fields.descriptor = view->frontier.index_descriptor.ref;
+    fields.sequence = view->frontier.publication_sequence;
+    const KnowledgeUnitId title_id{401};
+    for(const auto& item : publication) {
+        const auto& u = item.second;
+        TitleFieldSplit::Unit row{u.resource_id, u.resource_generation, u.projection_version, 0, {}};
+        if(item.first == title_id) {
+            row.length = 1;
+            row.frequencies.emplace(*view->find_token_id("alpha"), 1);
+            ++fields.total_title_tokens;
+        }
+        fields.units.emplace(item.first, std::move(row));
+    }
+    const SelectedBm25Policy title_body{SelectedBm25::TitleBody, 0, &fields};
+    for(auto policy : {SelectedBm25Policy{}, SelectedBm25Policy{SelectedBm25::Plus, 1},
+                       SelectedBm25Policy{SelectedBm25::L, 0.5}, title_body}) {
+        const auto daat = score_authorized_selected_daat(*view, query, {}, eligible, limits, policy);
+        const auto taat = score_authorized_selected_taat(*view, query, {}, eligible, limits, policy);
+        require_same_window(taat, daat.response);
+        require(taat.candidates.size() == scored && taat.examined_postings == visited,
+                "BM25 variant changed positive support or work");
+        if(policy.formula != SelectedBm25::TitleBody) {
+            require(taat.candidates[0].identity.knowledge_unit_id == KnowledgeUnitId{7} &&
+                        taat.candidates[1].identity.knowledge_unit_id == title_id,
+                    "variant changed tie order");
+        }
+    }
+    const auto alpha_terms = tokenizer.tokenize("alpha").tokens;
+    const auto weighted = score_authorized_selected_daat(*view, alpha_terms, {}, eligible, limits, title_body);
+    const auto for_id = [&](KnowledgeUnitId id) {
+        for(const auto& item : weighted.response.candidates)
+            if(item.identity.knowledge_unit_id == id) return item.identity.score;
+        throw std::runtime_error("missing field candidate");
+    };
+    require(for_id(title_id) != for_id(KnowledgeUnitId{7}), "title/body roles collapsed");
+    auto& title = fields.units.at(title_id);
+    const auto bad_split = [&] {
+        const auto actual = score_authorized_selected_daat(*view, query, {}, eligible, limits, title_body);
+        const auto term = score_authorized_selected_taat(*view, query, {}, eligible, limits, title_body);
+        require(actual.response.completeness == Completeness::InconsistentSnapshot &&
+                    actual.response.candidates.empty() && term.completeness == Completeness::InconsistentSnapshot &&
+                    term.candidates.empty(), "invalid title binding returned hits");
+    };
+    for(auto invalid : {SelectedBm25Policy{SelectedBm25::Plus, -1},
+                        SelectedBm25Policy{SelectedBm25::L, std::numeric_limits<double>::quiet_NaN()},
+                        SelectedBm25Policy{SelectedBm25::Plus, std::numeric_limits<double>::infinity()},
+                        SelectedBm25Policy{SelectedBm25::Classic, 1},
+                        SelectedBm25Policy{SelectedBm25::Plus, 1, &fields},
+                        SelectedBm25Policy{SelectedBm25::TitleBody, 0, nullptr}}) {
+        for(bool daat : {false, true}) {
+            bool rejected = false;
+            try {
+                if(daat) (void)score_authorized_selected_daat(*view, query, {}, eligible, limits, invalid);
+                else (void)score_authorized_selected_taat(*view, query, {}, eligible, limits, invalid);
+            } catch(const std::invalid_argument&) {
+                rejected = true;
+            }
+            require(rejected, "invalid field or delta policy accepted");
+        }
+    }
+    auto overflow = SelectedBm25Policy{SelectedBm25::Plus, std::numeric_limits<double>::max()};
+    const auto extreme = score_authorized_selected_daat(*view, query, {}, eligible, limits, overflow);
+    require(extreme.response.completeness == Completeness::InconsistentSnapshot &&
+            extreme.response.candidates.empty(), "non-finite gain returned hits");
+    // Individual contributions fit in a float, their sum does not.
+    const auto repeated = tokenizer.tokenize("alpha alpha alpha alpha alpha alpha alpha alpha").tokens;
+    const SelectedBm25Policy huge{SelectedBm25::Plus, std::numeric_limits<float>::max()};
+    const auto doc = score_authorized_selected_daat(*view, repeated, {}, eligible,
+                                                   {8, 7, 56, scored, scored}, huge);
+    const auto term = score_authorized_selected_taat(*view, repeated, {}, eligible,
+                                                    {8, 7, 56, scored, scored}, huge);
+    require(doc.response.completeness == Completeness::InconsistentSnapshot &&
+                term.completeness == Completeness::InconsistentSnapshot &&
+                term.candidates.empty() && doc.response.candidates.empty(), "overflow returned hits");
+    fields.total_title_tokens = 0;
+    bad_split();
+    fields.total_title_tokens = 2;
+    bad_split();
+    fields.sequence = LexicalPublicationSequence{fields.sequence.value()+1};
+    fields.total_title_tokens = 1;
+    bad_split();
+    fields.sequence = view->frontier.publication_sequence;
+    fields.descriptor.scope_id = ScopeId{"other"};
+    bad_split();
+    fields.descriptor = view->frontier.index_descriptor.ref;
+    title.frequencies.begin()->second = 0;
+    bad_split();
+    title.frequencies.begin()->second = 1;
+    title.frequencies.emplace(*view->find_token_id("beta"), 1);
+    bad_split(); // Each count fits separately, but not their sum.
+    title.frequencies.erase(*view->find_token_id("beta"));
+    title.frequencies.clear();
+    bad_split(); // Removing all title TF must not silently shift TF into body.
+    title.frequencies.emplace(*view->find_token_id("alpha"), 1);
+    ++title.version.projection_revision;
+    bad_split();
+    --title.version.projection_revision;
+    ++title.resource_generation;
+    bad_split();
+    --title.resource_generation;
+    title.frequencies.begin()->second = 3;
+    bad_split();
+    fields.units.erase(title_id);
+    bad_split();
+
     auto reordered = query;
     std::sort(reordered.begin(), reordered.end(), [](const Token& a, const Token& b) { return a.text < b.text; });
     require(reference(reordered, eligible).candidates.front().identity.score != ranked.front().identity.score,

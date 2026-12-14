@@ -1155,6 +1155,13 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_mdbx_persistent_lexical_index_test
     )
 
+    if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+        add_executable(agent_memory_selected_lexical_screen EXCLUDE_FROM_ALL
+            ../tools/lexical-research/selected_lexical_screen.cpp)
+        target_link_libraries(agent_memory_selected_lexical_screen
+            PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+    endif()
+
     add_executable(agent_memory_mdbx_persistent_lexical_candidate_adapter_test
         infrastructure/mdbx/mdbx_persistent_lexical_candidate_adapter_test.cpp
     )

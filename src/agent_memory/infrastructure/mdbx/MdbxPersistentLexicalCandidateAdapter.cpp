@@ -110,6 +110,106 @@ std::vector<Token> query_tokens(
     return std::move(tokens.tokens);
 }
 
+using mdbx_detail::SelectedBm25;
+using mdbx_detail::SelectedBm25Policy;
+
+void validate_policy(SelectedBm25Policy policy) {
+    const auto kind = policy.formula;
+    const bool scalar_delta = kind == SelectedBm25::Plus || kind == SelectedBm25::L;
+    if((!scalar_delta && kind != SelectedBm25::Classic && kind != SelectedBm25::TitleBody) ||
+       (kind == SelectedBm25::TitleBody) != (policy.fields != nullptr) ||
+       !std::isfinite(policy.delta) || policy.delta < 0 ||
+       (!scalar_delta && policy.delta != 0)) {
+        throw std::invalid_argument("invalid selected BM25 policy");
+    }
+}
+
+bool consistent_fields(
+    const mdbx_detail::SelectedPersistentLexicalView& view,
+    const mdbx_detail::TitleFieldSplit& fields
+) {
+    const auto& ref = view.frontier.index_descriptor.ref;
+    if(ref.projection_kind != ProjectionKind::Original || !(fields.descriptor == ref) ||
+       fields.sequence.value() != view.frontier.publication_sequence.value() ||
+       fields.units.size() != view.collection.unit_count ||
+       fields.total_title_tokens > view.collection.total_token_count) return false;
+
+    // Fields cover the population, while the selected view may only retain
+    // matching units. Charge this pass once per traversal, not once per TF.
+    auto remaining = fields.total_title_tokens;
+    for(const auto& entry : fields.units) {
+        const auto& row = entry.second;
+        if(row.length > remaining) return false;
+        remaining -= row.length;
+        auto left = row.length;
+        for(const auto& tf : row.frequencies) {
+            if(tf.first.empty() || !tf.second || tf.second > left) return false;
+            left -= tf.second;
+        }
+        if(left) return false;
+    }
+    return remaining == 0;
+}
+
+float selected_score(
+    const FlatLexicalPosting& posting,
+    std::uint64_t df,
+    std::uint64_t length,
+    const FlatLexicalCollectionStats& collection,
+    const Bm25Options& options,
+    SelectedBm25Policy policy
+) {
+    const auto tf = posting.term_frequency;
+    const auto n = collection.unit_count;
+    const auto total = collection.total_token_count;
+    if(policy.formula == SelectedBm25::Classic) {
+        return bm25_term_score(tf, df, length, n, total, options);
+    }
+    if(!n || !length || df > n || !df || !tf || tf > length || length > total || total < n) {
+        throw std::invalid_argument("inconsistent selected statistics");
+    }
+    const double count = static_cast<double>(n);
+    const double idf = std::log1p((static_cast<double>(n - df) + 0.5) / (static_cast<double>(df) + 0.5));
+    const double k1 = options.k1;
+    const double b = options.b;
+    const auto normalize = [=](std::uint64_t freq, std::uint64_t size, std::uint64_t sum) {
+        if(freq > size || size > sum) throw std::invalid_argument("invalid field length");
+        if(freq == 0) return 0.0;
+        const double avg = static_cast<double>(sum) / count;
+        return static_cast<double>(freq) / (1.0 - b + b * static_cast<double>(size) / avg);
+    };
+    double frequency;
+    if(policy.fields) {
+        const auto& fields = *policy.fields;
+        const auto found = fields.units.find(posting.unit_id);
+        if(found == fields.units.end()) {
+            throw std::invalid_argument("missing field statistics");
+        }
+        const auto& row = found->second;
+        if(row.length > length || row.resource_id != posting.resource_id ||
+           row.resource_generation != posting.resource_generation ||
+           !same_projection_version(row.version, posting.projection_version)) {
+            throw std::invalid_argument("field projection does not match posting");
+        }
+        const auto title = row.frequencies.find(posting.token_id);
+        const auto title_tf = title == row.frequencies.end() ? 0U : title->second;
+        if(title_tf > tf)
+            throw std::invalid_argument("invalid explicit field TF");
+        // Weight title twice, body once. Apply saturation only after summing.
+        frequency = 2.0 * normalize(title_tf, row.length, fields.total_title_tokens) +
+            normalize(tf - title_tf, length - row.length, total - fields.total_title_tokens);
+    } else {
+        frequency = normalize(tf, length, total);
+        if(policy.formula == SelectedBm25::L) frequency += policy.delta;
+    }
+    const double factor = (k1 + 1.0) * frequency / (k1 + frequency);
+    const double value = idf * (factor + (policy.formula == SelectedBm25::Plus ? policy.delta : 0));
+    if(!std::isfinite(value) || value > std::numeric_limits<float>::max()) {
+        throw std::invalid_argument("invalid selected contribution");
+    }
+    return static_cast<float>(value);
+}
+
 template<typename View>
 PersistentLexicalCandidateResponse score_terms(
     const View& view,
@@ -117,7 +217,8 @@ PersistentLexicalCandidateResponse score_terms(
     const std::vector<Token>& tokens,
     const PersistentLexicalCandidateOptions& options,
     const std::set<KnowledgeUnitId>* eligible = nullptr,
-    std::size_t posting_budget = std::numeric_limits<std::size_t>::max()
+    std::size_t posting_budget = std::numeric_limits<std::size_t>::max(),
+    SelectedBm25Policy policy = {}
 ) {
     PersistentLexicalCandidateResponse response;
     response.frontier = frontier;
@@ -241,9 +342,8 @@ PersistentLexicalCandidateResponse score_terms(
                     return response;
                 }
                 try {
-                    contribution = bm25_term_score(
-                        posting.term_frequency, posting_count, stats->token_count,
-                        collection.unit_count, collection.total_token_count, options.bm25);
+                    contribution = selected_score(posting, posting_count, stats->token_count,
+                                                  collection, options.bm25, policy);
                 } catch(const std::invalid_argument&) {
                     response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
                     response.diagnostic = "persistent lexical BM25 statistics are inconsistent";
@@ -391,13 +491,57 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_refere
     return response;
 }
 
+PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_taat(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy
+) {
+    using Completeness = PersistentLexicalCandidateCompleteness;
+    validate_policy(policy);
+    if(!is_valid(options)) throw std::invalid_argument("invalid persistent lexical BM25 options");
+    if(terms.empty() || terms.size() > limits.max_query_terms) {
+        PersistentLexicalCandidateResponse refusal;
+        refusal.completeness = Completeness::UnsupportedQuery;
+        return refusal;
+    }
+    if(policy.fields && !consistent_fields(view, *policy.fields)) {
+        PersistentLexicalCandidateResponse refusal;
+        refusal.frontier = view.frontier;
+        refusal.completeness = Completeness::InconsistentSnapshot;
+        refusal.diagnostic = "inconsistent BM25F title statistics";
+        return refusal;
+    }
+    const PersistentLexicalCandidateOptions selected{
+        limits.max_scored_units, limits.max_postings_per_term, limits.max_query_terms,
+        PersistentLexicalScoring::Bm25, options};
+    PersistentLexicalCandidateResponse response;
+    try {
+        response = score_terms(view, view.frontier, terms, selected, &eligible_ids,
+                               limits.max_posting_visits, policy);
+    } catch(const std::overflow_error&) {
+        response.frontier = view.frontier;
+        response.completeness = Completeness::InconsistentSnapshot;
+        response.diagnostic = "persistent TAAT score accumulation overflowed";
+        return response;
+    }
+    if(response.candidates.size() > limits.max_retained_candidates)
+        response.completeness = Completeness::Truncated;
+    if(response.completeness != Completeness::Complete) response.candidates.clear();
+    return response;
+}
+
 mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_daat(
     const SelectedPersistentLexicalView& view,
     const std::vector<Token>& terms,
     const Bm25Options& options,
     const std::set<KnowledgeUnitId>& eligible_ids,
-    SelectedDaatScoringLimits limits
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy
 ) {
+    validate_policy(policy);
     using Completeness = PersistentLexicalCandidateCompleteness;
     SelectedDaatScoringResult result;
     auto& response = result.response;
@@ -412,6 +556,8 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_da
     if(terms.empty() || terms.size() > limits.max_query_terms) {
         return refuse(Completeness::UnsupportedQuery, "persistent DAAT query term count is out of bounds");
     }
+    if(policy.fields && !consistent_fields(view, *policy.fields))
+        return refuse(Completeness::InconsistentSnapshot, "inconsistent BM25F title statistics");
     const auto collection = view.collection_stats();
     if(collection.total_token_count < collection.unit_count ||
        (collection.unit_count == 0 && collection.total_token_count != 0)) {
@@ -488,8 +634,8 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_da
                 return refuse(Completeness::InconsistentSnapshot, "persistent DAAT posting/unit statistics disagree");
             }
             try {
-                score += bm25_term_score(posting->term_frequency, cursor.postings.size(),
-                    unit->token_count, collection.unit_count, collection.total_token_count, options);
+                score += selected_score(*posting, cursor.postings.size(), unit->token_count,
+                                        collection, options, policy);
             } catch(const std::invalid_argument&) {
                 return refuse(Completeness::InconsistentSnapshot, "persistent DAAT BM25 statistics are inconsistent");
             } catch(const std::overflow_error&) {

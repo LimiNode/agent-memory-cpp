@@ -176,6 +176,30 @@ struct ReferenceLexicalScoringLimits final {
     const std::set<KnowledgeUnitId>& eligible_ids,
     ReferenceLexicalScoringLimits limits);
 
+// Private, operation-local experiments. The flat posting is the union;
+// only the title split is extra. No inferred fields in a persisted index.
+struct TitleFieldSplit final {
+    struct Unit final {
+        ResourceId resource_id;
+        std::uint64_t resource_generation;
+        ProjectionVersionRef version;
+        std::uint32_t length;
+        std::map<TokenId, std::uint32_t> frequencies;
+    };
+    LexicalIndexDescriptorRef descriptor;
+    LexicalPublicationSequence sequence;
+    std::uint64_t total_title_tokens = 0;
+    std::map<KnowledgeUnitId, Unit> units;
+};
+
+enum class SelectedBm25 : std::uint8_t { Classic, Plus, L, TitleBody };
+
+struct SelectedBm25Policy final {
+    SelectedBm25 formula = SelectedBm25::Classic;
+    double delta = 0;
+    const TitleFieldSplit* fields = nullptr;
+};
+
 struct SelectedDaatScoringLimits final {
     std::size_t max_query_terms;
     std::size_t max_postings_per_term;
@@ -203,7 +227,17 @@ struct SelectedDaatScoringResult final {
     const std::vector<Token>& terms,
     const Bm25Options& options,
     const std::set<KnowledgeUnitId>& eligible_ids,
-    SelectedDaatScoringLimits limits);
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy = {});
+
+// Compare the two traversals on exactly the same prevalidated view.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_taat(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy = {});
 
 struct PersistentLexicalAdmissionLimits final {
     std::size_t unit_payload_bytes = 0;
