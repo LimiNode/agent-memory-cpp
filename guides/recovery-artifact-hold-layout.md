@@ -55,10 +55,12 @@ hold/publication references are refused.
    and pending hold, before catalog ingest. An already present binding must
    match. The host then invokes existing catalog admission; the overlay writes
    no body and allocates no second catalog.
-2. `finalize()` verifies the complete CAS body within the supplied byte
-   budget without materializing it. In one MDBX writer it verifies that the
-   catalog receipt is finalized and still exact, then publishes `Finalized`
-   and `Active` together.
+2. `finalize()` checks the declared length against the caller's byte budget
+   and requires the physical CAS length and SHA-256 to match the reservation
+   using the shared exact-size verifier. It does not materialize body bytes.
+   A zero budget admits only a verified empty body, not unlimited work or an
+   absent file. In one MDBX writer it verifies that the catalog receipt is
+   finalized and still exact, then publishes `Finalized` and `Active` together.
 3. `read()` returns the exact persisted states.
 4. `release()` requires a trusted host verifier for the exact publication,
    scope, obligation and versioned opaque closing receipt. An identical

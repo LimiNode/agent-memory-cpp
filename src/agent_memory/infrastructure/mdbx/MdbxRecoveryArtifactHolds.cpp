@@ -1,6 +1,7 @@
 #include "MdbxRecoveryArtifactHolds.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
+#include <agent_memory/storage/FileRawBlobStoreInternal.hpp>
 #include <agent_memory/domain/Sha256.hpp>
 #include <mdbx_containers/common.hpp>
 
@@ -436,7 +437,6 @@ RecoveryArtifactHoldResult MdbxRecoveryArtifactHolds::reserve(
 
 RecoveryArtifactHoldResult MdbxRecoveryArtifactHolds::finalize(
     const RecoveryArtifactHoldRef& ref, std::uint64_t budget) {
-    if(!budget) return refusal(RecoveryHoldStatus::VerificationBudgetExceeded, "zero verification budget");
     return perform([&] {
         const auto reserved = read(ref);
         if(!reserved.publication || !reserved.hold) return reserved;
@@ -444,7 +444,11 @@ RecoveryArtifactHoldResult MdbxRecoveryArtifactHolds::finalize(
         if(reserved.hold->state == RecoveryHoldState::Released)
             return refusal(RecoveryHoldStatus::Conflict, "released hold cannot be finalized");
         if(p.size_bytes > budget) return refusal(RecoveryHoldStatus::VerificationBudgetExceeded, "artifact exceeds byte budget");
-        const auto verified = m_impl->catalog.raw_cas().read_range_bytes_bounded(p.artifact_id, p.size_bytes, 0, budget);
+        // Verify exactly the declared length with no returned range. A
+        // zero-length range at the claimed end would also fit longer bodies.
+        detail::RawBlobVerificationWork work;
+        const auto verified = detail::RawBlobVerificationAccess::read_expected_size(
+            m_impl->catalog.raw_cas(), p.artifact_id, 0, 0, p.size_bytes, work);
         if(verified.status != RawBlobStatus::Ok) return refusal(raw_status(verified.status), verified.diagnostic);
         auto txn = m_impl->transaction(true);
         const auto catalog = m_impl->catalog.read_binding_for_hold(ref.binding_id, txn);
