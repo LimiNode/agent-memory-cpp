@@ -21,3 +21,7 @@ else()
 endif()
 enable_testing()
 add_test(NAME compact_generation_controls COMMAND compact_generation_probe controls)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME compact_generation_recovery
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_recovery.py"
+        $<TARGET_FILE:compact_generation_probe>)

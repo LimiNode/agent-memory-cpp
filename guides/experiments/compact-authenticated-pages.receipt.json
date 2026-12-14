@@ -140,6 +140,31 @@
         "smoke/selector-512": "630cf83ddcb199d8440c9836456ac968d91f5c6af3b227140357f29ca7b47563",
         "smoke/selector-8": "8af8f06bca97da107be12b4e72f98a965695db2b4db1939916c4eaab6baf9800",
         "smoke/selector-8193": "b12f8aefeebb2a9618029063a33c11c7d3355a1bcb00cf53dd27aae030bf3cea"
+      },
+      "recovery_recheck": {
+        "status": "MECHANISM_ONLY",
+        "directories": {
+          "recovery": "smoke",
+          "recovery-1m": "1m"
+        },
+        "control": "CTest compact_generation_controls and compact_generation_recovery, MinGW Release and MSVC Debug/Release, 2/2 per config. Five forced exits, each followed by a fresh read-only check and a wrong-state negative.",
+        "replay": "826 rows per size; same fields except ms, writer_ms and file_bytes; the four ordinal traces and five initial selectors match per size.",
+        "source_sha256": {
+          "tools/compact-generation-probe/main.cpp": "d7847ff5c971c1566e46daa238eae04f4c2e16862bb616ae96a97ec70a93328b",
+          "tools/compact-generation-probe/audit.py": "ccc32ede1442fed532e52b160dececc87c326ef5377891e4cb647cda0c0de967",
+          "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+          "tools/compact-generation-probe/test_audit.py": "8072b28dd475af0b7a7ce0bab93b1b030523a6f5a25bee793be63da1a1603c0a",
+          "tools/compact-generation-probe/test_recovery.py": "b0b0f40171bb1e1c25339bf87b65ddb975d332f90f0205623ff6f18bf715fe51"
+        },
+        "binaries_sha256": {
+          ".build/s-compact-directory/compact_generation_probe.exe": "57f0aeb55240b02f1ba00912051ee5dcee1478d35e9e100972a690cf24f37553",
+          ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "24cb8896dd17900379801dc0ea4af0693fcdfd0a7ac560c547484d0fdcebfaf8",
+          ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "fee089b6f7b151a052071a2b42f51815a687f408660050aed4d75f28140c2b00"
+        },
+        "measurements_sha256": {
+          "recovery-1m/measurements.csv": "d12f538cda71611d787d0dc6737af4c16bc52a3ce9f98fbfb974dc60e2d00450",
+          "recovery/measurements.csv": "5404c851d59b8fdc697fe5bed4e701f4c71cde9305b65aea08aa9ea06de840f8"
+        }
       }
     }
   }

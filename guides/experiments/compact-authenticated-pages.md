@@ -207,3 +207,30 @@ full matrix. Reproduce in new project-local directories per the
 [ten in-memory mutations](../../tools/compact-generation-probe/test_audit.py)
 with `python -B tools/compact-generation-probe/test_audit.py WORKSPACE/smoke`.
 The Python oracle deliberately spends full-level memory off the data path.
+
+### Commit boundaries and pinned readers
+
+The [recovery test](../../tools/compact-generation-probe/test_recovery.py)
+forces process exit without unwinding after the first staged layer and
+on both sides of the actual selector and edit commits. A new process
+inspects each interrupted DB read-only. For 67 slots and fanout 8:
+79 keys after partial staging, 158 without a selector before activation,
+159 after activation or an interrupted replacement, 167 after replacement.
+The recovery check compares against a freshly built approval, including
+all 67 states across both layers when active. Five wrong-state replays
+must fail; the committed edit also rejects a different approved slot
+with the same record count. CTest passed on MinGW Release and MSVC
+Debug and Release. These are process cuts, not power-loss tests.
+
+In another disposable tree, a second thread replaces one slot and
+deletes the eight superseded path keys. A pinned reader still validates
+the entire original, a fresh reader sees all 67 expected states, and
+removing a shared sibling breaks its proof. This tests logical removal
+under MVCC, **not** physical page reuse, cross-root garbage collection or
+continued edits after pruning history. The append-only fence deliberately
+does not resume after that out-of-band deletion.
+
+The revised executable repeated both sizes. All 826 measurement rows
+per size matched v5 outside time and file-length fields; initial
+selectors and traces matched byte for byte. The preceding v5 table is
+from the original timed executable, not an average of both runs.

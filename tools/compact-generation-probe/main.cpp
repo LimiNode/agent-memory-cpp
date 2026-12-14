@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -131,11 +132,11 @@ const Bytes active_key{0};
 
 struct Env {
     MDBX_env* env = nullptr;
-    explicit Env(const std::filesystem::path& dir) {
+    explicit Env(const std::filesystem::path& dir, bool inspect = false) {
         check(mdbx_env_create(&env));
         try {
-            check(mdbx_env_set_geometry(env, -1, -1, 1500LL << 20, 1 << 20, -1, -1));
-            check(mdbx_env_open(env, dir.string().c_str(), MDBX_ENV_DEFAULTS, 0644));
+            if(!inspect) check(mdbx_env_set_geometry(env, -1, -1, 1500LL << 20, 1 << 20, -1, -1));
+            check(mdbx_env_open(env, dir.string().c_str(), inspect ? MDBX_RDONLY : MDBX_ENV_DEFAULTS, 0644));
         } catch(...) { mdbx_env_close(env); throw; }
     }
     Env(const Env&) = delete;
@@ -284,7 +285,7 @@ std::size_t stage_budget(std::size_t bytes, bool flat) {
     return std::max<std::size_t>(stage_limit, bytes);
 }
 
-Stage stage(Env& db, const Shape& s) {
+Stage stage(Env& db, const Shape& s, bool cut_after_first = false) {
     Stage staged;
     const auto depth = s.height();
     std::optional<Tx> tx;
@@ -293,6 +294,7 @@ Stage stage(Env& db, const Shape& s) {
     const auto finish = [&] {
         if(!tx) return;
         tx->commit();
+        if(cut_after_first) std::_Exit(72);
         tx.reset();
         staged.longest_writer_ms = std::max(staged.longest_writer_ms, elapsed(started));
         staged.peak_kv = std::max(staged.peak_kv, bytes);
@@ -356,16 +358,19 @@ Certification certify(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
     return {&tx.owner, stat.ms_mod_txnid, root.encode_root(s)};
 }
 
+enum class Finish { Commit, Abort, CutBeforeCommit };
+
 // The only write in a newly opened transaction. A DBI modification stamp
 // alone is neither a generation identity nor evidence about uncommitted puts.
 std::uint64_t activate(Env& db, const Shape& s, const Seal& root,
-                       const Certification& proof, Work& w, bool commit = true) {
+                       const Certification& proof, Work& w, Finish finish = Finish::Commit) {
     Tx writer(db, true);
     require(proof.owner == &db && proof.modified && stats(writer).ms_mod_txnid == proof.modified &&
             proof.approved == root.encode_root(s), "stage changed after verification");
     const auto id = mdbx_txn_id(writer.txn);
     w.write(writer, active_key, proof.approved);
-    if(commit) writer.commit();
+    if(finish == Finish::CutBeforeCommit) std::_Exit(72);
+    if(finish == Finish::Commit) writer.commit();
     return id;
 }
 
@@ -395,7 +400,7 @@ Ref revise(Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
 // Fence every committed change to this dedicated DBI, including an
 // out-of-band same-count replacement of an unvisited row.
 Seal edit(Env& db, const Shape& s, const Seal& root, Id ordinal, Id state, Work& w,
-          std::uint64_t& fence, bool commit = true) {
+          std::uint64_t& fence, Finish finish = Finish::Commit) {
     Tx tx(db, true);
     require(fence && stats(tx).ms_mod_txnid == fence, "unaccounted write");
     require(ordinal < s.capacity && state <= 3 && root.generation < UINT32_MAX, "invalid mutation");
@@ -409,7 +414,8 @@ Seal edit(Env& db, const Shape& s, const Seal& root, Id ordinal, Id state, Work&
         next.roots[l] = revise(tx, s, l, depth, 0, root.roots[l], ordinal, state, next.generation, w);
     require(stats(tx).ms_entries == expected + layers * (depth + 1), "wrong delta size");
     w.write(tx, active_key, next.encode_root(s), MDBX_UPSERT);
-    if(commit) {
+    if(finish == Finish::CutBeforeCommit) std::_Exit(72);
+    if(finish == Finish::Commit) {
         const auto id = mdbx_txn_id(tx.txn);
         tx.commit();
         fence = id;
@@ -487,10 +493,10 @@ void controls() {
         different = s;
         different.profile++;
         refuses([&] { activate(db, different, base, fresh, w); }, "different profile accepted");
-        activate(db, s, base, fresh, w, false);
+        activate(db, s, base, fresh, w, Finish::Abort);
         refuses([&] { pin(Tx(db), s, base, w); }, "aborted activation visible");
         auto fence = activate(db, s, base, fresh, w);
-        edit(db, s, base, 2, 2, w, fence, false);
+        edit(db, s, base, 2, 2, w, fence, Finish::Abort);
         {
             Tx old(db);
             expect_state(old, s, base, 2, 1);
@@ -543,6 +549,110 @@ void controls() {
         stale.roots[1] = base.roots[1];
         refuses([&] { pin(Tx(db), s, stale, exact); }, "mixed generation approved");
     }
+}
+
+// The parent supplies a fresh working directory per subprocess pair.
+// Only the cutting process creates or writes the fixture.
+constexpr const char* cut_dir = "mdbx-cut-fixture";
+constexpr Shape cut_shape{67, 8};
+// Only for the disposable, single-edit tree. This is not a GC policy.
+// Drop exactly the superseded path, then show that a shared sibling
+// cannot be dropped. Never resume the append-only edit protocol here.
+void pinned_retirement() {
+    Scratch scratch(".");
+    Env db(scratch.dir);
+    const auto s = cut_shape;
+    const auto base = stage(db, s).root;
+    Work w;
+    const auto proof = certify(Tx(db), s, base, w);
+    auto fence = activate(db, s, base, proof, w);
+    Seal latest{};
+    const auto erase = [](Tx& tx, const Bytes& key) {
+        const MDBX_val k{const_cast<std::uint8_t*>(key.data()), key.size()};
+        check(mdbx_del(tx.txn, tx.dbi, &k, nullptr));
+    };
+    {
+        Tx old(db);
+        verify_all(old, s, base, w);
+        latest = std::async(std::launch::async, [&] {
+            Work cost;
+            const auto next = edit(db, s, base, 2, 2, cost, fence);
+            Tx tx(db, true);
+            for(Id l = 0; l < layers; ++l) {
+                Id index = 2;
+                for(Id level = 0; level <= s.height(); ++level) {
+                    erase(tx, s.key(1, l, level, index));
+                    index /= s.fanout;
+                }
+            }
+            tx.commit();
+            return next;
+        }).get();
+        pin(old, s, base, w);
+        verify_all(old, s, base, w);
+    }
+    {
+        Tx fresh(db);
+        require(stats(fresh).ms_entries == 159, "obsolete path retained");
+        for(Id i = 0; i < s.capacity; ++i)
+            expect_state(fresh, s, latest, i, i == 66 ? 0 : (i == 2 ? 2 : 1));
+    }
+    Tx broken(db, true);
+    erase(broken, s.key(1, 0, 0, 3));
+    refuses([&] { expect_state(broken, s, latest, 3, 1); }, "retired live sibling");
+}
+
+void cut(const std::string& phase) {
+    require(std::filesystem::create_directory(cut_dir), "new fixture required");
+    Env db(cut_dir);
+    Work w;
+    const auto root = stage(db, cut_shape, phase == "stage").root;
+    const auto proof = certify(Tx(db), cut_shape, root, w);
+    auto fence = activate(db, cut_shape, root, proof, w,
+                          phase == "pre-activate" ? Finish::CutBeforeCommit : Finish::Commit);
+    if(phase == "post-activate") std::_Exit(72);
+    edit(db, cut_shape, root, 2, 2, w, fence, phase == "pre-edit" ? Finish::CutBeforeCommit : Finish::Commit);
+    if(phase == "post-edit") std::_Exit(72);
+    throw std::runtime_error("unexpected cut");
+}
+
+void recover(const std::string& phase) {
+    const auto s = cut_shape;
+    Env db(cut_dir, true);
+    Tx tx(db);
+    const auto count = stats(tx).ms_entries;
+    // 67 leaves + 9 + 2 + 1 pages per layer. One replacement adds
+    // four immutable records per layer; the selector is overwritten.
+    const bool partial = phase == "partial", changed = phase == "changed";
+    const bool active = changed || phase == "base";
+    require(active || partial || phase == "sealed", "unexpected expectation");
+    require(count == (partial ? 79u : !active ? 158u : changed ? 167u : 159u), "wrong recovered count");
+    if(!active) {
+        const MDBX_val key{const_cast<std::uint8_t*>(active_key.data()), active_key.size()};
+        MDBX_val value{};
+        require(mdbx_get(tx.txn, tx.dbi, &key, &value) == MDBX_NOTFOUND, "premature activation");
+        if(partial) return;
+    }
+
+    // Rebuild an independent approval from the known original population,
+    // never from the selector or any receipt in the interrupted environment.
+    Scratch fresh(".");
+    Env clean(fresh.dir);
+    auto root = stage(clean, s).root;
+    Work w;
+    if(!active) {
+        certify(tx, s, root, w);
+        return;
+    }
+    if(changed) {
+        const auto proof = certify(Tx(clean), s, root, w);
+        auto fence = activate(clean, s, root, proof, w);
+        const auto swapped = edit(clean, s, root, 3, 2, w, fence, Finish::Abort);
+        refuses([&] { pin(tx, s, swapped, w); }, "matching count hid wrong changed slot");
+        root = edit(clean, s, root, 2, 2, w, fence);
+    }
+    for(Id i = 0; i < s.capacity; ++i)
+        expect_state(tx, s, root, i, i == 66 ? 0 : (changed && i == 2 ? 2 : 1));
 }
 
 Trace sample(Id population, Id n, bool local) {
@@ -685,8 +795,14 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
 } // namespace
 
 int main(int argc, char** argv) try {
+    if(argc == 3 && std::string(argv[1]) == "cut") cut(argv[2]);
+    if(argc == 3 && std::string(argv[1]) == "recover") {
+        recover(argv[2]);
+        return 0;
+    }
     if(argc == 2 && std::string(argv[1]) == "controls") {
         controls();
+        pinned_retirement();
         return 0;
     }
     require((argc == 3 || (argc == 4 && std::string(argv[3]) == "--level-keys")) &&
