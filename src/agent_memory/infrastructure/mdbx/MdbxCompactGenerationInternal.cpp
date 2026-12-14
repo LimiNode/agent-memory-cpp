@@ -243,15 +243,20 @@ void MdbxCompactGeneration::seal_and_activate(const mdbxc::Transaction& write, s
     write_record(write, dbi, selector_address, view(selector), MDBX_UPSERT);
 }
 
-std::optional<CompactBlockRead> MdbxCompactGeneration::read_active(
-    const mdbxc::Transaction& read, const CompactDigest& expected_profile,
-    const std::vector<CompactBlockAddress>& addresses, std::size_t& bytes_remaining) const {
+namespace {
+MDBX_txn* require_read(const mdbxc::Transaction& read) {
     const auto handle = read.handle();
     const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
     if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0 ||
        mdbx_txn_id(handle) == 0)
         throw std::invalid_argument("compact read requires an active read-only transaction");
-    if(addresses.size() > max_blocks) throw std::invalid_argument("too many compact block addresses");
+    return handle;
+}
+} // namespace
+
+std::optional<MdbxCompactGeneration::ActiveRead> MdbxCompactGeneration::open_active(
+    const mdbxc::Transaction& read, const CompactDigest& expected_profile, std::size_t& bytes_remaining) const {
+    const auto handle = require_read(read);
     const auto dbi = table(*m_context, m_name, read);
     if(!dbi) return std::nullopt;
     const auto selector_key_view = view(std::string_view(selector_key, 1));
@@ -267,18 +272,44 @@ std::optional<CompactBlockRead> MdbxCompactGeneration::read_active(
     const auto layout = decode_layout(seal);
     if(layout.profile != expected_profile || seal.size != descriptor_size + block_count(layout) * digest_size)
         throw std::runtime_error("incompatible compact generation");
-    CompactBlockRead result{generation, {}};
-    result.blocks.reserve(addresses.size());
+    return ActiveRead{m_context, handle, mdbx_txn_id(handle), *dbi, generation, layout, seal};
+}
+
+MdbxCompactGeneration::ActiveRead::ActiveRead(std::shared_ptr<MdbxStorageContext> context, const void* handle,
+                                             std::uint64_t snapshot, std::uint32_t dbi, std::uint64_t generation,
+                                             const CompactBlockLayout& layout, ByteView seal)
+    : m_context(std::move(context)), m_handle(handle), m_snapshot(snapshot), m_dbi(dbi), m_generation(generation),
+      m_layout(layout), m_seal(seal.data, seal.data + seal.size) {}
+
+std::vector<ByteBuffer> MdbxCompactGeneration::ActiveRead::read_blocks(
+    const mdbxc::Transaction& read, const std::vector<CompactBlockAddress>& addresses,
+    std::size_t& bytes_remaining) const {
+    const auto handle = require_read(read);
+    if(!m_context || handle != m_handle || mdbx_txn_env(handle) != m_context->connection()->env_handle() ||
+       mdbx_txn_id(handle) != m_snapshot)
+        throw std::invalid_argument("compact reader requires its original read transaction");
+    if(addresses.size() > max_blocks) throw std::invalid_argument("too many compact block addresses");
+    std::vector<ByteBuffer> result;
+    result.reserve(addresses.size());
     for(const auto address : addresses) {
-        const auto index = block_index(layout, address);
-        const auto address_key = block_key(generation, static_cast<std::uint8_t>(address.family), address.ordinal);
-        const auto payload = required(read, *dbi, view(address_key), max_block_bytes, bytes_remaining);
+        const auto index = block_index(m_layout, address);
+        const auto address_key = block_key(m_generation, static_cast<std::uint8_t>(address.family), address.ordinal);
+        const auto payload = required(read, m_dbi, view(address_key), max_block_bytes, bytes_remaining);
         const auto block_digest = bound_digest(view(address_key), payload);
-        if(!std::equal(block_digest.begin(), block_digest.end(), seal.data + descriptor_size + index * digest_size))
+        if(!std::equal(block_digest.begin(), block_digest.end(), m_seal.data() + descriptor_size + index * digest_size))
             throw std::runtime_error("compact block does not match seal");
-        result.blocks.emplace_back(payload.data, payload.data + payload.size);
+        result.emplace_back(payload.data, payload.data + payload.size);
     }
     return result;
+}
+
+std::optional<CompactBlockRead> MdbxCompactGeneration::read_active(
+    const mdbxc::Transaction& read, const CompactDigest& expected_profile,
+    const std::vector<CompactBlockAddress>& addresses, std::size_t& bytes_remaining) const {
+    if(addresses.size() > max_blocks) throw std::invalid_argument("too many compact block addresses");
+    const auto opened = open_active(read, expected_profile, bytes_remaining);
+    if(!opened) return std::nullopt;
+    return CompactBlockRead{opened->generation(), opened->read_blocks(read, addresses, bytes_remaining)};
 }
 
 } // namespace agent_memory::mdbx_detail

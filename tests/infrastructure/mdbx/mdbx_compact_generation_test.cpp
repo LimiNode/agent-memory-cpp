@@ -140,6 +140,13 @@ int main() try {
         {
             auto pinned = context->connection()->transaction(TransactionMode::READ_ONLY);
             check_active(store, pinned, 1, 17);
+            std::size_t reader_budget = 40 + 52 + 4 * 32 + 4;
+            auto opened = store.open_active(pinned, layout.profile, reader_budget);
+            expect(opened && opened->generation() == 1 && reader_budget == 4,
+                   "open must charge the selector and seal once");
+            const auto route = opened->read_blocks(pinned, {addresses.front()}, reader_budget);
+            expect(route == std::vector<ByteBuffer>{{17, 0}} && reader_budget == 2,
+                   "route read recharged metadata or selected wrong bytes");
             std::async(std::launch::async, [&] {
                 auto write = context->connection()->transaction(TransactionMode::WRITABLE);
                 stage(store, write, 2, 18);
@@ -148,7 +155,14 @@ int main() try {
                 expect(remaining == test_budget - 40 - 52 - 8, "replacement did not account for the selector");
                 write.commit();
             }).get();
-            check_active(store, pinned, 1, 17);
+            const auto code = opened->read_blocks(pinned, request, reader_budget);
+            expect(code == std::vector<ByteBuffer>{{17, 3}} && reader_budget == 0,
+                   "staged reads used another snapshot or recharged metadata");
+            pinned.commit();
+            rejects("active read-only transaction", [&] { (void)opened->read_blocks(pinned, request, reader_budget); });
+            auto current = context->connection()->transaction(TransactionMode::READ_ONLY);
+            rejects("original read transaction", [&] { (void)opened->read_blocks(current, request, reader_budget); });
+            check_active(store, current, 2, 18);
         }
         {
             auto write = context->connection()->transaction(TransactionMode::WRITABLE);

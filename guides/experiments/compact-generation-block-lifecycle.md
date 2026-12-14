@@ -19,12 +19,17 @@ explicitly expect none); a late completion cannot replace a different
 selection. Aborting the transaction leaves the previous selector unchanged.
 A retired reader transaction still resolves its original selector.
 
-The reader validates the selector, seal, expected profile and the integrity
-of each requested block. It charges metadata and payload bytes before
-hashing or copying, including repeated reads, and returns owned bytes. The
+`open_active()` reads and validates the selector, expected profile and seal
+once in the caller's T0. The reader owns the verified seal, not a mapped
+view. Staged route, membership and code reads must supply the same active
+snapshot; they verify and charge each requested block independently. No
+global cache, writer acquisition or borrowed block is involved. It charges
+before hashing or copying, including repeated reads. The
 4,096-block and 256-KiB-per-block experimental caps are not profile sizing
 recommendations. The seal is currently read whole (up to 131,124 bytes);
-there is no claim of efficient single-block queries at that ceiling.
+it is never reloaded between stages of the same operation. The test charges
+the exact selector/seal bytes once, reads two different families around a
+concurrent activation, and rejects reuse after the original transaction ends.
 
 The MDBX CTest exercises interrupted build and resume, rejection of extra
 keys and post-seal writes, activation abort, replacement with an open
