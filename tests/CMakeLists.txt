@@ -37,6 +37,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/index/ExactCosineScoringInternal.hpp"
     "agent_memory/index/ExactNumericalPrimitivesInternal.hpp"
     "agent_memory/index/PackedTq1Pq8ScorerInternal.hpp"
+    "agent_memory/index/PackedLsq32ScorerInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -450,6 +451,16 @@ add_test(NAME agent_memory_packed_tq1_pq8_scorer_test COMMAND agent_memory_packe
 # Explicit local replay tool; no external research data is required by CTest.
 add_executable(agent_memory_packed_tq1_pq8_replay index/packed_tq1_pq8_replay.cpp)
 target_link_libraries(agent_memory_packed_tq1_pq8_replay PRIVATE agent_memory::agent_memory)
+
+add_executable(agent_memory_packed_lsq32_scorer_test index/packed_lsq32_scorer_test.cpp)
+target_link_libraries(agent_memory_packed_lsq32_scorer_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_packed_lsq32_scorer_test COMMAND agent_memory_packed_lsq32_scorer_test)
+
+# Local bounded replay; neither external data nor the reference runner is needed by CTest.
+add_executable(agent_memory_packed_lsq32_replay EXCLUDE_FROM_ALL index/packed_lsq32_replay.cpp)
+target_link_libraries(agent_memory_packed_lsq32_replay PRIVATE agent_memory::agent_memory)
+add_executable(agent_memory_packed_lsq32_native_control EXCLUDE_FROM_ALL index/packed_lsq32_replay.cpp)
+target_compile_definitions(agent_memory_packed_lsq32_native_control PRIVATE AGENT_MEMORY_LSQ32_NATIVE_CONTROL=1)
 
 add_executable(agent_memory_aggregate_binary_signature_test
     index/aggregate_binary_signature_test.cpp

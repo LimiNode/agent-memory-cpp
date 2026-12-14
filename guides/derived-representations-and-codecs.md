@@ -401,6 +401,45 @@ cascade and Modern R4 may share encoded payloads but have separate routing and
 quality gates. THQ is not required by every route, and selecting an index must
 not change `KnowledgeUnit` or aspect identity.
 
+### Internal LSQ32 numerical kernel
+
+`PackedLsq32ScorerInternal` is an internal, non-installed static-library kernel,
+not an installed codec/index API or selected M1a profile. The fixed 384D,
+32-stage additive-cosine profile ports the qualified native full-corpus
+scorer's THQ-byte and full-stage-LUT reduction. The implementation and bounded
+replay are recorded in the
+[native LSQ note](experiments/2026-09-23-native-compressed-lsq-result.md#2026-12-14-internal-static-library-port).
+
+The immutable model owns FP32LE THQ centroids `[384][4]` and additive stage
+codebooks `[32][256][384]`, 12,589,056 logical bytes. These shared codebooks
+are not FP32 document payloads. SHA-256 of the exact implementation profile
+literal followed by THQ and stage bytes binds the actual model, dimensions,
+metric, layout and accumulation convention. No Faiss runtime or encoder is
+required. Original-coordinate finite, nonzero queries prepare 262,144 B of
+binary64 LUTs once; prepared queries do not borrow model/query storage.
+
+Each caller-owned 132-byte row co-locates THQ base `[96]`, additive codes
+`[32]` and positive finite FP32LE final reconstructed norm `[4]`. The 36 B LSQ
+side claim therefore depends on the additional 96 B THQ base; a detached norm
+must not be indexed independently of its code row. Batch identity, exact byte
+length, explicit row cap and every norm are validated before any output write.
+Scoring performs 128 LUT lookups per row, with no FP32 document reconstruction
+or successful-path allocation. It returns binary64 reconstructed cosine in
+caller row order, not a document ID or top-K result.
+
+The native full-flat runner additionally narrows its scores to FP32 for the
+heap. That selection boundary is separate from this kernel: callers must
+declare their precision and deterministic score/ID tie convention. Parity on
+a bounded supplied shortlist is not full-corpus selection parity.
+
+Co-location and a model digest do not authenticate row content, prove that a
+positive norm is honest, or bind canonical unit IDs, revision/generation,
+eligibility or freshness. Those remain reader/publication admission duties.
+This slice does not provide persisted adapter admission, MDBX/reopen/update/
+stale/crash/migration, fresh quality, route qualification, TQ1-only/LSQ48, or a
+production default. The fixed-size internal kernel cannot be substituted for
+those acceptance gates.
+
 Research status is recorded on four axes:
 
 1. research family closure;

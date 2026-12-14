@@ -1995,6 +1995,7 @@ int run_int8_matched_r4(int argc, char** argv) {
 }
 }
 
+#if !defined(AGENT_MEMORY_NATIVE_CODEC_REFERENCE_ONLY)
 int main(int argc, char** argv) {
   if (argc >= 2 && std::string(argv[1]) == "--lsq-full-flat") {
     try { return run_lsq_full_flat(argc, argv); }
@@ -2305,3 +2306,4 @@ int main(int argc, char** argv) {
               << ",\"cascade_power0625_mean_ms\":" << cascade_power_ms / q << "}\n";
   } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }
+#endif

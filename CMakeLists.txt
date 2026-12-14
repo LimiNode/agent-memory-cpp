@@ -73,6 +73,7 @@ add_library(agent_memory STATIC
     src/agent_memory/index/IVectorIndex.cpp
     src/agent_memory/index/LearnedProjectionBinaryEncoder.cpp
     src/agent_memory/index/MultiProbeHammingIndex.cpp
+    src/agent_memory/index/PackedLsq32ScorerInternal.cpp
     src/agent_memory/index/PcaProjectionBinaryEncoder.cpp
     src/agent_memory/index/RandomizedHadamardBinaryEncoder.cpp
     src/agent_memory/index/RandomHyperplaneBinaryEncoder.cpp
@@ -2661,6 +2662,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ExactCosineScoringInternal.hpp" EXCLUDE
         PATTERN "ExactNumericalPrimitivesInternal.hpp" EXCLUDE
         PATTERN "PackedTq1Pq8ScorerInternal.hpp" EXCLUDE
+        PATTERN "PackedLsq32ScorerInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
