@@ -150,6 +150,10 @@ required check on the later `ef99257a` base (`bf29fb7b` is the new PR head).
   remains bound to its old source. Promotion still requires dependency merges.
 - #812 `3a181998` executes bounded Product Exact Dot via the same T0/CAS/T1
   boundary. Focused GNU/MSVC 8/8 each and installed/relocated controls passed.
+- #816 `c6e63de5` composes BM25 and Dot with explicit approved RRF-60, exact
+  rational comparison and numeric ties; both arms share population, budget,
+  source verification and T1. GNU/MSVC 8/8 each; no fallback or release
+  on an incomplete arm. The product reference stack remains Draft.
 - #805 `57874103` verifies the compact seal once in a caller-owned snapshot;
   #810 `a2a603a8` rejects sealed semantic mutants. #813 `b6379f42` performs
   fresh native R4 INT8 queries in a separate process after build and activate.
