@@ -5,6 +5,7 @@ import hashlib
 import itertools
 from pathlib import Path
 import math
+import struct
 from statistics import median
 
 
@@ -60,6 +61,70 @@ def stage_shape(cap, fan):
     return batches, peak, over
 
 
+def streamed_batches(cap, fan):
+    # Independent postorder: each successive slot closes every parent
+    # whose last child just arrived, including the final short pages.
+    height, nodes, scratch = 0, cap, 0
+    while nodes > 1:
+        scratch += 36 * min(fan, nodes)
+        nodes = (nodes + fan - 1) // fan
+        height += 1
+    limit = 512 * 1024
+    batches = peak = oversize = 0
+    for leaf in (97, 65):
+        used = records = 0
+        for ordinal in range(cap):
+            index, count, size = ordinal, cap, leaf + 32
+            while True:
+                if records and (records == 4096 or used + size > limit):
+                    peak = max(peak, used)
+                    batches += 1
+                    used = records = 0
+                used += size
+                records += 1
+                oversize += int(size > limit)
+                if count <= 1 or ((index + 1) % fan and index + 1 != count):
+                    break
+                size = 32 + 36 * (index % fan + 1)
+                index //= fan
+                count = (count + fan - 1) // fan
+        batches += 1
+        peak = max(peak, used)
+    return batches, peak, oversize, height, scratch
+
+
+def reference_roots(cap, fans):
+    # Reconstruct the old level-at-a-time layout from the generator,
+    # independent of MDBX, the streamed builder and its readback routine.
+    def words(*values):
+        return struct.pack(">" + "I" * len(values), *values)
+
+    def edge(layer, level, slot, block):
+        key = words(42, 17, 1, 1, 2 if level else 1, layer, level, slot)
+        return words(1) + hashlib.sha256(key + block).digest()
+
+    roots = {f: words(1, 42, 17, cap, f, 1) for f in fans}
+    for l, width in enumerate((96, 64)):
+        leaves = bytearray()
+        for ordinal in range(cap):
+            data = bytearray(width + 1)
+            if ordinal + 1 < cap:
+                state = (l + 1) * 0x9e3779b9 ^ ordinal ^ (1 << 26)
+                data[0] = 1
+                for i in range(1, len(data)):
+                    state = (1664525 * state + 1013904223) & 0xffffffff
+                    data[i] = state >> 24
+            leaves.extend(edge(l, 0, ordinal, data))
+        for fan in fans:
+            children, level, stride = leaves, 0, fan * 36
+            while len(children) > 36:
+                level += 1
+                children = b"".join(edge(l, level, offset // stride, children[offset:offset+stride])
+                                    for offset in range(0, len(children), stride))
+            roots[fan] += children
+    return roots
+
+
 def audit(path):
     report = path / "measurements.csv"
     with report.open(encoding="ascii", newline="") as src:
@@ -80,6 +145,12 @@ def audit(path):
         traces[count, local] = ids
     layouts = {int(r["fanout"]) for r in rows if r["op"] == "post_edit"}
     require(not layouts or layouts == {cap, 8, 32, 128, 512}, "mixed staging protocols")
+    streamed = {int(r["fanout"]) for r in rows if r["op"] == "digest_space"}
+    selectors = {int(p.name[9:]) for p in path.glob("selector-*")}
+    require(streamed == selectors and (not streamed or streamed == layouts), "mixed builders")
+    if streamed:
+        for fan, expected_root in reference_roots(cap, streamed).items():
+            require((path / f"selector-{fan}").read_bytes() == expected_root, "root mismatch")
     samples = {}
     for row in rows:
         key = (int(row["fanout"]), row["op"], *[int(row[k]) for k in ("n", "layers", "local", "batch", "repeat")])
@@ -106,7 +177,12 @@ def audit(path):
         args = (cap, 2, 0, 1, 0)
         baseline = check((fan, "stage", *args), writes=records, size=records*32+meta+payload)
         if (fan, "post_edit", *args) in samples:
-            batches, peak, over = stage_shape(cap, fan)
+            if streamed:
+                batches, peak, over, height, memory = streamed_batches(cap, fan)
+                space = check((fan, "digest_space", height, 2, 0, 1, 0))
+                require(int(space["checksum"]) == memory, "digest allocation")
+            else:
+                batches, peak, over = stage_shape(cap, fan)
             require(int(baseline["checksum"]) == peak, "stage extent")
             counts = check((fan, "chunks", batches, 2, 0, 1, 0))
             require(int(counts["checksum"]) == over and (not over or fan == cap), "oversize writer")
@@ -137,7 +213,7 @@ def audit(path):
                 print(fan, count, layers, local, batch, *counters, median(times), sep=",")
     require(not samples, "unexpected measurements")
     for item in sorted(path.iterdir()):
-        if item == report or item.name.startswith("ids-"):
+        if item == report or item.name.startswith(("ids-", "selector-")):
             print(item.name, hashlib.sha256(item.read_bytes()).hexdigest())
 
 

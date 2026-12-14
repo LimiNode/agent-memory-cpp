@@ -14,6 +14,7 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -196,6 +197,21 @@ View verified(const Tx& tx, const Shape& s, Id layer, Id level, Id slot, const R
     return value;
 }
 
+// Strict certification streams the entire shape, including its reserved
+// slot, without allocating an ordinal list proportional to capacity.
+void verify_all(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
+    const auto visit = [&](const auto& self, Id layer, Id level, Id index, const Ref& ref) -> void {
+        const auto data = verified(tx, s, layer, level, index, ref, w);
+        if(!level) {
+            require(equal(data, row(layer, index, index + 1 < s.capacity ? 1 : 0)), "wrong build population");
+            return;
+        }
+        for(Id j = 0; j < data.size / ref_width; ++j)
+            self(self, layer, level - 1, index * s.fanout + j, decode(data, j, ref.epoch));
+    };
+    for(Id l = 0; l < layers; ++l) visit(visit, l, s.height(), 0, root.roots[l]);
+}
+
 // Sorted requests share verified ancestors without an unbounded page cache.
 // The visitor queues recursion by range, not by declared byte lengths.
 using It = Trace::const_iterator;
@@ -244,63 +260,66 @@ struct Stage {
     Seal root{1};
     Work write;
     double longest_writer_ms = 0;
-    std::uint64_t peak_kv = 0, batches = 0, over_limit = 0;
+    std::uint64_t peak_kv = 0, batches = 0, over_limit = 0, digest_space = 0;
 };
 constexpr Id stage_limit = 512 * 1024;
 constexpr Id count_limit = 4096;
 
-Id extent(const Shape& s, Id layer, Id level, Id first, Id budget) {
-    const auto count = s.count(level);
-    require(first < count, "invalid chunk offset");
-    const auto single = 32 + s.width(layer, level, first);
-    require(single <= budget, "block exceeds stage budget");
-    // All non-final nodes at this level have equal width; the last
-    // can only be smaller. No sum of untrusted sizes.
-    return std::min({count_limit, count - first, static_cast<Id>(budget / single)});
+std::size_t stage_budget(std::size_t bytes, bool flat) {
+    require(flat || bytes <= stage_limit, "block exceeds stage budget");
+    return std::max<std::size_t>(stage_limit, bytes);
 }
 
 Stage stage(Env& db, const Shape& s) {
     Stage staged;
     const auto depth = s.height();
-    for(Id l = 0; l < layers; ++l) {
-        std::vector<Ref> children;
-        for(Id level = 0; level <= depth; ++level) {
-            std::vector<Ref> next;
-            const auto count = s.count(level);
-            next.reserve(count);
-            for(Id start = 0; start < count;) {
-                const bool flat = s.fanout == s.capacity && level == 1;
-                // The monolithic control has a 36 MB root at 1M.
-                // Keep it as a measured, explicit exception.
-                const Id budget = flat ? std::max(stage_limit, 32u+ref_width*s.capacity) : stage_limit;
-                const auto end = start + extent(s, l, level, start, budget);
-                const auto before = staged.write.bytes_written;
-                const auto t = Clock::now();
-                Tx tx(db, true);
-                for(Id i = start; i < end; ++i) {
-                    const auto key = s.key(1, l, level, i);
-                    Bytes data;
-                    if(level == 0) data = row(l, i, i + 1 < s.capacity ? 1 : 0);
-                    else {
-                        data.reserve(s.width(l, level, i));
-                        for(Id j = i * s.fanout; j < std::min((i + 1) * s.fanout, s.count(level - 1)); ++j)
-                            encode(data, children.at(j));
-                    }
-                    staged.write.write(tx, key, data);
-                    next.push_back({1, hash(key, view(data))});
-                }
-                const auto added = staged.write.bytes_written - before;
-                require(added <= budget && end > start, "stage byte cap");
-                tx.commit();
-                staged.longest_writer_ms = std::max(staged.longest_writer_ms, elapsed(t));
-                staged.peak_kv = std::max(staged.peak_kv, added);
-                staged.over_limit += added > stage_limit;
-                ++staged.batches;
-                start = end;
-            }
-            children = std::move(next);
+    std::optional<Tx> tx;
+    Clock::time_point started;
+    std::uint64_t bytes = 0, records = 0;
+    const auto finish = [&] {
+        if(!tx) return;
+        tx->commit();
+        tx.reset();
+        staged.longest_writer_ms = std::max(staged.longest_writer_ms, elapsed(started));
+        staged.peak_kv = std::max(staged.peak_kv, bytes);
+        staged.over_limit += bytes > stage_limit;
+        ++staged.batches;
+        bytes = records = 0;
+    };
+
+    // Postorder: one partial page per level; no next or previous digest level.
+    // Parent buffers contain only owned digests, never transaction views.
+    const auto build = [&](const auto& self, Id layer, Id level, Id index, std::uint64_t live) -> Ref {
+        const auto width = s.width(layer, level, index);
+        const auto key = s.key(1, layer, level, index);
+        const bool flat = s.fanout == s.capacity && level == 1;
+        const auto size = key.size() + width;
+        const auto limit = stage_budget(size, flat);
+        Bytes data;
+        if(!level) data = row(layer, index, index + 1 < s.capacity ? 1 : 0);
+        else {
+            data.reserve(width);
+            live += data.capacity();
+            staged.digest_space = std::max(staged.digest_space, live);
+            const auto first = index * s.fanout;
+            for(Id i = 0; i < width / ref_width; ++i)
+                encode(data, self(self, layer, level - 1, first + i, live));
         }
-        staged.root.roots[l] = children.at(0);
+        require(data.size() == width, "wrong staged width");
+        if(records == count_limit || bytes + size > stage_limit) finish();
+        if(!tx) {
+            started = Clock::now();
+            tx.emplace(db, true);
+        }
+        staged.write.write(*tx, key, data);
+        bytes += size;
+        ++records;
+        require(bytes <= limit && (bytes <= stage_limit || records == 1) && records <= count_limit, "stage cap");
+        return {1, hash(key, view(data))};
+    };
+    for(Id l = 0; l < layers; ++l) {
+        staged.root.roots[l] = build(build, l, depth, 0, 0);
+        finish();
     }
     return staged;
 }
@@ -319,14 +338,7 @@ Certification certify(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
     // Dedicated, initially empty DBI. Exact independent enumeration plus
     // cardinality excludes both surplus keys and same-count substitution.
     require(root.generation == 1 && stat.ms_entries == expected, "incomplete or extra stage");
-    Trace all(s.capacity);
-    std::iota(all.begin(), all.end(), 0);
-    for(Id l = 0; l < layers; ++l) {
-        walk(tx, s, l, s.height(), 0, root.roots[l], all.begin(), all.end(), w,
-             [&](Id layer, Id ordinal, View data) {
-            require(equal(data, row(layer, ordinal, ordinal + 1 < s.capacity ? 1 : 0)), "wrong build population");
-        });
-    }
+    verify_all(tx, s, root, w);
     return {&tx.owner, stat.ms_mod_txnid, root.encode_root(s)};
 }
 
@@ -416,20 +428,15 @@ void expect_state(const Tx& tx, const Shape& s, const Seal& root, Id index, Id s
 
 void controls() {
     const Shape s{67, 8};
-    require(extent(s, 0, 0, 0, 129) == 1, "wrong exact batch");
-    refuses([&] { extent(s, 0, 0, 0, 128); }, "short stage budget");
-    refuses([&] { extent({maximum, maximum}, 0, 1, 0, stage_limit); }, "flat stage passed");
-    for(Id fanout : {8, 32, 128, 512}) {
-        const Shape test{maximum, fanout};
-        const auto cap = 32 + ref_width * fanout;
-        require(extent(test, 1, 1, 0, cap) == 1, "wrong exact digest batch");
-        refuses([&] { extent(test, 1, 1, 0, cap-1); }, "short digest budget");
-    }
+    require(stage_budget(stage_limit, false) == stage_limit, "wrong exact batch");
+    refuses([&] { stage_budget(stage_limit + 1, false); }, "short stage budget");
+    refuses([&] { stage_budget(32 + ref_width * maximum, false); }, "flat stage passed");
     Scratch sandbox(".");
     Stage staged;
     {
         Env db(sandbox.dir);
         staged = stage(db, s);
+        require(staged.digest_space <= s.height() * s.fanout * ref_width, "staged full digest level");
     }
     const auto& base = staged.root;
     Seal last{};
@@ -560,6 +567,11 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
     const auto built = elapsed(start);
     emit(out, s, "stage", s.capacity, layers, false, true, 0, staged.write, built,
          size(), staged.longest_writer_ms, staged.peak_kv);
+    emit(out, s, "digest_space", s.height(), layers, false, true, 0, {}, 0, size(), 0, staged.digest_space);
+    const auto selector = staged.root.encode_root(s);
+    std::ofstream root_file(path / ("selector-" + std::to_string(s.fanout)), std::ios::binary);
+    root_file.write(reinterpret_cast<const char*>(selector.data()), static_cast<std::streamsize>(selector.size()));
+    require(root_file.flush().good(), "cannot record selector");
     emit(out, s, "chunks", static_cast<Id>(staged.batches), layers, false, true, 0, {}, 0, size(), 0, staged.over_limit);
     Env db(scratch.dir);
     // Compare the same strict build certification under writer and reader;
@@ -644,13 +656,13 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
     }
     // A dense post-edit check follows both old and revised branches.
     // The test prefix and the spare slot must be back at their original values.
-    Trace all(s.capacity);
-    std::iota(all.begin(), all.end(), 0);
     Work checked;
     start = Clock::now();
-    query(Tx(db), s, root, all, layers, true, checked, [n](Id l, Id i, View v) {
-        require(equal(v, row(l, i, i == n ? 0 : 1)), "changed untouched row");
-    });
+    {
+        Tx tx(db);
+        pin(tx, s, root, checked);
+        verify_all(tx, s, root, checked);
+    }
     emit(out, s, "post_edit", s.capacity, layers, false, true, 0, checked, elapsed(start), size(), 0, 0);
 }
 } // namespace
