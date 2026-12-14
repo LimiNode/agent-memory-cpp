@@ -1,4 +1,5 @@
 """Exercise native TAAT/DAAT and reject corrupted rows without SciPy or external corpora."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -6,6 +7,7 @@ import tempfile
 from unittest.mock import patch
 
 from compare_selected_lexical import compare_run, golden, manually_judged, ranks, require
+from check_selected_walker_order import order
 
 
 def rejected(function, message):
@@ -19,6 +21,10 @@ def rejected(function, message):
 
 def test_native(work, binary):
     require(golden(work, binary) == 44, "incomplete oracle")
+    log = work / "chunk_level.log"
+    require(len(order(log, 6)) == 6, "incomplete order trace")
+    with patch.object(Path, "read_text", return_value="\n".join(f"order {i} TDTD" for i in range(6))):
+        rejected(lambda: order(log, 6), "incorrect walker order")
     manual = manually_judged(work, binary)
     require(manual == manually_judged(work, binary, verify=True), "manual replay differs")
 
@@ -63,8 +69,25 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         test_native(Path(temp), Path(sys.argv[1]).resolve())
     test_rows()
-    original = {"binary": "old", "runner": "original", "collections": {"tech": {"n": 8}}}
-    with patch.object(Path, "read_bytes", return_value=json.dumps(original).encode()):
-        for key in ("binary", "collections"):
-            rejected(lambda: compare_run({**original, key: "changed"}, Path("in-memory")), "mismatch: " + key)
-    print("44 oracle comparisons, 4 manual policies and 12 negative controls passed")
+    original = {"scope": "internal", "binary": "old", "reader": "parser", "runner": "a" * 64,
+                "controls": 44, "collections": {"tech": {"n": 8}}, "manual": {"hits": 1}}
+    data = json.dumps(original).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    path = Path("in-memory")
+    with patch.object(Path, "read_bytes", return_value=data):
+        for key in original:
+            rejected(lambda: compare_run({**original, key: "changed"}, path), "mismatch: " + key)
+        rejected(lambda: compare_run({**original, "manual": {"hits": True}}, path), "mismatch: manual")
+        incomplete = original.copy()
+        del incomplete["manual"]
+        rejected(lambda: compare_run(incomplete, path), "receipt fields")
+        newer = {**original, "runner": "b" * 64}
+        rejected(lambda: compare_run(newer, path, "c" * 64), "digest")
+        compare_run(newer, path, digest)
+        require(newer["verified_against"] == digest and newer["producer_runner"] == original["runner"],
+                "pinned cross-version replay")
+    for suffix, reason in ((b', "controls": 44}', "duplicate key"),
+                           (b', "x": 1}', "receipt fields"), (b', "verified_against": null}', "receipt fields")):
+        with patch.object(Path, "read_bytes", return_value=data[:-1] + suffix):
+            rejected(lambda: compare_run(original.copy(), path), reason)
+    print("44 oracle comparisons, 4 manual policies and 24 negative controls passed")

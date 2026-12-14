@@ -131,13 +131,17 @@ void run(const char* input, const char* output, const char* tokens, float k1, do
             words << (found ? found->value() : 0) << ' ';
         }
         words << '\n';
+        std::string first;
         for(std::size_t k = 0; k < formulas.size(); ++k) {
             const auto idx = (k + i) % formulas.size();
             const auto policy = formulas[idx];
             std::array<PersistentLexicalCandidateResponse, 2> rows;
             std::array<double, 2> micros{};
             for(std::size_t j = 0; j < 2; ++j) {
-                const auto daat = (i + j + k) % 2;
+                // Rotate policies every query; swap the walker order each
+                // full rotation so that order is not fixed by policy parity.
+                const auto daat = (idx + i / formulas.size() + j) % 2;
+                if(j == 0) first += daat ? 'D' : 'T';
                 const auto start = Clock::now();
                 rows[daat] = daat
                     ? score_authorized_selected_daat(corpus.view, terms, options,
@@ -163,6 +167,7 @@ void run(const char* input, const char* output, const char* tokens, float k1, do
             out << '\n';
         }
         corpus.eligible.insert(hidden.begin(), hidden.end());
+        std::cerr << "order " << i << ' ' << first << '\n';
         if(i % 50 == 0) std::cerr << "completed " << i + 1 << '/' << q << '\n';
     }
     check(in.peek() == EOF && out.flush() && words.flush(), "stream extent or output error");

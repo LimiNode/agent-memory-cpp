@@ -280,12 +280,28 @@ def execute(work, binary, input_reader, source, verify, names):
     return result
 
 
-def compare_run(result, path):
-    original = json.loads(path.read_bytes())
-    for key in ("binary", "reader", "controls", "collections", "manual"):
-        require(result.get(key) == original.get(key), f"recorded run mismatch: {key}")
-    require(original.get("verified_against") is None, "expected the producing receipt")
-    result["verified_against"] = sha(path)
+def compare_run(result, path, producer_sha256=None):
+    def unique(pairs):
+        require(len(dict(pairs)) == len(pairs), "duplicate key in receipt")
+        return dict(pairs)
+
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if producer_sha256 is not None:
+        require(digest == producer_sha256, "producing receipt digest mismatch")
+    original = json.loads(raw, object_pairs_hook=unique)
+    require(isinstance(original, dict) and original.keys() == result.keys(), "unexpected receipt fields")
+    for key, actual in result.items():
+        # A newer verifier may check an older producer only under a
+        # separately pinned digest of the *entire* original receipt.
+        if key == "runner" and producer_sha256 is not None:
+            require(isinstance(original[key], str) and len(original[key]) == 64 and
+                    all(x in "0123456789abcdef" for x in original[key]), "invalid producer identity")
+            continue
+        # Numeric equality in Python would also accept true in place of 1.
+        require(json.dumps(actual, sort_keys=True, allow_nan=False) ==
+                json.dumps(original[key], sort_keys=True, allow_nan=False), f"recorded run mismatch: {key}")
+    result["verified_against"] = digest
     result["producer_runner"] = original["runner"]
 
 
@@ -295,15 +311,17 @@ if __name__ == "__main__":
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--manual", action="store_true", help="also measure the Original two-role control")
     parser.add_argument("--verify-against", type=Path, help="check the original files and metrics without re-running")
+    parser.add_argument("--producer-sha256", help="pin the producer receipt when replaying with a different runner")
     parser.add_argument("--collection", choices=("tech", "cran", "arg"), action="append")
     args = parser.parse_args()
+    require(args.producer_sha256 is None or args.verify_against, "producer SHA requires --verify-against")
     names = args.collection or ("tech", "cran", "arg")
     require(len(names) == len(set(names)), "duplicate collection")
     result = execute(args.work, args.binary, args.input_reader, args.source, args.verify_against is not None, names)
     if args.manual:
         result["manual"] = manually_judged(args.work, args.binary, args.verify_against is not None)
     if args.verify_against:
-        compare_run(result, args.verify_against)
+        compare_run(result, args.verify_against, args.producer_sha256)
     with args.receipt.open("x", encoding="utf-8") as file:
         json.dump(result, file, allow_nan=False, sort_keys=True, indent=2)
         file.write("\n")
