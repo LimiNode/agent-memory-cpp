@@ -1,9 +1,11 @@
 #include <agent_memory/index/Thq4IntervalAdcInternal.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace {
@@ -190,6 +192,88 @@ void test_bound() {
         }
     }
 }
+
+void test_routed_byte_lut() {
+    constexpr auto dimensions = Thq4IntervalAdc::routed_dimensions;
+    constexpr auto width = Thq4IntervalAdc::routed_row_bytes;
+    constexpr auto lut_bytes = Thq4IntervalAdc::routed_lut_bytes;
+    std::vector<Thq4IntervalAdc::Thresholds> thresholds(dimensions);
+    std::vector<float> query(dimensions);
+    for(std::size_t i = 0; i < dimensions; ++i) {
+        const auto center = static_cast<float>(i % 23) * 0.0137F;
+        thresholds[i] = {center - 0.5123F, center, center + 0.1327F};
+        query[i] = static_cast<float>(i % 37) * -0.0279F;
+    }
+    const Thq4IntervalAdc model(thresholds);
+    Thq4IntervalAdc::Digest transform{};
+    const auto id = model.profile_id(transform);
+    auto other_transform = transform;
+    other_transform[0] = 1;
+    const auto prepared = model.prepare_routed_byte_lut(query, transform, lut_bytes);
+    check(prepared.has_value(), "valid 384D routed ADC input was rejected");
+    check(!model.prepare_routed_byte_lut(query, transform, lut_bytes - 1) &&
+          !model.prepare_routed_byte_lut({}, transform, lut_bytes), "routed LUT ignored shape or scratch budget");
+    auto invalid_query = query;
+    invalid_query[0] = (std::numeric_limits<float>::max)();
+    check(!model.prepare_routed_byte_lut(invalid_query, transform, lut_bytes), "routed LUT accepted infinite costs");
+
+    // Independent historical numeric oracle: clamp the selected coordinate
+    // interval and group the computed costs without constructing a LUT.
+    const auto score = [&](ByteView code) {
+        const auto infinity = (std::numeric_limits<float>::infinity)();
+        std::array<float, 4> lanes{};
+        for(std::size_t byte = 0; byte < width; ++byte) {
+            float subtotal = 0.0F;
+            auto ordinals = code.data[byte];
+            for(std::size_t offset = 0; offset < 4; ++offset, ordinals /= 4) {
+                const auto coordinate = 4 * byte + offset;
+                const auto& t = thresholds[coordinate];
+                const std::array<float, 5> borders{-infinity, t[0], t[1], t[2], infinity};
+                const auto ordinal = ordinals % 4;
+                const auto x = query[coordinate];
+                const auto distance = x - std::clamp(x, borders[ordinal], borders[ordinal + 1]);
+                subtotal += distance * distance;
+            }
+            lanes[byte % 4] += subtotal;
+        }
+        return (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    };
+    const auto best = model.encode(query);
+    ByteBuffer packed(width * 5000);
+    std::uint32_t seed = 20260921;
+    for(auto& byte : packed) {
+        seed = 1664525U * seed + 1013904223U;
+        byte = static_cast<std::uint8_t>(seed >> 24);
+    }
+    std::vector<ByteView> rows;
+    std::vector<float> expected;
+    for(std::size_t row = 0; row < 5000; ++row) {
+        // Route order deliberately differs from storage order. Duplicate
+        // borrowed rows count toward work and give ties around top-128.
+        const auto slot = (4999 - row) * width;
+        rows.push_back(row < 135 ? view(best) : ByteView{packed.data() + slot, width});
+        expected.push_back(score(rows.back()));
+    }
+    const auto actual = Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, rows, packed.size());
+    check(actual == expected, "FastScan routed binary32 scores changed");
+    const auto top128 = [](const std::vector<float>& scores) {
+        std::vector<std::size_t> ids(scores.size());
+        std::iota(ids.begin(), ids.end(), std::size_t{0});
+        std::partial_sort(ids.begin(), ids.begin() + 128, ids.end(), [&](auto a, auto b) {
+            return scores[a] != scores[b] ? scores[a] < scores[b] : a < b;
+        });
+        ids.resize(128);
+        return ids;
+    };
+    const auto top = top128(*actual);
+    check(top == top128(expected) && top.front() == 0 && top.back() == 127, "top-128 tie control changed");
+    check(!Thq4IntervalAdc::score_routed_byte_lut(*prepared, model.profile_id(other_transform), rows, packed.size()) &&
+          !Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, rows, packed.size() - 1),
+          "routed LUT ignored code profile or aggregate byte budget");
+    rows.back().size -= 1;
+    check(!Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, rows, packed.size()),
+          "routed LUT accepted a truncated last row");
+}
 } // namespace
 
 int main() {
@@ -197,6 +281,7 @@ int main() {
         test();
         test_limits();
         test_bound();
+        test_routed_byte_lut();
     } catch(const std::exception& e) {
         std::cerr << e.what() << '\n';
         return EXIT_FAILURE;
