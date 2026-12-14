@@ -221,6 +221,61 @@ performed.
 [r4-local-receipt]: r4-historical-recovery.receipt.json
 [r4-fidelity]: 2026-09-29-fidelity-artifact-manifest.json
 
+## 2026-12-14: prospective recomposition screen (before ranking)
+
+Separate development and reporting from #407/#410 and the 152/305
+previously exposed DE queries. No tuning on this screen. New query IDs:
+
+- Cranfield 1400, all 225 query **positions** 1..225 (not the sparse
+  internal .I identifiers). Test every query; binary relevance for grades
+  1 through 4 only. Do not rank the grades: the archive readme and external
+  adapters disagree on direction. Exclude the -1 source document from all
+  methods and teachers per query. No synthetic negatives.
+- BEIR ArguAna all test.tsv IDs, lexicographically sorted, match exact
+  string identifiers; score >0 relevant. Suppress self by ID in every arm.
+  A separate, nonconfirmatory cue-free discovery cross-check may use these
+  same queries. No claim of independent replication across those uses.
+
+Frozen files (SHA-256):
+
+- [cran.tar.gz](https://ir.dcs.gla.ac.uk/resources/test_collections/cran/cran.tar.gz) `8c48a8412e4a7e6e0dd5af99c959f8d75fdf88135602adc1a56aa22770652d64`
+- [arg-corpus.parquet](https://huggingface.co/datasets/BeIR/arguana/resolve/9bcf8fc0320c4e3860e25b8b85fa205fcdd7078f/corpus/corpus-00000-of-00001.parquet) `18eedd19306ea9adbf83110d74a844dc9501a1bf084def48bfa5a8eab5600b86`
+- [arg-queries.parquet](https://huggingface.co/datasets/BeIR/arguana/resolve/9bcf8fc0320c4e3860e25b8b85fa205fcdd7078f/queries/queries-00000-of-00001.parquet) `6c08bf568afae82e10b5e93dcd6b589d55be1d2242c1ead8e5244608c6a1a1e7`
+- [arg-qrels.tsv](https://huggingface.co/datasets/BeIR/arguana-qrels/resolve/ae5468c6f1c198109a8af5f0d4dc58bd18b6fea7/test.tsv) `0c47b481fa8b47fb9ca5e74bc8a017bdea14518c0e4a5d21345291180b3aca76`
+
+Frozen encoder: local intfloat/multilingual-e5-small
+614241f622f53c4eeff9890bdc4f31cfecc418b3, FP32 CPU, attention-mask mean
+pooling then L2 normalization, passage: title + text, query: text,
+max 512 tokens. Use fixed DE training thresholds and TQ/PQ8 model from
+the historical serving receipt (ceaa7ed3, 5b479224 payload); LSQ32 from
+its frozen candidate-local model. Report any missing model rather than
+refitting on test queries. Routing may use unlabeled corpus vectors only.
+
+Ranking order: descending finite scores (ascending interval costs), then
+ascending corpus ordinal. FP32 exhaustive vectors with binary64 reductions
+are the teacher; ignore nonfinite inputs by refusing the run. Report
+macro binary nDCG@10 under standard unjudged-as-zero evaluation, hit/recall
+and teacher top-10 survival, worst single-query loss. Reject duplicate
+judgments, missing IDs and empty relevant sets. No exclusion based on
+outcomes. Report stage timing distributions separately from storage.
+
+Budgets: K=10, 512 unique soft target plus whole final posting, hard 1024
+unique, 4096 posting visits. Direct and THQ byte LUT 64/128/256 reranks,
+standalone exhaustive compact controls. R4 three streams in seed order
+2026082701..03, eight bits on these small corpora, top 64 coarse per
+stream then K16-max / FF32-max. PR-IVF: 64 cells, nearest-first up to 32
+cells. Hybrid: RRF k=60 over top 100 BM25 and dense, IDs deduplicated.
+BM25 family uses k1=1.2, b=0.75, plus delta 1, L delta 0.5, field
+weights title 2, body 1, no tuning. Incremental comparison uses the same
+parameters, staged changes and matched live populations.
+
+Prospective screening thresholds per corpus: mean nDCG@10 drop <=0.01
+versus FP32, mean routed teacher survival >=0.95 before final scoring,
+worst query nDCG loss <=0.25, zero authority/identity errors. Any failure
+is a HOLD; an unmeasured gate is not a pass. No retrospective selection of
+a passing subpopulation. These are engineering screens, not release
+approval or claims of independence from encoder pretraining.
+
 ## Next-wave gate
 
 Only after this ledger and the clean #410 replacement are merged should the
