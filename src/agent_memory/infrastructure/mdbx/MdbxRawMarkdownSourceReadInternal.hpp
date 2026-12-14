@@ -8,7 +8,16 @@
 
 #include <agent_memory/retrieval/RevisionBoundRetrieval.hpp>
 
+namespace agent_memory {
+struct KnowledgeUnitEnvelope;
+}
+
 namespace agent_memory::mdbx_detail {
+
+// Form the private source observation only after the caller has verified the
+// current Original and its exact resource revision in the operation snapshot.
+[[nodiscard]] RevisionBoundRetrievalResult make_current_original_summary(
+    const KnowledgeUnitEnvelope& unit, const SourceRefSummary& source, float score);
 
 // Remaining operation capacity, not process RSS or observed physical I/O.
 // Each object/range is charged independently; no digest reuse is implied.

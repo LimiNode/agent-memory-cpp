@@ -1,7 +1,12 @@
+#include <agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxRawMarkdownProductIngestion.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
+#include <agent_memory/lexical/StandardTokenizer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -99,6 +104,42 @@ std::vector<ExactIndexVectorInput> inputs(const Units& units) {
         result.push_back({units[i - 1].id, units[i - 1].revision, vectors[i - 1]});
     }
     return result;
+}
+
+template<class T> T store_options(const std::shared_ptr<MdbxStorageContext>& context) {
+    T options;
+    options.context = context;
+    return options;
+}
+
+void verify_product_dot(const std::shared_ptr<MdbxStorageContext>& context,
+                        const std::filesystem::path& cas, const Units& units) {
+    MdbxExactIndexGenerationStore exact{context, "installed-dot"};
+    MdbxKnowledgeUnitStore canonical{store_options<MdbxKnowledgeUnitStoreOptions>(context)};
+    MdbxProjectionStore projections{store_options<MdbxProjectionStoreOptions>(context)};
+    MdbxResourceManifestStorage manifests{store_options<MdbxResourceManifestStorageOptions>(context)};
+    MdbxResourceArtifactBindingStore joins{store_options<MdbxResourceArtifactBindingStoreOptions>(context)};
+    auto options = store_options<MdbxArtifactCatalogOptions>(context);
+    options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog{options};
+    const MdbxKb0ExactDotSources sources{exact, canonical, projections, manifests, joins, catalog};
+    StandardTokenizer tokenizer;
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@agent_memory";
+    MdbxKb0RetrievalFacade facade{context, scope, tokenizer, admission};
+    const RetrievalQuery query{"", Embedding{query_vector}, 1, {}};
+    const auto& allowed = units[1].id < units[2].id ? units[1] : units[2];
+    const auto original = projections.list(scope, allowed.id, ProjectionKind::Original);
+    require(original.size() == 1, "installed product fixture lost its Original");
+    const auto& source = allowed.sources.front();
+    MdbxKb0TrustedLocalExactDotGrant grant{"installed-reader", "local-consumer", "agent_memory",
+        "installed-dot", "selected-v1", descriptor("dot"), query_vector, query.limit,
+        std::chrono::steady_clock::now() + std::chrono::minutes(1), true, true,
+        {{allowed.id, original.front().version, source.resource_revision.value(), source.excerpt}}};
+    const auto result = facade.retrieve_product_exact_dot(query, sources, &grant);
+    require(result.status == MdbxKb0ProductStatus::Complete && result.hits.size() == 1 &&
+            result.hits.front().unit == allowed.id && result.hits.front().source_bytes == allowed.primary_text,
+            "reopened installed Product Dot did not verify the authorized result after denying the leader");
 }
 
 void check_numeric(MdbxExactIndexGenerationStore& store,
@@ -307,6 +348,7 @@ int main(int argc, char** argv) try {
         }
     }
     if(mode == "verify") {
+        verify_product_dot(context, cas, units);
         import_source(context, cas, scope, resources[0], "# Updated\n\nReplacement evidence.\n", 2);
         for(const auto& metric : metrics) {
             MdbxExactIndexGenerationStore store{context, "installed-" + metric};

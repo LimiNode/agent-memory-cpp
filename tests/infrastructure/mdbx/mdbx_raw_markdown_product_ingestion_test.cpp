@@ -4,6 +4,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
@@ -24,6 +25,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -791,6 +793,267 @@ void test_product_bm25(
     expect_hit(run(&allowed_only, one_candidate), 1);
 }
 
+void test_product_exact_dot(
+    MdbxRawMarkdownProductIngestion& ingestion,
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const std::filesystem::path& cas
+) {
+    using Status = MdbxKb0ProductStatus;
+    const ScopeId scope{"kb0-exact-dot-scope"};
+    const std::string prefix = "raw_catalog_test";
+    const std::string index_name = "kb0-exact-dot";
+    const std::string generation = "dot-v1";
+    const RetrievalQuery query{"", Embedding{{2.0F, 1.0F}}, 1, {}};
+    const std::array<std::string, 4> bodies{
+        "# Exact leader\n\nHigher dot score.\n",
+        "# Tie A\n\nFirst distinct source.\n",
+        "# Tie B\n\nSecond distinct source.\n",
+        "# Omitted\n\nThe active generation does not cover this Chunk.\n"
+    };
+    // Both coordinates contribute. Exact dot scores are 6, -1 and -1.
+    const std::array<std::vector<float>, 3> vectors{{{2, 2}, {-2, 3}, {1, -3}}};
+    ExactIndexSpaceDescriptor space;
+    space.model_id = "fixture-dot-model";
+    space.recipe_id = "fixture-dot-recipe";
+    space.dimensions = 2;
+    space.scope_id = scope;
+
+    MdbxExactIndexGenerationStore exact(context, index_name, prefix);
+    MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
+    MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
+    MdbxResourceManifestStorage manifests(
+        preflight_store_options<MdbxResourceManifestStorageOptions>(context));
+    MdbxResourceArtifactBindingStore joins(
+        preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
+    auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
+    catalog_options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog(catalog_options);
+    const MdbxKb0ExactDotSources sources{exact, units, projections, manifests, joins, catalog};
+    mdbxc::KeyValueTable<std::string, std::string> unrelated{
+        context->connection(), prefix + "_product_unrelated"};
+    StandardTokenizer tokenizer;
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id =
+        "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
+    MdbxKb0RetrievalFacade facade(context, scope, tokenizer, admission, prefix);
+    MdbxKb0TrustedLocalExactDotGrant grant{
+        "authenticated-reader", "local-consumer", prefix, index_name, generation, space,
+        query.embedding->values, query.limit, std::chrono::steady_clock::time_point::max(),
+        true, true, {}
+    };
+
+    const auto import = [&](std::size_t i) {
+        const auto suffix = std::to_string(i + 1U);
+        auto result = ingestion.import(ObservedResource{
+            scope, ResourceId{"kb0-exact-dot:" + suffix}, "https://example.test/exact-dot-" + suffix + ".md",
+            bodies.at(i), SourceTextOrigin::OriginalText, std::nullopt, 1
+        });
+        expect(result.status == RawMarkdownProductImportStatus::Published && result.artifact &&
+                   result.resource && result.resource->raw_units.size() == 1,
+               "Exact Dot fixture did not publish its real Markdown Chunk");
+        return result;
+    };
+    std::array<std::filesystem::path, vectors.size()> cas_paths;
+    std::vector<ExactIndexVectorInput> inputs;
+    for(std::size_t i = 0; i < vectors.size(); ++i) {
+        const auto imported = import(i);
+        const auto id = imported.resource->raw_units.front();
+        const auto unit = units.find(id).value();
+        const auto projection = projections.list(scope, id, ProjectionKind::Original).at(0);
+        const auto& source = unit.sources.at(0);
+        grant.targets.push_back({id, projection.version, source.resource_revision.value(), source.excerpt});
+        inputs.push_back({id, unit.revision, vectors[i]});
+        const auto digest = imported.artifact->artifact.id.value().substr(7);
+        cas_paths[i] = cas / "sha256" / digest.substr(0, 2) / (digest + ".raw");
+    }
+    const std::size_t tie_first = grant.targets[1].unit < grant.targets[2].unit ? 1 : 2;
+    const std::size_t tie_last = tie_first == 1 ? 2 : 1;
+    // The greater norm makes the later negative score better under cosine.
+    // Always put that vector on the ID Dot must order second within the tie.
+    if(tie_last != 1) std::swap(inputs[1].values, inputs[2].values);
+    // Store the lower-ranked tie first to rule out generation append order.
+    const auto select = [&](const std::string& id) {
+        exact.begin(id, space, inputs.size());
+        exact.append(id, {inputs[tie_last], inputs[0], inputs[tie_first]});
+        exact.complete(id);
+        exact.activate(id, space);
+    };
+    select(generation);
+
+    const auto run = [&](const MdbxKb0TrustedLocalExactDotGrant* evidence,
+                         const MdbxKb0ExactDotLimits& limits = {}) {
+        return facade.retrieve_product_exact_dot(query, sources, evidence, limits);
+    };
+    const auto expect_hits = [&](const MdbxKb0ProductResponse& response,
+                                 const std::vector<std::size_t>& ordered) {
+        expect(response.status == Status::Complete && response.hits.size() == ordered.size(),
+               "Exact Dot did not return the expected completed top-K");
+        for(std::size_t i = 0; i < ordered.size(); ++i) {
+            expect(response.hits[i].unit == grant.targets[ordered[i]].unit &&
+                       response.hits[i].source_bytes == bodies[ordered[i]],
+                   "Exact Dot did not return ordered canonical units and verified bytes");
+        }
+    };
+    const auto expect_refusal = [](const MdbxKb0ProductResponse& response, Status status,
+                                    const char* message) {
+        expect(response.status == status && response.hits.empty(), message);
+    };
+    expect_hits(run(&grant), {0});
+    auto all_query = query;
+    all_query.limit = vectors.size();
+    auto all_grant = grant;
+    all_grant.approved_limit = all_query.limit;
+    expect_hits(facade.retrieve_product_exact_dot(all_query, sources, &all_grant), {0, tie_first, tie_last});
+
+    auto denied_leader = grant;
+    denied_leader.targets.erase(denied_leader.targets.begin());
+    expect_hits(run(&denied_leader), {tie_first});
+    auto single = grant;
+    single.targets = {grant.targets[tie_last]};
+    MdbxKb0ExactDotLimits exactly_one;
+    exactly_one.common.candidates = 1;
+    exactly_one.score_coordinates = space.dimensions;
+    expect_hits(run(&single, exactly_one), {tie_last});
+    auto unrelated_lexical_caps = exactly_one;
+    unrelated_lexical_caps.common.lexical_bytes = std::numeric_limits<std::size_t>::max();
+    unrelated_lexical_caps.common.constructed_postings = 0;
+    unrelated_lexical_caps.common.visited_postings = 0;
+    expect_hits(run(&single, unrelated_lexical_caps), {tie_last});
+
+    auto denied_all = grant;
+    denied_all.targets.clear();
+    expect_hits(run(&denied_all), {});
+    expect_refusal(run(nullptr), Status::AuthorityUnavailable,
+                   "Exact Dot exposed a result without host evidence");
+    auto wrong = single;
+    wrong.approved_embedding.front() = -2.0F;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "authority granted for a different embedding was accepted");
+    auto zero_query = query;
+    zero_query.embedding->values.back() = 0.0F;
+    wrong.approved_embedding = zero_query.embedding->values;
+    expect_hits(facade.retrieve_product_exact_dot(zero_query, sources, &wrong), {tie_last});
+    zero_query.embedding->values.back() = -0.0F;
+    expect_refusal(facade.retrieve_product_exact_dot(zero_query, sources, &wrong),
+                   Status::AuthorityUnavailable, "float equality substituted for approval of exact FP32 bytes");
+    wrong = single;
+    ++wrong.approved_limit;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "authority granted for a different K was accepted");
+    wrong = single;
+    wrong.valid_until = {};
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "expired Exact Dot evidence exposed a result");
+    wrong = single;
+    wrong.permits_ranking_population = false;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "permission for one exact source substituted for ranking-population consent");
+    wrong = single;
+    wrong.permits_environment_influence = false;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "ranking-population consent substituted for whole-environment acceptance");
+    wrong = single;
+    wrong.population.scope_id = ScopeId{"another-scope"};
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "an Exact Dot grant crossed the approved scope");
+    wrong = single;
+    ++wrong.targets.front().range.offset;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "permission for an exact unit substituted for exact source-range authority");
+    auto unauthorized_query = query;
+    unauthorized_query.text = "lexical fallback is not implicit";
+    expect_refusal(facade.retrieve_product_exact_dot(unauthorized_query, sources, &single),
+        Status::UnsupportedQuery, "Exact Dot accepted a hybrid request");
+    unauthorized_query = query;
+    unauthorized_query.metadata_filters.push_back({"topic", "evidence"});
+    expect_refusal(facade.retrieve_product_exact_dot(unauthorized_query, sources, &single),
+        Status::UnsupportedQuery, "Exact Dot accepted an unsupported metadata filter");
+    unauthorized_query = query;
+    unauthorized_query.embedding->values.front() = std::numeric_limits<float>::infinity();
+    wrong = single;
+    wrong.approved_embedding = unauthorized_query.embedding->values;
+    expect_refusal(facade.retrieve_product_exact_dot(unauthorized_query, sources, &wrong),
+        Status::UnsupportedQuery, "Exact Dot scored a non-finite query even with host approval");
+
+    MdbxExactIndexGenerationStore foreign(context, "different-dot-index", prefix);
+    const MdbxKb0ExactDotSources foreign_sources{foreign, units, projections, manifests, joins, catalog};
+    expect_refusal(facade.retrieve_product_exact_dot(query, foreign_sources, &single), Status::Unavailable,
+                   "an unrelated index in the same environment was used as the approved population");
+
+    auto limited = exactly_one;
+    limited.generation_payload_bytes = 1;
+    expect_refusal(run(&single, limited), Status::BudgetExceeded,
+                   "Exact Dot bypassed its generation read envelope");
+    limited = exactly_one;
+    limited.binding_input_bytes = 1;
+    expect_refusal(run(&single, limited), Status::BudgetExceeded,
+                   "Exact Dot bypassed its canonical binding envelope");
+    limited = exactly_one;
+    --limited.score_coordinates;
+    expect_refusal(run(&single, limited), Status::BudgetExceeded,
+                   "Exact Dot bypassed its coordinate envelope");
+    limited = exactly_one;
+    limited.score_coordinates *= denied_leader.targets.size();
+    expect_refusal(run(&denied_leader, limited), Status::BudgetExceeded,
+                   "Exact Dot truncated its candidate window to report Complete");
+    limited = exactly_one;
+    limited.common.primary_rows = 1;
+    expect_refusal(run(&single, limited), Status::BudgetExceeded,
+                   "Exact Dot bypassed its primary census envelope");
+    limited = exactly_one;
+    limited.common.metadata_bytes = 1;
+    expect_refusal(run(&single, limited), Status::BudgetExceeded,
+                   "Exact Dot bypassed its aggregate metadata envelope");
+    limited = exactly_one;
+    limited.common.verification_bytes = bodies[tie_last].size() - 1U;
+    expect_refusal(run(&single, limited), Status::BudgetExceeded,
+                   "Exact Dot bypassed its CAS verification envelope");
+
+    // The failed object is outside K=1. It must still be verified, and its
+    // absence must suppress the already verified leading result.
+    auto held = cas_paths[tie_last];
+    held += ".held";
+    std::filesystem::rename(cas_paths[tie_last], held);
+    const auto no_cas = run(&grant);
+    std::filesystem::rename(held, cas_paths[tie_last]);
+    expect_refusal(no_cas, Status::SourceUnavailable,
+                   "Exact Dot released a prefix despite a missing lower-ranked source");
+    expect_hits(run(&grant), {0});
+
+    bool committed = false;
+    facade.set_candidate_hook_for_testing([&] {
+        unrelated.insert_or_assign("exact-dot-unrelated-write", "committed");
+        committed = true;
+    });
+    expect_refusal(run(&single), Status::InconsistentSnapshot,
+                   "Exact Dot released verified bytes across an MDBX commit after T0");
+    facade.set_candidate_hook_for_testing({});
+    expect(committed && unrelated.find("exact-dot-unrelated-write").value_or("") == "committed",
+           "Exact Dot T1 test writer did not commit");
+    expect_hits(run(&single), {tie_last});
+
+    // A compatible selection change invalidates a grant even when the new
+    // generation binds the exact same population and vectors.
+    select("dot-v2");
+    expect_refusal(run(&single), Status::AuthorityUnavailable,
+                   "an old generation grant survived activation of another generation");
+    single.generation_id = "dot-v2";
+    expect_hits(run(&single), {tie_last});
+    wrong = single;
+    wrong.population.recipe_id = "different-dot-recipe";
+    expect_refusal(run(&wrong), Status::InconsistentSnapshot,
+                   "a mismatched embedding space was accepted");
+
+    // Pin still succeeds: every retained row was valid and the selection did
+    // not change. Only independent canonical enumeration reveals the gap.
+    (void)import(bodies.size() - 1U);
+    const auto retained = exact.pin(space);
+    expect(retained.generation_id() == single.generation_id && retained.size() == vectors.size(),
+           "omission control did not retain the old selected generation");
+    expect_refusal(run(&single), Status::InconsistentSnapshot,
+                   "Exact Dot reported Complete despite an omitted active Chunk");
+}
+
 } // namespace
 
 int main() {
@@ -859,6 +1122,7 @@ int main() {
         check_operation_read(context, cas, scope, first.resource->raw_units.at(0), body_v1);
         test_aggregate_source_budget(ingestion, context, cas);
         test_product_bm25(ingestion, context, cas);
+        test_product_exact_dot(ingestion, context, cas);
 
         const auto replay = ingestion.import(ObservedResource{
             scope, resource, "https://example.test/product.md", body_v1,

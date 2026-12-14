@@ -14,6 +14,7 @@
 #include <string>
 
 #if AGENT_MEMORY_HAS_MDBX
+#include "MdbxExactIndexGenerationStore.hpp"
 #include <agent_memory/lexical/PersistentLexicalIndex.hpp>
 
 #include <chrono>
@@ -35,6 +36,16 @@ class MdbxResourceManifestStorage;
 /// must belong to the facade's exact MDBX environment and physical namespace.
 struct MdbxKb0ProductSources final {
     const MdbxPersistentLexicalIndex& lexical;
+    const MdbxKnowledgeUnitStore& units;
+    const MdbxProjectionStore& projections;
+    const MdbxResourceManifestStorage& manifests;
+    const MdbxResourceArtifactBindingStore& joins;
+    const MdbxArtifactCatalog& catalog;
+};
+
+/// \brief Host-opened storage handles for the read-only Product Exact Dot route.
+struct MdbxKb0ExactDotSources final {
+    const MdbxExactIndexGenerationStore& exact;
     const MdbxKnowledgeUnitStore& units;
     const MdbxProjectionStore& projections;
     const MdbxResourceManifestStorage& manifests;
@@ -70,6 +81,25 @@ struct MdbxKb0TrustedLocalGrant final {
     std::vector<MdbxKb0ProductTarget> targets;
 };
 
+/// \brief Explicit authorization for a selected FP32 dot generation and query.
+/// \note Same trusted-local and immutable-through-T1 rules as BM25. The host
+/// attests model/recipe provenance and binds the approved FP32 query bytes;
+/// this is not a cryptographic model attestation or a live revocation proof.
+struct MdbxKb0TrustedLocalExactDotGrant final {
+    std::string authenticated_subject;
+    std::string audience;
+    std::string table_prefix;
+    std::string index_name;
+    std::string generation_id;
+    ExactIndexSpaceDescriptor population;
+    std::vector<float> approved_embedding;
+    std::size_t approved_limit = 0;
+    std::chrono::steady_clock::time_point valid_until{};
+    bool permits_ranking_population = false;
+    bool permits_environment_influence = false;
+    std::vector<MdbxKb0ProductTarget> targets;
+};
+
 /// \brief Literal reference-route caps; a caller may lower but not raise them.
 struct MdbxKb0ProductLimits final {
     std::size_t primary_rows = 128;
@@ -85,6 +115,15 @@ struct MdbxKb0ProductLimits final {
     std::size_t cas_opens = 16;
     std::uint64_t verification_bytes = 8U * 1024U * 1024U;
     std::uint64_t result_bytes = 256U * 1024U;
+};
+
+/// \brief Literal Exact Dot caps, independent of the shared metadata/CAS caps.
+struct MdbxKb0ExactDotLimits final {
+    /// The lexical payload and postings fields are not used by Exact Dot.
+    MdbxKb0ProductLimits common;
+    std::size_t generation_payload_bytes = 1024U * 1024U;
+    std::size_t binding_input_bytes = 256U * 1024U;
+    std::size_t score_coordinates = 32768;
 };
 
 enum class MdbxKb0ProductStatus : std::uint8_t {
@@ -141,6 +180,17 @@ public:
         const MdbxKb0ProductSources& sources,
         const MdbxKb0TrustedLocalGrant* grant,
         const MdbxKb0ProductLimits& limits = {}) const;
+
+    /// \brief Explicit opt-in current Original/Raw Markdown Exact Dot reference.
+    /// \note Requires one finite embedding with no text or filters. Completeness
+    /// requires equality between the selected generation and the independently
+    /// checked canonical population in T0. Output remains limited to authorized
+    /// IDs and verified bytes, with no score or generation disclosure.
+    [[nodiscard]] MdbxKb0ProductResponse retrieve_product_exact_dot(
+        const RetrievalQuery& query,
+        const MdbxKb0ExactDotSources& sources,
+        const MdbxKb0TrustedLocalExactDotGrant* grant,
+        const MdbxKb0ExactDotLimits& limits = {}) const;
 
     void set_read_hook_for_testing(std::function<void()> hook);
     /// \brief Sets an interleaving hook before final admission; for Product

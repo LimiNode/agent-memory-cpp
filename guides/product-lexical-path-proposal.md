@@ -233,6 +233,47 @@ writer and that an unrelated scope's extra row can exhaust an exact census
 budget only when the host elected this environment-sensitive profile.
 Runtime cancellation, high-load qualification, and dynamic host policy remain open.
 
+## Explicit Product Exact Dot parity slice
+
+`MdbxKb0RetrievalFacade::retrieve_product_exact_dot` is a separate opt-in
+route over the same read-only Raw Markdown publication and source gate. It
+accepts one finite FP32 vector, without text, metadata predicates or fallback.
+It does not normalize the input, perform cosine or L2 scoring, invoke an
+embedder, or change the legacy and Product BM25 defaults.
+
+The trusted host opens the exact generation store and common canonical/source
+handles before retrieval. The immutable request grant binds the namespace,
+named index, selected generation ID, full space descriptor (including
+model, recipe and dimensions), exact FP32 query bytes, requested K and
+the authorized unit/projection/source-range targets. It separately accepts
+the ranking population and whole-environment influence. The host, not the
+facade, attests embedding provenance and keeps the decision valid through
+release. A grant for one generation is refused while another is selected,
+even if both are compatible. This is not a permanent revocation if the
+approved immutable generation is reselected before T0.
+
+Both product routes use the actual primary census and active Original/manifest
+checks in the same T0. For Exact Dot, the durable generation must prove complete
+equality to that independent current population, including full projection
+versions and source revision bindings. A selected generation can pass its own
+completion validation and still be refused because it omits a current Chunk.
+Only authorized targets are scored; zero and negative scores still count.
+Dot uses the durable scorer's double accumulation and numeric unit-ID tie
+break. The entire bounded window is admitted before typed source preparation,
+whole-object CAS verification outside T0, and a final environment/transaction
+identity and grant expiration check in T1. K is applied only then. Neither
+scores nor generation identifiers are returned. Failure of any admitted
+source suppresses even an already verified higher-ranked result.
+
+The shared primary, canonical metadata, source and CAS limits remain literal.
+Exact Dot additionally caps generation value payloads at 1 MiB, variable
+binding inputs at 256 KiB and scored coordinates at 32,768. The common query
+budget applies to FP32 bytes; the lexical payload and postings fields are not
+used. The candidate cap bounds the authorized dot window, not the independent
+canonical population. The installed header exposes no generation-read seam,
+and the route requires no new DBI or format migration. These are bounded
+reference semantics, not large-corpus, dynamic-revocation or Hybrid evidence.
+
 ## Fail-closed acceptance matrix
 
 `E1`–`E6` below are **existing component checks**, not new product-path proofs.
