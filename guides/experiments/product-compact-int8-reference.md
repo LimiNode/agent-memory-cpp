@@ -192,3 +192,26 @@ Serial and concurrent test schedules both passed. These experiments
 use disposable test databases; direct projection and primary operations
 are evidence that a writer registry cannot cover just the importer.
 They do not authorize bypassing census or adding a storage writer.
+
+### Physical census ceiling
+
+The two PHYSICAL cases use the same process fixture, fresh environments
+and K=1. The larger **test-only** census (256 rows) measures what the
+unchanged Product limit (128 rows) cannot fit. Both serial and concurrent
+runs pass all seven CTests selected by the command above.
+
+- With one Chunk per import the table has two physical rows per Chunk
+  (envelope and used-ID marker), plus three shared records. At 62 Chunks
+  there are 127 rows. Both the normal limit and exactly 127 return the
+  verified first hit. A limit of 126 refuses it.
+- Adding **one Chunk in another scope** raises this to 129 while the
+  requested population stays at 62. The next fresh operation refuses
+  with `BudgetExceeded`, as does a fresh database with 63 in-scope
+  Chunks. The capped census returns no prefix. This is not a T1 race:
+  retrying on a quiet database cannot remove those extra records.
+
+Thus the 128-row cap is neither 128 documents nor per-scope capacity.
+The measured boundary is fixture-specific: retained reservations, other
+kinds and scopes can lower it further. Scanning every physical primary
+remains the fail-closed fallback; proof of all-writer participation is
+still required before a scoped witness can change that cost.

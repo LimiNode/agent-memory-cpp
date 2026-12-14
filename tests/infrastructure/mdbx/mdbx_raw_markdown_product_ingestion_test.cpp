@@ -1568,8 +1568,9 @@ int test_product_compact_process(int argc, char** argv) try {
     }
     std::vector<MdbxKb0ProductTarget> targets(count);
     auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    // Fixture inspection only: independently count even the first refused row.
     const auto census = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
-        read, {128, 64U * 1024U});
+        read, {256, 64U * 1024U});
     read.commit();
     expect(census.status == MdbxCanonicalCensusStatus::Complete && census.units.size() == count,
            "reader did not independently find the real canonical population");
@@ -1610,6 +1611,45 @@ int test_product_compact_process(int argc, char** argv) try {
         return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
     };
     if(scale) {
+        if(count >= 62) {
+            // This fresh import has an envelope and an ID reservation per
+            // chunk, plus three global records. Product charges all of them.
+            const auto rows = census.primary_rows_examined;
+            expect(rows == 2 * count + 3 && limits.common.primary_rows == 128,
+                   "revisit the fresh census boundary");
+            grant.targets = {targets.front()};
+            limits.routing = {1, 1, 15, 96, 1536, 1024, 16};
+            if(count == 62) {
+                hit(0, Status::Complete);
+                limits.common.primary_rows = rows;
+                hit(0, Status::Complete);
+                --limits.common.primary_rows;
+                empty(Status::BudgetExceeded);
+                limits.common.primary_rows = MdbxKb0ProductLimits{}.primary_rows;
+                MdbxRawMarkdownProductIngestion other(options(database, cas, context));
+                const auto added = other.import(ObservedResource{
+                    ScopeId{"other"}, ResourceId{"separate"},
+                    "https://example.test/other.md", "# Other scope\n\nIndependent body.\n",
+                    SourceTextOrigin::OriginalText, std::nullopt, 1});
+                expect(added.status == RawMarkdownProductImportStatus::Published,
+                       "failed cross-scope import at physical limit");
+            }
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const auto inspect = [&](std::size_t bound) {
+                return units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+                    t0, {bound, limits.common.primary_bytes});
+            };
+            const auto actual = inspect(256);
+            const auto capped = inspect(limits.common.primary_rows);
+            t0.commit();
+            expect(actual.status == MdbxCanonicalCensusStatus::Complete && actual.units.size() == count &&
+                   actual.primary_rows_examined == 129 && capped.primary_rows_examined == 129 &&
+                   capped.status == MdbxCanonicalCensusStatus::BudgetExceeded && capped.units.empty(),
+                   "changed scoped population or partial physical census");
+            empty(Status::BudgetExceeded); // Fresh operation, not a T1 race.
+            std::cout << "PHYSICAL n=" << count << " initial=" << rows << " final=129 refused=1\n";
+            return 0;
+        }
         // Keep K=1 and one identical route. Vary only the allowed, admitted
         // width; the full primary census and all typed bindings stay mandatory.
         CompactCanonicalPopulation expected;
