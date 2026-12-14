@@ -274,6 +274,42 @@ canonical population. The installed header exposes no generation-read seam,
 and the route requires no new DBI or format migration. These are bounded
 reference semantics, not large-corpus, dynamic-revocation or Hybrid evidence.
 
+## Explicit Product Hybrid reference
+
+`MdbxKb0RetrievalFacade::retrieve_product_hybrid` is a distinct opt-in
+bounded composition of the two Product routes above. It requires text and
+one compatible finite FP32 dot vector; the combined input must fit the
+common query byte budget. Neither standalone route implicitly dispatches
+here. No metadata predicates, second read snapshot, fallback, production
+default, or new persistent format are involved.
+
+The host must approve fusion explicitly using `ReciprocalRank60` and supply
+both operation-bound approvals. Text is bound by the lexical grant, the
+exact bytes and generation by the semantic grant. Their subject, audience,
+namespace, requested final K, and complete typed allowlist must agree;
+allowlist order does not matter. The earlier expiry applies. Individual
+grants for different audiences or even for the same unit with a different
+range/version are not combinable.
+
+Both index windows must be complete against the **same independently checked
+current population in T0**. Authorization restricts both arms before rank.
+RRF adds `1 / (60 + rank)` per arm using one-based ranks, with zero
+contribution from a completed arm that did not rank that unit. Dot ranks
+every eligible unit, including negative scores; BM25 may have a genuine
+miss. The union uses the checked numeric unit identity and exact
+cross-multiplication of the rank fractions, with smaller unit ID breaking
+ties. Completeness, not successful prefix ranking, is required from both
+arms. A budget exit or publication gap in either arm suppresses the entire
+response.
+
+The whole operation shares the candidate limit and a single canonical/source
+metadata allowance, including the BM25 repeat admission reads. Lexical
+payload/postings and Exact generation/binding/coordinate limits hold
+independently. The union is prepared and verified once through the common
+CAS gate, then released only after the common T1 check and final K. No
+scores, arm ranks, or generation IDs are disclosed. This validates a
+bounded reference behavior, not relevance gains or scaling under load.
+
 ## Fail-closed acceptance matrix
 
 `E1`–`E6` below are **existing component checks**, not new product-path proofs.
