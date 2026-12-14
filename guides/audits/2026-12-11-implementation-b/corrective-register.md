@@ -351,10 +351,10 @@ records package SHA, flags, controls and excluded invalid MSVC configurations.
 The first hosted attempt on `62bf6e1a` failed on ADELIA checkout, before D1
 compilation. Repository visibility is PRIVATE; the earlier description of
 this pin as public was incorrect. The ordinary repository token cannot read
-the second private repository. Current workflow supports explicit owner
-opt-in with read-only `AGENT_MEMORY_ADELIA_READ_TOKEN` and variable
-`AGENT_MEMORY_ADELIA_D1_CI_ENABLED=true`; without it, D1 is **NOT RUN** and
-ordinary green MDBX packaging does not qualify it. No access was provisioned.
+the second private repository. The historical workflow offered a token-based
+opt-in, but no access was provisioned. The current #779 workflow removes
+the public checkout and token path. Hosted cross-repository D1 is **NOT RUN**
+until a trusted private ADELIA-owned lane executes it.
 Core CI and Packaging have now passed on `49de0b26`: runs `49165828401` and
 `49165828424`, with exact-head MSVC Release 125/125 in 406.68 s of CTest.
 The installed MDBX job log explicitly records D1 cross-repository **NOT RUN**.
@@ -440,15 +440,17 @@ The actual-main refresh `105ed995409ff806baede666a422cd03ef903b7c` (tree
 `73442c569eb73f0564a594ec01556b764cc97584`) combines both private-header
 exclusion lists from #783/R1 and #785 without a reader change. MinGW Release
 8/8 (six Episode-related tests plus AMCE and R1), four-process v3 repeat and
-3/3 relocated consumers passed again. New CI/Packaging 49258382328/49258382290
-are pending; neither the old cut nor its hosted runs is relabeled.
+3/3 relocated consumers passed again. CI/Packaging 49258382328/49258382290
+passed on this head; these runs do not qualify the later actual-main composition.
 
 The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
 `mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
 `f8745da6ff1ad1e7bab384bd1f9d742439278e99`. The ADELIA seam commit
 `cce89143365adfeb375403c441394b9ff03afc70` was verified in the local ADELIA
 repository (tree `b91fc250a40a510c63c1a2d9b9149b0b0885aedb`), but GitHub did
-not resolve that SHA. The hosted workflows at #764 do not invoke the
+not resolve that SHA at the initial checkpoint. The private owner has since
+published a Draft with the seam and the LocalFile guard-only negative control.
+The hosted workflows at #764 do not invoke the
 standalone optional session fixture. Its historical local result does not
 qualify a fresh cross-project checkout.
 
@@ -553,12 +555,14 @@ This historical preflight is not hosted D1 or a session seam qualification.
 
 `main` advanced from the #783 merge to #735 `5f868beb` with only the retired
 lexical adapter source/test delta. #783 post-main 49255032322/49255032452
-passed. #735 post-main 49317960288/49317960230 are separate (queued at this
-checkpoint). The corrected #801 head `55b3a8907ce0a1d90e943b6ba115a33cdad79666`
+passed. #735 post-main Packaging 49317960230 passed; CI 49317960288 was
+still queued at this checkpoint. The corrected #801 head `55b3a8907ce0a1d90e943b6ba115a33cdad79666`
 has tree `55bd6e13205eb176f01af2ee94307209eeb0df96`: the workspace guide is its
 only diff against actual main. Wait for 49328583638/49328583637 and the actual
-required gate without changing branch protection. The update carries the
-exact #735 source and regression blobs.
+required gate without changing branch protection. GitHub's prospective merge
+`8f5c325caa8decef4500e570a89aa7b0bf21b7a6` has the exact expected tree and
+parents; this is not a completed merge or a successful hosted checkout.
+The update carries the exact #735 source and regression blobs.
 
 | Candidate | Exact scoped evidence and next gate |
 | --- | --- |
@@ -591,3 +595,15 @@ a mixed Conversation/R1/pinned-document v3 storage control, MinGW from a
 relocated C++17 package 1/1. This is not a second production resolver,
 durable mixed-source admission, or a claim that persisted input is
 automatically authorized. #691 remains OPEN / ROOT_CAUSE_UNKNOWN.
+
+The same Holds tree `a952b518` now also passes MSVC Release 4/4 (Holds,
+exact length, cohabitation, restart) and the DBI-manifest self-test. The
+Catalog/CAS dependency disposition still gates publication of the scoped
+Holds candidate.
+
+Local test-only follow-up `9f12f191` (tree `5e26b147`) extends the mixed
+control to the prospective R2 composition. It preserves receipt order and
+guard-only membership after a same-stream append and R2 reopen. A bounded
+frontier refusal returns no pin; the shared v3 metadata reopens with all four
+bindings. Strict relocated MinGW C++17: 1/1 against the combined package.
+No new production API, schema, resolver, or cross-source access policy.
