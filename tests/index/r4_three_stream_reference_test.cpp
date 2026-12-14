@@ -104,6 +104,95 @@ void refuse_route(const r4::R4ReferenceResult& result) {
           "budget refusal carried partial candidates");
 }
 
+void same_result(const r4::R4ReferenceResult& direct, const r4::R4ReferenceResult& staged) {
+    check(direct.status == staged.status && direct.unique_accepted == staged.unique_accepted &&
+          direct.overshoot == staged.overshoot && direct.candidates == staged.candidates,
+          "staged generation changed result status or ordinals");
+    for(std::size_t s = 0; s < direct.work.size(); ++s) {
+        const auto& a = direct.work[s];
+        const auto& b = staged.work[s];
+        check(a.coarse_addresses == b.coarse_addresses && a.refined_addresses == b.refined_addresses &&
+              a.representatives == b.representatives && a.opened_postings == b.opened_postings &&
+              a.posting_entries == b.posting_entries, "staged generation changed a work counter");
+    }
+}
+
+void test_staged() {
+    const auto source = fixture();
+    const r4::ModernR4ReferenceRoute memory(fixture());
+    r4::R4StagedInput tables{source.generation_id, source.document_count, {}};
+    for(std::size_t s = 0; s < source.seeds.size(); ++s) {
+        const auto& seed = source.seeds[s];
+        auto& table = tables.seeds[s];
+        table = {seed.seed, seed.supplied_model_id, seed.k1_aosoa32, seed.k1_dimension_scales, seed.k16_records, {}};
+        for(const auto& a : seed.addresses)
+            table.addresses.push_back({a.numeric_address, a.first_representative, a.representative_count,
+                static_cast<std::uint32_t>(a.documents.size())});
+    }
+    auto invalid_tables = tables;
+    --invalid_tables.seeds[0].addresses[32].posting_count;
+    bool incomplete = false;
+    try { (void)r4::ModernR4StagedRoute(std::move(invalid_tables)); }
+    catch(const std::invalid_argument&) { incomplete = true; }
+    check(incomplete, "staged route accepted incomplete declared membership counts");
+    const r4::ModernR4StagedRoute staged(std::move(tables));
+
+    using Ref = std::pair<std::uint32_t, std::uint32_t>;
+    const auto& seeds = r4::kModernR4SeedOrder;
+    const std::vector<Ref> trace{{seeds[0], 1}, {seeds[0], 65}, {seeds[1], 1}, {seeds[2], 63}, {seeds[1], 3}};
+    const auto check_calls = [&](const std::vector<float>& query, const r4::R4ReferenceLimits& limits,
+                                 const std::vector<Ref>& requested) {
+        std::size_t next = 0;
+        Ordinals scratch;
+        const auto result = staged.generate(query, limits, [&](r4::R4PostingRef ref, std::size_t count) {
+            check(next < requested.size() && requested[next++] == Ref{ref.seed, ref.numeric_address},
+                  "staged route read an unneeded or out-of-order posting");
+            for(const auto& seed : source.seeds)
+                if(seed.seed == ref.seed)
+                    for(const auto& address : seed.addresses)
+                        if(address.numeric_address == ref.numeric_address) {
+                            check(address.documents.size() == count, "reader received a wrong count bound");
+                            scratch.assign(address.documents.begin(), address.documents.end());
+                            return r4::R4PostingView{scratch.data(), scratch.size()};
+                        }
+            throw std::runtime_error("staged route passed a wrong seed/address key");
+        });
+        check(next == requested.size(), "staged route did not read an expected posting");
+        same_result(memory.generate(query, limits), result);
+    };
+
+    const r4::R4ReferenceLimits all{2, 7, 0, 99, 7, 12, 7};
+    check_calls({1, 0}, all, trace);
+    check_calls({0, 1}, {2, 2, 1, 99, 7, 3, 3}, {{seeds[2], 63}});
+    check_calls({1, 0}, {2, 4, 1, 99, 7, 5, 5}, {trace.begin(), trace.begin() + 2});
+    check_calls({1, 0}, {2, 9, 0, 99, 7, 13, 9},
+                {trace[0], trace[1], trace[2], trace[3], trace[4], {seeds[2], 5}});
+    auto limited = all;
+    --limited.max_posting_entries;
+    check_calls({1, 0}, limited, {trace.begin(), trace.end() - 1});
+    limited = all;
+    --limited.max_coarse_addresses;
+    check_calls({1, 0}, limited, {});
+    limited = all;
+    --limited.max_representatives;
+    check_calls({1, 0}, limited, {});
+
+    const Ordinals duplicate{0, 0}, out_of_domain{0, source.document_count};
+    const std::array<r4::R4PostingView, 4> malformed{{{nullptr, 0}, {duplicate.data(), 1},
+        {duplicate.data(), duplicate.size()}, {out_of_domain.data(), out_of_domain.size()}}};
+    for(const auto view : malformed) {
+        std::size_t calls = 0;
+        bool refused = false;
+        try {
+            (void)staged.generate({1, 0}, all, [&](r4::R4PostingRef, std::size_t) {
+                ++calls;
+                return view;
+            });
+        } catch(const std::runtime_error&) { refused = true; }
+        check(refused && calls == 1, "malformed staged posting escaped validation");
+    }
+}
+
 void test() {
     const r4::ModernR4ReferenceRoute route(fixture());
     const r4::R4ReferenceLimits all{2, 7, 0, 99, 7, 12, 7};
@@ -212,6 +301,7 @@ void test() {
 int main() {
     try {
         test();
+        test_staged();
     } catch(const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

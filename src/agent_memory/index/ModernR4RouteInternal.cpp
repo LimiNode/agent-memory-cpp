@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #if defined(__FAST_MATH__) || defined(_M_FP_FAST)
@@ -31,10 +32,13 @@ float fp32_le(const std::uint8_t* bytes) {
     return result;
 }
 
-void validate(const R4ReferenceInput& input) {
-    require(!input.generation_id.empty() && input.generation_id.size() <= 128 &&
-            input.document_count > 0 && input.document_count <= kMaxR4ReferenceDocuments,
+void validate_identity(std::string_view id, std::uint32_t count) {
+    require(!id.empty() && id.size() <= 128 && count > 0 && count <= kMaxR4ReferenceDocuments,
             "invalid Modern R4 reference generation identity or document count");
+}
+
+void validate(const R4StagedInput& input) {
+    validate_identity(input.generation_id, input.document_count);
     const auto dimensions = input.seeds[0].k1_dimension_scales.size();
     require(dimensions > 0 && dimensions <= kMaxDimension, "invalid Modern R4 dimension");
     const auto record_bytes = dimensions + sizeof(float);
@@ -49,24 +53,21 @@ void validate(const R4ReferenceInput& input) {
                 std::all_of(seed.k1_dimension_scales.begin(), seed.k1_dimension_scales.end(), positive_finite) &&
                 seed.k1_aosoa32.size() == padded * dimensions && seed.k16_records.size() % record_bytes == 0,
                 "malformed Modern R4 K1/K16 sidecar shape");
-        std::vector<bool> membership(input.document_count);
         std::size_t representative_offset = 0;
+        std::size_t declared_members = 0;
         for(std::size_t i = 0; i < count; ++i) {
             const auto& address = seed.addresses[i];
             require(address.numeric_address <= std::numeric_limits<std::uint16_t>::max() &&
                     (i == 0 || seed.addresses[i - 1].numeric_address < address.numeric_address) &&
                     address.first_representative == representative_offset && address.representative_count > 0 &&
                     address.representative_count <= kMaxR4RepresentativesPerAddress &&
-                    address.representative_count <= address.documents.size() &&
-                    address.documents.size() <= input.document_count,
+                    address.representative_count <= address.posting_count &&
+                    address.posting_count <= input.document_count - declared_members,
                     "malformed Modern R4 address, posting or representative extent");
             representative_offset += address.representative_count;
-            for(const auto doc : address.documents) {
-                require(doc < membership.size() && !membership[doc], "duplicate or invalid Modern R4 document");
-                membership[doc] = true;
-            }
+            declared_members += address.posting_count;
         }
-        require(std::all_of(membership.begin(), membership.end(), [](bool found) { return found; }) &&
+        require(declared_members == input.document_count &&
                 seed.k16_records.size() / record_bytes == representative_offset,
                 "missing Modern R4 membership or representative extent");
         for(std::size_t offset = 0; offset < seed.k16_records.size(); offset += record_bytes) {
@@ -87,7 +88,7 @@ bool better(const RankedAddress& lhs, const RankedAddress& rhs) {
 }
 
 std::vector<RankedAddress> select_coarse(
-    const R4ReferenceSeed& seed, const std::vector<float>& query, std::size_t take
+    const R4StagedSeed& seed, const std::vector<float>& query, std::size_t take
 ) {
     // Same per-lane operation order as the historical AoSoA32 AVX2 branch.
     // Padding lanes do not enter the address order.
@@ -112,7 +113,7 @@ std::vector<RankedAddress> select_coarse(
 }
 
 float refine(
-    const R4ReferenceSeed& seed, const R4ReferenceAddress& address, const std::vector<float>& query
+    const R4StagedSeed& seed, const R4StagedAddress& address, const std::vector<float>& query
 ) {
     const auto record_bytes = query.size() + sizeof(float);
     float maximum = -std::numeric_limits<float>::infinity();
@@ -128,46 +129,40 @@ float refine(
     return maximum;
 }
 
-} // namespace
+using RankedStreams = std::array<std::vector<RankedAddress>, kModernR4SeedOrder.size()>;
 
-ModernR4ReferenceRoute::ModernR4ReferenceRoute(R4ReferenceInput&& input) {
-    validate(input);
-    m_input = std::move(input);
-}
-
-R4ReferenceResult ModernR4ReferenceRoute::generate(
-    const std::vector<float>& query, const R4ReferenceLimits& limits
-) const {
-    const auto dimension = m_input.seeds[0].k1_dimension_scales.size();
+bool rank_address_streams(
+    const R4StagedInput& input, const std::vector<float>& query, const R4ReferenceLimits& limits,
+    RankedStreams& streams, R4ReferenceResult& result
+) {
+    const auto dimension = input.seeds[0].k1_dimension_scales.size();
     require(query.size() == dimension &&
             std::all_of(query.begin(), query.end(), [](float v) { return std::isfinite(v); }),
             "invalid Modern R4 query dimension or nonfinite coordinate");
     require(limits.target_candidates > 0 && limits.refine_addresses_per_seed > 0,
             "Modern R4 requires positive target and refinement depth");
-    R4ReferenceResult result;
     std::size_t remaining_coarse = limits.max_coarse_addresses;
-    for(const auto& seed : m_input.seeds) {
+    for(const auto& seed : input.seeds) {
         const auto count = seed.addresses.size();
         require(limits.refine_addresses_per_seed <= count, "Modern R4 refinement exceeds seed address count");
-        if(count > remaining_coarse) return result;
+        if(count > remaining_coarse) return false;
         remaining_coarse -= count;
     }
-    if(limits.target_candidates > limits.max_candidates) return result;
+    if(limits.target_candidates > limits.max_candidates) return false;
 
-    std::array<std::vector<RankedAddress>, kModernR4SeedOrder.size()> streams;
     std::size_t remaining_representatives = limits.max_representatives;
     for(std::size_t s = 0; s < streams.size(); ++s) {
-        const auto& seed = m_input.seeds[s];
+        const auto& seed = input.seeds[s];
         streams[s] = select_coarse(seed, query, limits.refine_addresses_per_seed);
         result.work[s].coarse_addresses = seed.addresses.size();
         for(const auto& picked : streams[s]) {
             const auto count = seed.addresses[picked.index].representative_count;
-            if(count > remaining_representatives) return result;
+            if(count > remaining_representatives) return false;
             remaining_representatives -= count;
         }
     }
     for(std::size_t s = 0; s < streams.size(); ++s) {
-        const auto& seed = m_input.seeds[s];
+        const auto& seed = input.seeds[s];
         for(auto& picked : streams[s]) {
             const auto& address = seed.addresses[picked.index];
             picked.score = refine(seed, address, query);
@@ -176,12 +171,21 @@ R4ReferenceResult ModernR4ReferenceRoute::generate(
         }
         std::sort(streams[s].begin(), streams[s].end(), better);
     }
+    return true;
+}
 
+R4ReferenceResult fuse_ranked_streams(
+    const R4StagedInput& input, const R4ReferenceLimits& limits, const RankedStreams& streams,
+    const R4PostingReader& read_posting, R4ReferenceResult result
+) {
     const auto max_unique = limits.target_candidates +
         std::min(limits.max_overshoot, limits.max_candidates - limits.target_candidates);
     std::vector<std::uint32_t> candidates;
-    candidates.reserve(std::min<std::size_t>(m_input.document_count, max_unique));
-    std::vector<bool> seen(m_input.document_count);
+    candidates.reserve(std::min<std::size_t>(input.document_count, max_unique));
+    // The last list that visited each ordinal distinguishes permitted
+    // cross-list deduplication from corruption inside a single posting.
+    std::vector<std::uint32_t> seen(input.document_count);
+    std::uint32_t list_number = 0;
     std::array<std::size_t, kModernR4SeedOrder.size()> next{};
     std::size_t remaining_postings = limits.max_posting_entries;
     while(candidates.size() < limits.target_candidates) {
@@ -197,16 +201,25 @@ R4ReferenceResult ModernR4ReferenceRoute::generate(
             result.candidates = std::move(candidates);
             return result;
         }
-        const auto address = streams[winner][next[winner]++].index;
-        const auto& list = m_input.seeds[winner].addresses[address].documents;
-        if(list.size() > remaining_postings) return result;
-        remaining_postings -= list.size();
+        const auto& seed = input.seeds[winner];
+        const auto& address = seed.addresses[streams[winner][next[winner]++].index];
+        if(address.posting_count > remaining_postings) return result;
+        remaining_postings -= address.posting_count;
+        require(static_cast<bool>(read_posting), "Modern R4 posting reader is required");
+        const auto list = read_posting({seed.seed, address.numeric_address}, address.posting_count);
+        if(!list.ordinals || list.count != address.posting_count)
+            throw std::runtime_error("Modern R4 posting does not match the route extent");
+        ++list_number;
         ++result.work[winner].opened_postings;
-        for(const auto doc : list) {
+        for(std::size_t i = 0; i < list.count; ++i) {
+            const auto doc = list.ordinals[i];
             ++result.work[winner].posting_entries;
-            if(seen[doc]) continue;
+            if(doc >= seen.size() || seen[doc] == list_number)
+                throw std::runtime_error("duplicate or invalid ordinal in Modern R4 posting");
+            const bool is_repeat = seen[doc] != 0;
+            seen[doc] = list_number;
+            if(is_repeat) continue;
             if(candidates.size() == max_unique) return result;
-            seen[doc] = true;
             candidates.push_back(doc);
             ++result.unique_accepted;
         }
@@ -215,6 +228,62 @@ R4ReferenceResult ModernR4ReferenceRoute::generate(
     result.status = R4ReferenceStatus::TargetReached;
     result.candidates = std::move(candidates);
     return result;
+}
+
+} // namespace
+
+ModernR4StagedRoute::ModernR4StagedRoute(R4StagedInput&& input) {
+    validate(input);
+    m_input = std::move(input);
+}
+
+R4ReferenceResult ModernR4StagedRoute::generate(
+    const std::vector<float>& query, const R4ReferenceLimits& limits, const R4PostingReader& read_posting
+) const {
+    RankedStreams streams;
+    R4ReferenceResult result;
+    if(!rank_address_streams(m_input, query, limits, streams, result)) return result;
+    return fuse_ranked_streams(m_input, limits, streams, read_posting, std::move(result));
+}
+
+R4StagedInput ModernR4ReferenceRoute::separate(R4ReferenceInput&& input, Postings& postings) {
+    validate_identity(input.generation_id, input.document_count);
+    R4StagedInput staged{std::move(input.generation_id), input.document_count, {}};
+    for(std::size_t s = 0; s < input.seeds.size(); ++s) {
+        auto& from = input.seeds[s];
+        require(from.addresses.size() <= kMaxR4ReferenceAddresses, "invalid Modern R4 address count");
+        auto& to = staged.seeds[s];
+        to = {from.seed, std::move(from.supplied_model_id), std::move(from.k1_aosoa32),
+            std::move(from.k1_dimension_scales), std::move(from.k16_records), {}};
+        std::vector<bool> seen(input.document_count);
+        for(auto& address : from.addresses) {
+            require(address.documents.size() <= input.document_count, "invalid Modern R4 posting extent");
+            for(const auto ordinal : address.documents) {
+                require(ordinal < seen.size() && !seen[ordinal], "duplicate or invalid Modern R4 document");
+                seen[ordinal] = true;
+            }
+            to.addresses.push_back({address.numeric_address, address.first_representative,
+                address.representative_count, static_cast<std::uint32_t>(address.documents.size())});
+            postings[s].push_back({address.numeric_address, std::move(address.documents)});
+        }
+    }
+    return staged;
+}
+
+ModernR4ReferenceRoute::ModernR4ReferenceRoute(R4ReferenceInput&& input)
+    : m_route(separate(std::move(input), m_postings)) {}
+
+R4ReferenceResult ModernR4ReferenceRoute::generate(
+    const std::vector<float>& query, const R4ReferenceLimits& limits
+) const {
+    return m_route.generate(query, limits, [this](R4PostingRef ref, std::size_t) -> R4PostingView {
+        const auto seed = std::find(kModernR4SeedOrder.begin(), kModernR4SeedOrder.end(), ref.seed);
+        const auto& postings = m_postings.at(static_cast<std::size_t>(seed - kModernR4SeedOrder.begin()));
+        const auto at = std::lower_bound(postings.begin(), postings.end(), ref.numeric_address,
+            [](const Posting& posting, std::uint32_t address) { return posting.numeric_address < address; });
+        if(at == postings.end() || at->numeric_address != ref.numeric_address) return {nullptr, 0};
+        return {at->documents.data(), at->documents.size()};
+    });
 }
 
 } // namespace agent_memory::index_detail

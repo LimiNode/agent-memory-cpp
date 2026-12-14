@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -26,21 +27,35 @@ struct R4ReferenceAddress final {
     std::vector<std::uint32_t> documents;
 };
 
-struct R4ReferenceSeed final {
+struct R4StagedAddress final {
+    std::uint32_t numeric_address;
+    std::uint32_t first_representative;
+    std::uint8_t representative_count;
+    std::uint32_t posting_count;
+};
+
+template<class Address>
+struct R4SeedInput final {
     std::uint32_t seed;
     std::string supplied_model_id;
     ByteBuffer k1_aosoa32;
     std::vector<float> k1_dimension_scales;
     // Each K16 record: dimension u8 values (biased by 127), then FP32 LE scale.
     ByteBuffer k16_records;
-    std::vector<R4ReferenceAddress> addresses;
+    std::vector<Address> addresses;
 };
 
-struct R4ReferenceInput final {
+template<class Seed>
+struct R4RouteInput final {
     std::string generation_id;
     std::uint32_t document_count;
-    std::array<R4ReferenceSeed, kModernR4SeedOrder.size()> seeds;
+    std::array<Seed, kModernR4SeedOrder.size()> seeds;
 };
+
+using R4ReferenceSeed = R4SeedInput<R4ReferenceAddress>;
+using R4ReferenceInput = R4RouteInput<R4ReferenceSeed>;
+using R4StagedSeed = R4SeedInput<R4StagedAddress>;
+using R4StagedInput = R4RouteInput<R4StagedSeed>;
 
 struct R4ReferenceLimits final {
     std::size_t refine_addresses_per_seed;
@@ -72,6 +87,33 @@ struct R4ReferenceResult final {
     std::vector<std::uint32_t> candidates;
 };
 
+struct R4PostingRef final {
+    std::uint32_t seed;
+    std::uint32_t numeric_address;
+};
+
+struct R4PostingView final {
+    const std::uint32_t* ordinals;
+    std::size_t count;
+};
+
+// Borrowed list must stay valid through traversal (until the next call or
+// return). Return a null view for a missing list; do not truncate to the limit.
+using R4PostingReader = std::function<R4PostingView(R4PostingRef, std::size_t expected_count)>;
+
+// Owns route parameters, not memberships. The caller must bind the reader to
+// this same generation and independently verify the complete partition when
+// activating it. Query-time checks only cover lists this operation opens.
+class ModernR4StagedRoute final {
+public:
+    explicit ModernR4StagedRoute(R4StagedInput&& input);
+    [[nodiscard]] R4ReferenceResult generate(
+        const std::vector<float>& query, const R4ReferenceLimits& limits, const R4PostingReader& read_posting
+    ) const;
+private:
+    R4StagedInput m_input;
+};
+
 // Bounded internal reproduction of the 880398e5 K1/K16-max route and fusion
 // subset. Supplied seed sidecars are owned; this is not the learned R0 stage,
 // canonical admission, final scoring or a persistent generation format.
@@ -82,7 +124,15 @@ public:
         const std::vector<float>& query, const R4ReferenceLimits& limits
     ) const;
 private:
-    R4ReferenceInput m_input;
+    struct Posting final {
+        std::uint32_t numeric_address;
+        std::vector<std::uint32_t> documents;
+    };
+    using Postings = std::array<std::vector<Posting>, kModernR4SeedOrder.size()>;
+    static R4StagedInput separate(R4ReferenceInput&& input, Postings& postings);
+
+    Postings m_postings;
+    ModernR4StagedRoute m_route;
 };
 
 } // namespace agent_memory::index_detail
