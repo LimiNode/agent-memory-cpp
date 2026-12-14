@@ -30,6 +30,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -1350,6 +1351,75 @@ void test_product_hybrid(
 }
 
 #ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
+// Private storage/scoring probe, not a bypass of the Product census. A fresh
+// 65-Chunk import already exceeds that profile's physical primary-row cap.
+void check_packed_block_boundary(const std::shared_ptr<MdbxStorageContext>& context,
+                                 const mdbx_detail::PackedR4Models& models) {
+    using namespace mdbx_detail;
+    using namespace index_detail;
+    constexpr auto count = compact_int8_rows_per_block + 1U;
+    const MdbxCompactGeneration store(context, "search_compact_experimental_packed_tail");
+    CompactInt8Descriptor profile{ScopeId{"packed-tail"}, "fixture-model", "fixture-384", {}, count};
+    profile.packed = models.profile();
+    CompactCanonicalPopulation expected;
+    std::vector<NonlearnedR4Document> documents;
+    std::vector<CompactCanonicalBinding> bindings;
+    for(std::uint32_t ordinal = 0; ordinal < count; ++ordinal) {
+        const auto id = KnowledgeUnitId{1000U + ordinal};
+        auto& doc = documents.emplace_back(NonlearnedR4Document{id, {}, {0, 0, 0}});
+        doc.coordinates[ordinal + 1 == count ? 0 : 1] = 1.0F;
+        const auto source = "tail-" + std::to_string(ordinal);
+        bindings.push_back({id, {1, 1, 1, "original"}, {ResourceId{source}, 1,
+            {ResourceBodyDigestAlgorithm::Sha256, sha256(source)}}});
+        expected.emplace(id, bindings.back());
+    }
+    profile.routing_identity = compact_r4_routing_identity(build_nonlearned_r4("two-block", documents).route);
+    constexpr std::size_t cap = 256U * 1024U;
+    auto remaining = cap;
+    auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    publish_packed_r4(store, write, 1, std::nullopt, profile, models, documents, bindings, remaining);
+    write.commit();
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    remaining = cap;
+    const auto opened = store.open_active(read, compact_int8_profile(profile), remaining);
+    expect(opened && opened->generation() == 1 && opened->layout().block_counts[3] == 4,
+           "expected two THQ blocks and two residual blocks");
+    const CompactGenerationIdentity generation{1, opened->seal_digest()};
+    const auto leader = documents.back().unit;
+    const auto prior = documents[count - 2].unit;
+    const std::set<KnowledgeUnitId> eligible{prior, leader};
+    Embedding query{std::vector<float>(compact_int8_dimensions)};
+    query.values[0] = 1.0F;
+    const auto probe = [&](std::size_t shortlist, std::size_t work, std::size_t bytes, bool complete) {
+        const auto initial = bytes;
+        const auto result = query_compact_r4(store, read, profile, expected, eligible, query,
+            {1, 2, 0, 3, 48, 3 * count, 2}, 2, bytes, work, generation, {&models, shortlist});
+        const auto& hits = result.provisional_hits;
+        if(!complete) {
+            expect(result.route_status == R4ReferenceStatus::BudgetExceeded && hits.empty() &&
+                   !result.exhaustive_eligible_coverage, "partial hits escaped byte refusal");
+        } else {
+            expect(result.route_status == R4ReferenceStatus::TargetReached &&
+                   result.exhaustive_eligible_coverage == (shortlist != 1) &&
+                   hits.size() == (shortlist == 1 ? 1U : 2U) && hits.front().unit == leader &&
+                   hits.front().score == 1.0 && (hits.size() == 1 || (hits.back().unit == prior &&
+                   hits.back().score == 0.0)), "wrong packed tail or covered set");
+        }
+        return initial - bytes;
+    };
+    const auto both = probe(0, 320, cap, true);
+    expect(probe(2, 512, cap, true) == both, "prefilter reread a shared THQ block");
+    const auto one = probe(1, 352, cap, true);
+    expect(one + compact_int8_rows_per_block * 64 == both, "unexpected unselected residual read");
+    probe(1, 352, one, true);
+    probe(1, 352, one - 1, false);
+    probe(1, 351, cap, false);
+    probe(2, 511, cap, false);
+    probe(0, 319, cap, false);
+    read.commit();
+    std::cout << "PACKED_TAIL both=" << both << " one=" << one << '\n';
+}
+
 int test_product_compact_process(int argc, char** argv) try {
     using namespace mdbx_detail;
     using namespace index_detail;
@@ -1602,6 +1672,7 @@ int test_product_compact_process(int argc, char** argv) try {
     }
     hit(0, Status::Approximate); // K is not a completeness witness.
     if(packed) {
+        check_packed_block_boundary(context, *models);
         grant.approved_shortlist = 2;
         hit(0, Status::Approximate);
         limits.score_code_bytes = 2 * (96 + 160);

@@ -104,10 +104,14 @@ fixture, historical direct INT8, new encoder versus explicit Walsh matrix,
 THQ and TQ1+PQ8. A separate library replay on the old 152-query shortlist
 matched all 19456 scores and all top tens, max absolute error zero.
 That is regression, not live routing. Reproduce the artifact smoke from
-the repository root with a fresh output directory:
+the branch worktree with a fresh output directory. Set `$repoRoot` to
+the primary project root (not the branch checkout):
 
 ```powershell
-python -B tools/agent-memory-bench/check-product-packed-artifacts.py --artifacts .artifacts --output .artifacts/packed-de-check-2 --executable .build/s-product-packed/bin/agent_memory_mdbx_raw_markdown_product_ingestion_test.exe
+$artifacts = Join-Path $repoRoot '.artifacts'
+$probe = Join-Path $repoRoot '.build/s-product-packed/bin/agent_memory_mdbx_raw_markdown_product_ingestion_test.exe'
+$out = Join-Path $artifacts 'agent-memory-workspaces/2026-12-14-packed-cross-block-replay-v1'
+python -B tools/agent-memory-bench/check-product-packed-artifacts.py --artifacts $artifacts --output $out --executable $probe
 ```
 
 Pinned DE ordinals 54/137/138 with matching source IDs, import as Markdown
@@ -124,6 +128,25 @@ bindings, seals, two generations and geometry slack, not a row cost.
 Model plus fixture load 4834 us; median of 31 repeated warm probes:
 THQ LUT 177 us, final prepare 524 us, three direct scores 1.5 us,
 Product cascade 2739 us. No tail or comparative performance claim.
+
+### Boundary and cross-compiler controls
+
+The same 11 checks pass in both MinGW and MSVC Release. The independent
+DE probe above produced the same artifact
+`6fcd0d2f4a0922ba4ffef817f69b3924471d4bb23246b18413935aca73790cdf`,
+model, THQ and generation digests on both. Local outputs are under
+`agent-memory-workspaces/2026-12-14-packed-cross-block-{gnu,msvc}-v1`.
+
+Separately, the packed reopen test builds 65 synthetic bindings and
+selects only ordinals 63 and 64 (blocks of 64 and 1). This exercises the
+private reader below Product admission, **not** a 65-Chunk Product pass.
+On both compilers direct scoring (320 B work) and a two-row shortlist
+(512 B work) consume the same 78,037 B read budget. A one-row shortlist
+(352 B work) consumes 73,941 B: it skips the first 64 × 64 B residual
+block, keeps the tail winner and does not claim exhaustive coverage.
+These are charged logical bytes, not disk traffic. One byte below each
+work limit, or below the one-row read limit, returns BudgetExceeded with
+no provisional hits. See `PACKED_TAIL` in the verbose CTest output.
 
 Still blocked on scalable publication, activation lifetime, full writer
 coverage, independent end-to-end qrels, API and format reviews. Do not
