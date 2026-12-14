@@ -32,6 +32,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/index/ModernR4RouteInternal.hpp"
+    "agent_memory/index/NonlearnedR4BuilderInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -508,14 +509,8 @@ add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_ve
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     add_executable(agent_memory_r4_three_stream_reference_test
-        index/r4_three_stream_reference_test.cpp
-        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ModernR4RouteInternal.cpp)
+        index/r4_three_stream_reference_test.cpp)
     target_link_libraries(agent_memory_r4_three_stream_reference_test PRIVATE agent_memory::agent_memory)
-    if(MSVC)
-        target_compile_options(agent_memory_r4_three_stream_reference_test PRIVATE /fp:strict)
-    else()
-        target_compile_options(agent_memory_r4_three_stream_reference_test PRIVATE -fno-fast-math -ffp-contract=off)
-    endif()
     add_test(NAME agent_memory_r4_three_stream_reference_test COMMAND agent_memory_r4_three_stream_reference_test)
 
     add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
@@ -523,14 +518,8 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
 
     add_executable(agent_memory_r4_built_int8_control
-        index/r4_built_int8_control.cpp
-        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ModernR4RouteInternal.cpp)
+        index/r4_built_int8_control.cpp)
     target_link_libraries(agent_memory_r4_built_int8_control PRIVATE agent_memory::agent_memory)
-    if(MSVC)
-        target_compile_options(agent_memory_r4_built_int8_control PRIVATE /fp:strict)
-    else()
-        target_compile_options(agent_memory_r4_built_int8_control PRIVATE -fno-fast-math -ffp-contract=off)
-    endif()
     add_test(NAME agent_memory_r4_built_int8_control COMMAND agent_memory_r4_built_int8_control)
 endif()
 
