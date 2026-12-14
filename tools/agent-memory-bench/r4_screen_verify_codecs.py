@@ -161,7 +161,21 @@ def check(scores, suppressed, routes, short, rows, n, i):
         compared += 1
     return compared
 
-def run(source, raw, training, layers, name, native, stride):
+def frozen_identity(training, layers, routes, native, name):
+    """Check study identity separately from numerical similarity."""
+    pinned = json.loads(Path(__file__).with_name("r4_screen_identity.json").read_bytes())
+    for arm, seed, model, layout in pinned["topology"]:
+        if arm.startswith(name + "-"):
+            require(sha(training / arm / f"{seed}-model.npz") == model and
+                    sha(training / arm / f"{seed}-layout.npz") == layout, "training artifact changed")
+    for folder, files in ((layers, pinned["models"]), (layers / name, pinned[name]["layers"])):
+        require(all(sha(folder / key) == value for key, value in files.items()), "profile drift")
+    require(sha(routes) == pinned[name]["routes"], "route inputs changed")
+    require(sha(native / "side64.bin") == pinned[name]["side64"], "packed producer drift")
+
+
+def run(source, raw, training, layers, name, native, routes, stride):
+    frozen_identity(training, layers, routes, native, name)
     evaluate = decode(source, raw, layers, name, native)
     n = len(matrix(source, name))
     queries = matrix(source, name, True)
@@ -191,6 +205,7 @@ if __name__ == "__main__":
         parser.add_argument(key, type=Path)
     parser.add_argument("name", choices=("cran", "arg"))
     parser.add_argument("native", type=Path)
+    parser.add_argument("routes", type=Path)
     parser.add_argument("--stride", type=int, default=1)
     args = parser.parse_args()
     require(args.stride >= 1, "stride")

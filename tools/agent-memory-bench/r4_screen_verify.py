@@ -4,6 +4,8 @@ from pathlib import Path
 import argparse
 import json
 import math
+import time
+from fractions import Fraction
 
 import numpy as np
 from threadpoolctl import threadpool_limits
@@ -69,17 +71,17 @@ def metrics(ids, gold, teacher):
 
 def hybrid(sparse, dense):
     # Integer tie-break over exact ordinals, not number-like text.
-    rrf = defaultdict(float)
+    rrf = defaultdict(Fraction)
     for branch in [sparse, dense]:
         for i, j in enumerate(branch[:100], 1):
-            rrf[j] += 1/(60+i)
+            rrf[j] += Fraction(1, 60+i)
     return sorted(rrf, key=lambda x: (-rrf[x], x))[:10]
 
 
 def sparse_rows(path, q, n, suppressed):
-    first = {}
+    first, cost = {}, {}
     for line in path.read_text().splitlines():
-        pos, variant, _, _, count, _, *pairs = line.split()
+        pos, variant, _, daat, count, _, *pairs = line.split()
         i = int(pos)
         if int(variant):
             continue
@@ -87,8 +89,10 @@ def sparse_rows(path, q, n, suppressed):
         require(i not in first and len(ids) == len(set(ids)) == min(100, int(count)) and
                 all(0 <= j < n and j not in suppressed[i] for j in ids), "bad lexical input")
         first[i] = ids
+        cost[i] = float(daat)
+        require(0 <= cost[i] < math.inf, "invalid DAAT time")
     require(first.keys() == set(range(q)), "incomplete lexical input")
-    return first
+    return first, cost
 
 
 def percent(values):
@@ -124,7 +128,8 @@ def verify(args):
     dense = docs.astype(np.float64)
     routes_by_name, final, prep_rows, hybrid_rows = defaultdict(list), defaultdict(list), [], defaultdict(list)
     if args.lexical:
-        sparse = sparse_rows(args.lexical, q, n, suppressed)
+        sparse, sparse_us = sparse_rows(args.lexical, q, n, suppressed)
+    fusion_us = defaultdict(list)
     methods = {(t, depth, m) for t in PROFILES | {"flat"}
                for depth in ([0, 64, 128, 256] if t in FULL else [0])
                for m in (METHODS if t in FULL else {"fp", "pq"}) if not depth or m != "thq"}
@@ -167,7 +172,10 @@ def verify(args):
                 require(expected == ids, f"FP32 subset {i}/{t}/{depth}")
             key = f"{t}:{depth}:{method}"
             if t in FULL and method in ("pq", "fp") and not depth and args.lexical:
-                hybrid_rows[key].append(metrics(hybrid(sparse[i], ids), gold, teacher))
+                started = time.perf_counter_ns()
+                merged = hybrid(sparse[i], ids)
+                fusion_us[key].append((time.perf_counter_ns()-started)/1000)
+                hybrid_rows[key].append(metrics(merged, gold, teacher))
             values = metrics(ids, gold, teacher)
             route_cost = sum(routes[t][1][:3]) if t != "flat" else 0
             scan = shortlist[t, depth][1][0] if depth else 0
@@ -196,11 +204,22 @@ def verify(args):
                       "worst_loss": arr[worst, 3], "worst_id": texts[worst][0],
                       "score_shortlist_sum_us": percent(arr[:, 5:8]),
                       "with_shared_preparation_us": percent(arr[:, 8]), "quality_only_pass": bool(good)}
+    combined = {}
+    for key, items in hybrid_rows.items():
+        results = np.array(items)
+        delay = np.array([sparse_us[i] for i in range(q)])
+        if key != "bm25":
+            delay += np.array(final[key])[:, 8] + fusion_us[key]
+        losses = np.asarray(final["flat:0:fp"])[:, 0] - results[:, 0]
+        worst = int(np.argmax(losses))
+        combined[key] = {"ndcg_recall_teacher": results.mean(axis=0).round(8).tolist(),
+                         "worst_loss": losses[worst], "worst_id": texts[worst][0],
+                         "serial_components_us": percent(delay),
+                         "python_fusion_us": percent(fusion_us[key]) if key != "bm25" else None}
     return {"scope": "native live in-memory; no Product or release pass", "dataset": name,
             "q": q, "n": n, "sha": sha(path), "code": sha(Path(__file__)),
             "lexical_sha": sha(args.lexical) if args.lexical else None, "prepare_us": percent(prep_rows),
-            "routes": route_table, "final": table, "rrf": {
-                k: np.mean(rows, axis=0).round(8).tolist() for k, rows in hybrid_rows.items()}}
+            "routes": route_table, "final": table, "rrf": combined}
 
 
 if __name__ == "__main__":
