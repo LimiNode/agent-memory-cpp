@@ -22,8 +22,9 @@ confirmation is still required before a production decision.
 or is the loss caused by route ordering and budget allocation?
 
 *Result.* The corrected membership ceiling for the shallow/deep route union is
-about `.9961`; the three-seed K1→K16 frontier reaches approximately `.993` at
-`A=8192` and `.9974` at `A=16384` under the 5k whole-posting budget.  The
+about `.9961`; the three-seed K1→FF32-max frontier (historically called K1→K16;
+see the recovery below) reaches approximately `.993` at `A=8192` and `.9974`
+at `A=16384` under the 5k whole-posting budget.  The
 best two-seed arm is about `.9901` at `A=16384`.  These are quality frontiers,
 not latency Pareto points.
 
@@ -111,6 +112,113 @@ replacement merge.  Their branches may be archived, but raw receipts and
 large source payloads must remain available at the artifact locations recorded
 by their original notes.  #407's corrected result is specifically retained as
 the frozen input for the #410 replacement and the next native wave.
+
+## Historical artifact recovery at `ef99257a`
+
+The frozen #407/#410 orders survived, but **their historical “K1→K16”
+label does not describe the executed fine scorer**. The C++ coarse input
+was the mean of at most 16 representatives per address, quantized as
+per-dimension signed INT8 and tiled AoSoA32. The fine scorer actually took
+the maximum over the **entire up-to-32 FF32 representative list** of each
+selected address. FF32 here means up to 32 actual document representatives
+chosen by farthest-first maximin cosine; it is not the vector data type
+FP32. The native fine store uses biased INT8 coordinate bytes and a
+little-endian FP32 per-vector scale. It does not evaluate the older
+K8/K32/learned-R0 ranker from the [#269 lineage][r4-269].
+
+The distinction is supported by both source and measurements:
+
+- In [the #407 runner][r4-407-runner], `address_counts` comes directly from
+  the representative codec manifest. [The codec materializer][r4-codec]
+  takes the first 32 slots of the FF64 representative selection, clipped
+  to the actual count. [The native loop][r4-407-native] scores every
+  slot up to this count. In contrast, [the K1 mean builder][r4-k1-mean]
+  explicitly clips at 16.
+- All 912 measured windows (3 seeds × 152 queries × 2 A values) match
+  the sum of the FF32 counts over the addresses in the frozen order,
+  and none matches the sum clipped at 16. For seed 2026082701, query
+  ordinal zero, A=8192, the reported count is 100,743; a K16 cap would
+  have yielded 83,250 at those same addresses. #410 reuses these orders;
+  it does not rerun or reduce fine scoring.
+
+The route inherited learned **16-bit topology** even though the K1 and
+representative-max *query scorer* did not use learned R0. The width
+runner applies a frozen seed-specific projection/head, thresholds its
+logits at per-scale document medians and assigns one address per document
+per seed. The layout builder orders occupied addresses by address ID and
+keeps the FF32 representative IDs at the front of each posting, then
+appends the other members in stable corpus-ordinal order. The order
+files index these dense occupied-address rows, not raw 16-bit bucket IDs.
+The scorer keeps A=8192 or 16384 coarse rows per seed; both address
+sorts break ties by lower row ordinal. Fusion chooses the highest
+current stream head (earlier seed on a tie), deduplicates canonical
+document ordinals and retains the whole last posting at the 5000 soft
+target. Source recovery did not infer a production hard ceiling.
+
+The read-only [recovery audit][r4-recovery] checks relocated files without
+editing their historical path strings or creating a second payload.
+The following paths are relative to the project-local `.artifacts`:
+
+| Layer | Result |
+|---|---|
+| `legacy/r4-k1-aosoa-cascade-raw`, `legacy/r4-k1-seed-pareto-raw` | Corrected #407 native receipt SHA `4bc286df…e0e360`; its 1,216 raw rows SHA `847ec704…5077`. Frozen #410 receipt/raw hashes match the [tracked compact receipt][r4-410-receipt], 2,128 raw rows. Three 29,884,444-byte CR01 files hash-match both receipts; every stream is ordered, finite and unique within its address window. |
+| `legacy/r4-k1-simd-layout-raw/materialized` | All three AoSoA32 K1 tables, per-dimension scales and manifest hash-match #407. Occupied row counts: 65,108 / 65,039 / 65,191. |
+| `legacy-tmp/semantic-anchor-replay-seed-*.npz`, `legacy/r4-representative-hnsw-control-raw`, `legacy/r4-k1-native-coarse-raw` | Recover representative IDs and offsets from `centroid_documents` / `centroid_offsets`. Counts and offsets match the original codec hashes. The retained K16 FP32 matrix matches SHA `6adf653e…4aee89f182bd6818796e746870bd4315e74` and every one of its 2,104,812 rows matches the corresponding selected FP32 document. Reconstructed all three original FF32 FP32 stores and all three K1 mean tables by SHA-256; also verify the reconstructed INT8 stores against the separate full-occupied-address receipt. The NPZ `centroid_documents` arrays are **representatives**, not full postings. |
+| `legacy-tmp/native-ann-confirmation-v1/de-1m/e5`, `legacy/fidelity-heavy-batch-v1/inputs` | SHA-verified DE-1M canonical vectors, IDs and qrels; rechecked the tracked 152→305 mapping by exact query-row bytes. Legacy query, teacher and qrel files match their respective tracked hashes. This proves row lineage, not independent holdout selection or regeneration of the teachers. |
+| `legacy/r4-fused-candidate-materialization-raw`, `legacy-tmp/thq-full-scan-v1` | The recovered, hash-bound pre-corrective A=8192 fused file has **760,000** candidate records (5000/query), not the corrected 762,082. All retained IDs are unique per query, all associated THQ codes match the document-ordinal table, and all in-prefix teacher positions, posting visits and posting counts match #410. The missing 2,082 overshoot occurrences contain no teacher in this fixture. This is a frozen-prefix control only. These September files use 144-byte thermometer codes plus three FP32 thresholds per coordinate. They are not the later 96-byte packed-ordinal layout or a top-128 identity: #407 used THQ top-256. |
+
+Aggregate teacher survival over the frozen #410 outputs is 0.992763 at
+A=8192 and 0.997368 at A=16384 (three streams, approximately 5k);
+these are not measurements of K16-max, fresh qrels, or the #815 route.
+The archived full-occupied-address K sweep uses the same representative
+codec source but **clips explicitly**: its K16 arm reports 0.990789 at
+the 5k target. That is a different scorer window, not a drop-in
+replacement for the A-based replay.
+
+Exact historical **live route replay remains open**. The checked local
+legacy roots and evidence inventory did not yield the original layout
+manifest `95886a3b62eb0c2fc9182b721e94a252097395edc34d7604f7d11872bb5c039c`,
+or the per-seed `occupied.u32le`, `address-offsets.u32le`,
+`address-counts.u32le`, and `physical-to-document.i32le` for the
+complete ordered postings. The latter counts/offsets are **membership**
+extents, different from the recovered **representative** extents. Nor
+did this pass locate the corresponding frozen width-16 heads, per-scale
+threshold receipts and million-row assignments from which to regenerate
+that topology. The original #407 THQ fixture manifest
+`f58e074e481dc910ca7b12b35bc27dc51097640704fb2b0c749018bcf2edd57b`
+and the whole-posting A=8192 fused output are not the earlier retained
+THQ/5k-prefix files. The [fidelity artifact manifest][r4-fidelity] and
+the small later codec/fresh-quality releases are separate evidence.
+
+Next gate: find the hash-bound layout/assignment bundle, compare the
+complete ordered postings for each seed and rerun address scoring and
+fusion against the CR01 and whole-posting receipts. If the historical
+topology cannot be recovered, port the documented builder under a new
+model/generation identity and qualify it against the frozen outputs;
+do not label a replacement topology, including RP-sign5, as a replay.
+The exact historical query bytes and A=8192 fused prefix can be used
+now as a downstream diagnostic without claiming historical live
+routing, fresh quality, or product integration. No training, activation,
+or product storage changes were made in this recovery.
+
+```powershell
+python -B tools/agent-memory-bench/audit-r4-historical-recovery.py --artifacts <project-artifact-root>
+```
+
+The command requires Python 3.11+ and NumPy; it emits the [small JSON
+receipt][r4-local-receipt] to stdout. All large inputs are opened read-only.
+No application benchmark, ANN graph build, or source re-embedding is
+performed.
+
+[r4-269]: https://github.com/LimiNode/agent-memory-cpp/pull/269
+[r4-407-runner]: https://github.com/LimiNode/agent-memory-cpp/blob/880398e59ba636d7e8ded9c74b647779938a9739/tools/agent-memory-bench/run-r4-k1-aosoa-cascade.py#L133-L147
+[r4-407-native]: https://github.com/LimiNode/agent-memory-cpp/blob/880398e59ba636d7e8ded9c74b647779938a9739/tools/agent-memory-bench/neuroute_r4_k1_coarse_refine.cpp#L215-L241
+[r4-codec]: https://github.com/LimiNode/agent-memory-cpp/blob/880398e59ba636d7e8ded9c74b647779938a9739/tools/agent-memory-bench/materialize-neuroute-r4-representative-codec.py#L84-L104
+[r4-k1-mean]: https://github.com/LimiNode/agent-memory-cpp/blob/880398e59ba636d7e8ded9c74b647779938a9739/tools/agent-memory-bench/materialize-r4-mean-coarse.py#L47-L69
+[r4-recovery]: ../../tools/agent-memory-bench/audit-r4-historical-recovery.py
+[r4-410-receipt]: 2026-09-15-r4-k1-seed-pareto.receipt.json
+[r4-local-receipt]: r4-historical-recovery.receipt.json
+[r4-fidelity]: 2026-09-29-fidelity-artifact-manifest.json
 
 ## Next-wave gate
 
