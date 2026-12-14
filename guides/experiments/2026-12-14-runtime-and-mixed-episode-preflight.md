@@ -1,9 +1,10 @@
 # RuntimeEpisode and mixed-source preflight
 
-Status: fixture and proposed first-consumer contract. Production RuntimeEpisode
-publication and retrieval must wait for actual integration of #799 and #785.
-No new persisted profile, table, KnowledgeUnitKind, public resolver, automatic
-journal indexing, or source-of-truth replacement is proposed here.
+Status: isolated experimental implementation on the verified prospective R2
+and ConversationEpisode composition. Merge, final retarget and release
+qualification wait for actual integration of both dependencies.
+No new physical storage profile, table, KnowledgeUnitKind, automatic journal
+indexing, or source-of-truth replacement. The typed facade is opt-in.
 
 The approach follows [Linked Derived Knowledge](../linked-derived-knowledge.md):
 the versioned derivation record owns ordered immediate lineage. Search and
@@ -14,23 +15,29 @@ unit kind if that scoped fixture proves a semantic distinction unmet.
 
 ## First runtime slice
 
-1. A trusted host explicitly selects one committed workflow transition from
-   an opt-in R2 journal. The recipe is deterministic and bounded; it accepts
-   only supported semantic record profiles and does not scan or index the
-   authoritative journal. No runtime callbacks, LLM or external effects.
+1. A trusted host explicitly selects exact records from one committed batch
+   of an opt-in R2 journal, in original batch order. The first recipe assembles
+   the complete payload of each selected record, separated by a newline.
+   It accepts only the experimental `runtime.episode-text` payload profile
+   revision 1: nonempty printable ASCII, at most 1024 bytes in the aggregate
+   Summary. It does not interpret opaque application checkpoints or select
+   records automatically. No runtime callbacks, LLM or external effects.
 2. Resolve a qualified historical anchor at the authorized logical store and
    incarnation. Verify the original receipt, including all expected-head
    guards (even empty guard-only streams) and ordered members. Resolve selected
    exact records and verify qualified digest, predecessor and original batch
    position/count. Do not rank, sort, or collapse the original order in the
-   receipt. Reuse the #761 reference witness; keep codecs and native readers
-   out of the recipe. A missing required input is unavailable evidence, never
+   receipt. Reuse the reference witness semantics; keep native readers out of
+   the recipe. A missing required input is unavailable evidence, never
    current substitution, verified absence of the episode or a partial result.
 3. Use the existing typed KnowledgeUnit store, Summary SearchProjection and
-   derived v3 body/manifest/marker commit. Bind scope, recipe/version, exact
-   inputs and body, deriving a stable publication identity. Exact replay is
-   idempotent and changed evidence under an occupied identity refuses. Preparatory
-   writes and the final marker are not an atomic transaction across stores.
+   derived v3 body/manifest/marker in one destination write transaction.
+   History and destination are not a distributed transaction. A stable
+   recipe key binds scope, recipe, complete logical store identity, original
+   batch/ordinal and ordered selected refs. Content or witness changes at
+   that identity conflict. A separate content/manifest digest authenticates
+   consistency of the saved Summary and its exact bindings, not the issuer.
+   The Conversation recipe and existing stored bytes stay unchanged.
 4. Take a bounded caller-supplied candidate window; verify destination at
    one read-only snapshot and close it before source callbacks. Charge one
    operation allowance (including repeated lookups) with checked source and
@@ -57,12 +64,39 @@ verify only the declared dependencies and require a complete Current proof
 under its trusted host boundary. No workflow restart, execution/retry right,
 or authoritative reconstruction follows from a verified episode.
 
-The first production fixture should use durable R2 reopen, then existing
+The first experimental fixture uses durable R2 reopen, then existing
 bounded lookup over a persisted summary. Check exact replay, input order and
 membership (including a guard-only operand), conflict, missing exact evidence,
 access denial, exact-fit/minus-one across reads and no partial hits, and
 history-only eligibility after a later append. Compare warm/reopened outcomes;
 do not infer corpus-wide retrieval or production Current Serving.
+
+The host provides a scope plus the exact authorized store and incarnation
+and a nonempty policy binding. This is a trusted host boundary, not a way
+to authorize a store or an individual record from untrusted input. The first
+profile requires permission to inspect the whole original receipt (including
+guard-only heads); a policy allowing only a subset cannot use this profile.
+No automatic inference of authority from namespace, payload or digest.
+
+The recipe ID is `runtime-episode.selected-text.v1`. In its v3 manifest the
+first input binds scope (length-framed), full canonical AMXR of the store
+(length-framed; at most 3072 bytes here), 16 incarnation bytes, batch ID
+(length-framed) and publication ordinal. Its witness SHA-256 covers the
+original ordered guards (stream, next sequence, optional profile-qualified
+digest) and ordered batch refs. Each subsequent binding is a selected
+stream/position under that same anchor; its witness SHA-256 covers batch
+index/count, qualified content digest and optional qualified predecessor.
+Counts, lengths, revisions and sequence/ordinal values use big-endian
+64-bit fields. The typed unit content key is the shortened SHA-256 of that
+recipe and its ordered bindings **without** witness digests or body. The
+projection and manifest frontier preserve the full SHA-256 with both.
+Neither hash proves authenticity, authority or causal completeness.
+
+The fixed source reservations are 256 work visits and 2 MiB per anchor,
+receipt, or record call. Output ceilings are respectively 8 B, 64 KiB, and
+4 KiB; the receipt allows up to 128 guard and position items combined.
+These are conservative use limits for this narrow recipe. An otherwise
+valid long journal or large batch may refuse; this does not change R2 limits.
 
 ## Mixed-source path
 
@@ -95,6 +129,51 @@ archive SHA-256 is `2f456104a484f95b97ff98c8c1fe3961eb074fc634716e7caaa5b0b53102
 The original in-memory runtime profile and the existing derived-store reopen
 remain in use. No native R2 mixed admission or persisted document source is
 proved by this run.
+
+### Real document admission and C++17 composition
+
+The additional mixed-source test retains a real document in ArtifactCatalog,
+reopens its typed `ResourceRevisionRef` → `ResourceArtifactBinding` join
+and verifies the exact CAS bytes under a bounded materializer. It rejects a
+wrong revision, foreign scope and one-byte-short verification budget. The
+existing synthetic document control remains distinct. Conversation proofs
+come from the bounded exact history API and Runtime proofs from reopened
+R2, including the original batch; there is no cross-source snapshot or generic
+production mixed resolver.
+
+At the host boundary a C++17 sketch can compose the existing provenance
+building blocks without making a graph or a second publication manifest:
+
+```cpp
+using namespace agent_memory;
+using namespace agent_memory::experimental;
+
+// Host-supplied authorized access, pinned references and bounded adapters.
+const auto c = history.read_exact(conversation_access, conversation_entry, conversation_limits);
+const auto r = runtime_episodes.inspect(journal, runtime_access, episode_id, episode_limits);
+const auto join = resource_bindings.find(document_revision);
+if (c.status != ConversationReadStatus::Complete || c.records.size() != 1 ||
+    c.records.front().envelope.metadata.ref != conversation_entry ||
+    r.status != EpisodeReadStatus::Historical || !r.hit || !join)
+    return; // Reject before publication.
+// The host checks scope, exact document lineage and authorization first.
+const auto d = materializer.materialize(checked_document_request(*join));
+if (d.status != VerifiedArtifactMaterializationStatus::Materialized)
+    return;
+
+DerivedDirectEvidence inputs{"host.mixed-summary.v1", {}};
+inputs.ordered_inputs.push_back(bind_conversation(conversation_entry, c.records.front()));
+inputs.ordered_inputs.push_back(bind_runtime(*r.hit)); // Includes receipt and qualified RecordRefs.
+inputs.ordered_inputs.push_back(bind_document(document_revision, *join, d));
+// Host codec and eligibility policy own these binding functions; the v3
+// store only checks persistence. Its marker is not a mixed-source ACL.
+request.direct_evidence = std::move(inputs);
+publications.publish(std::move(request));
+```
+
+On read, check all exact bindings again under effective policy before
+emitting derived text. Ordinal/generation from one source is never treated
+as a global frontier for the other two.
 
 ### Prospective R2 control
 

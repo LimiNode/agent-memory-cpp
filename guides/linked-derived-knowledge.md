@@ -474,6 +474,28 @@ reserved work budget. Query results distinguish:
 - traversal-budget exhaustion;
 - ordinary retrieval miss.
 
+### Selected historical RuntimeEpisode (experimental)
+
+The [first RuntimeEpisode recipe](experiments/2026-12-14-runtime-and-mixed-episode-preflight.md)
+checks exact, store-qualified record positions within one confirmed batch.
+It preserves the original receipt order and all expected-head operands. It
+shares the ConversationEpisode destination (typed unit, Summary projection,
+v3 publication, bounded read snapshot and candidate-window search). It does
+not add a DBI, change an existing codec, or create an execution path.
+The three destination writes are atomic locally; source validation closes
+before publication. The host must authorize the entire original receipt and
+provide a stable retention/lifecycle boundary. A result is historical only
+and grants no right to continue a workflow or to inspect unrelated records.
+
+The caller selects refs; the library does not scan for promising batches.
+The manifest binds the scoped store incarnation, exact frontier, ordered
+positions, original receipt digest, qualified payload and predecessor
+digests, and membership positions. Later ordinary appends are not freshness
+checks for this historical recipe. Missing evidence, unknown profile, budget
+refusal and corrupt sources admit no Summary. A stale, denied or absent
+destination is filtered within a bounded candidate window. RuntimeEpisode
+does not replace a currentness proof, production retrieval or R2 recovery.
+
 ## MemWalker and RAPTOR evaluation
 
 Extend the existing HN-0 comparison rather than creating another evaluation

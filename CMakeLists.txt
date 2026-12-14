@@ -184,6 +184,8 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxProjectionStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationEpisodeMemory.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxEpisodeDestinationInternal.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxRuntimeEpisodeMemory.cpp
             src/agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.cpp
             src/agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxVerifiedArtifactHydration.cpp
@@ -2645,6 +2647,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE
+        PATTERN "MdbxEpisodeDestinationInternal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"

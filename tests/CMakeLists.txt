@@ -31,6 +31,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxEpisodeDestinationInternal.hpp"
     "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
 )
 
@@ -1323,6 +1324,14 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_test(NAME agent_memory_mdbx_conversation_episode_memory_test
         COMMAND agent_memory_mdbx_conversation_episode_memory_test)
     set_tests_properties(agent_memory_mdbx_conversation_episode_memory_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_mdbx_runtime_episode_memory_test
+        infrastructure/mdbx/mdbx_runtime_episode_memory_test.cpp)
+    target_link_libraries(agent_memory_mdbx_runtime_episode_memory_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_runtime_episode_memory_test
+        COMMAND agent_memory_mdbx_runtime_episode_memory_test)
+    set_tests_properties(agent_memory_mdbx_runtime_episode_memory_test PROPERTIES TIMEOUT 30)
 
     add_executable(agent_memory_episode_destination_copy_test
         infrastructure/mdbx/episode_destination_copy_test.cpp)

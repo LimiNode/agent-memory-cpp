@@ -42,6 +42,13 @@ head. Unrelated changes do not create a new unit or stale the old one.
 
 ## Persisted compatibility boundary (2026-12-14)
 
+The later [shared episode destination](2026-12-14-runtime-and-mixed-episode-preflight.md)
+retains these persisted bytes. Its new writes commit the unit, Summary
+projection and publication marker in a single destination transaction.
+Preparatory-row references in the original bounded-read qualification below
+describe the earlier implementation. Old staged rows are never interpreted
+as a published result without that marker.
+
 Compared with pre-Episode main, this slice adds the experimental
 `agent_memory.derived_publication.v3` **manifest** from #761. It is an additive
 persisted contract, not a byte-compatible downgrade. The existing derived DBI,

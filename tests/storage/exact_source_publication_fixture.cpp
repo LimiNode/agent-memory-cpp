@@ -7,6 +7,8 @@
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxVerifiedArtifactHydration.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
@@ -91,6 +93,7 @@ struct EpisodeDatabase final {
         std::filesystem::remove(directory / "episodes.mdbx-lck", ignored);
         std::filesystem::remove(directory / "journal.mdbx", ignored);
         std::filesystem::remove(directory / "journal.mdbx-lck", ignored);
+        std::filesystem::remove_all(directory / "mixed-cas", ignored);
         std::filesystem::remove(directory, ignored);
     }
     am::MdbxDerivedPublicationStoreOptions options() const {
@@ -483,6 +486,34 @@ void runtime_episode() {
 }
 
 #if AGENT_MEMORY_HAS_MDBX
+// Test adapter over the actual resource/retained artifact join and verified CAS range,
+// not a body supplied by the derived-publication caller.
+struct DocumentEvidence final {
+    am::ResourceRevisionRef revision;
+    am::VerifiedArtifactMaterializationRequest bytes;
+};
+
+std::optional<am::DerivedDirectInput> bound_document(
+    const am::MdbxResourceArtifactBindingStore& joins, const am::MdbxArtifactMaterializer& artifacts,
+    const am::ScopeId& authorized_scope, const DocumentEvidence& document) {
+    if (authorized_scope != scope) return std::nullopt;
+    const auto joined = joins.find(document.revision);
+    if (!joined || joined->source_revision_id != document.bytes.source_revision_id ||
+        joined->artifact_binding_id != document.bytes.binding_id) return std::nullopt;
+    const auto verified = artifacts.materialize(document.bytes);
+    if (verified.status != am::VerifiedArtifactMaterializationStatus::Materialized ||
+        am::sha256(verified.bytes) != document.revision.body_digest.bytes) return std::nullopt;
+    am::ByteBuffer binding;
+    field(binding, authorized_scope.value());
+    field(binding, document.revision.resource_id.value());
+    field(binding, document.revision.generation);
+    field(binding, verified.source_revision_id.value());
+    field(binding, verified.binding_id.value());
+    field(binding, verified.artifact_id.value());
+    return am::DerivedDirectInput{"test.verified-resource-revision.v1",
+        std::move(binding), document.revision.body_digest.bytes};
+}
+
 // This fixture verifies shared persistence only. The source adapters, not the
 // v3 manifest store, are responsible for proving access and revision identity.
 void mixed_manifest_storage() {
@@ -574,6 +605,65 @@ void mixed_manifest_storage() {
     require(!mixed.publish(Evidence::Denied) && mixed.publish(Evidence::Current) &&
             mixed.publish(Evidence::Current), "mixed source refusal or exact replay failed");
     mixed.verify_reopened();
+
+    // Keep the synthetic control above, then qualify real document admission
+    // and reopen in combination with the actual Conversation and R2 resolvers.
+    am::MdbxArtifactCatalogOptions catalog_options;
+    catalog_options.path = (journal.directory / "episodes.mdbx").string();
+    catalog_options.table_prefix = "mixed_resources";
+    catalog_options.raw_cas_root = journal.directory / "mixed-cas";
+    am::MdbxResourceArtifactBindingStoreOptions binding_options;
+    binding_options.table_prefix = catalog_options.table_prefix;
+    const am::ResourceRevisionRef revision{resource.resource_id, resource.generation, *resource.body_digest};
+    DocumentEvidence document{revision, {}};
+    document.bytes.source_revision_id = am::SourceRevisionId{"build-note@1"};
+    document.bytes.binding_id = am::ArtifactBindingId{"build-note-original@1"};
+    document.bytes.length = source_document.size();
+    document.bytes.verification_budget_bytes = source_document.size();
+    {
+        const auto context = am::MdbxStorageContext::open(catalog_options.path);
+        catalog_options.context = context;
+        binding_options.context = context;
+        am::MdbxArtifactCatalog catalog(catalog_options);
+        const auto retained = catalog.ingest({
+            document.bytes.source_revision_id, document.bytes.binding_id, "source-original",
+            am::ArtifactRetentionClass::SourceOriginal, std::string{"text/plain"},
+            std::string{"build-note.txt"}, 1, source_document});
+        require(retained.status == am::ArtifactCatalogStatus::Ok && retained.record, "document source retention failed");
+        document.bytes.expected_artifact_id = retained.record->artifact.id;
+        document.bytes.expected_digest = retained.record->artifact.digest;
+        am::MdbxResourceArtifactBindingStore joins(binding_options);
+        joins.put({revision, document.bytes.source_revision_id, document.bytes.binding_id});
+    }
+    catalog_options.context.reset();
+    binding_options.context.reset();
+    {
+        const auto context = am::MdbxStorageContext::open(catalog_options.path);
+        catalog_options.context = context;
+        binding_options.context = context;
+        am::MdbxArtifactCatalog catalog(catalog_options);
+        am::MdbxResourceArtifactBindingStore joins(binding_options);
+        am::MdbxArtifactMaterializer artifacts(catalog);
+        auto wrong = document;
+        wrong.revision.generation += 1;
+        require(!bound_document(joins, artifacts, scope, wrong) &&
+                !bound_document(joins, artifacts, am::ScopeId{"foreign"}, document),
+            "wrong exact revision or unauthorized scope resolved document evidence");
+        wrong = document;
+        --wrong.bytes.verification_budget_bytes;
+        require(!bound_document(joins, artifacts, scope, wrong), "under-budget document proof accepted");
+        auto admitted = bound_document(joins, artifacts, scope, document);
+        require(admitted.has_value(), "exact document unavailable after reopen");
+        options.context = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        ex::MdbxDurableRecordStore reopened(options, ex::RecordProfileOpenMode::ExistingOnly);
+        const auto runtime = runtime_inputs(reopened, anchor);
+        const am::DerivedDirectEvidence inputs{"test.mixed-exact-source-admission.v1",
+            {entry_input(messages.history(), *message.ref), runtime.ordered_inputs.at(0),
+                runtime.ordered_inputs.at(1), std::move(*admitted)}};
+        PersistedEpisode admitted_mixed("mixed-admitted", source_document, 1, inputs);
+        require(admitted_mixed.publish(Evidence::Current), "verified mixed evidence refused");
+        admitted_mixed.verify_reopened();
+    }
 }
 #endif
 } // namespace

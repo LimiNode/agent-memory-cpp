@@ -1,13 +1,16 @@
+#include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxConversationEpisodeMemory.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitTypedStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -97,9 +100,9 @@ struct Scratch final {
     }
 };
 
-std::shared_ptr<am::MdbxStorageContext> context(const Scratch& scratch) {
+std::shared_ptr<am::MdbxStorageContext> open_episode_db(const std::filesystem::path& path) {
     mdbxc::Config config;
-    config.pathname = (scratch.directory / "episode.mdbx").string();
+    config.pathname = path.string();
     config.no_subdir = true;
     config.relative_to_exe = false;
     config.page_size = 4096;
@@ -109,6 +112,9 @@ std::shared_ptr<am::MdbxStorageContext> context(const Scratch& scratch) {
     return am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
 }
 
+std::shared_ptr<am::MdbxStorageContext> context(const Scratch& scratch) {
+    return open_episode_db(scratch.directory / "episode.mdbx");
+}
 am::ConversationSourceObservation observation(std::string id, std::string text = {}) {
     am::ConversationSourceObservation result;
     result.conversation = conversation;
@@ -350,10 +356,66 @@ void check() {
             "episode was not stored as a canonical unit with separately typed provenance");
     }
 }
+template<class Key, class Value>
+void print_table_bytes(const std::shared_ptr<am::MdbxStorageContext>& env, const char* suffix) {
+    mdbxc::KeyValueTable<Key, Value> table(env->connection(), std::string(kPrefix) + "_" + suffix);
+    std::vector<std::pair<Key, Value>> rows;
+    table.load(rows);
+    require(!rows.empty(), "compatibility fixture missing expected rows");
+    const auto frame = [](am::Sha256Accumulator& hasher, const auto& input) {
+        std::string_view bytes;
+        if constexpr (std::is_same_v<std::decay_t<decltype(input)>, std::string>) bytes = input;
+        else bytes = {reinterpret_cast<const char*>(&input), sizeof(input)};
+        hasher.update(std::to_string(bytes.size()) + ":");
+        hasher.update(bytes);
+    };
+    am::Sha256Accumulator hasher;
+    for (const auto& pair : rows) {
+        frame(hasher, pair.first);
+        frame(hasher, pair.second);
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::cout << suffix << ' ' << rows.size() << ' ';
+    for (const auto byte : hasher.finish()) std::cout << hex[byte >> 4U] << hex[byte & 15U];
+    std::cout << '\n';
+}
+
+void check_replay_bytes(bool create, const std::filesystem::path& path) {
+    const auto env = open_episode_db(path);
+    am::ConversationDurableProfileOptions profile{
+        "episode-test", {16, 128, 8, 1024U * 1024U, 128, 1024U * 1024U}, kMapUpper, kMapGrowth};
+    profile.other_profile_peak_dbis = 7;
+    auto sink = create ? am::create_mdbx_conversation_import_sink(env, profile)
+                       : am::open_mdbx_conversation_import_sink(env, profile);
+    const am::EntryId first{std::uint64_t{1}}, second{std::uint64_t{2}};
+    if (create) {
+        require(sink->create_conversation(access, conversation).status == am::ConversationWriteStatus::Applied,
+            "compatibility fixture could not create the conversation");
+        require(admit(*sink, observation("first", "Orbit analysis")).entry == first &&
+            admit(*sink, observation("second", "Calibration complete")).entry == second,
+            "compatibility fixture allocated different source identities");
+    }
+    ex::MdbxConversationEpisodeMemory memory(env, kPrefix);
+    const auto id = memory.publish(sink->history(), access, conversation, {first, second});
+    const auto found = memory.inspect(sink->history(), access, id);
+    require(id.value() == 1 && found.status == State::Current && found.hit &&
+        found.hit->body == "Orbit analysis\nCalibration complete", "compatibility replay changed the episode");
+    print_table_bytes<std::uint64_t, std::string>(env, "ku_typed_v1");
+    print_table_bytes<std::uint64_t, std::string>(env, "ku_typed_v1_used");
+    print_table_bytes<std::string, std::string>(env, "ku_typed_v1_meta");
+    print_table_bytes<std::string, std::uint64_t>(env, "ku_typed_v1_kind");
+    print_table_bytes<std::string, std::uint64_t>(env, "ku_typed_v1_content");
+    print_table_bytes<std::string, std::string>(env, "unit_projections");
+}
+
 } // namespace
 
-int main() try {
-    check();
+int main(int argc, char** argv) try {
+    if (argc != 1) {
+        require(argc == 3 && (std::string_view(argv[1]) == "seed" || std::string_view(argv[1]) == "replay"),
+            "expected seed|replay DATABASE");
+        check_replay_bytes(std::string_view(argv[1]) == "seed", argv[2]);
+    } else check();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "conversation episode memory: " << error.what() << '\n';
