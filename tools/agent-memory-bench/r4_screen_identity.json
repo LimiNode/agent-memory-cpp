@@ -1,5 +1,12 @@
 {
   "profile": "R4-E5-doc16-w8-3s-FF32-v1",
+  "journal": {
+    "frozen": {
+      "events": "92275b18d271c519964ae8593ca74ea164fe2a8536f0fff24dd4d26080641883",
+      "centres": "507a3443b879ec97b3906a3fa9607d8edc60bd42ac47df5b9f2566aadc9351c9"
+    },
+    "dump": "4d036fa4026c083007155ea0fb92123d89d7ceb81b1a378a209f6b97a19fb245"
+  },
   "models": {
     "lsq32": "21b0e8dd4c68908ba2455bb904f92f6e27438a082d19ad6ca7cde3f253c092e5",
     "lsq48": "d6b6385625922aa994449e76c754b21421fe8091dec18954e2fa19ecd5063a0d",

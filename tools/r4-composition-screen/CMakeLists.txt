@@ -32,3 +32,12 @@ add_executable(r4_screen main.cpp
 target_link_libraries(r4_screen PRIVATE screen_encoders)
 target_include_directories(r4_screen PRIVATE "${PACKED_SOURCE}/src" "${LSQ_SOURCE}/src")
 screen_options(r4_screen)
+
+option(R4_DELTA "Build the private MDBX incremental probe" OFF)
+if(R4_DELTA)
+    find_package(mdbx CONFIG REQUIRED)
+    find_package(Threads REQUIRED)
+    add_executable(r4_delta delta.cpp)
+    target_link_libraries(r4_delta PRIVATE screen_encoders mdbx::mdbx Threads::Threads)
+    screen_options(r4_delta)
+endif()
