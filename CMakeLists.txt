@@ -127,6 +127,19 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/IPromptAssemblyProfileStorage.cpp
     src/agent_memory/storage/StorageIdentityMapping.cpp
 )
+
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    set(_r4_sources
+        src/agent_memory/index/ModernR4RouteInternal.cpp
+        src/agent_memory/index/NonlearnedR4BuilderInternal.cpp)
+    target_sources(agent_memory PRIVATE ${_r4_sources} src/agent_memory/index/SharedInt8ScoringInternal.cpp)
+    if(MSVC)
+        set_property(SOURCE ${_r4_sources} APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
+    else()
+        set_property(SOURCE ${_r4_sources} APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -ffp-contract=off)
+    endif()
+    unset(_r4_sources)
+endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
 target_compile_features(agent_memory PUBLIC cxx_std_17)
@@ -2636,6 +2649,7 @@ install(TARGETS agent_memory
 install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
+        PATTERN "SharedInt8ScoringInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
@@ -2645,6 +2659,8 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxCompactGenerationInternal.hpp" EXCLUDE
         PATTERN "MdbxCompactInt8Internal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
+        PATTERN "ModernR4RouteInternal.hpp" EXCLUDE
+        PATTERN "NonlearnedR4BuilderInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
