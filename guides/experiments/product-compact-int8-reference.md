@@ -172,3 +172,23 @@ Table stamps are not scope-local and cannot attest authority, restoration,
 out-of-band CAS changes or completeness of a generation. Never infer a
 fast path from this diagnostic. The measurements supplement, not replace,
 the full-cost observations above.
+
+The same three scales now exercise these **actual writes**, in addition
+to the single-block differential model. Reproduce via the CTest command
+above; each DEPENDENCIES line must also report aba=1, gap=1 and
+same_count_mismatch=1.
+
+- After CAS but before T1, delete a nonwinning Original projection and
+  restore its exact bytes. The old resource inputs still authenticate;
+  the projection DBI changed. The in-flight query refuses with zero hits
+  and a fresh operation succeeds. Leaving the gap open instead causes
+  even a fresh query to refuse; restoring the row recovers it.
+- After the in-scope import, erase a different primary via the unit store.
+  Independently enumerate the old count, a new ID and a missing old ID,
+  with unchanged Compact DBI. Even a grant restricted to the unchanged
+  first hit must not return that hit. The operation refuses.
+
+Serial and concurrent test schedules both passed. These experiments
+use disposable test databases; direct projection and primary operations
+are evidence that a writer registry cannot cover just the importer.
+They do not authorize bypassing census or adding a storage writer.

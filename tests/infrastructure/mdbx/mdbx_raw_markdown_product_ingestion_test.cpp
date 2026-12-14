@@ -1818,7 +1818,31 @@ int test_product_compact_process(int argc, char** argv) try {
                other.second[1] != baseline.second[1] && other.second.back() == baseline.second.back() &&
                original == old_inputs(), "shared DBIs did not track the other scope");
         hit(0, Status::Complete);
-        baseline = other;
+        // Same input bytes at both endpoints do not prove an unbroken
+        // publication. Remove and restore a non-winning projection after CAS.
+        const auto victim = targets.back().unit;
+        const auto projection = projections.list(scope, victim, ProjectionKind::Original).at(0);
+        const auto remove = [&] {
+            expect(projections.delete_revision(scope, victim, ProjectionKind::Original,
+                                               projection.version.projection_revision),
+                   "projection gap was not created");
+        };
+        facade.set_candidate_hook_for_testing([&] {
+            remove();
+            projections.put(projection);
+        });
+        empty(Status::InconsistentSnapshot);
+        facade.set_candidate_hook_for_testing({});
+        const auto aba = stamps();
+        expect(aba.first > other.first && aba.second[1] != other.second[1] &&
+               aba.second[0] == other.second[0] && aba.second.back() == other.second.back() &&
+               original == old_inputs(), "projection ABA was not isolated");
+        hit(0, Status::Complete);
+        remove();
+        empty(Status::InconsistentSnapshot); // A missing projection below K is still a gap.
+        projections.put(projection);
+        hit(0, Status::Complete);
+        baseline = stamps();
         facade.set_candidate_hook_for_testing([&] { (void)import(ingestion, count); });
         empty(Status::InconsistentSnapshot);
         facade.set_candidate_hook_for_testing({});
@@ -1835,8 +1859,24 @@ int test_product_compact_process(int argc, char** argv) try {
         expect(population.status == MdbxCanonicalCensusStatus::Complete &&
                population.units.size() == count + 1, "current scope lost the unindexed addition");
         full.commit();
+        // Remove a different original primary to restore the previous
+        // cardinality, without modifying Compact. Test-fixture DB only.
+        expect(units.erase(victim), "missing primary in replacement control");
+        auto fresh_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto replaced = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk, fresh_read,
+            {limits.common.primary_rows, limits.common.primary_bytes});
+        fresh_read.commit();
+        expect(replaced.status == MdbxCanonicalCensusStatus::Complete && replaced.units.size() == count &&
+               std::none_of(replaced.units.begin(), replaced.units.end(), [&](const auto& unit) {
+                   return unit.id == victim;
+               }) && std::any_of(replaced.units.begin(), replaced.units.end(), [&](const auto& unit) {
+                   return !expected.count(unit.id);
+               }) && stamps().second.back() == baseline.second.back(),
+               "replacement did not preserve count and frozen index");
+        grant.targets = {targets.front()};
+        empty(Status::InconsistentSnapshot);
         std::cout << "DEPENDENCIES n=" << count << " stamp_us=" << timings[timings.size()/2]
-                  << " independent=8 shared_dbis=1 old_roots_equal=1 new_members=1\n";
+                  << " independent=8 shared_dbis=1 old_roots_equal=1 new_members=1 aba=1 gap=1 same_count_mismatch=1\n";
         return 0;
     }
     if(mode == "compact-query-alt") {
