@@ -167,5 +167,110 @@
         }
       }
     }
+  },
+  "packing": {
+    "status": "PASS_MATCHED_FIXTURE_ONLY",
+    "protocol": "b4abd7fcc721cd430ac2c9e577e360dde7ed812e",
+    "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-packing-v1",
+    "build": "Same Windows, MinGW Release and libmdbx as v5. Source snapshots include LF-normalized probe files; binaries are local SHA-256.",
+    "commands": [
+      "compact_generation_probe SIZE WORKSPACE/SIZE-gG --group G",
+      "python -B tools/compact-generation-probe/audit.py WORKSPACE/SIZE-gG --group G",
+      "python -B tools/compact-generation-probe/test_audit.py WORKSPACE/smoke-gG --group G",
+      "ctest --test-dir BUILD -C CONFIG --output-on-failure --no-tests=error"
+    ],
+    "matrix": {
+      "SIZE": [
+        "smoke",
+        "1m"
+      ],
+      "G": [
+        1,
+        2,
+        4,
+        8,
+        64
+      ],
+      "fanout": [
+        4,
+        8
+      ],
+      "rows_per_directory": 380,
+      "private_selector": "group=1 unchanged; otherwise high bits = (group-1) << 8, logical digest prefix additionally commits capacity and fanout."
+    },
+    "measurement": {
+      "commit": "f79ec494bec8b0931bef55870f90571540f9f729",
+      "shas": {
+        "tools/compact-generation-probe/main.cpp": "4e80d65848dfc47961745cea9067ba61772b7f37c798ff5a16e8a216b044fd10",
+        "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+        "tools/compact-generation-probe/test_recovery.py": "b0b0f40171bb1e1c25339bf87b65ddb975d332f90f0205623ff6f18bf715fe51",
+        "tools/compact-generation-probe/test_audit.py": "db7dca867d5089b4e41773929276beb5474bacd8bce991f8cd15d5fd37e73ab4",
+        "tools/compact-generation-probe/audit.py": "e22d0332b6892fb1d98bc76b34dee0478b4d57709b6365f8e10e40b89171a8a6"
+      },
+      "exes": {
+        "s-compact-directory/compact_generation_probe.exe": "799f858551c70be43138f2c18e6dba828d9a29ca75977394f3c9b7b51178eb67",
+        "s-compact-directory-msvc/Release/compact_generation_probe.exe": "467f9591adc964de101aa1fc270df62ffb1b6f7c50ce00ab0bc7478ab9ff76d7",
+        "s-compact-directory-msvc/Debug/compact_generation_probe.exe": "561a4d9c89382cbb696148e4e33797146ed8d897febc1abe8b4cf206a277e04e"
+      }
+    },
+    "replay": {
+      "commit": "6d3ff41785a38c1304c4d89597fcedbf3e8b8125",
+      "shas": {
+        "tools/compact-generation-probe/main.cpp": "2e8bd1e60d96396afb41f97a28288122a71398b02346a6a394a911bb746f2c3a",
+        "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+        "tools/compact-generation-probe/test_recovery.py": "94059050f992e9d103c5e28e06913a4a38e972f422abece5cd0a18c24c76bfda",
+        "tools/compact-generation-probe/test_audit.py": "db7dca867d5089b4e41773929276beb5474bacd8bce991f8cd15d5fd37e73ab4",
+        "tools/compact-generation-probe/audit.py": "e22d0332b6892fb1d98bc76b34dee0478b4d57709b6365f8e10e40b89171a8a6"
+      },
+      "exes": {
+        "s-compact-directory/compact_generation_probe.exe": "3a77a08629acdae7e8265691598569b244959acc0e2848c9bf5cd2f7e237af57",
+        "s-compact-directory-msvc/Release/compact_generation_probe.exe": "6ccdf5cc6e7a55842840a9bb8f4dd61c6863cb294b2011600574dbe7a5679540",
+        "s-compact-directory-msvc/Debug/compact_generation_probe.exe": "25e778617154cb568823f89f836a7d24fb9f0bcd5d9f5f2be759749459562d84"
+      },
+      "dirs": "SIZE-check-gG: smoke all, 1m G=2 then G=1. Outside ms/writer_ms/file_bytes all 2660 rows match; original traces and initial selectors identical.",
+      "tests": "2/2 CTests in each of MinGW Release, MSVC Debug and Release. 10 forced cuts + 10 wrong recovery checks. 15 smoke auditor mutations for each G on the measured set."
+    },
+    "per_size": "ids-* on every run and ungrouped selector-8 equal streamed.v5.artifacts_sha256 for that size. The -check- directories reuse the exact same initial selectors as the corresponding measurement.",
+    "initial_selectors_sha256": {
+      "1m-g1/selector-4": "bc137ed55ce2736c13e9c0fd12f119f64aff1f5f0e5f96b00d2f5a411dfb392d",
+      "1m-g1/selector-8": "7461b0d0be042a9ea150ea874f49d96283ee705bd26aaa88b392f917f78ab090",
+      "1m-g2/selector-4": "c2801cfd87e079934f090f027367280187b59fa7b86aa38798f1a03a26e61d79",
+      "1m-g2/selector-8": "daf8ebc94b2a37a37be706ecdf1af4a56b4c76e1902a57305006e681c4d9fdc6",
+      "1m-g4/selector-4": "761342fbbe8475265ce110deb02709c098d151491adb6e48dfca64e76d0eea47",
+      "1m-g4/selector-8": "0a82d4049817d93402ca6d25cea605ec84278ace7292f33bf72f91479b81c0cc",
+      "1m-g64/selector-4": "d2229c0c5cab94fcc47a17da923994ecfe9845301b9810d35815e009f3e27c45",
+      "1m-g64/selector-8": "5cb4808a682d2ec37afb162def2abc02b30c827da95eff9c7de3bef44341b79f",
+      "1m-g8/selector-4": "bf4b59f65a5bea68977fd59952f34d89d51542f62e7d246fadcbc60652c08eb9",
+      "1m-g8/selector-8": "fdf26421ec24ea0c005036e807be797f113f1b14689c82fb9185891274e286c9",
+      "smoke-g1/selector-4": "dc975ae52e59da7467e4130311f6f79055d205c85a5ad8e0375c440ec8af9a20",
+      "smoke-g1/selector-8": "8af8f06bca97da107be12b4e72f98a965695db2b4db1939916c4eaab6baf9800",
+      "smoke-g2/selector-4": "2d0aa141f3969ce5948e1e015440488408a358c453a7ed969a1b767335efd978",
+      "smoke-g2/selector-8": "bd1e528da34f8747fc11c9fb4216391e480dbd570f3b1117c318e620eaba2ed8",
+      "smoke-g4/selector-4": "a6f8e6a9dc2df4903587b55879cd9462358dc2e0a01efa2e698a347d07734042",
+      "smoke-g4/selector-8": "d8ed1e1e24dba598460964b4de8bb5b978cb93bf2e7522eac3725cfb6b938fd1",
+      "smoke-g64/selector-4": "031aa5a4da81f7d2cc6d9bb03c3cc5bf64ee57cde85b025655d2d49ab22fee51",
+      "smoke-g64/selector-8": "954575fe58e37e56986c9753917ba809c6b6dd2daaf3c44cdc3010f4e3899fdb",
+      "smoke-g8/selector-4": "3c379d6f7cd3c204ccc426ae48e8a6ecfd93477c736191132bc5240f73badae0",
+      "smoke-g8/selector-8": "54f044a3740b30416b3a955dd7546bb015184bf1f034ee227356911187fdab70"
+    },
+    "reports_sha256": {
+      "1m-check-g1/measurements.csv": "4425a677b2a89bce01bcedd24a4b4db371aad88ed24a0d1ff9e6703e4f3e9c25",
+      "1m-check-g2/measurements.csv": "28318d01c89e216e9a13d6cccaeb7e3085a8fa470720e03232baeae1da4b1c9d",
+      "1m-g1/measurements.csv": "e158b943121977397312a677fd62b040ad1cd20b7f37e264cbe8c10210f2b4f0",
+      "1m-g2/measurements.csv": "b7dfc80f8bd2492dea93cd051df4a765acbe08cc997079fef5526cfaa4a0a78e",
+      "1m-g4/measurements.csv": "e8a592c0bdc59107130be0760bd79de379e2a3b349e66a63ad689f378cfaaa1a",
+      "1m-g64/measurements.csv": "9ffd63d201004a75ce7290fbb845800eea6d4d5508dea4b1464fb5b5184127dd",
+      "1m-g8/measurements.csv": "ed4f1d380ca815bc0766fdfef51c2170646302a9aeca8f819f3593cf0ffdc710",
+      "smoke-check-g1/measurements.csv": "a18849c729a79e2d8f5e7554ec2b56e7f5346c517c76a70db52491120783a0dc",
+      "smoke-check-g2/measurements.csv": "aabd75c846734b9822548ff8fbd9e68b2e72435fa749b0251b7130fdbc5d9a97",
+      "smoke-check-g4/measurements.csv": "c378f37b9cf9b34813c194ff2946a42e1be4d18b4d788c3f40a712b493f17f83",
+      "smoke-check-g64/measurements.csv": "942b31138cc668e01e53f997db173eb96c006e1e9a6111b1ebb49cd4f3203b68",
+      "smoke-check-g8/measurements.csv": "312d5e332850088b1c8f285d8e25ac413f89058c7778a7ea6bb3d7f7068f4eab",
+      "smoke-g1/measurements.csv": "5a5a200ad0f2705b99ec92ee51c0aaf3d4bbf388174b9f46c0685e4c1862ae0a",
+      "smoke-g2/measurements.csv": "2ec3b469e740d37a48f652b91b00c317f35fbc473d90275fb97b20d9e6c9ef04",
+      "smoke-g4/measurements.csv": "0fbdafa480efa18e7d766008aa016bac4265043c8f57b6fb9d9bad537a37d53c",
+      "smoke-g64/measurements.csv": "4189f9356703e732b787df49004eacf4d67df8b190bc0f737ca37ba75707d30d",
+      "smoke-g8/measurements.csv": "7424c87693e87f8e4ca88d67b20ad0aa428cffbf1d30cdce4e8689928c20933c"
+    }
   }
 }

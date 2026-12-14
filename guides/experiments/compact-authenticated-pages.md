@@ -258,3 +258,63 @@ interior overwrite bytes (two layers, 1M); require a smaller staged
 file and fewer bytes on each local trace. Choose the smallest staged
 file among passing alternatives. These filters select a candidate for
 further work, not a stable layout or a production latency threshold.
+
+### Matched packing result
+
+**Select 8 children and 2 rows per leaf for the next sparse prototype.**
+Only 8/2 passed the criteria recorded in b4abd7fc. Below, fanout/rows,
+staged MDBX length (MiB), staged and interior overwrite KV bytes, spread
+(s) bytes / gets, local bytes, total scan bytes and median scan ms.
+Last column gives one failed condition, not an exhaustive list. Read
+totals here **include payload** and the selector. These 1M results are
+two-layer batches; individual path costs and one-layer controls remain
+in the raw output. No Product format or query gate changes.
+
+| Shape | MiB | Stage B | Overwrite B | s128 | s5000 | Local 128 | Local 5000 | Scan B | Scan ms | Gate |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 4/1 | 368 | 343334466 | 3699–3843 | 264336 / 1949 | 6537336 / 49779 | 35520 | 1292496 | 258000360 | 5985.8 | s128 gets |
+| 8/1 | 340 | 317429458 | 4227–4515 | 333600 / 1345 | 7805904 / 34297 | 34368 | 1225104 | 244286016 | 4814.3 | baseline |
+| 4/2 | 262 | 252667754 | 3717–3861 | 267936 / 1831 | 6580248 / 44453 | 29040 | 1053312 | 210000408 | 3750.1 | s128 gets |
+| 8/2 | 252 | 239715114 | 4173–4533 | 333384 / 1273 | 7811520 / 31505 | 29040 | 1019904 | 203143200 | 2965.6 | PASS |
+| 4/4 | 215 | 207334330 | 3833–3977 | 289680 / 1693 | 7527336 / 39779 | 26304 | 932496 | 186000360 | 2239.7 | s128 gets |
+| 8/4 | 213 | 200857874 | 4505–4649 | 344400 / 1165 | 8547144 / 28433 | 26592 | 916656 | 182571720 | 1884.1 | s5000 B |
+| 4/8 | 207 | 184667618 | 4337–4481 | 355488 / 1575 | 10000248 / 34453 | 24432 | 874320 | 174000408 | 1555.1 | s128 B |
+| 8/8 | 203 | 181429322 | 4721–5009 | 405024 / 1089 | 10595904 / 24297 | 25152 | 865824 | 172286016 | 1441.6 | s128 B |
+| 4/64 | 248 | 164834058 | 12849–12993 | 1460112 / 1181 | 52371240 / 19785 | 33504 | 828384 | 163500360 | 985.8 | s128 B |
+| 8/64 | 248 | 164429186 | 13153–13441 | 1492512 / 833 | 52224000 / 14297 | 33792 | 828096 | 163286016 | 947.1 | s128 B |
+
+Relative to 8/1, 8/2 saved 88 MiB of staged length and 77,714,344
+logical KV bytes. At spread 5000 it fetched 810,000 extra payload
+bytes, but saved 804,384 proof bytes and 2,792 gets. At spread 128
+the net change was −216 bytes. The largest increase on the **same**
+one of 32 overwrite slots was 2.03% (rounded); median times including
+read-back were 0.81 vs 0.78 ms. For 8/64 the smaller proof hides
+50,937,984 payload bytes at spread 5000. Keep it as a scan control;
+the old ungrouped 32-way directory is a separate arity control.
+
+The choice is not a latency conclusion. For 8/2, spread 128 and 5000
+medians were 4.39/103.82 ms vs 4.27/107.91 for 8/1 (five each).
+The first maximum staging writer was **worse**, 91.97 vs 62.10 ms,
+then 58.98 vs 61.52 on replay. The first 8/2 run used at most
+524,274 staged KV bytes per transaction and 1,800 partial digest bytes.
+In-writer certification took 3,811 ms vs 3,635 ms read-only followed
+by 0.72 ms activation. No RSS, device-write or p99 bound follows.
+
+The short right edge has no dummy bytes. An edit authenticates and
+copies its whole leaf before modifying one slot; another member cannot
+be spliced or skipped. The paired 67-slot cut test expects 40, 80, 81
+or 87 keys, independently of the builder. It rejects a same-leaf
+neighbour substituted for the replaced slot. An additional four-row
+fixture changes the middle of a three-row tail under an old reader and
+refuses corruption of an unrequested neighbour. Neither test qualifies
+a production writer or garbage collection.
+
+Run both sizes with `--group G` (see receipt; use G=1,2,4,8,64).
+Pass the same option to audit.py and to test_audit.py on smoke.
+The independent Python reconstruction checks the v5 traces, logical
+checksums, roots, operation counts, bytes and post-edit coverage.
+All 15 mutations per group were rejected, including a different ID in
+the same stratum. After extending process cuts, all smoke configurations
+and the 1M runs with G=1,2 were repeated. All 2,660 repeated rows match
+outside timing and file length. In both sizes the 190 control rows for
+8/1 match v5 on that basis; trace and selector bytes match exactly.
