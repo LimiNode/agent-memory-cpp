@@ -127,6 +127,18 @@ void test_aggregate_source_budget(
     expect(wrong_env.status == Status::Incompatible && !wrong_env.plan &&
                unauthorized_namespace.metadata_bytes == generous.metadata_bytes,
            "same catalog prefix in a foreign environment consumed the read budget");
+    auto invalid_generation = admitted;
+    invalid_generation.back().root_generation = 0;
+    invalid_generation.back().source->resource_revision->generation = 0;
+    auto invalid_budget = generous;
+    const auto invalid = RawMarkdownSourceReadAccess::prepare(
+        scope, prefix, invalid_generation, joins, catalog, read, invalid_budget);
+    expect(invalid.status == Status::InvalidEvidence && !invalid.plan &&
+               invalid_budget.metadata_bytes == generous.metadata_bytes &&
+               invalid_budget.cas_opens == generous.cas_opens &&
+               invalid_budget.verification_bytes == generous.verification_bytes &&
+               invalid_budget.returned_bytes == generous.returned_bytes,
+           "matching zero generations escaped the source preflight");
     auto root_budget = generous;
     auto wrong_root_plan = prepare(root_budget);
     expect(wrong_root_plan.plan.has_value(), "wrong-root control needs a valid plan");
