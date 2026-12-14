@@ -434,6 +434,18 @@ This is an implemented candidate-source increment, not completion of production
 lexical retrieval. The remaining integration gates and owner interface requests
 are recorded in [Search integration](search-integration.md).
 
+The operation-owned flat reader also has an internal per-candidate admission
+seam. It checks the full persisted observation (scope, unit revision, Original
+projection version, resource ID and generation) against canonical unit,
+projection and manifest data in the same active MDBX read-only transaction.
+Each table checks the transaction's environment before using its DBI; the
+backend coordinator remains responsible for choosing a common table prefix.
+This reuses revision-bound admission and does not change legacy/public
+candidate generation or admission. A matching candidate still proves neither
+query-wide coverage, host authority nor verified source bytes. The seam
+currently lists stored projection revisions; it is not a bounded
+product-operation qualification.
+
 ## Implementation sequence
 
 1. Freeze dependency-free identity/value contracts and a read-frontier test

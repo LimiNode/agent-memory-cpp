@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceImporter.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
@@ -9,6 +10,9 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <mdbx_containers/common.hpp>
+
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -147,6 +151,138 @@ void update_display(
     static_cast<void>(units.update_mutable_fields(id, display_patch(value)));
 }
 
+void test_persistent_snapshot(
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const std::string& table_prefix,
+    const MdbxKnowledgeUnitStore& units,
+    const KnowledgeUnitEnvelope& unit,
+    StandardTokenizer& tokenizer
+) {
+    using mdbx_detail::admit_persistent_lexical_candidate_in_transaction;
+    constexpr auto original_kind = ProjectionKind::Original;
+    MdbxProjectionStoreOptions projection_options;
+    projection_options.context = context;
+    projection_options.table_prefix = table_prefix;
+    MdbxProjectionStore projections{projection_options};
+    MdbxResourceManifestStorageOptions manifest_options;
+    manifest_options.context = context;
+    manifest_options.table_prefix = table_prefix;
+    MdbxResourceManifestStorage manifests{manifest_options};
+    const auto original = projections.list(unit.scope_id, unit.id, original_kind).at(0);
+    const auto& revision = *unit.sources.front().resource_revision;
+    MdbxPersistentLexicalIndexOptions index_options;
+    index_options.context = context;
+    index_options.table_prefix = table_prefix;
+    std::array<std::uint8_t, 16> epoch{};
+    epoch[0] = 1;
+    index_options.descriptor = {{unit.scope_id, original_kind, LexicalStatisticsEpoch{epoch}},
+                                "original", 1, "standard-v1", "lowercase-v1", {1}};
+    MdbxPersistentLexicalIndex index{index_options};
+    FlatLexicalUnitInput input{unit.scope_id, unit.id, original_kind, revision.resource_id,
+                               revision.generation, unit.revision, original.version, {}};
+    for(const auto& token : tokenizer.tokenize(original.body).tokens)
+        input.normalized_tokens.push_back(token.text);
+    index.upsert(std::move(input));
+
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id =
+        "agent_memory.m0_resource_importer.raw_chunks_original@" + table_prefix;
+    PersistentLexicalCandidateOptions bm25;
+    bm25.scoring = PersistentLexicalScoring::Bm25;
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto view = mdbx_detail::PersistentLexicalReadAccess::capture(index, read);
+    const auto window = mdbx_detail::score_persistent_lexical_window(
+        view, RetrievalQuery{"projection", std::nullopt, 1, {}}, tokenizer, bm25);
+    expect(window.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+               window.candidates.size() == 1, "persistent fixture did not produce the bound candidate");
+    const auto& candidate = window.candidates.front();
+    const auto admit = [&](const PersistentLexicalCandidate& observation, const mdbxc::Transaction& txn) {
+        return admit_persistent_lexical_candidate_in_transaction(
+            observation, unit.scope_id, *context, units, projections, manifests, txn, admission);
+    };
+    const auto refuse = [&](auto mutate) {
+        auto wrong = candidate;
+        mutate(wrong);
+        const auto result = admit(wrong, read);
+        expect(result.freshness == RevisionBoundFreshness::Stale && result.text.empty() &&
+                   !result.source && result.materialization == RevisionBoundMaterialization::Unavailable,
+               "persistent admission exposed content for a mismatched binding");
+    };
+    refuse([](auto& wrong) { wrong.scope_id = ScopeId{"another-scope"}; });
+    refuse([](auto& wrong) { wrong.resource_id = ResourceId{"another-resource"}; });
+    refuse([](auto& wrong) { ++wrong.resource_generation; });
+    refuse([](auto& wrong) { ++wrong.projection_version.unit_revision_at_build; });
+    refuse([](auto& wrong) { ++wrong.projection_version.projection_revision; });
+    refuse([](auto& wrong) { ++wrong.projection_version.derivation_generation; });
+    refuse([](auto& wrong) { wrong.projection_version.derivation_fingerprint += "-mismatch"; });
+
+    const auto expect_invalid_transaction = [&](const mdbxc::Transaction& txn) {
+        bool rejected = false;
+        try { static_cast<void>(admit(candidate, txn)); }
+        catch(const std::invalid_argument&) { rejected = true; }
+        expect(rejected, "persistent admission accepted an invalid transaction");
+    };
+    {
+        TestDatabase other;
+        const auto foreign_context = MdbxStorageContext::open(other.path().string());
+        auto foreign = foreign_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        expect_invalid_transaction(foreign);
+        foreign.commit();
+
+        MdbxKnowledgeUnitStoreOptions foreign_unit_options;
+        foreign_unit_options.context = foreign_context;
+        foreign_unit_options.table_prefix = table_prefix;
+        MdbxKnowledgeUnitStore foreign_units{foreign_unit_options};
+        projection_options.context = foreign_context;
+        MdbxProjectionStore foreign_projections{projection_options};
+        manifest_options.context = foreign_context;
+        MdbxResourceManifestStorage foreign_manifests{manifest_options};
+
+        // A correctly owned transaction must also be rejected by each
+        // foreign table before that table's native DBI is used.
+        const auto expect_foreign_store = [&](const auto& unit_store, const auto& projection_store,
+                                              const auto& manifest_store) {
+            bool rejected = false;
+            try {
+                static_cast<void>(admit_persistent_lexical_candidate_in_transaction(
+                    candidate, unit.scope_id, *context, unit_store, projection_store, manifest_store,
+                    read, admission));
+            } catch(const std::invalid_argument&) {
+                rejected = true;
+            }
+            expect(rejected, "persistent admission accepted a store from another environment");
+        };
+        expect_foreign_store(foreign_units, projections, manifests);
+        expect_foreign_store(units, foreign_projections, manifests);
+        expect_foreign_store(units, projections, foreign_manifests);
+    }
+
+    auto writer = std::async(std::launch::async, [&] {
+        return projections.delete_revision(unit.scope_id, unit.id, original_kind,
+                                           original.version.projection_revision);
+    });
+    if(writer.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+        exit_without_unwind(1);
+    expect(writer.get(), "writer did not delete the exact Original revision");
+    const auto pinned = admit(candidate, read);
+    expect(pinned.freshness == RevisionBoundFreshness::Current && pinned.text == original.body &&
+               pinned.root_resource_id == revision.resource_id &&
+               pinned.root_generation == revision.generation && pinned.score == candidate.identity.score,
+           "persistent admission reopened the snapshot after projection deletion");
+    read.commit();
+    expect(pinned.text == original.body, "admitted data did not own its storage");
+    expect_invalid_transaction(read);
+    auto writable = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    expect_invalid_transaction(writable);
+    writable.rollback();
+    read.begin();
+    const auto fresh = admit(candidate, read);
+    expect(fresh.freshness == RevisionBoundFreshness::Stale && fresh.text.empty(),
+           "fresh snapshot accepted a deleted Original projection");
+    read.commit();
+    projections.put(original);
+}
+
 } // namespace
 
 int main() {
@@ -180,6 +316,7 @@ int main() {
     MdbxKnowledgeUnitStore units(std::move(unit_options));
     const auto initial = units.find(unit_id);
     expect(initial && initial->revision == 1, "snapshot fixture revision is not one");
+    test_persistent_snapshot(context, table_prefix, units, *initial, tokenizer);
     ProjectionAwareLexicalCandidate candidate{
         unit_id, initial->revision, ProjectionKind::Original, 0.75F};
 
