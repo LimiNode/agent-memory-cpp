@@ -3,6 +3,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include "MdbxProjectionReadInternal.hpp"
+#include "MdbxPointReadBudgetInternal.hpp"
 
 #include <mdbx_containers/KeyValueTable.hpp>
 
@@ -231,7 +232,8 @@ std::optional<SearchProjection> mdbx_detail::ProjectionReadAccess::find_original
     KnowledgeUnitId unit_id,
     std::uint64_t revision,
     const mdbxc::Transaction& transaction,
-    std::size_t max_payload_bytes
+    std::size_t max_payload_bytes,
+    std::size_t* remaining_metadata_bytes
 ) {
     const auto& impl = *store.m_impl;
     auto* handle = transaction.handle();
@@ -250,17 +252,19 @@ std::optional<SearchProjection> mdbx_detail::ProjectionReadAccess::find_original
     if(key.size() > static_cast<std::size_t>(max_key_size))
         throw std::invalid_argument("projection key exceeds the environment limit");
 
+    mdbxc::SerializeScratch scratch;
+    const auto persisted_key = mdbxc::serialize_key(key, scratch);
+    debit_point_read_bytes(remaining_metadata_bytes, persisted_key.iov_len);
     MDBX_dbi dbi{};
     mdbxc::check_mdbx(mdbx_dbi_open(handle, impl.projections.dbi_name().c_str(),
                                    MDBX_DB_DEFAULTS, &dbi), "open projection read table");
-    mdbxc::SerializeScratch scratch;
-    const auto persisted_key = mdbxc::serialize_key(key, scratch);
     MDBX_val value{};
     const auto status = mdbx_get(handle, dbi, &persisted_key, &value);
     if(status == MDBX_NOTFOUND) return std::nullopt;
     mdbxc::check_mdbx(status, "read Original projection revision");
     if(value.iov_len > max_payload_bytes)
         throw std::length_error("Original projection payload exceeds its read budget");
+    debit_point_read_bytes(remaining_metadata_bytes, value.iov_len);
     const auto bytes = value.iov_len == 0 ? std::string_view{} :
         std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
     auto projection = deserialize(bytes);

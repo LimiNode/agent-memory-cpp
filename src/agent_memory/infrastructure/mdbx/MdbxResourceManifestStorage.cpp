@@ -3,6 +3,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include "MdbxResourceManifestReadInternal.hpp"
+#include "MdbxPointReadBudgetInternal.hpp"
 
 #include <mdbx_containers/KeyValueTable.hpp>
 
@@ -564,7 +565,8 @@ namespace agent_memory {
             const ResourceId& resource_id,
             const mdbxc::Transaction& transaction,
             std::size_t max_payload_bytes,
-            std::size_t max_records
+            std::size_t max_records,
+            std::size_t* remaining_metadata_bytes
         ) const {
             auto* handle = transaction.handle();
             auto* env = m_connection->env_handle();
@@ -579,17 +581,19 @@ namespace agent_memory {
                resource_id.value().size() > static_cast<std::size_t>(max_key_size))
                 throw std::invalid_argument("manifest read identity is invalid");
 
+            mdbxc::SerializeScratch scratch;
+            const auto key = mdbxc::serialize_key(resource_id.value(), scratch);
+            mdbx_detail::debit_point_read_bytes(remaining_metadata_bytes, key.iov_len);
             MDBX_dbi dbi{};
             mdbxc::check_mdbx(mdbx_dbi_open(handle, m_manifests.dbi_name().c_str(),
                                            MDBX_DB_DEFAULTS, &dbi), "open manifest read table");
-            mdbxc::SerializeScratch scratch;
-            const auto key = mdbxc::serialize_key(resource_id.value(), scratch);
             MDBX_val value{};
             const auto status = mdbx_get(handle, dbi, &key, &value);
             if(status == MDBX_NOTFOUND) return std::nullopt;
             mdbxc::check_mdbx(status, "read resource manifest");
             if(value.iov_len > max_payload_bytes)
                 throw std::length_error("resource manifest exceeds its byte budget");
+            mdbx_detail::debit_point_read_bytes(remaining_metadata_bytes, value.iov_len);
             const auto bytes = value.iov_len == 0 ? std::string_view{} :
                 std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
             auto manifest = deserialize_manifest(bytes, max_records);
@@ -675,9 +679,11 @@ namespace agent_memory {
         const ResourceId& resource,
         const mdbxc::Transaction& transaction,
         std::size_t max_payload_bytes,
-        std::size_t max_records
+        std::size_t max_records,
+        std::size_t* remaining_metadata_bytes
     ) {
-        return store.m_impl->find_bounded(resource, transaction, max_payload_bytes, max_records);
+        return store.m_impl->find_bounded(
+            resource, transaction, max_payload_bytes, max_records, remaining_metadata_bytes);
     }
 
     bool mdbx_detail::ResourceManifestReadAccess::matches_namespace(

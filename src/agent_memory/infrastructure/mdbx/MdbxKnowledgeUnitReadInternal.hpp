@@ -15,7 +15,8 @@ struct KnowledgeUnitReadAccess final {
     // Checks the mapped payload size before decoding into owning fields.
     [[nodiscard]] static std::optional<KnowledgeUnitEnvelope> find_bounded(
         const MdbxKnowledgeUnitStore& store, KnowledgeUnitId id,
-        const mdbxc::Transaction& transaction, std::size_t max_payload_bytes);
+        const mdbxc::Transaction& transaction, std::size_t max_payload_bytes,
+        std::size_t* remaining_metadata_bytes = nullptr);
 };
 
 } // namespace agent_memory::mdbx_detail

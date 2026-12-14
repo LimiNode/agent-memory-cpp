@@ -7,7 +7,9 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <map>
+#include <limits>
 #include <optional>
+#include <set>
 #include <string_view>
 
 namespace mdbxc {
@@ -69,11 +71,40 @@ struct SelectedPersistentLexicalView final {
 };
 
 struct PersistentLexicalReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxPersistentLexicalIndex& source,
+        const MdbxStorageContext& context,
+        std::string_view table_prefix);
+
     // The operation owns an active read transaction on the calling thread.
     // The returned view owns its data and does not pin the transaction.
     [[nodiscard]] static OwnedPersistentLexicalView capture(
         const MdbxPersistentLexicalIndex& source,
         const mdbxc::Transaction& transaction);
+
+    // Reference generation check against an independently enumerated, complete
+    // publication set from this T0. The caller must bound and validate that set
+    // against canonical population and exact Original source evidence. Empty
+    // means absent/mismatched publication, not successful empty retrieval.
+    // Strict publication requires one persisted row per canonical member,
+    // even though historical compatible replay tolerates identical repeats.
+    // max_payload_bytes is literal and checked before any lexical decode.
+    [[nodiscard]] static std::optional<OwnedPersistentLexicalView> capture_matching_publication(
+        const MdbxPersistentLexicalIndex& source,
+        const mdbxc::Transaction& transaction,
+        const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+        std::size_t max_payload_bytes);
+
+    // Same strict publication rule with B1: one admitted payload decode,
+    // then requested-term construction. There is no full replay first.
+    [[nodiscard]] static std::optional<SelectedPersistentLexicalView>
+    capture_matching_selected_publication(
+        const MdbxPersistentLexicalIndex& source,
+        const mdbxc::Transaction& transaction,
+        const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+        const std::vector<Token>& query_terms,
+        std::size_t max_payload_bytes,
+        std::uint64_t max_postings_constructed = std::numeric_limits<std::uint64_t>::max());
 
     [[nodiscard]] static SelectedPersistentLexicalView capture_selected(
         const MdbxPersistentLexicalIndex& source,
@@ -103,19 +134,63 @@ void require_persistent_read_transaction(
     ITokenizer& tokenizer,
     const PersistentLexicalCandidateOptions& options);
 
+struct ReferenceLexicalScoringLimits final {
+    std::size_t max_query_bytes;
+    std::size_t max_posting_visits;
+    std::uint64_t max_postings_constructed = std::numeric_limits<std::uint64_t>::max();
+};
+
+// Only for a view whose entire ranking population the trusted host has
+// approved. eligible_ids must already be authorized for the exact bindings in
+// that view. No denied row is accumulated and no callback runs in the scorer.
+// The response is private: diagnostics/scores are not safe to release.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_reference_lexical_window(
+    const OwnedPersistentLexicalView& view,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
+
+// Product-reference composition of strict publication matching and B1 scoring.
+// The same admitted query terms restrict construction and drive scoring.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_reference_window(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
+
+// Explicit tokens already admitted by the trusted local product route.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_reference_terms(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected_publication,
+    std::size_t max_lexical_payload_bytes,
+    const std::vector<Token>& terms,
+    const PersistentLexicalCandidateOptions& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    ReferenceLexicalScoringLimits limits);
+
 struct PersistentLexicalAdmissionLimits final {
     std::size_t unit_payload_bytes = 0;
     std::size_t projection_payload_bytes = 0;
     std::size_t manifest_payload_bytes = 0;
     std::size_t manifest_records = 0;
+    std::size_t* remaining_metadata_bytes = nullptr;
 };
 
 // Revalidates one full persistent observation in the supplied operation
 // snapshot. All stores must match the configured canonical DBI prefix and
 // context. The caller must select the lexical index from that same profile.
-// Limits are literal per candidate, before materialization; exceeding one
-// throws ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale. The caller
-// retains the original full version observation and owns the query budget.
+// Limits are literal per candidate, before materialization. The optional
+// remaining metadata budget is shared with the caller across all candidates
+// and other stages. Exceeding any limit throws
+// ProjectionAwareLexicalRetrievalBudgetExceeded, not Stale.
 // Neither admission nor its output proves coverage, authority or CAS bytes.
 [[nodiscard]] RevisionBoundRetrievalResult admit_persistent_lexical_candidate_in_transaction(
     const PersistentLexicalCandidate& candidate,

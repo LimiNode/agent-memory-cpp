@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -454,7 +455,8 @@ LexicalReadFrontier make_frontier(const StoredState& state) {
 mdbx_detail::SelectedPersistentLexicalView materialize_selected(
     const StoredState& state,
     const std::vector<Token>& query_terms,
-    std::size_t payload_bytes
+    std::size_t payload_bytes,
+    std::uint64_t max_postings_constructed = std::numeric_limits<std::uint64_t>::max()
 ) {
     validate_replay_header(state);
     const auto& dictionary = state.token_dictionary;
@@ -501,6 +503,10 @@ mdbx_detail::SelectedPersistentLexicalView materialize_selected(
             const auto slot = term->second;
             if(frequencies[slot]++ == 0) touched.push_back(slot);
         }
+        if(touched.size() > max_postings_constructed - view.work.postings_constructed) {
+            throw ProjectionAwareLexicalRetrievalBudgetExceeded(
+                "selective lexical posting construction exceeds operation budget");
+        }
         if(!touched.empty()) {
             view.units.emplace(unit.unit_id, mdbx_detail::SelectedPersistentLexicalView::Unit{
                 unit.resource_id, unit.resource_generation, unit.unit_revision,
@@ -529,6 +535,27 @@ mdbx_detail::SelectedPersistentLexicalView materialize_selected(
         });
     }
     return view;
+}
+
+bool matches_reference_publication(
+    const StoredState& state,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected
+) {
+    if(state.units.size() != expected.size()) return false;
+    std::set<KnowledgeUnitId> seen;
+    for(const auto& row : state.units) {
+        const auto it = expected.find(row.unit_id);
+        if(it == expected.end() || !seen.insert(row.unit_id).second) return false;
+        const auto& canonical = it->second;
+        if(row.scope_id != canonical.scope_id || row.unit_id != canonical.unit_id ||
+           row.projection_kind != canonical.projection_kind ||
+           row.resource_id != canonical.resource_id ||
+           row.resource_generation != canonical.resource_generation ||
+           row.unit_revision != canonical.unit_revision ||
+           !mdbx_detail::same_projection_version(row.projection_version, canonical.projection_version) ||
+           row.normalized_tokens != canonical.normalized_tokens) return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -584,8 +611,10 @@ public:
         return state;
     }
 
-    StoredState read_state_bounded(MDBX_txn* transaction,
-                                   std::size_t* payload_bytes = nullptr) const {
+    StoredState read_state_bounded(
+        MDBX_txn* transaction,
+        std::size_t* payload_bytes = nullptr,
+        std::size_t operation_limit = std::numeric_limits<std::size_t>::max()) const {
         MDBX_dbi dbi;
         mdbxc::check_mdbx(mdbx_dbi_open(transaction, table.dbi_name().c_str(),
                                        MDBX_DB_DEFAULTS, &dbi),
@@ -594,11 +623,18 @@ public:
         const auto persisted_key = mdbxc::serialize_key(key, scratch);
         MDBX_val value{};
         const auto status = mdbx_get(transaction, dbi, &persisted_key, &value);
-        if(status == MDBX_NOTFOUND) return empty_state(descriptor);
+        if(status == MDBX_NOTFOUND) {
+            if(payload_bytes) *payload_bytes = 0;
+            return empty_state(descriptor);
+        }
         mdbxc::check_mdbx(status, "Failed to retrieve persistent lexical state");
         // Check the mapped value size before decoding or allocating its rows.
         // No view into MDBX escapes this call.
         if(payload_bytes) *payload_bytes = value.iov_len;
+        if(value.iov_len > operation_limit) {
+            throw ProjectionAwareLexicalRetrievalBudgetExceeded(
+                "persistent lexical mapped payload exceeds operation budget");
+        }
         return decode_state({static_cast<const char*>(value.iov_base), value.iov_len});
     }
 
@@ -898,6 +934,51 @@ mdbx_detail::OwnedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess
     auto& impl = *source.m_impl;
     require_persistent_read_transaction(*impl.context, transaction);
     return impl.materialize(impl.read_state_bounded(transaction.handle()));
+}
+
+bool mdbx_detail::PersistentLexicalReadAccess::matches_namespace(
+    const MdbxPersistentLexicalIndex& source,
+    const MdbxStorageContext& context,
+    std::string_view table_prefix
+) {
+    const auto& impl = *source.m_impl;
+    auto* const env = context.connection()->env_handle();
+    return env && impl.context->connection()->env_handle() == env &&
+           impl.table.dbi_name() == table_name(std::string{table_prefix});
+}
+
+std::optional<mdbx_detail::OwnedPersistentLexicalView>
+mdbx_detail::PersistentLexicalReadAccess::capture_matching_publication(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+    std::size_t max_payload_bytes
+) {
+    auto& impl = *source.m_impl;
+    require_persistent_read_transaction(*impl.context, transaction);
+    std::size_t payload_bytes = 0;
+    const auto state = impl.read_state_bounded(transaction.handle(), &payload_bytes,
+                                               max_payload_bytes);
+    if(payload_bytes == 0 || !matches_reference_publication(state, expected)) return std::nullopt;
+    return impl.materialize(state);
+}
+
+std::optional<mdbx_detail::SelectedPersistentLexicalView>
+mdbx_detail::PersistentLexicalReadAccess::capture_matching_selected_publication(
+    const MdbxPersistentLexicalIndex& source,
+    const mdbxc::Transaction& transaction,
+    const std::map<KnowledgeUnitId, FlatLexicalUnitInput>& expected,
+    const std::vector<Token>& query_terms,
+    std::size_t max_payload_bytes,
+    std::uint64_t max_postings_constructed
+) {
+    auto& impl = *source.m_impl;
+    require_persistent_read_transaction(*impl.context, transaction);
+    std::size_t payload_bytes = 0;
+    const auto state = impl.read_state_bounded(transaction.handle(), &payload_bytes,
+                                               max_payload_bytes);
+    if(payload_bytes == 0 || !matches_reference_publication(state, expected)) return std::nullopt;
+    return materialize_selected(state, query_terms, payload_bytes, max_postings_constructed);
 }
 
 mdbx_detail::SelectedPersistentLexicalView mdbx_detail::PersistentLexicalReadAccess::capture_selected(

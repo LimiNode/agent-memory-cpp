@@ -177,9 +177,13 @@ jobs:
           $prefixPath = "$packagePrefix`;$repo/.build/mdbx-containers-prefix`;$repo/.build/mdbx-provider-prefix"
           cmake -S (Join-Path $repo 'packaging/consumers/mdbx-installed') -B $consumerBuild -G Ninja `
             -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefixPath"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed MDBX configure failed' }
           cmake --build $consumerBuild --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Installed MDBX build failed' }
           & (Join-Path $consumerBuild 'agent_memory_mdbx_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'MDBX installed consumer failed' }
+          ctest --test-dir $consumerBuild -R '^agent_memory_kb0_product_bm25_installed_consumer$' --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Product BM25 installed consumer failed' }
 
           # A new process opens the same DB using only relocated public headers and libraries.
           $durableConsumer = Join-Path $consumerBuild 'agent_memory_conversation_durable_installed_consumer'
@@ -194,8 +198,10 @@ jobs:
             cmake -S (Join-Path $repo 'packaging/consumers/mdbx-installed') -B $relocatedBuild -G Ninja `
               -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath"
             if ($LASTEXITCODE -ne 0) { throw 'Relocated MDBX configure failed' }
-            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer --parallel
-            if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation build failed' }
+            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer agent_memory_kb0_product_bm25_installed_consumer --parallel
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated MDBX consumer build failed' }
+            ctest --test-dir $relocatedBuild -R '^agent_memory_kb0_product_bm25_installed_consumer$' --no-tests=error --output-on-failure
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated Product BM25 consumer failed' }
             & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
           } finally {

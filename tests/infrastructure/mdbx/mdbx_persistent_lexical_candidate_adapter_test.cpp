@@ -21,6 +21,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -627,6 +628,44 @@ void test_operation_owned_read(const std::filesystem::path& path) {
             "selective read moved to the new generation instead of using the caller's pin");
     read.commit();
     const auto next = legacy.generate_window(query);
+    auto fresh_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto fresh_view = PersistentLexicalReadAccess::capture(index, fresh_read);
+    fresh_read.commit();
+    class CountingTokenizer final : public ITokenizer {
+    public:
+        TokenizationResult tokenize(std::string_view text,
+                                    const TokenizeOptions& opts) const override {
+            ++calls;
+            return delegate.tokenize(text, opts);
+        }
+        StandardTokenizer delegate;
+        mutable std::size_t calls = 0;
+    } count_tokens;
+    using mdbx_detail::score_authorized_reference_lexical_window;
+    auto strict = bm25;
+    strict.max_candidates = 1;
+    const std::set<KnowledgeUnitId> eligible{KnowledgeUnitId{2}};
+    const auto raw_refused = score_authorized_reference_lexical_window(
+        fresh_view, query, count_tokens, strict, eligible, {query.text.size() - 1, 2});
+    require(raw_refused.completeness == PersistentLexicalCandidateCompleteness::Truncated &&
+                raw_refused.candidates.empty() && count_tokens.calls == 0,
+            "raw-query byte budget must refuse before tokenizer invocation");
+    const auto filtered = score_authorized_reference_lexical_window(
+        fresh_view, query, count_tokens, strict, eligible, {query.text.size(), 2});
+    const auto baseline_hit = std::find_if(next.candidates.begin(), next.candidates.end(),
+        [](const auto& candidate) { return candidate.identity.knowledge_unit_id == KnowledgeUnitId{2}; });
+    require(filtered.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+                filtered.candidates.size() == 1 && baseline_hit != next.candidates.end() &&
+                filtered.candidates.front().identity.knowledge_unit_id == KnowledgeUnitId{2} &&
+                filtered.candidates.front().identity.score == baseline_hit->identity.score &&
+                filtered.examined_postings == 2 && count_tokens.calls == 1,
+            "denied posting consumed the candidate budget or changed authorized corpus statistics");
+    const RetrievalQuery repeated{"alpha alpha", std::nullopt, 1, {}};
+    const auto repeat_refused = score_authorized_reference_lexical_window(
+        fresh_view, repeated, count_tokens, strict, eligible, {repeated.text.size(), 3});
+    require(repeat_refused.completeness == PersistentLexicalCandidateCompleteness::Truncated &&
+                repeat_refused.candidates.empty() && repeat_refused.examined_postings == 2,
+            "aggregate posting budget must charge repeated terms before their next visit");
     const auto from_owned = score_persistent_lexical_window(view, query, tokenizer, bm25);
     require(next.candidates.size() == 2 && from_owned.candidates.size() == 1 &&
                 original.candidates.size() == 1 &&
@@ -779,10 +818,16 @@ void test_selective_materialization(const std::filesystem::path& path) {
         MdbxPersistentLexicalIndex index{config};
         // Insertion order differs from posting order. Units 10 and 30 tie;
         // unit 40 contributes to N and average length but never matches rare.
-        index.upsert(unit(scope, 30, 1, "doc-thirty", {"common", "rare", "common", "rare"}));
-        index.upsert(unit(scope, 10, 1, "doc-ten", {"common", "rare", "common", "rare"}));
-        index.upsert(unit(scope, 20, 1, "doc-twenty", {"common", "background", "common", "background"}));
-        index.upsert(unit(scope, 40, 1, "doc-forty", {"background", "other", "background", "other", "background"}));
+        std::map<KnowledgeUnitId, FlatLexicalUnitInput> publication;
+        for(const auto& row : {
+            unit(scope, 30, 1, "doc-thirty", {"common", "rare", "common", "rare"}),
+            unit(scope, 10, 1, "doc-ten", {"common", "rare", "common", "rare"}),
+            unit(scope, 20, 1, "doc-twenty", {"common", "background", "common", "background"}),
+            unit(scope, 40, 1, "doc-forty", {"background", "other", "background", "other", "background"})
+        }) {
+            publication.emplace(row.unit_id, row);
+            index.upsert(row);
+        }
 
         const auto rare = compare(index, context, "rare", bm25);
         // Independent formula: N=4, DF=2, TF=2, length=4, total length=17.
@@ -848,6 +893,12 @@ void test_selective_materialization(const std::filesystem::path& path) {
                     "selective view omitted decoded work or materialized off-query postings");
         };
         inspect_rare(4, 17, original.size());
+        const auto strict_accepts = [&] {
+            auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            return PersistentLexicalReadAccess::capture_matching_selected_publication(
+                index, read, publication, tokenizer.tokenize("rare").tokens, 16384).has_value();
+        };
+        require(strict_accepts(), "strict B1 refused one row per canonical unit");
 
         const auto off_query_row = [](std::string_view revision,
                                       std::initializer_list<std::string_view> tokens) {
@@ -865,6 +916,7 @@ void test_selective_materialization(const std::filesystem::path& path) {
         raw.insert_or_assign(key, identical);
         inspect_rare(5, 22, identical.size());
         require_same_window(rare, compare(index, context, "rare", bm25));
+        require(!strict_accepts(), "strict B1 accepted a repeated canonical publication");
 
         const auto rejected_by_both = [&](const std::string& bytes, const char* message) {
             raw.insert_or_assign(key, bytes);
