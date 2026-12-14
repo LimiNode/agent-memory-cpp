@@ -33,6 +33,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxCompactGenerationInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxCompactInt8Internal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxPersistentR4Internal.hpp"
     "agent_memory/index/ModernR4RouteInternal.hpp"
     "agent_memory/index/NonlearnedR4BuilderInternal.hpp"
 )
@@ -1310,6 +1311,15 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
     )
     add_test(NAME agent_memory_mdbx_compact_int8_test COMMAND agent_memory_mdbx_compact_int8_test)
+    if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+        add_executable(agent_memory_mdbx_persistent_r4_test infrastructure/mdbx/mdbx_persistent_r4_test.cpp)
+        target_link_libraries(agent_memory_mdbx_persistent_r4_test
+            PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        add_test(NAME agent_memory_mdbx_persistent_r4_test
+            COMMAND "${CMAKE_COMMAND}"
+                -DTEST_BINARY=$<TARGET_FILE:agent_memory_mdbx_persistent_r4_test>
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/run_persistent_r4_processes.cmake")
+    endif()
     target_link_libraries(agent_memory_mdbx_raw_markdown_product_ingestion_test
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
     )

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,11 @@ class MdbxStorageContext;
 namespace mdbx_detail {
 
 using CompactDigest = std::array<std::uint8_t, 32>;
+
+class CompactByteBudgetExceeded final : public std::runtime_error {
+public:
+    CompactByteBudgetExceeded() : std::runtime_error("compact record byte budget exceeded") {}
+};
 
 enum class CompactBlockFamily : std::uint8_t { Route = 1, Membership, CanonicalBinding, DocumentCode };
 
