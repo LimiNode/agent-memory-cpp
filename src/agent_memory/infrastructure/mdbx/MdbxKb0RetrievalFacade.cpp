@@ -3,7 +3,9 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include "MdbxExactIndexGenerationStoreInternal.hpp"
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 #include "MdbxKb0CompactReadInternal.hpp"
+#endif
 #include "MdbxKnowledgeUnitReadInternal.hpp"
 #include "MdbxPersistentLexicalReadInternal.hpp"
 #include "MdbxProjectionReadInternal.hpp"
@@ -55,6 +57,7 @@ bool bounded_dot(const MdbxKb0ExactDotLimits& limits) noexcept {
            limits.score_coordinates <= ceiling.score_coordinates;
 }
 
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 bool bounded_compact(const mdbx_detail::MdbxKb0CompactLimits& limits, std::size_t k) noexcept {
     constexpr mdbx_detail::MdbxKb0CompactLimits ceiling{};
     const auto& route = limits.routing;
@@ -66,6 +69,7 @@ bool bounded_compact(const mdbx_detail::MdbxKb0CompactLimits& limits, std::size_
            route.max_posting_entries <= ceiling.routing.max_posting_entries &&
            limits.persisted_bytes <= ceiling.persisted_bytes && limits.score_code_bytes <= ceiling.score_code_bytes;
 }
+#endif
 
 bool unexpired(std::chrono::steady_clock::time_point deadline) noexcept {
     return std::chrono::steady_clock::now() < deadline;
@@ -197,11 +201,16 @@ struct HybridRequest final {
     DotRequest dot;
 };
 
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 struct CompactRequest final {
     const mdbx_detail::MdbxCompactGeneration& index;
     const mdbx_detail::MdbxKb0TrustedLocalCompactGrant& grant;
     const mdbx_detail::MdbxKb0CompactLimits& limits;
 };
+using ProductRanker = std::variant<Bm25Request, DotRequest, HybridRequest, CompactRequest>;
+#else
+using ProductRanker = std::variant<Bm25Request, DotRequest, HybridRequest>;
+#endif
 
 // Every Dot member is eligible; BM25 can contribute fewer (or zero) ranks.
 // Compare the exact fractions, avoiding floating-point tie drift. The two
@@ -239,7 +248,7 @@ std::optional<std::vector<KnowledgeUnitId>> fuse_reciprocal_ranks(
 MdbxKb0ProductResponse read_current_product(
     const RetrievalQuery& query,
     const ProductReadContext& sources,
-    const std::variant<Bm25Request, DotRequest, HybridRequest, CompactRequest>& ranker,
+    const ProductRanker& ranker,
     const std::vector<MdbxKb0ProductTarget>& targets,
     std::chrono::steady_clock::time_point deadline,
     const MdbxKb0ProductLimits& limits
@@ -257,7 +266,9 @@ MdbxKb0ProductResponse read_current_product(
     const auto* hybrid = std::get_if<HybridRequest>(&ranker);
     const auto* bm25 = hybrid ? &hybrid->bm25 : std::get_if<Bm25Request>(&ranker);
     const auto* dot = hybrid ? &hybrid->dot : std::get_if<DotRequest>(&ranker);
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
     const auto* compact = std::get_if<CompactRequest>(&ranker);
+#endif
     try {
         if((bm25 && !PersistentLexicalReadAccess::matches_namespace(bm25->lexical, context, prefix)) ||
            (dot && !MdbxExactDotReadAccess::matches_namespace(dot->exact, context, prefix, dot->grant.index_name)) ||
@@ -327,8 +338,10 @@ MdbxKb0ProductResponse read_current_product(
         std::map<KnowledgeUnitId, FlatLexicalUnitInput> publication;
         std::map<KnowledgeUnitId, SearchProjection> originals;
         std::map<KnowledgeUnitId, MdbxExactDotExpectedMember> exact_population;
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
         CompactCanonicalPopulation compact_population;
         std::map<KnowledgeUnitId, const KnowledgeUnitEnvelope*> compact_units;
+#endif
         std::set<KnowledgeUnitId> eligible;
         std::size_t remaining_terms = kMaxReferenceTerms;
         for(const auto& unit : census.units) {
@@ -388,12 +401,14 @@ MdbxKb0ProductResponse read_current_product(
                 const auto point = originals.emplace(unit.id, std::move(*original)).first;
                 exact_population.emplace(unit.id, MdbxExactDotExpectedMember{unit, point->second});
             }
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
             if(compact) {
                 if(!compact_population.emplace(unit.id, CompactCanonicalBinding{
                     unit.id, std::move(version), *source.resource_revision}).second)
                     return {ProductStatus::InconsistentSnapshot, {}};
                 compact_units.emplace(unit.id, &unit);
             }
+#endif
         }
         if(eligible.size() != allowed.size()) return {ProductStatus::AuthorityUnavailable, {}};
 
@@ -454,6 +469,7 @@ MdbxKb0ProductResponse read_current_product(
                 for(const auto& hit : ranked.hits) stage_source(hit.unit);
             }
         }
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
         if(compact) {
             if(compact_population.size() != compact->grant.population.documents)
                 return {ProductStatus::InconsistentSnapshot, {}};
@@ -470,6 +486,7 @@ MdbxKb0ProductResponse read_current_product(
                 admitted.push_back(make_current_original_summary(unit, unit.sources.front(), 0.0F));
             }
         }
+#endif
 
         std::optional<RawMarkdownSourcePlan> plan;
         if(!admitted.empty()) {
@@ -508,8 +525,10 @@ MdbxKb0ProductResponse read_current_product(
         return {ProductStatus::BudgetExceeded, {}};
     } catch(const MdbxExactDotReadBudgetExceeded&) {
         return {ProductStatus::BudgetExceeded, {}};
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
     } catch(const CompactGenerationMismatch&) {
         return {ProductStatus::AuthorityUnavailable, {}};
+#endif
     } catch(const std::length_error&) {
         return {ProductStatus::BudgetExceeded, {}};
     } catch(const IndexGenerationError& error) {
@@ -518,8 +537,10 @@ MdbxKb0ProductResponse read_current_product(
         return {ProductStatus::InconsistentSnapshot, {}};
     } catch(const MdbxPersistedMetadataError&) {
         return {ProductStatus::InconsistentSnapshot, {}};
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
     } catch(const std::invalid_argument&) {
         return {compact ? ProductStatus::InconsistentSnapshot : ProductStatus::Unavailable, {}};
+#endif
     } catch(const std::exception&) {
         return {ProductStatus::Unavailable, {}};
     }
@@ -606,6 +627,7 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_hybrid(
         std::min(grant->lexical.valid_until, grant->exact.valid_until), common);
 }
 
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 MdbxKb0ProductResponse mdbx_detail::MdbxKb0CompactReadAccess::retrieve(
     const MdbxKb0RetrievalFacade& facade, const RetrievalQuery& query,
     const MdbxKb0CompactSources& sources, const MdbxKb0TrustedLocalCompactGrant* grant,
@@ -635,6 +657,7 @@ MdbxKb0ProductResponse mdbx_detail::MdbxKb0CompactReadAccess::retrieve(
          sources.manifests, sources.joins, sources.catalog, retriever.m_candidate_hook_for_testing},
         CompactRequest{sources.index, *grant, limits}, grant->targets, grant->valid_until, limits.common);
 }
+#endif
 
 void MdbxKb0RetrievalFacade::set_read_hook_for_testing(std::function<void()> hook) {
     m_retriever.set_read_hook_for_testing(std::move(hook));

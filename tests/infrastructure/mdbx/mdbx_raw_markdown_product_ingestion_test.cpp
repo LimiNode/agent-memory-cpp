@@ -5,7 +5,9 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 #include <agent_memory/infrastructure/mdbx/MdbxKb0CompactReadInternal.hpp>
+#endif
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
@@ -1347,6 +1349,7 @@ void test_product_hybrid(
     expect_hits(run(&grant), {1});
 }
 
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 int test_product_compact_process(int argc, char** argv) try {
     using namespace mdbx_detail;
     using namespace index_detail;
@@ -1544,11 +1547,14 @@ int test_product_compact_process(int argc, char** argv) try {
     std::cerr << error.what() << '\n';
     return 1;
 }
+#endif
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
+#ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
     if(argc > 1) return test_product_compact_process(argc, argv);
+#endif
     const auto database = unique_path("agent_memory_raw_markdown_product_");
     const auto cas = database.parent_path() / (database.stem().string() + "_cas");
     std::error_code error;

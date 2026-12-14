@@ -135,6 +135,8 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     target_sources(agent_memory PRIVATE ${_r4_sources} src/agent_memory/index/SharedInt8ScoringInternal.cpp)
     if(AGENT_MEMORY_ENABLE_MDBX)
         target_sources(agent_memory PRIVATE src/agent_memory/infrastructure/mdbx/MdbxPersistentR4Internal.cpp)
+        set_property(SOURCE src/agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.cpp APPEND
+            PROPERTY COMPILE_DEFINITIONS AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT)
     endif()
     if(MSVC)
         set_property(SOURCE ${_r4_sources} APPEND PROPERTY COMPILE_OPTIONS /fp:strict)

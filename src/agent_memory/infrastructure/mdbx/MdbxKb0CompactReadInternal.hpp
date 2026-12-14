@@ -2,6 +2,10 @@
 #ifndef AGENT_MEMORY_HEADER_INFRASTRUCTURE_MDBX_MDBX_KB0_COMPACT_READ_INTERNAL_HPP_INCLUDED
 #define AGENT_MEMORY_HEADER_INFRASTRUCTURE_MDBX_MDBX_KB0_COMPACT_READ_INTERNAL_HPP_INCLUDED
 
+#ifndef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
+#error "Product Compact reference requires the private MDBX research build"
+#endif
+
 #include "MdbxKb0RetrievalFacade.hpp"
 #include "MdbxPersistentR4Internal.hpp"
 
@@ -17,8 +21,9 @@ struct MdbxKb0CompactSources final {
 };
 
 // The trusted local host approves the actual DBI, exact selector ID and seal,
-// complete descriptor (including its transform/routing identity), FP32 query,
-// and immutable policy decision through T1. It separately accepts influence
+// descriptor with its model/recipe labels and routing digest, FP32 query, and
+// immutable policy decision through T1. This is not an independent attestation
+// of the embedding transform that produced the vectors. The host accepts influence
 // of the full routing population on rank and bounded-work outcomes.
 struct MdbxKb0TrustedLocalCompactGrant final {
     std::string authenticated_subject;

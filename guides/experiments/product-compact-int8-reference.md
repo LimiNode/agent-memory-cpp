@@ -3,6 +3,9 @@
 This reference asks whether the durable Modern R4 INT8 path can use the same
 source release checks as Product BM25, Exact Dot and Hybrid. It does not
 qualify a default layout, a release API, or the quality of the router.
+The private Product Compact reference is built only with MDBX and
+`AGENT_MEMORY_BUILD_RESEARCH_TESTS=ON`. The ordinary MDBX build does not depend
+on the R4 builder or router.
 
 The local preflight (`4d1e5cb5`) composes Product Hybrid #816 (`3ed03186`)
 and the persistent INT8 reference #813 (`b6379f42`), including the typed
@@ -14,8 +17,9 @@ proposal to merge either dependency base into `main` as a unit.
 
 - The host approves the exact compact DBI, selector generation ID and seal,
   descriptor, FP32 query bytes, requested K and typed source targets. The descriptor binds
-  scope, model, recipe and the routing/transform identity within the specific
-  direct-INT8 384D profile. A second generation with a byte-identical profile
+  scope, model and recipe labels, and the routing digest within the specific
+  direct-INT8 384D profile; it does not independently attest which embedding
+  transform produced the vectors. A second generation with a byte-identical profile
   does not inherit approval. A different environment with the same DBI, ID
   and profile but a different sealed payload also does not inherit approval.
   The seal digest comes from the same T0 open that verifies the selector and
