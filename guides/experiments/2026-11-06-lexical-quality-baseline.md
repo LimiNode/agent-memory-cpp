@@ -98,7 +98,8 @@ collection and hurts another. No policy change is justified.
 The separate #535 body-only regression uses its own k1=1.5 and
 delta=1, includes repeated terms and F reducing to classic: 44 comparisons.
 The [control test](../../tools/lexical-research/test_selected_lexical_screen.py)
-also checks four manual aggregates and twelve negative mutations.
+also checks four manual aggregates and 24 negative mutations, including
+altered provenance, duplicate keys and type-confused receipt fields.
 For the manually judged technical fixture, run 12 queries over nine
 Original title/body rows, **not** the complete role set above. N/DF include
 private rows, with eligibility per query. All four policies get Recall@5
@@ -108,19 +109,21 @@ or out-of-scope hits. No freshness conclusion. In total: (8+225+1401) × 4
 
 ### Measured walker time
 
-MinGW 15.2 Release, Windows, shared host, one sample per ArguAna query per
-walker and policy, rotating order. Milliseconds p50 / p95 / p99 across
+MinGW 15.2 and Visual Studio 2022 Release, Windows, shared host. One
+sample per ArguAna query per walker and policy on `ee43a150`. Policy
+positions rotate but first walker is fixed per policy in these full runs
+(see crossover below). Milliseconds p50 / p95 / p99 across
 different queries, **not** a stability claim. Both walkers made 753750934
 posting visits per policy (repeated query tokens included). The F timings
 also include a linear pass checking the borrowed split, outside this visit
 count. Candidate materialization, validation and sorting are included.
 
-| Policy | TAAT ms | DAAT ms |
-| --- | ---: | ---: |
-| BM25 | 453.90 / 919.86 / 1270.71 | 79.12 / 144.78 / 193.71 |
-| BM25+ | 445.10 / 903.97 / 1296.65 | 77.67 / 143.81 / 195.81 |
-| BM25L | 444.31 / 916.43 / 1248.55 | 78.33 / 143.84 / 197.87 |
-| BM25F | 635.58 / 1285.16 / 1738.38 | 107.40 / 198.75 / 269.19 |
+| Policy | MinGW TAAT | MinGW DAAT | MSVC TAAT | MSVC DAAT |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 446.71 / 918.20 / 1327.65 | 79.64 / 144.54 / 201.49 | 511.22 / 1085.97 / 1473.73 | 79.32 / 143.34 / 188.94 |
+| BM25+ | 441.75 / 908.75 / 1325.77 | 77.23 / 141.92 / 199.47 | 514.05 / 1064.16 / 1407.75 | 81.79 / 146.92 / 201.45 |
+| BM25L | 437.34 / 910.20 / 1363.08 | 77.64 / 142.61 / 200.41 | 515.17 / 1097.83 / 1427.26 | 81.29 / 150.21 / 201.47 |
+| BM25F | 623.86 / 1295.68 / 1829.52 | 105.98 / 198.30 / 269.86 | 768.47 / 1581.76 / 2126.02 | 117.58 / 212.67 / 278.35 |
 
 The result favors investigating DAAT on this workload, not switching
 the installed walker. Before that, compare the complete bounded Product
@@ -146,9 +149,12 @@ python -B tools/lexical-research/compare_selected_lexical.py --work DIR --binary
 
 The last command checks the saved inputs, files and metrics **without**
 running the binary again. Keep its original receipt and executable.
-The MinGW producer preceded the `--manual` switch; its manual control
-was executed and replayed separately. Verify that historical receipt
-without the switch. New runs can include all four collections at once.
+Both full runs used `--manual`. Replaying an older producer with a
+different verifier additionally requires `--producer-sha256 HEX`, where
+HEX is the **original complete receipt** digest from the published
+record, not the hash of the verifier. The recorded full runs used
+`executed.json` in place of `result.json`. New runs at `deafc901` or later
+already counterbalance the order and log the first walker.
 
 ### Walker order control (fixed before the paired run)
 
@@ -166,3 +172,30 @@ saved top-100 rows as the original full run, and 128 first positions per
 walker **per formula**. Compare medians by position, not a pooled p99.
 This is a post-hoc order sensitivity control on known data. It cannot
 establish cold-cache, live authorization or end-to-end performance.
+
+### Crossover results
+
+Each cell gives **TAAT / DAAT** in milliseconds, medians on the same
+128 unique requests. T first = TAAT ran first; D first = DAAT ran first.
+No extra quality queries. Both builds passed all 1024 comparisons each.
+
+| Policy | MinGW T first | MinGW D first | MSVC T first | MSVC D first |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 431.59 / 77.04 | 434.41 / 75.57 | 436.97 / 76.57 | 460.20 / 76.01 |
+| BM25+ | 436.04 / 74.77 | 433.01 / 75.56 | 458.21 / 77.57 | 470.65 / 78.24 |
+| BM25L | 419.29 / 76.00 | 433.31 / 77.32 | 457.67 / 75.72 | 441.41 / 76.06 |
+| BM25F | 598.78 / 101.16 | 632.46 / 104.32 | 686.67 / 112.89 | 681.47 / 112.49 |
+
+Changing the first walker did not reverse the median ordering. This
+does not isolate cache effects or scheduler contention. Run the
+[crossover](../../tools/lexical-research/check_selected_walker_order.py)
+with a fresh PAIR directory, the instrumented binary (NEW_EXE) and
+the corresponding complete baseline receipt and digest (HEX):
+
+```text
+python -B tools/lexical-research/check_selected_walker_order.py --work PAIR --binary NEW_EXE --source SOURCE --input-reader READER --baseline DIR/result.json --producer-sha256 HEX
+```
+
+Repeat with `--verify` to validate the saved files and order without
+retiming. Compare timings by first position, never as 256 independent
+queries.

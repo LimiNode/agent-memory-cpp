@@ -1,0 +1,789 @@
+{
+  "profile": "selected-lexical-policies-1",
+  "status": "RESEARCH_ONLY",
+  "scope": "Windows, shared host. Exhaustive private TAAT/DAAT over selected lists, not Product, MDBX or CAS timing. No default change.",
+  "base": "f311eb2d187def6b64be119ad253bbcb8a539314",
+  "mdbx_containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5",
+  "full": {
+    "revision": "ee43a150b28dee209032e9570aeed445cc3a3aac",
+    "source_sha256": {
+      "src/agent_memory/infrastructure/mdbx/MdbxPersistentLexicalCandidateAdapter.cpp": "f6091008fbc3947f0eaac0e47ae36e6924439c6fb27db3e6648d6bffc4ac4aab",
+      "src/agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp": "23ccf474086d1a2eaf5627ba77b767afaecafb63d6f3c09c68a7b9ebbabe43ef",
+      "tests/infrastructure/mdbx/mdbx_persistent_lexical_candidate_adapter_test.cpp": "606ff9fb2e89b1c569d9be2680282c8a1660d706b94f6b57bbdcba77dd2b7caa",
+      "tools/lexical-research/selected_lexical_screen.cpp": "b7cb4dd19d67b1e765cd8a5020414572628094f3692c88354da1ee8c01806244",
+      "tools/lexical-research/compare_selected_lexical.py": "87e718f222cd87903c54d9511a3b3059dadfd3ff3587f74b41ce09ca2628ab5b",
+      "tools/lexical-research/test_selected_lexical_screen.py": "1f99340b212218b4578c4424f6c8d60fb5c56e8f23c22b9e5e9152667dbe4470",
+      "tests/CMakeLists.txt": "4f9bdfc288193fa2d95536eb6527f1be0e814f7dc286a68662fc5f2f7b10edea"
+    },
+    "parameters": {
+      "k1": 1.2,
+      "b": 0.75,
+      "plus_delta": 1,
+      "l_delta": 0.5,
+      "title": 2,
+      "body": 1,
+      "tie": "ascending numeric ordinal",
+      "oracle": {
+        "k1": 1.5,
+        "delta": 1,
+        "comparisons": 44
+      }
+    },
+    "paired_outputs_per_build": 6628,
+    "first_walker": "fixed by policy parity; not balanced",
+    "time_percentiles": [
+      50,
+      95,
+      99
+    ]
+  },
+  "input_reader": {
+    "revision": "ebe525a3f64fae03f45ccc1c87d37dac08a4fe87",
+    "path": "tools/agent-memory-bench/r4_screen_inputs.py",
+    "lf_sha256": "6efb0473967e7873fead20b0d74b2e603bc90767b2e4d20abc81d3734fd79b8b"
+  },
+  "python_numpy_scipy_pyarrow": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)] 2.4.6 1.17.1 26.0.0",
+  "crossover_and_full_replay": {
+    "protocol_revision": "4ef7381a7e205bb3abf5e7e44ab00d117488f9a8",
+    "revision": "deafc901823581e4686e28c173331d7dd8c41818",
+    "source_sha256": {
+      "src/agent_memory/infrastructure/mdbx/MdbxPersistentLexicalCandidateAdapter.cpp": "f6091008fbc3947f0eaac0e47ae36e6924439c6fb27db3e6648d6bffc4ac4aab",
+      "src/agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp": "23ccf474086d1a2eaf5627ba77b767afaecafb63d6f3c09c68a7b9ebbabe43ef",
+      "tests/infrastructure/mdbx/mdbx_persistent_lexical_candidate_adapter_test.cpp": "606ff9fb2e89b1c569d9be2680282c8a1660d706b94f6b57bbdcba77dd2b7caa",
+      "tools/lexical-research/selected_lexical_screen.cpp": "d54ba6312ace768a43c2f7c41cbfdf645bbbc78fb9da2e48bde64562cc1e16b9",
+      "tools/lexical-research/compare_selected_lexical.py": "dd435cd0e905f720628375befc881a9d0bfc69315bf9d582107e784d774cbbd5",
+      "tools/lexical-research/test_selected_lexical_screen.py": "9d9b0725663613bb3df942d2b2e015478d87e001842a3b13c8951f6a9a10d3de",
+      "tests/CMakeLists.txt": "4f9bdfc288193fa2d95536eb6527f1be0e814f7dc286a68662fc5f2f7b10edea",
+      "tools/lexical-research/check_selected_walker_order.py": "0d2dd67196577aaf115a9ba8d58098c9408045b1dc92bde45ea091824b3bde16"
+    },
+    "scope": "ArguAna ordinals floor((2i+1)*1401/256), i=0..127; repeat each four-query block in place. T=TAAT first, D=DAAT first; entries [TAAT, DAAT] in us.",
+    "unique_queries": 128,
+    "samples_per_first_per_policy": 128,
+    "paired_outputs_per_build": 1024,
+    "local_ctest_per_build": 9,
+    "negative_controls_per_build": 24
+  },
+  "common_quality_and_work": {
+    "arg": {
+      "documents": 8674,
+      "empty_ordinals_1": [
+        7736
+      ],
+      "judged_with_positive": 1401,
+      "queries": 1401,
+      "arms": {
+        "bm25": {
+          "fp64_mean_ndcg10": 0.45846823971695405,
+          "fp64_top100_position_changes": 12,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.7380442541042113,
+          "matched_posting_visits": 753750934,
+          "max_score_error_over_max_1_score": 0.00000240815295492908,
+          "ndcg10": 0.4584682397169541,
+          "recall10": 0.7380442541042113,
+          "worst_ndcg_drop_vs_bm25": 0
+        },
+        "bm25_plus": {
+          "fp64_mean_ndcg10": 0.4112257895769145,
+          "fp64_top100_position_changes": 2,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.675231977159172,
+          "matched_posting_visits": 753750934,
+          "max_score_error_over_max_1_score": 0.0000024880070968582473,
+          "ndcg10": 0.4112257895769145,
+          "recall10": 0.675231977159172,
+          "worst_ndcg_drop_vs_bm25": 0.6989700043360187
+        },
+        "bm25f": {
+          "fp64_mean_ndcg10": 0.45195145181753665,
+          "fp64_top100_position_changes": 12,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.728051391862955,
+          "matched_posting_visits": 753750934,
+          "max_score_error_over_max_1_score": 0.0000021318700873064844,
+          "ndcg10": 0.4519514518175368,
+          "recall10": 0.728051391862955,
+          "worst_ndcg_drop_vs_bm25": 0.5
+        },
+        "bm25l": {
+          "fp64_mean_ndcg10": 0.4199480012959753,
+          "fp64_top100_position_changes": 8,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.6859386152748037,
+          "matched_posting_visits": 753750934,
+          "max_score_error_over_max_1_score": 0.0000018035941610736606,
+          "ndcg10": 0.41994800129597515,
+          "recall10": 0.6859386152748037,
+          "worst_ndcg_drop_vs_bm25": 0.6845351232142712
+        }
+      }
+    },
+    "cran": {
+      "documents": 1400,
+      "empty_ordinals_1": [
+        471,
+        995
+      ],
+      "judged_with_positive": 225,
+      "queries": 225,
+      "arms": {
+        "bm25": {
+          "fp64_mean_ndcg10": 0.4047388961867269,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.8311111111111111,
+          "matched_posting_visits": 1779928,
+          "max_score_error_over_max_1_score": 2.8050300822221185e-7,
+          "ndcg10": 0.4047388961867269,
+          "recall10": 0.37570302272546874,
+          "worst_ndcg_drop_vs_bm25": 0
+        },
+        "bm25_plus": {
+          "fp64_mean_ndcg10": 0.3786426885718119,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.8222222222222222,
+          "matched_posting_visits": 1779928,
+          "max_score_error_over_max_1_score": 2.9427023596074935e-7,
+          "ndcg10": 0.37864268857181216,
+          "recall10": 0.35595218324655914,
+          "worst_ndcg_drop_vs_bm25": 0.3000849877981735
+        },
+        "bm25f": {
+          "fp64_mean_ndcg10": 0.41734729633870443,
+          "fp64_top100_position_changes": 2,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.8533333333333334,
+          "matched_posting_visits": 1779928,
+          "max_score_error_over_max_1_score": 2.8725806033614804e-7,
+          "ndcg10": 0.4173472963387042,
+          "recall10": 0.3918373161734876,
+          "worst_ndcg_drop_vs_bm25": 0.23463936301137822
+        },
+        "bm25l": {
+          "fp64_mean_ndcg10": 0.3838903966352263,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 0.8222222222222222,
+          "matched_posting_visits": 1779928,
+          "max_score_error_over_max_1_score": 2.5826626266568996e-7,
+          "ndcg10": 0.3838903966352263,
+          "recall10": 0.35861125257229504,
+          "worst_ndcg_drop_vs_bm25": 0.23463936301137822
+        }
+      }
+    },
+    "tech": {
+      "documents": 8,
+      "empty_ordinals_1": [],
+      "judged_with_positive": 7,
+      "queries": 8,
+      "arms": {
+        "bm25": {
+          "fp64_mean_ndcg10": 0.9124075438906488,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 1,
+          "matched_posting_visits": 39,
+          "max_score_error_over_max_1_score": 1.4595304209016282e-7,
+          "ndcg10": 0.9124075438906488,
+          "recall10": 0.9285714285714286,
+          "worst_ndcg_drop_vs_bm25": 0
+        },
+        "bm25_plus": {
+          "fp64_mean_ndcg10": 0.9124075438906488,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 1,
+          "matched_posting_visits": 39,
+          "max_score_error_over_max_1_score": 6.551425893684831e-8,
+          "ndcg10": 0.9124075438906488,
+          "recall10": 0.9285714285714286,
+          "worst_ndcg_drop_vs_bm25": 0
+        },
+        "bm25f": {
+          "fp64_mean_ndcg10": 0.9124075438906488,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 1,
+          "matched_posting_visits": 39,
+          "max_score_error_over_max_1_score": 6.547536325967728e-8,
+          "ndcg10": 0.9124075438906488,
+          "recall10": 0.9285714285714286,
+          "worst_ndcg_drop_vs_bm25": 0
+        },
+        "bm25l": {
+          "fp64_mean_ndcg10": 0.9124075438906488,
+          "fp64_top100_position_changes": 0,
+          "fp64_top10_position_changes": 0,
+          "fp64_top10_set_changes": 0,
+          "hit10": 1,
+          "matched_posting_visits": 39,
+          "max_score_error_over_max_1_score": 6.039261033729234e-8,
+          "ndcg10": 0.9124075438906488,
+          "recall10": 0.9285714285714286,
+          "worst_ndcg_drop_vs_bm25": 0
+        }
+      }
+    },
+    "manual": {
+      "documents": 9,
+      "fixture_sha256": "e012ca1c4964714ab5c29794d8a5bfdbbc32bb0997dce2dc0a4f204d89f6f4ce",
+      "queries": 12,
+      "scope": "synthetic Original title/body only; manual qrels; not Product",
+      "arms": {
+        "bm25": {
+          "freshness_status": "NOT_IMPLEMENTED_FRESHNESS_CONFORMANCE",
+          "mean_ndcg_at_5": 0.969593514712996,
+          "mean_recall_at_5": 0.9285714285714286,
+          "measured_query_count": 7,
+          "no_answer_violations": 0,
+          "permitted_irrelevant_hits": 0,
+          "quality_status": "MEASURED_WITHOUT_ACCESS_VIOLATION",
+          "scope_leak_violations": 0,
+          "stale_hit_status": "NOT_EVALUATED",
+          "tail_claim": "not measured; no p99 or stability claim"
+        },
+        "bm25_plus": {
+          "freshness_status": "NOT_IMPLEMENTED_FRESHNESS_CONFORMANCE",
+          "mean_ndcg_at_5": 0.969593514712996,
+          "mean_recall_at_5": 0.9285714285714286,
+          "measured_query_count": 7,
+          "no_answer_violations": 0,
+          "permitted_irrelevant_hits": 0,
+          "quality_status": "MEASURED_WITHOUT_ACCESS_VIOLATION",
+          "scope_leak_violations": 0,
+          "stale_hit_status": "NOT_EVALUATED",
+          "tail_claim": "not measured; no p99 or stability claim"
+        },
+        "bm25f": {
+          "freshness_status": "NOT_IMPLEMENTED_FRESHNESS_CONFORMANCE",
+          "mean_ndcg_at_5": 0.969593514712996,
+          "mean_recall_at_5": 0.9285714285714286,
+          "measured_query_count": 7,
+          "no_answer_violations": 0,
+          "permitted_irrelevant_hits": 0,
+          "quality_status": "MEASURED_WITHOUT_ACCESS_VIOLATION",
+          "scope_leak_violations": 0,
+          "stale_hit_status": "NOT_EVALUATED",
+          "tail_claim": "not measured; no p99 or stability claim"
+        },
+        "bm25l": {
+          "freshness_status": "NOT_IMPLEMENTED_FRESHNESS_CONFORMANCE",
+          "mean_ndcg_at_5": 0.969593514712996,
+          "mean_recall_at_5": 0.9285714285714286,
+          "measured_query_count": 7,
+          "no_answer_violations": 0,
+          "permitted_irrelevant_hits": 0,
+          "quality_status": "MEASURED_WITHOUT_ACCESS_VIOLATION",
+          "scope_leak_violations": 0,
+          "stale_hit_status": "NOT_EVALUATED",
+          "tail_claim": "not measured; no p99 or stability claim"
+        }
+      }
+    }
+  },
+  "mingw": {
+    "build": "MinGW 15.2 Release",
+    "full": {
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-selected-lexical-guards-gnu-v1",
+      "binary_sha256": "952f69d2ceaa4bb7c9a77400f28d378c77d2f3711ff34483ee26abb94259a918",
+      "files_sha256": {
+        "arg.input": "ec440b2e9aa6de52c4d2a04732c53b5763676ffb149690b13aba4ed6ae64f974",
+        "arg.log": "5d29ba2cc69c1368909b98dcc14dd9c9bc8b4acaed539206fcfae014a50575d5",
+        "arg.rows": "fabbbfb4a62b78a504725fd8b359baef77152152f8c5b6a82109e864f0c4df8f",
+        "arg.words": "f9e5f0fbf110bf28ca6e167b54a487beb852c7649c3490b7c80abc8e39aee7e8",
+        "chunk_level.input": "99b3911d989b5a5d4af95c3213b19770800f3266feae19129afb22ea54cfc136",
+        "chunk_level.log": "edc83d8a295bde475e7fa3adbf8695d0bf881579201ed3bba6e6e1536b060f6f",
+        "chunk_level.rows": "ab75addd4d74331cbf288ae954e1b318d585dcc8f97b05def4a85c6c4e96c50e",
+        "chunk_level.words": "b59f1a7fba45638ba7525e7720be0bd2b579aefaf216355aad1d6ea9a837e8a7",
+        "cran.input": "cd6fbc912791d60490cf13ad21b48883c8a1bb7f773e81052fab114a4545c41c",
+        "cran.log": "f59cd5f5c2b9c120b5523fb7998674e14ed3db81ee80a999f25b884309459312",
+        "cran.rows": "06a73aeda8e0651cdba8c2078747f886c944743e369d1b623a9ef8274729e30f",
+        "cran.words": "205c16bac995cc1357dbd26f9f0f1c82d86f9287ac8274afdb666735957ca635",
+        "executed.json": "b030b6563e810cca59967b622eb7694ff85fc29af9633706ba5f65710feab523",
+        "manual.input": "dc267f72d47bbe314e42ac1841a913bb431d90e861f8737aeb66200b8fa14c54",
+        "manual.log": "8577afb97f336f24ca9f0a30b6df2347d383e08161d31665a948094dce21293f",
+        "manual.rows": "7c71a9531fcb5b87ad6c469d2526f8278ce964c5faf194ca71b7c6296aabddb8",
+        "manual.words": "47e72f2837bfdc016cc4803943ff9a70e6220aaf8cbdde604e147f1e4e85c571",
+        "mixed_diagnostic.input": "46e3c53b8a7f4cf0ca40bb47c1cd21927a679b2e5fb32b5cda6ce3bc04e4e901",
+        "mixed_diagnostic.log": "20ce25065cee65450431a12e8c65b1ac0dba187cc6ec13fdf72bd89d470e0e60",
+        "mixed_diagnostic.rows": "1a4f268ae8b6ab3b864eead629577c5a225a41301c3216a5562fed3674d3530f",
+        "mixed_diagnostic.words": "5d554ba9ab0672e8a40cd41f2925f30242907354ef4e7a4d69d7421dec94a8a0",
+        "replay.json": "3943fa9750e9b27d0576408f520a133ac05cf20aa2a80a6bcbc3024986eec67e",
+        "resource_level.input": "92799bcc471be49af0daa531f152471f7efc2dc971c1688ccf7bdc38c219dfe1",
+        "resource_level.log": "96b4d7d714f4019d2c0408bc1bcb58ff13c7cfbb7849af9b020c2e1acb6d71bc",
+        "resource_level.rows": "97fe9e59f2febefd0eb55f97a72c2a8bec77f00fbd8557a2a4a3b68bea122f46",
+        "resource_level.words": "4418f4d1f7529f28f20ac19dadbb1823ad7fa316b68ba61e8389f686cc8251f6",
+        "tech.input": "3f4a6d41164e4c6fc178a91ef55f9a6586a76b39b23dc45d88ad09014c64d5e6",
+        "tech.log": "11b848ed2910ca99fa41f8d32fd248ed14d3c509feb82818b239b115601750c3",
+        "tech.rows": "dc1ca989bff1229f2c9c8a4327fb58f1bba27f49ce96969b4f2ea61dcca26030",
+        "tech.words": "224eeceadcb6b7fe5046e2d582fc3b048fd82a3f09ad988a148ab9af76aeccdf",
+        "verified-pinned.json": "294f5d9c22a8b4550fb22774197c1abd2c74e07bc2417ffeedbd757afbd21879"
+      },
+      "timings": {
+        "arg": {
+          "bm25": {
+            "taat_us": [
+              446714,
+              918201.2,
+              1327646.9
+            ],
+            "daat_us": [
+              79638.1,
+              144537.3,
+              201491.8
+            ]
+          },
+          "bm25_plus": {
+            "taat_us": [
+              441750.9,
+              908754,
+              1325770.9
+            ],
+            "daat_us": [
+              77227.6,
+              141923.4,
+              199468.5
+            ]
+          },
+          "bm25f": {
+            "taat_us": [
+              623860.1,
+              1295683.9,
+              1829516.8
+            ],
+            "daat_us": [
+              105978,
+              198296.8,
+              269864
+            ]
+          },
+          "bm25l": {
+            "taat_us": [
+              437338.5,
+              910201.6,
+              1363080.6
+            ],
+            "daat_us": [
+              77642.3,
+              142607.7,
+              200411
+            ]
+          }
+        },
+        "cran": {
+          "bm25": {
+            "taat_us": [
+              5492.3,
+              10835.27999999999,
+              14092.903999999988
+            ],
+            "daat_us": [
+              1768.9,
+              2934.659999999999,
+              3938.351999999998
+            ]
+          },
+          "bm25_plus": {
+            "taat_us": [
+              5295.3,
+              10208.939999999999,
+              13143.175999999985
+            ],
+            "daat_us": [
+              1717.7,
+              2832.8599999999997,
+              3828.7119999999995
+            ]
+          },
+          "bm25f": {
+            "taat_us": [
+              7498.9,
+              14768.68,
+              18908.891999999974
+            ],
+            "daat_us": [
+              3174.4,
+              5218.999999999998,
+              6396.947999999996
+            ]
+          },
+          "bm25l": {
+            "taat_us": [
+              5668.7,
+              10351.46,
+              13487.779999999986
+            ],
+            "daat_us": [
+              1768.1,
+              3035.1399999999994,
+              3765.151999999998
+            ]
+          }
+        },
+        "tech": {
+          "bm25": {
+            "taat_us": [
+              4.8,
+              43.09499999999997,
+              58.85899999999998
+            ],
+            "daat_us": [
+              2.25,
+              9.184999999999995,
+              11.676999999999998
+            ]
+          },
+          "bm25_plus": {
+            "taat_us": [
+              4.85,
+              9.964999999999998,
+              11.113
+            ],
+            "daat_us": [
+              2.5,
+              5.265,
+              5.293
+            ]
+          },
+          "bm25f": {
+            "taat_us": [
+              4.85,
+              16.544999999999995,
+              19.148999999999997
+            ],
+            "daat_us": [
+              2.8,
+              6.984999999999997,
+              8.356999999999998
+            ]
+          },
+          "bm25l": {
+            "taat_us": [
+              4.8,
+              8.669999999999998,
+              9.733999999999998
+            ],
+            "daat_us": [
+              2.3,
+              3.7549999999999994,
+              3.9509999999999996
+            ]
+          }
+        }
+      }
+    },
+    "crossover": {
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-selected-lexical-order-gnu-v1",
+      "binary_sha256": "583ec782422ce6c71bb020e58932678dd2096352ef1ae2ba0e23fdccddfb3171",
+      "baseline_sha256": "b030b6563e810cca59967b622eb7694ff85fc29af9633706ba5f65710feab523",
+      "files_sha256": {
+        "paired.input": "8886c72904749d15ef42a917e3774a72cb9e8414469bc2ada702124424d16d50",
+        "paired.json": "1457a3d60f617f86afce95350d0804a5c30a19b87ff04e42907efc1feabc6b97",
+        "paired.log": "4d43ed79edebb86d48cbb52b36a116f839add81302c14b64444b0336a5543002",
+        "paired.rows": "0a41a12812237bd9d8ea306c3da9051dfed787ade2a56c950e5d4f8801d8332a",
+        "paired.words": "0d44ae4310d50e4b05b192d95ef57f171b9a4c6e0d52a0881ede8f5b6e11e39f"
+      },
+      "median_taat_daat_us_by_first": {
+        "bm25": {
+          "D": [
+            434414.55,
+            75567.4
+          ],
+          "T": [
+            431587.6,
+            77040.9
+          ]
+        },
+        "bm25_plus": {
+          "D": [
+            433006.4,
+            75556.8
+          ],
+          "T": [
+            436040.35,
+            74767.95
+          ]
+        },
+        "bm25f": {
+          "D": [
+            632457.25,
+            104322.15
+          ],
+          "T": [
+            598783.4,
+            101156.95
+          ]
+        },
+        "bm25l": {
+          "D": [
+            433314.6,
+            77321.35
+          ],
+          "T": [
+            419285.45,
+            76004.4
+          ]
+        }
+      }
+    }
+  },
+  "msvc": {
+    "build": "Visual Studio 2022 Release",
+    "full": {
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-selected-lexical-guards-msvc-v1",
+      "binary_sha256": "254d37d8a489fc17de1b35e34be71eae5d571f2f869d653988cdefbe8c76856c",
+      "files_sha256": {
+        "arg.input": "ec440b2e9aa6de52c4d2a04732c53b5763676ffb149690b13aba4ed6ae64f974",
+        "arg.log": "5d29ba2cc69c1368909b98dcc14dd9c9bc8b4acaed539206fcfae014a50575d5",
+        "arg.rows": "929f05163772715781079cfc35b482204f23cc3add4348f453b0a3eec0e2ebf2",
+        "arg.words": "f9e5f0fbf110bf28ca6e167b54a487beb852c7649c3490b7c80abc8e39aee7e8",
+        "chunk_level.input": "99b3911d989b5a5d4af95c3213b19770800f3266feae19129afb22ea54cfc136",
+        "chunk_level.log": "edc83d8a295bde475e7fa3adbf8695d0bf881579201ed3bba6e6e1536b060f6f",
+        "chunk_level.rows": "b6610bfdf520a1147f86f605976fa089e74a4cb8185f0b0cd90ab9245a521ec8",
+        "chunk_level.words": "b59f1a7fba45638ba7525e7720be0bd2b579aefaf216355aad1d6ea9a837e8a7",
+        "cran.input": "cd6fbc912791d60490cf13ad21b48883c8a1bb7f773e81052fab114a4545c41c",
+        "cran.log": "f59cd5f5c2b9c120b5523fb7998674e14ed3db81ee80a999f25b884309459312",
+        "cran.rows": "94e59ffc112df35a59de6bd5978d41bc0fa88dd231f398458cc75449eea0282e",
+        "cran.words": "205c16bac995cc1357dbd26f9f0f1c82d86f9287ac8274afdb666735957ca635",
+        "executed.json": "071e481f45d72ebbea3a9947426ee491b068a64f6ccc42499a78d8c20aef398d",
+        "manual.input": "dc267f72d47bbe314e42ac1841a913bb431d90e861f8737aeb66200b8fa14c54",
+        "manual.log": "8577afb97f336f24ca9f0a30b6df2347d383e08161d31665a948094dce21293f",
+        "manual.rows": "8a20b3f2353ae31dce43d1598f5a9c03a778851eaa57353de14d270b7f09028b",
+        "manual.words": "47e72f2837bfdc016cc4803943ff9a70e6220aaf8cbdde604e147f1e4e85c571",
+        "mixed_diagnostic.input": "46e3c53b8a7f4cf0ca40bb47c1cd21927a679b2e5fb32b5cda6ce3bc04e4e901",
+        "mixed_diagnostic.log": "20ce25065cee65450431a12e8c65b1ac0dba187cc6ec13fdf72bd89d470e0e60",
+        "mixed_diagnostic.rows": "f235b1c782a4392e854f63ad211ed687954a293db33d756cb0cd92da3e7031a5",
+        "mixed_diagnostic.words": "5d554ba9ab0672e8a40cd41f2925f30242907354ef4e7a4d69d7421dec94a8a0",
+        "replay.json": "6ee0c2a021f5bd17aa1f4c048de03e270d7613feef734aff4a0e70a679b4268d",
+        "resource_level.input": "92799bcc471be49af0daa531f152471f7efc2dc971c1688ccf7bdc38c219dfe1",
+        "resource_level.log": "96b4d7d714f4019d2c0408bc1bcb58ff13c7cfbb7849af9b020c2e1acb6d71bc",
+        "resource_level.rows": "fa4e082488c19433eba1f756ec7c7decf26924bc82f067e8ce4447987534e099",
+        "resource_level.words": "4418f4d1f7529f28f20ac19dadbb1823ad7fa316b68ba61e8389f686cc8251f6",
+        "tech.input": "3f4a6d41164e4c6fc178a91ef55f9a6586a76b39b23dc45d88ad09014c64d5e6",
+        "tech.log": "11b848ed2910ca99fa41f8d32fd248ed14d3c509feb82818b239b115601750c3",
+        "tech.rows": "c16febbf0d4a75c17888a6535f721c02595f4b8b2574ab58cef95ef856cdf954",
+        "tech.words": "224eeceadcb6b7fe5046e2d582fc3b048fd82a3f09ad988a148ab9af76aeccdf",
+        "verified-pinned.json": "eb96c514d29ee57fdf5579bbf94fb2fb78a775d6f9b170f24c920a6a5dfd6270"
+      },
+      "timings": {
+        "arg": {
+          "bm25": {
+            "taat_us": [
+              511223.6,
+              1085971.7,
+              1473734.9
+            ],
+            "daat_us": [
+              79320.9,
+              143335.3,
+              188941.7
+            ]
+          },
+          "bm25_plus": {
+            "taat_us": [
+              514052.2,
+              1064157.3,
+              1407747.4
+            ],
+            "daat_us": [
+              81792.6,
+              146923.7,
+              201454.4
+            ]
+          },
+          "bm25f": {
+            "taat_us": [
+              768472.4,
+              1581759.7,
+              2126023.9
+            ],
+            "daat_us": [
+              117580.5,
+              212672.1,
+              278352.7
+            ]
+          },
+          "bm25l": {
+            "taat_us": [
+              515174.4,
+              1097827,
+              1427255.5
+            ],
+            "daat_us": [
+              81293.2,
+              150213,
+              201465.6
+            ]
+          }
+        },
+        "cran": {
+          "bm25": {
+            "taat_us": [
+              7039.5,
+              15146.399999999989,
+              17795.235999999997
+            ],
+            "daat_us": [
+              2363.5,
+              4779.279999999998,
+              6537.351999999995
+            ]
+          },
+          "bm25_plus": {
+            "taat_us": [
+              6857.8,
+              13510.439999999995,
+              17741.424
+            ],
+            "daat_us": [
+              2413.6,
+              4479.38,
+              5132.028
+            ]
+          },
+          "bm25f": {
+            "taat_us": [
+              11358.2,
+              23421.979999999996,
+              31821.835999999996
+            ],
+            "daat_us": [
+              4760.7,
+              7706.759999999999,
+              9636.855999999998
+            ]
+          },
+          "bm25l": {
+            "taat_us": [
+              7018.6,
+              14603.419999999984,
+              20159.224
+            ],
+            "daat_us": [
+              2425.7,
+              4742.0999999999985,
+              6266.607999999999
+            ]
+          }
+        },
+        "tech": {
+          "bm25": {
+            "taat_us": [
+              4.95,
+              47.43999999999997,
+              65.24799999999999
+            ],
+            "daat_us": [
+              2.15,
+              6.2049999999999965,
+              7.8009999999999975
+            ]
+          },
+          "bm25_plus": {
+            "taat_us": [
+              4.85,
+              10.314999999999998,
+              11.742999999999999
+            ],
+            "daat_us": [
+              2.3499999999999996,
+              9.199999999999998,
+              10.879999999999999
+            ]
+          },
+          "bm25f": {
+            "taat_us": [
+              5.05,
+              9.319999999999997,
+              10.663999999999998
+            ],
+            "daat_us": [
+              2.8,
+              5.159999999999998,
+              5.831999999999999
+            ]
+          },
+          "bm25l": {
+            "taat_us": [
+              4.9,
+              9.079999999999998,
+              10.536
+            ],
+            "daat_us": [
+              2.1500000000000004,
+              4.199999999999999,
+              4.76
+            ]
+          }
+        }
+      }
+    },
+    "crossover": {
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-selected-lexical-order-msvc-v1",
+      "binary_sha256": "82ed21e86d6167f0a8b78da7b7542eaa760aaacebca4c80e9dfd409e01d99d5f",
+      "baseline_sha256": "071e481f45d72ebbea3a9947426ee491b068a64f6ccc42499a78d8c20aef398d",
+      "files_sha256": {
+        "paired.input": "8886c72904749d15ef42a917e3774a72cb9e8414469bc2ada702124424d16d50",
+        "paired.json": "d7248c3954141b35ac8cae157daaf82d273bc5c25b6288beb456524c8ff9fee1",
+        "paired.log": "4d43ed79edebb86d48cbb52b36a116f839add81302c14b64444b0336a5543002",
+        "paired.rows": "735a392d77ce8f7b73890336960eb9d537e4e0ccf8f214a7308dfd413a1ce06f",
+        "paired.words": "0d44ae4310d50e4b05b192d95ef57f171b9a4c6e0d52a0881ede8f5b6e11e39f"
+      },
+      "median_taat_daat_us_by_first": {
+        "bm25": {
+          "D": [
+            460200.30000000005,
+            76011.4
+          ],
+          "T": [
+            436969.6,
+            76565.65
+          ]
+        },
+        "bm25_plus": {
+          "D": [
+            470647.69999999995,
+            78237.54999999999
+          ],
+          "T": [
+            458207.65,
+            77571.20000000001
+          ]
+        },
+        "bm25f": {
+          "D": [
+            681474.55,
+            112485.45
+          ],
+          "T": [
+            686667.05,
+            112886.70000000001
+          ]
+        },
+        "bm25l": {
+          "D": [
+            441408.69999999995,
+            76058.25
+          ],
+          "T": [
+            457667.19999999995,
+            75716.4
+          ]
+        }
+      }
+    }
+  }
+}

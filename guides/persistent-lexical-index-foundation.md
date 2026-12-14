@@ -449,6 +449,66 @@ admission without changing the legacy/public path. Per-candidate admission
 does not prove query-wide coverage, host authority or verified source bytes;
 the coordinator still owns the total operation budget.
 
+### Shared-policy experiment (2026-12-14)
+
+All four formulas are current release **work**, not installed options.
+The private [matched screen](experiments/2026-11-06-lexical-quality-baseline.md#selected-postings-and-four-policies-2026-12-14)
+uses one selected union posting list per term and one snapshot of N,
+unit lengths, collection length and DF. Scoring and traversal are
+orthogonal. The parameter choices below identify one experiment, not
+universal conventions for methods with the same name.
+
+For a matched query term set `I=log1p((N-df+0.5)/(df+0.5))`,
+`c=tf/(1-b+b*length/mean_length)` and `S(c)=(k1+1)*c/(k1+c)`.
+Each occurrence contributes separately, in query order. Unmatched terms
+contribute **zero**, including for the two delta variants.
+
+| Policy | Positive posting contribution | Additional input |
+| --- | --- | --- |
+| BM25 | I × S(c) | existing FP32 primitive |
+| BM25+ | I × (S(c) + delta) | finite nonnegative delta |
+| BM25L | I × S(c + delta) | finite nonnegative delta |
+| BM25F control | I × S(2 × c_title + c_body) | authenticated field split required before Product use |
+
+The classic implementation keeps its FP32 log and operation order
+(algebraic formula above, no change to tiny-IDF behavior). The others
+evaluate contributions in binary64, then narrow once to FP32 before
+accumulation. Only finite positive candidates survive. Ties use the
+numeric unit ID. The scoring primitive is not a tokenizer or a source of
+authorization. Both private walkers require prevalidated, bounded inputs;
+the extra split is borrowed only during the call.
+
+The optional two-field experiment consumes Original SearchProjection
+**title and body only**. Build the field split before flattening. Bind
+the exact field/role schema, analyzer and weights to a separately
+reviewed descriptor. Do not recover fields by comparing token strings
+after flattening or by assigning every token to body. The control stores
+only title length and nonzero title TF plus their collection length and
+derives the body by checked subtraction. DF is **union DF** (a term
+present in both roles counts once). Per-role averages include all N,
+including rows with no terms in that role. A zero TF in one role adds
+zero without division. Normalize before summing and saturate once.
+
+In this internal view the owner supplies the exact field mapping.
+The scorer checks descriptor, epoch and sequence, aggregate TF/length,
+and projection version and resource generation of scored postings.
+These checks do **not** authenticate a self-consistent forged split or
+independently account for unselected field rows. The full title metadata
+walk is charged in timing, not counted as posting visits. Before a
+persisted profile, require independent replay from typed originals,
+a role-specific schema/version with exact length and frequency totals,
+and atomic update/erase/rebuild of union and per-field state, including
+ordinal coverage and dedicated work limits. Headings, symbols, tags and
+code are separate possible roles, not implicit body. Derived summaries
+and N-ary role values require their own authorized publication, space
+and freshness checks. Never combine identities solely by field name.
+
+WAND and Block-Max WAND are optional execution optimizations, not
+scoring policies. A safe bound depends on the precise formula, parameters,
+role schema and weights, statistics epoch, multiplicity, rounding and
+tie rule. Refuse mismatched evidence or recompute exhaustively within
+budget. Do not inherit a classic BM25 block bound for another scorer.
+
 ## Implementation sequence
 
 1. Freeze dependency-free identity/value contracts and a read-frontier test
