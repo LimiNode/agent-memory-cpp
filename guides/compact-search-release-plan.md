@@ -320,19 +320,24 @@ to install the probes, adopt a new on-disk format or merge a synthetic base.
   fail if the activation or live owner changes, and keep the dependency
   pin until independent acceptance. A scope-local callback is an alternative
   only if it cannot leak a reader. Activation is not a publication fence.
-- **Sparse integrity.** Start with [eight-way copy-on-write proofs](https://github.com/LimiNode/agent-memory-cpp/pull/825),
-  keep 32-way and flat controls for dense runs. At 1M live two-layer
-  slots, spread 128 / 5,000 required 312,864 / 6,995,904 metadata bytes
-  vs 72,000,168 flat; full scan instead read 82,286,016 vs 74,322,744
-  at 32-way. Interior edits wrote 4,227–4,515 logical KV bytes, not
-  the favorable 2,355 B right-edge case. Start with **both** 4,096 puts
+- **Sparse integrity.** Prototype [eight-way copy-on-write proofs](https://github.com/LimiNode/agent-memory-cpp/pull/825)
+  with **two rows per leaf**. At 1M live slots and two layers, staged
+  size fell from 340 to 252 MiB vs single-row leaves. Spread 128 / 5000
+  cost 333,384 / 7,811,520 B **including** fetched neighbours and proofs,
+  vs 333,600 / 7,805,904 B. Interior edits wrote 4,173–4,533 logical KV
+  bytes. Keep single-row, flat, 32-way and 64-row scan controls. Test
+  the target workload and writer tail again; this is a private synthetic
+  probe, not a schema decision. Start with **both** 4,096 puts
   and 512 KiB per stage. Certify outside the final writer; fence the
   cut-over against all relevant intervening changes. Bound builder RSS,
   outstanding versions, backpressure and safe reclamation before Product.
 - **Population.** [T0/T1 audit](https://github.com/LimiNode/agent-memory-cpp/pull/826):
   all old root identities survived three in-scope additions across the
   tested sizes. Even eleven DBI stamps changed for imports in another
-  scope. Neither test proves completeness. Require an independent scoped
+  scope. Neither test proves completeness. The strict 128-row cap is
+  physical: 62 Chunks occupied 127 rows; one more even outside that
+  scope took it to 129 and forced refusal. This is a fixture limit,
+  not a capacity guarantee. Require an independent scoped
   publication sequence and authenticated ordered canonical membership,
   matched derived coverage and an unbroken delta chain. Any writer gap
   requires full census or refusal. Keep strict CAS before K. A future
