@@ -21,7 +21,7 @@ python tools/compact-generation-probe/audit.py .artifacts/compact-proof-1m-v2
 ```
 
 The parent must exist; use a fresh output directory. Commands above
-refer to the initial run. For current paths and caps see the v3 receipt. Smoke: replace 1m
+refer to the initial run. See the receipt for v3–v5. Smoke: replace 1m
 with smoke (8192 live slots). No user database argument. Each run removes
 only its own scratch database. The original retained local 1M measurements.csv
 SHA-256 is `42175b3782f42e84907fa477656371c855e6154a0c7c9a306f3c764c6bd366da`.
@@ -159,7 +159,51 @@ field is a checksum for reads, peak logical KV for stage, count exceeding
 the 512 KiB ceiling for chunks, and ordinal for the three interior
 operations. The chunks n column is a transaction count.
 
-This keeps eight-way proofs as the first sparse candidate. The builder
-still holds a full level of digest references and the certification
-pass still scans all blocks. The writer cap does not solve builder memory,
-unbounded versions or old-reader retention. No persisted-format decision.
+## Streamed proof construction and key order (2026-12-14 UTC)
+
+The v3 writer cap did **not** bound the builder: a single digest level
+still needed 36,000,036 B per 1M layer. The staged builder now emits each
+parent after its last child, retaining one partially filled page per
+level. Full certification walks the authenticated shape without making
+a million-element ordinal vector. It remains O(N) **once per initial
+build**, not on an ordinary sparse read or a fenced one-slot mutation.
+
+Streaming alone regressed space. With the old level-first keys (v4,
+`6dbcf913`, also selectable with `--level-keys`) the 8/32 files after
+stage grew to 584056832 / 631242752 B. The 1M run stopped at 128 with
+`MDBX_MAP_FULL`; the incomplete CSV is deliberately rejected. Do not
+estimate the last two arms from this run. V5 still uses the **same**
+1500 MiB map, chunks and logical block identities. Within an epoch and
+layer, keys sort by exclusive subtree end, then level and index. Ties
+place parents after children, including the short right edge. Selector
+schema changes from 1 to 2; neither the private physical keys nor an
+approval can be exchanged between layouts.
+
+| Fanout | Partial pages B | Batches | Peak KV B | File after stage B | Max stage writer ms | Full writer / certify / activate ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| flat | 36000036 | 494 | 36000068 | 327155712 | 314.02 | 4687 / 4156 / 0.91 |
+| 8 | 1872 | 614 | 524285 | 356515840 | 56.94 | 5386 / 5158 / 4.75 |
+| 32 | 4572 | 578 | 524283 | 351272960 | 97.52 | 4629 / 4399 / 0.82 |
+| 128 | 11448 | 573 | 524285 | 384827392 | 211.93 | 4518 / 4273 / 0.86 |
+| 512 | 37008 | 581 | 524266 | 335544320 | 45.32 | 4361 / 4209 / 0.90 |
+
+The `postorder_space` checksum (or `digest_space` with level keys) is
+the peak **sum of capacities of simultaneous digest buffers**, not RSS,
+stack, keys, row buffers or MDBX memory. For fanout 8 it is six 288-byte
+pages and one 144-byte root. Logical bytes/read counts stay as above.
+Median v5 two-layer spread-128 / spread-5000 / scan times in ms:
+flat 394.80 / 415.48 / 3704.76, 8-way 4.55 / 106.56 / 4741.62, 32-way
+5.23 / 116.23 / 3950.99. The case for 8-way sparse and 32-way as a dense
+control stands, **not** for a universal default. Writer limits still do
+not bound elapsed time, retained versions or reclamation under readers.
+
+The auditor independently reconstructs both initial roots level by
+level, all batch boundaries via closing ordinal ranges, and each read
+checksum from the generator (cross-layout agreement alone missed a
+shared zero). All five smoke and three completed 1M v4 selectors equal
+v5 except for the first four layout bytes. Both v5 sizes passed the
+full matrix. Reproduce in new project-local directories per the
+[receipt](compact-authenticated-pages.receipt.json); run
+[ten in-memory mutations](../../tools/compact-generation-probe/test_audit.py)
+with `python -B tools/compact-generation-probe/test_audit.py WORKSPACE/smoke`.
+The Python oracle deliberately spends full-level memory off the data path.

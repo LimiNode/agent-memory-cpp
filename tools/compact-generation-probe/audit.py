@@ -93,7 +93,7 @@ def streamed_batches(cap, fan):
     return batches, peak, oversize, height, scratch
 
 
-def reference_roots(cap, fans):
+def reference_roots(cap, fans, layout):
     # Reconstruct the old level-at-a-time layout from the generator,
     # independent of MDBX, the streamed builder and its readback routine.
     def words(*values):
@@ -103,7 +103,7 @@ def reference_roots(cap, fans):
         key = words(42, 17, 1, 1, 2 if level else 1, layer, level, slot)
         return words(1) + hashlib.sha256(key + block).digest()
 
-    roots = {f: words(1, 42, 17, cap, f, 1) for f in fans}
+    roots = {f: words(layout, 42, 17, cap, f, 1) for f in fans}
     for l, width in enumerate((96, 64)):
         leaves = bytearray()
         for ordinal in range(cap):
@@ -123,6 +123,22 @@ def reference_roots(cap, fans):
                                     for offset in range(0, len(children), stride))
             roots[fan] += children
     return roots
+
+
+def trace_checksums(traces):
+    # Compose the generator's affine recurrence once per row width. Check
+    # the last byte independently even if every layout reports the same lie.
+    result = {}
+    for layer, width in enumerate((96, 64)):
+        mul, add = 1, 0
+        for _ in range(width):
+            mul = (1664525 * mul) & 0xffffffff
+            add = (1664525 * add + 1013904223) & 0xffffffff
+        seed = (layer + 1) * 0x9e3779b9 ^ (1 << 26)
+        for (n, local), ids in traces.items():
+            total = sum((((seed ^ i) * mul + add) >> 24) & 255 for i in ids)
+            result[n, layer + 1, local] = total + result.get((n, layer, local), 0)
+    return result
 
 
 def audit(path):
@@ -145,11 +161,13 @@ def audit(path):
         traces[count, local] = ids
     layouts = {int(r["fanout"]) for r in rows if r["op"] == "post_edit"}
     require(not layouts or layouts == {cap, 8, 32, 128, 512}, "mixed staging protocols")
-    streamed = {int(r["fanout"]) for r in rows if r["op"] == "digest_space"}
+    layout = 2 if any(r["op"] == "postorder_space" for r in rows) else 1
+    memory_op = "postorder_space" if layout == 2 else "digest_space"
+    streamed = {int(r["fanout"]) for r in rows if r["op"] == memory_op}
     selectors = {int(p.name[9:]) for p in path.glob("selector-*")}
     require(streamed == selectors and (not streamed or streamed == layouts), "mixed builders")
     if streamed:
-        for fan, expected_root in reference_roots(cap, streamed).items():
+        for fan, expected_root in reference_roots(cap, streamed, layout).items():
             require((path / f"selector-{fan}").read_bytes() == expected_root, "root mismatch")
     samples = {}
     for row in rows:
@@ -158,16 +176,15 @@ def audit(path):
         require(all(math.isfinite(float(row[k])) and float(row[k]) >= 0 for k in ("writer_ms", "ms")) and
                 0 <= float(row["writer_ms"]) <= float(row["ms"]) and int(row["file_bytes"]) > 0, "time or file")
         samples[key] = row
-    checksums = {}
+    checksums = trace_checksums(traces)
 
     def check(key, meta=0, payload=0, reads=0, writes=0, size=0):
         require(key in samples, f"missing {key}")
         row = samples.pop(key)
         actual = tuple(int(row[x]) for x in ("metadata", "payload", "reads", "writes", "write_bytes"))
         require(actual == (meta, payload, reads, writes, size), f"{key}: {actual}")
-        sig = key[2:5]
         if key[1] == "read":
-            require(checksums.setdefault(sig, row["checksum"]) == row["checksum"], "checksum")
+            require(checksums[key[2:5]] == int(row["checksum"]), "checksum")
         return row
 
     print("fanout,n,layers,local,batch,metadata,payload,reads,median_ms")
@@ -179,7 +196,7 @@ def audit(path):
         if (fan, "post_edit", *args) in samples:
             if streamed:
                 batches, peak, over, height, memory = streamed_batches(cap, fan)
-                space = check((fan, "digest_space", height, 2, 0, 1, 0))
+                space = check((fan, memory_op, height, 2, 0, 1, 0))
                 require(int(space["checksum"]) == memory, "digest allocation")
             else:
                 batches, peak, over = stage_shape(cap, fan)

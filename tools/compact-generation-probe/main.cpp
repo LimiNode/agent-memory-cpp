@@ -75,7 +75,7 @@ Ref decode(View data, Id slot, Id latest) {
 }
 
 struct Shape {
-    Id capacity, fanout, incarnation = 42, profile = 17;
+    Id capacity, fanout, incarnation = 42, profile = 17, layout = 2;
     Id count(Id level) const {
         Id n = capacity;
         for(Id i = 0; i < level; ++i) n = (n + fanout - 1) / fanout;
@@ -95,10 +95,24 @@ struct Shape {
     }
     // Generation is NOT in the immutable block identity. The physical block
     // epoch is retained on reuse. Every edge authenticates epoch and hash.
-    Bytes key(Id epoch, Id layer, Id level, Id index) const {
+    Bytes identity(Id epoch, Id layer, Id level, Id index) const {
         Bytes k;
         k.reserve(32);
         for(Id n : {incarnation, profile, Id{1}, epoch, level ? Id{2} : Id{1}, layer, level, index})
+            append(k, n);
+        return k;
+    }
+    // Same physical address space, alternate key ordering for append locality.
+    // The logical hash still binds the original family, level and index.
+    Bytes key(Id epoch, Id layer, Id level, Id index) const {
+        if(layout == 1) return identity(epoch, layer, level, index);
+        require(layout == 2 && level <= height(), "invalid layout or depth");
+        std::uint64_t end = std::uint64_t(index) + 1;
+        for(Id i = 0; i < level && end < capacity; ++i) end *= fanout;
+        Bytes k;
+        k.reserve(32);
+        for(Id n : {incarnation, profile, layout, epoch, layer,
+                    static_cast<Id>(std::min<std::uint64_t>(capacity, end)), level, index})
             append(k, n);
         return k;
     }
@@ -108,7 +122,7 @@ struct Seal {
     std::array<Ref, layers> roots{};
     Bytes encode_root(const Shape& shape) const {
         Bytes out;
-        for(Id n : {Id{1}, shape.incarnation, shape.profile, shape.capacity, shape.fanout, generation}) append(out, n);
+        for(Id n : {shape.layout, shape.incarnation, shape.profile, shape.capacity, shape.fanout, generation}) append(out, n);
         for(const auto& ref : roots) encode(out, ref);
         return out;
     }
@@ -193,7 +207,7 @@ View verified(const Tx& tx, const Shape& s, Id layer, Id level, Id slot, const R
     const auto value = tx.get(k);
     require(value.size == s.width(layer, level, slot), "bad page width");
     w.read(level != 0, value.size);
-    require(hash(k, value) == ref.digest, "block digest mismatch");
+    require(hash(s.identity(ref.epoch, layer, level, slot), value) == ref.digest, "block digest mismatch");
     return value;
 }
 
@@ -315,7 +329,7 @@ Stage stage(Env& db, const Shape& s) {
         bytes += size;
         ++records;
         require(bytes <= limit && (bytes <= stage_limit || records == 1) && records <= count_limit, "stage cap");
-        return {1, hash(key, view(data))};
+        return {1, hash(s.identity(1, layer, level, index), view(data))};
     };
     for(Id l = 0; l < layers; ++l) {
         staged.root.roots[l] = build(build, l, depth, 0, 0);
@@ -375,7 +389,7 @@ Ref revise(Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
     }
     const auto key = s.key(epoch, layer, level, index);
     w.write(tx, key, next);
-    return {epoch, hash(key, view(next))};
+    return {epoch, hash(s.identity(epoch, layer, level, index), view(next))};
 }
 
 // Fence every committed change to this dedicated DBI, including an
@@ -468,6 +482,9 @@ void controls() {
         forged.roots[1].digest.back() ^= 1;
         refuses([&] { activate(db, s, forged, fresh, w); }, "unverified root accepted");
         auto different = s;
+        different.layout = 1;
+        refuses([&] { activate(db, different, base, fresh, w); }, "different layout accepted");
+        different = s;
         different.profile++;
         refuses([&] { activate(db, different, base, fresh, w); }, "different profile accepted");
         activate(db, s, base, fresh, w, false);
@@ -567,7 +584,7 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
     const auto built = elapsed(start);
     emit(out, s, "stage", s.capacity, layers, false, true, 0, staged.write, built,
          size(), staged.longest_writer_ms, staged.peak_kv);
-    emit(out, s, "digest_space", s.height(), layers, false, true, 0, {}, 0, size(), 0, staged.digest_space);
+    emit(out, s, s.layout == 1 ? "digest_space" : "postorder_space", s.height(), layers, false, true, 0, {}, 0, size(), 0, staged.digest_space);
     const auto selector = staged.root.encode_root(s);
     std::ofstream root_file(path / ("selector-" + std::to_string(s.fanout)), std::ios::binary);
     root_file.write(reinterpret_cast<const char*>(selector.data()), static_cast<std::streamsize>(selector.size()));
@@ -672,8 +689,9 @@ int main(int argc, char** argv) try {
         controls();
         return 0;
     }
-    require(argc == 3 && (std::string(argv[1]) == "1m" || std::string(argv[1]) == "smoke"),
-            "usage: compact_generation_probe controls | {smoke|1m} NEW_OUTPUT_DIR");
+    require((argc == 3 || (argc == 4 && std::string(argv[3]) == "--level-keys")) &&
+            (std::string(argv[1]) == "1m" || std::string(argv[1]) == "smoke"),
+            "usage: compact_generation_probe controls | {smoke|1m} NEW_OUTPUT_DIR [--level-keys]");
     const auto path = std::filesystem::path(argv[2]);
     require(std::filesystem::create_directory(path), "output directory must be new");
     std::ofstream out(path / "measurements.csv");
@@ -682,7 +700,9 @@ int main(int argc, char** argv) try {
     const Id capacity = std::string(argv[1]) == "1m" ? maximum : 8193;
     for(Id fan : {capacity, Id{8}, Id{32}, Id{128}, Id{512}}) {
         std::cout << "fanout " << fan << std::endl;
-        bench(path, Shape{capacity, fan}, out);
+        Shape s{capacity, fan};
+        if(argc == 4) s.layout = 1;
+        bench(path, s, out);
     }
     return 0;
 } catch(const std::exception& e) {

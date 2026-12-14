@@ -48,5 +48,99 @@
     ".build/s-compact-directory/compact_generation_probe.exe": "2565c8801d286a5ca2b7c2e56a23318f4417a270d85194c527288971ff50a627",
     ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "b3111ca95e167a8a60cf0e32e58d51b0e8ee0bb6782e39b35db0a1fabd7fc0d8",
     ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "a59b7e111ca6270a6bbae7e95894f6466a94d72b4fafcca7327672f3563fcabf"
+  },
+  "streamed": {
+    "v4": {
+      "status": "SMOKE_PASS_1M_PARTIAL_MDBX_MAP_FULL_AT_128",
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-directory-v4",
+      "revision": "6dbcf913414f6abe76521f00621756e468ce1588",
+      "files": {
+        "tools/compact-generation-probe/main.cpp": "ea723be4908b80a53ecf01412fae0de195b1918a214c8d72ad4e2f5f46b56f6e",
+        "tools/compact-generation-probe/audit.py": "fe67c705670d2ba16c7e00708acd3daf1d646fe33cc0895c36a1eff6c3ef7885"
+      },
+      "binaries": {
+        ".build/s-compact-directory/compact_generation_probe.exe": "0520f8458baf772dab331d7f63d6dff2f0b5e575150f6e8417677530dc73e6c5",
+        ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "f572e458a7306218874fc821063efd6d9fa605abd46e5b9f5a7bfc80fb7a6eb0",
+        ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "f6e415ddb663e96c74b10bd327c444b518477e960f91bdd55c4c08c68ae8e7b7"
+      },
+      "artifacts_sha256": {
+        "1m/ids-128-local": "5baabbd3c07eede0d0032e188aa0f2678a03e3f89bb8ff95196167dee0bfc922",
+        "1m/ids-128-spread": "310690bbe042081740bfa72f1349f86205739b1078f9f36a37c50a27fd2db386",
+        "1m/ids-5000-local": "5a4542acaaf8381d9afb5ea301d13c1c4642dc958739a298d58a0d8f02c1f38e",
+        "1m/ids-5000-spread": "6244b2ae1dcccefffe1f1811bfb937036abadbff0556b000c301ae6bac20941f",
+        "1m/measurements.csv": "b15ed517b48c3f9d3baa24d496dbf3e75a1fdb42025aa688465c2b042fad4cfb",
+        "1m/selector-1000001": "a172994c2faf08820ad8e9b61973be1a7eed91ba43aabc6175669d8a14864eae",
+        "1m/selector-32": "268a53ebf44a51ab4ee4207722f4708796f8583323bb5fae808883f934c553a5",
+        "1m/selector-8": "31897dfef345716370cdb78e7d377a28d32e96cc64c8e451ec18f609a9fb3ef6",
+        "smoke/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+        "smoke/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+        "smoke/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+        "smoke/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+        "smoke/measurements.csv": "45d83d8e665569a9629c84909d4fb46673fe19b6743035f7079f3a8409f7d0b3",
+        "smoke/selector-128": "ee7d863c6cf2f50d6c8ba4a04f4c93c41a41100175b7b01c6e89893bc4860fa9",
+        "smoke/selector-32": "707224722c35d126b18561d865593329a0088824d0421f2e6e6aafab1ff8ab3d",
+        "smoke/selector-512": "24822d7e88e451c4a6da734ecb41070a15f01dfe0162a98223907da6631a2836",
+        "smoke/selector-8": "26c32c9db679efd9f9a1fb8137e1f31509b7b7a6849259d3aa920352666865f8",
+        "smoke/selector-8193": "b66b94259a583f46ab25d641a0a5f6d503beacb35f72fef89a218bd08f0cb80b"
+      }
+    },
+    "v5": {
+      "status": "EXECUTED_MECHANISM_ONLY",
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-directory-v5",
+      "commands": [
+        "compact_generation_probe controls",
+        "compact_generation_probe {smoke|1m} WORKSPACE/{smoke|1m}",
+        "python tools/compact-generation-probe/audit.py WORKSPACE/{smoke|1m}",
+        "compact_generation_probe smoke WORKSPACE/level --level-keys",
+        "python -B tools/compact-generation-probe/audit.py WORKSPACE/level",
+        "python -B tools/compact-generation-probe/test_audit.py WORKSPACE/smoke"
+      ],
+      "map_mib": 1500,
+      "compiler": "MinGW Release for measurements; CTest also MSVC Debug and Release",
+      "checks": "Recomputed v2 and v3 counts and checksums; v4 smoke verified, v4 partial rejected; v5 smoke, level and 1m counts, checksums and selectors verified. 10/10 mutations rejected.",
+      "source_sha256": {
+        "tools/compact-generation-probe/main.cpp": "bb1e9be80094f1b342501f1f27d60d4d3c8d2b1d085787587a61340777f8e39b",
+        "tools/compact-generation-probe/audit.py": "ccc32ede1442fed532e52b160dececc87c326ef5377891e4cb647cda0c0de967",
+        "tools/compact-generation-probe/CMakeLists.txt": "8abfeb4fc41a5f7791430bdafc73129b9841c0568e9865c5e43ece580fdc3db3",
+        "tools/compact-generation-probe/test_audit.py": "8072b28dd475af0b7a7ce0bab93b1b030523a6f5a25bee793be63da1a1603c0a"
+      },
+      "executables_sha256": {
+        ".build/s-compact-directory/compact_generation_probe.exe": "01b5ddbe67f060b6ac655062c64c4aaa16e349cd9360c6f57a224587d0d08797",
+        ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "6649b7633e40adc2496293fc68f116c7528868df78d23a585baafde4175125e9",
+        ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "9f1a287b307e7c453fae373b01e5f6588ef496d702e7f1c98866a08e040c0679"
+      },
+      "artifacts_sha256": {
+        "1m/ids-128-local": "5baabbd3c07eede0d0032e188aa0f2678a03e3f89bb8ff95196167dee0bfc922",
+        "1m/ids-128-spread": "310690bbe042081740bfa72f1349f86205739b1078f9f36a37c50a27fd2db386",
+        "1m/ids-5000-local": "5a4542acaaf8381d9afb5ea301d13c1c4642dc958739a298d58a0d8f02c1f38e",
+        "1m/ids-5000-spread": "6244b2ae1dcccefffe1f1811bfb937036abadbff0556b000c301ae6bac20941f",
+        "1m/measurements.csv": "f1141c86f7dbd204b6552545ce7d46b5e9c2f0a543f72e99c3fa5b04f04a6d4a",
+        "1m/selector-1000001": "9d6f2cef53de4dc87f8c90334dbf4a90788a286734d36e92822823a91ed7eab2",
+        "1m/selector-128": "6a51f7617f9033835164cd4af45b66929876e3d791216c61ec400c4d825ee3f9",
+        "1m/selector-32": "56dd027b5b446251d8d5da462af2a6dc6675ef5b66bac0b24a280f78cab66fcb",
+        "1m/selector-512": "3b9c5205f5e42d107aa3a72964156b392aa0c048db4e2ead9555b78e950d8d2e",
+        "1m/selector-8": "7461b0d0be042a9ea150ea874f49d96283ee705bd26aaa88b392f917f78ab090",
+        "level/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+        "level/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+        "level/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+        "level/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+        "level/measurements.csv": "804cce61fb127eb6cb24d57f56aa831baa59f27645508c626a4a1d1749c29df8",
+        "level/selector-128": "ee7d863c6cf2f50d6c8ba4a04f4c93c41a41100175b7b01c6e89893bc4860fa9",
+        "level/selector-32": "707224722c35d126b18561d865593329a0088824d0421f2e6e6aafab1ff8ab3d",
+        "level/selector-512": "24822d7e88e451c4a6da734ecb41070a15f01dfe0162a98223907da6631a2836",
+        "level/selector-8": "26c32c9db679efd9f9a1fb8137e1f31509b7b7a6849259d3aa920352666865f8",
+        "level/selector-8193": "b66b94259a583f46ab25d641a0a5f6d503beacb35f72fef89a218bd08f0cb80b",
+        "smoke/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+        "smoke/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+        "smoke/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+        "smoke/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+        "smoke/measurements.csv": "b0feae8ff67330563ab9f0ce2ec2a6333c07c5954961daae640a1af05e75a2b1",
+        "smoke/selector-128": "497e0abf6a91107c92068a25b19f42135a0ff62af45546ad61426c383600a930",
+        "smoke/selector-32": "f0169c730cfc36554400d8c2d47113b75bb9be2b29de362b6db766b6854e66c2",
+        "smoke/selector-512": "630cf83ddcb199d8440c9836456ac968d91f5c6af3b227140357f29ca7b47563",
+        "smoke/selector-8": "8af8f06bca97da107be12b4e72f98a965695db2b4db1939916c4eaab6baf9800",
+        "smoke/selector-8193": "b12f8aefeebb2a9618029063a33c11c7d3355a1bcb00cf53dd27aae030bf3cea"
+      }
+    }
   }
 }
