@@ -1326,6 +1326,10 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             COMMAND "${CMAKE_COMMAND}"
                 -DTEST_BINARY=$<TARGET_FILE:agent_memory_mdbx_persistent_r4_test>
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/run_persistent_r4_processes.cmake")
+        add_executable(agent_memory_mdbx_compact_row_kv_test infrastructure/mdbx/mdbx_compact_row_kv_test.cpp)
+        target_link_libraries(agent_memory_mdbx_compact_row_kv_test
+            PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        add_test(NAME agent_memory_mdbx_compact_row_kv_test COMMAND agent_memory_mdbx_compact_row_kv_test)
         target_compile_definitions(agent_memory_mdbx_raw_markdown_product_ingestion_test PRIVATE
             AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT)
         add_test(NAME agent_memory_mdbx_product_compact_reopen_test
