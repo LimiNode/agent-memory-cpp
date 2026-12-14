@@ -1338,6 +1338,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND "${CMAKE_COMMAND}"
             -DTEST_BINARY=$<TARGET_FILE:agent_memory_mdbx_raw_markdown_product_ingestion_test>
             -DBUILD_MODE=compact-build -DQUERY_MODE=compact-query
+            -DALT_BUILD_MODE=compact-build-alt -DALT_QUERY_MODE=compact-query-alt
             -P "${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/run_persistent_r4_processes.cmake")
 
     add_executable(agent_memory_mdbx_projection_store_test

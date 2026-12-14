@@ -16,7 +16,7 @@ struct MdbxKb0CompactSources final {
     const MdbxArtifactCatalog& catalog;
 };
 
-// The trusted local host approves the actual DBI, exact selector generation,
+// The trusted local host approves the actual DBI, exact selector ID and seal,
 // complete descriptor (including its transform/routing identity), FP32 query,
 // and immutable policy decision through T1. It separately accepts influence
 // of the full routing population on rank and bounded-work outcomes.
@@ -25,7 +25,7 @@ struct MdbxKb0TrustedLocalCompactGrant final {
     std::string audience;
     std::string table_prefix;
     std::string index_name;
-    std::uint64_t generation_id = 0;
+    CompactGenerationIdentity generation;
     CompactInt8Descriptor population{};
     std::vector<float> approved_embedding;
     std::size_t approved_limit = 0;

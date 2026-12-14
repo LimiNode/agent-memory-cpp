@@ -15,6 +15,11 @@ public:
     CompactGenerationMismatch() : std::runtime_error("active compact generation was not approved") {}
 };
 
+struct CompactGenerationIdentity final {
+    std::uint64_t id = 0;
+    CompactDigest seal{};
+};
+
 struct PersistentR4Result final {
     index_detail::R4ReferenceStatus route_status;
     std::array<index_detail::R4ReferenceWork, index_detail::kModernR4SeedOrder.size()> route_work;
@@ -41,7 +46,7 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const index_detail::R4ReferenceLimits& limits, std::size_t limit,
     std::size_t& bytes_remaining, std::size_t max_score_code_bytes,
-    std::optional<std::uint64_t> required_generation = std::nullopt);
+    std::optional<CompactGenerationIdentity> required_generation = std::nullopt);
 
 } // namespace agent_memory::mdbx_detail
 

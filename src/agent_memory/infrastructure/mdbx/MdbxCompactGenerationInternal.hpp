@@ -55,6 +55,7 @@ public:
         ActiveRead& operator=(ActiveRead&&) noexcept = default;
 
         [[nodiscard]] std::uint64_t generation() const noexcept { return m_generation; }
+        [[nodiscard]] const CompactDigest& seal_digest() const noexcept { return m_seal_digest; }
         [[nodiscard]] const CompactBlockLayout& layout() const noexcept { return m_layout; }
         [[nodiscard]] std::vector<ByteBuffer> read_blocks(
             const mdbxc::Transaction& read, const std::vector<CompactBlockAddress>& addresses,
@@ -63,7 +64,8 @@ public:
     private:
         friend class MdbxCompactGeneration;
         ActiveRead(std::shared_ptr<MdbxStorageContext> context, const void* handle, std::uint64_t snapshot,
-                   std::uint32_t dbi, std::uint64_t generation, const CompactBlockLayout& layout, ByteView seal);
+                   std::uint32_t dbi, std::uint64_t generation, const CompactBlockLayout& layout,
+                   const CompactDigest& seal_digest, ByteView seal);
 
         std::shared_ptr<MdbxStorageContext> m_context;
         const void* m_handle; // Identity only; never dereferenced.
@@ -71,6 +73,7 @@ public:
         std::uint32_t m_dbi;
         std::uint64_t m_generation;
         CompactBlockLayout m_layout;
+        CompactDigest m_seal_digest;
         ByteBuffer m_seal;
     };
 

@@ -15,4 +15,14 @@ execute_process(COMMAND "${TEST_BINARY}" "${QUERY_MODE}" "${sandbox}" "${receipt
 if(NOT query_status EQUAL 0)
     message(FATAL_ERROR "R4 reader process failed: ${query_status}; retained ${sandbox}")
 endif()
+if(DEFINED ALT_BUILD_MODE)
+    file(MAKE_DIRECTORY "${sandbox}/alt")
+    execute_process(COMMAND "${TEST_BINARY}" "${ALT_BUILD_MODE}" "${sandbox}/alt"
+        RESULT_VARIABLE alt_build_status OUTPUT_QUIET)
+    execute_process(COMMAND "${TEST_BINARY}" "${ALT_QUERY_MODE}" "${sandbox}/alt" "${receipt}"
+        RESULT_VARIABLE alt_query_status)
+    if(NOT alt_build_status EQUAL 0 OR NOT alt_query_status EQUAL 0)
+        message(FATAL_ERROR "R4 alternate environment control failed; retained ${sandbox}")
+    endif()
+endif()
 file(REMOVE_RECURSE "${sandbox}")

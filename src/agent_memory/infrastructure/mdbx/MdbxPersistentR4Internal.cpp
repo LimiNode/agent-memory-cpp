@@ -258,7 +258,7 @@ PersistentR4Result query_compact_r4(
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const R4ReferenceLimits& limits, std::size_t limit,
     std::size_t& bytes_remaining, std::size_t max_score_code_bytes,
-    std::optional<std::uint64_t> required_generation) try {
+    std::optional<CompactGenerationIdentity> required_generation) try {
     (void)compact_int8_block_count(descriptor);
     if(query.values.size() != compact_int8_dimensions || limit == 0 || limit > 1024 ||
        expected.size() != descriptor.documents || eligible.size() > expected.size() ||
@@ -267,7 +267,8 @@ PersistentR4Result query_compact_r4(
     const auto normalized = normalized_query(query);
     const auto opened = store.open_active(read, compact_int8_profile(descriptor), bytes_remaining);
     if(!opened) reject("no active compact R4 generation");
-    if(required_generation && opened->generation() != *required_generation) throw CompactGenerationMismatch{};
+    if(required_generation && (opened->generation() != required_generation->id ||
+       opened->seal_digest() != required_generation->seal)) throw CompactGenerationMismatch{};
     const auto bindings = read_compact_int8_population(*opened, read, descriptor, expected, bytes_remaining);
     auto params = open_route(*opened, read, descriptor, bytes_remaining);
     const ModernR4StagedRoute route(std::move(params.parameters));

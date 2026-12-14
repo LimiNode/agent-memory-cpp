@@ -1352,7 +1352,8 @@ int test_product_compact_process(int argc, char** argv) try {
     using namespace index_detail;
     using Status = MdbxKb0ProductStatus;
     const std::string mode = argv[1];
-    expect((mode == "compact-build" && argc == 3) || (mode == "compact-query" && argc == 4),
+    const bool building = mode == "compact-build" || mode == "compact-build-alt";
+    expect((building && argc == 3) || ((mode == "compact-query" || mode == "compact-query-alt") && argc == 4),
            "invalid Product Compact process fixture arguments");
     const auto root = std::filesystem::path{argv[2]};
     const auto database = root / "product.mdbx";
@@ -1392,7 +1393,7 @@ int test_product_compact_process(int argc, char** argv) try {
         const auto& source = unit.sources.at(0);
         return MdbxKb0ProductTarget{unit.id, projection.version, source.resource_revision.value(), source.excerpt};
     };
-    if(mode == "compact-build") {
+    if(building) {
         MdbxRawMarkdownProductIngestion ingestion(options(database, cas, context));
         std::vector<NonlearnedR4Document> documents;
         std::vector<CompactCanonicalBinding> bindings;
@@ -1406,8 +1407,9 @@ int test_product_compact_process(int argc, char** argv) try {
                 doc.coordinates[1] = 0.8F;
             } else doc.coordinates[group] = 1.0F;
         }
-        const auto built = build_nonlearned_r4("product-fixture", documents);
+        auto built = build_nonlearned_r4("product-fixture", documents);
         profile.routing_identity = compact_r4_routing_identity(built.route);
+        if(mode == "compact-build-alt") built.document_codes.at(2 * compact_int8_dimensions) = 1;
         for(const std::uint64_t id : {1U, 2U}) {
             auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
             std::size_t remaining = 256U * 1024U;
@@ -1415,14 +1417,23 @@ int test_product_compact_process(int argc, char** argv) try {
                 profile, built, bindings, remaining);
             write.commit();
         }
-        std::cout << bytes_to_hex(profile.routing_identity) << '\n';
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        std::size_t remaining = 256U * 1024U;
+        const auto opened = compact.open_active(read, compact_int8_profile(profile), remaining);
+        expect(opened && opened->generation() == 2, "fixture did not activate its second generation");
+        std::cout << bytes_to_hex(profile.routing_identity) << bytes_to_hex(opened->seal_digest()) << '\n';
+        read.commit();
         return 0;
     }
 
     const std::string hash = argv[3];
-    expect(hash.size() == profile.routing_identity.size() * 2, "wrong compact build receipt length");
-    for(std::size_t i = 0; i < profile.routing_identity.size(); ++i)
+    CompactGenerationIdentity generation{2, {}};
+    const auto digest_chars = profile.routing_identity.size() * 2;
+    expect(hash.size() == digest_chars * 2, "wrong compact build receipt length");
+    for(std::size_t i = 0; i < profile.routing_identity.size(); ++i) {
         profile.routing_identity[i] = static_cast<std::uint8_t>(std::stoul(hash.substr(2 * i, 2), nullptr, 16));
+        generation.seal[i] = static_cast<std::uint8_t>(std::stoul(hash.substr(digest_chars + 2 * i, 2), nullptr, 16));
+    }
     std::array<MdbxKb0ProductTarget, count> targets;
     auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
     const auto census = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
@@ -1449,7 +1460,7 @@ int test_product_compact_process(int argc, char** argv) try {
     Embedding embedding{std::vector<float>(compact_int8_dimensions)};
     embedding.values[0] = 1.0F;
     const RetrievalQuery query{"", embedding, 1, {}};
-    MdbxKb0TrustedLocalCompactGrant grant{"reader", "local", prefix, dbi, 2, profile, embedding.values, 1,
+    MdbxKb0TrustedLocalCompactGrant grant{"reader", "local", prefix, dbi, generation, profile, embedding.values, 1,
         std::chrono::steady_clock::time_point::max(), true, true, {targets[0], targets[1], targets[2]}};
     MdbxKb0CompactLimits limits;
     limits.routing = {1, 1, 1, 6, 9, 9, 2};
@@ -1463,6 +1474,19 @@ int test_product_compact_process(int argc, char** argv) try {
         const auto result = run();
         expect(result.status == status && result.hits.empty(), "wrong empty Product Compact outcome");
     };
+    if(mode == "compact-query-alt") {
+        auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        std::size_t remaining = 256U * 1024U;
+        const auto opened = compact.open_active(t0, compact_int8_profile(profile), remaining);
+        expect(opened && opened->generation() == generation.id && opened->seal_digest() != generation.seal,
+               "alternate environment must retain the approved ID/profile but have a different valid seal");
+        const auto alternate_seal = opened->seal_digest();
+        t0.commit();
+        empty(Status::AuthorityUnavailable);
+        grant.generation.seal = alternate_seal;
+        hit(0, Status::Approximate); // The difference is authority, not a damaged generation.
+        return 0;
+    }
     hit(0, Status::Approximate); // K is not a completeness witness.
     grant.targets = {targets[1]};
     hit(1, Status::Complete); // A denied leader cannot occupy the window.
@@ -1479,9 +1503,9 @@ int test_product_compact_process(int argc, char** argv) try {
     limits.score_code_bytes = compact_int8_dimensions - 1;
     empty(Status::BudgetExceeded);
     limits.score_code_bytes = MdbxKb0CompactLimits{}.score_code_bytes;
-    grant.generation_id = 1;
+    grant.generation.id = 1;
     empty(Status::AuthorityUnavailable); // Same profile, different exact generation.
-    grant.generation_id = 2;
+    grant.generation.id = 2;
     grant.approved_embedding[0] = 2.0F;
     empty(Status::AuthorityUnavailable); // Exact FP32 bytes, not normalization equivalence.
     grant.approved_embedding = embedding.values;

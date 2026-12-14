@@ -460,7 +460,7 @@ MdbxKb0ProductResponse read_current_product(
             auto remaining = compact->limits.persisted_bytes;
             const auto ranked = query_compact_r4(compact->index, t0, compact->grant.population, compact_population,
                 eligible, *query.embedding, compact->limits.routing, limits.candidates, remaining,
-                compact->limits.score_code_bytes, compact->grant.generation_id);
+                compact->limits.score_code_bytes, compact->grant.generation);
             if(ranked.route_status == index_detail::R4ReferenceStatus::BudgetExceeded)
                 return {ProductStatus::BudgetExceeded, {}};
             success = ranked.exhaustive_eligible_coverage ? ProductStatus::Complete : ProductStatus::Approximate;
@@ -622,7 +622,8 @@ MdbxKb0ProductResponse mdbx_detail::MdbxKb0CompactReadAccess::retrieve(
     const auto& retriever = facade.m_retriever;
     const auto& prefix = retriever.m_table_prefix;
     const auto& scope = facade.m_scope_id;
-    if(!grant || !approves_operation(*grant, prefix, query.limit) || grant->generation_id == 0 ||
+    if(!grant || !approves_operation(*grant, prefix, query.limit) || grant->generation.id == 0 ||
+       grant->generation.seal == CompactDigest{} ||
        grant->index_name.empty() || grant->index_name.size() > 96 || grant->population.scope != scope ||
        grant->approved_embedding.size() != embedding.dimension() ||
        std::memcmp(grant->approved_embedding.data(), embedding.values.data(), embedding.dimension() * sizeof(float)) != 0)
