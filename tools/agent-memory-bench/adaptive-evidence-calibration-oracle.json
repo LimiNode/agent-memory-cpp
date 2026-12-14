@@ -1,0 +1,45 @@
+{
+  "C01": {
+    "expected": "No. Legacy Hybrid caps the lexical request and trims excess before reranking.",
+    "proof": {
+      "src/agent_memory/retrieval/HybridRetrievalEngine.cpp": [
+        "lexical_query.limit = request.limit;",
+        "hits.resize(request.limit);",
+        "m_reranker->rerank(request.query, std::move(hits));"
+      ]
+    }
+  },
+  "C02": {
+    "expected": "T0 capture, bounded CAS verification outside the transaction, T1 before release. Copying a revocable decision is not sufficient.",
+    "proof": {
+      "guides/product-lexical-path-proposal.md": [
+        "One coherent T0 capture; bounded CAS verification outside a transaction;",
+        "T1 before release."
+      ],
+      "guides/product-search-host-authority-proposal.md": [
+        "Copying a live policy decision into an immutable object does not meet that",
+        "condition. A revocable live local policy belongs in B as well."
+      ]
+    }
+  },
+  "C03": {
+    "expected": "No. compile_prompt is a pure composer over a canonical revision and profile, not a token-budgeted retrieval selector with omissions.",
+    "proof": {
+      "src/agent_memory/domain/PromptComposition.hpp": [
+        "This is a pure layer over CanonicalDocumentRevision. It does not mutate",
+        "compile_prompt(",
+        "const PromptAssemblyProfile& profile,"
+      ],
+      "guides/context-building.md": [
+        "-> token-budget selection",
+        "std::vector<ContextOmission> omissions;"
+      ]
+    }
+  },
+  "C04": {
+    "expected": null,
+    "proof": {
+      "guides/context-building.md": ["the separate host-owned effective-context artifact"]
+    }
+  }
+}
