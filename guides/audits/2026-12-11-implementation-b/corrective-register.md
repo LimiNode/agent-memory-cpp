@@ -9,6 +9,47 @@ The original promotion base was `5febb349b4c412f9331796794e2090c7ce89ce89`
 (tree `932933368a41f58d9a7abd33d2c7dd1c7c15d27b`); the older receipts below
 remain tied to the audit base and original candidate trees.
 
+## 2026-12-14 integration and ownership checkpoint
+
+Actual `main`: `174c321f64baeaa157579db54a9a8bf2bf2cb144` after #801,
+tree `55bd6e13205eb176f01af2ee94307209eeb0df96`, parents `5f868beb` and
+`55b3a890`. Exact #801 PR CI 49328583638 and Packaging 49328583637
+passed (Packaging attempt 2, retry of the unstarted macOS job only).
+Post-main CI 49358766704 and Packaging 49358766904 passed. #735 post-main
+Packaging passed; the missing Framed Zstd macOS run in 49317960288 was
+cancelled without acquiring an ARM runner again. That is not a failing test.
+
+| Cut | Local / published exact tree | Hosted status at checkpoint | Integrated / release disposition |
+| --- | --- | --- | --- |
+| #799 R2; CODE-202 and CODE-205 | `7b6521c4d7f51cdcd43d2fbbcc266220c7541386` / `211d92fb6b5d89a63b2b26efe996ee9a8603cef9`; MinGW 3/3, AMDR0001↔0002 refusals unchanged, relocated 1/1 | CI 49358944715 checkout `fbda2cf7` matches exact tree and parents, PASS. Packaging 49358944618: missing macOS runner, attempt 2 pending | Draft, experimental opt-in; **not integrated or release eligible** |
+| #785 ConversationEpisode | `105ed995` published; qualified prospective `b661fd0e` with R2, MinGW 8/8 and relocated 4/4 | Old HEAD CI/Packaging pass is not the final rerun. Renew checked composition after actual R2 | Draft, **not integrated or release eligible** |
+| #779 D1; CODE-203 | `52da814c`/`d764664f` and ADELIA seam `9ae1fbd0`: exact published local WSL GCC 15.2, physically relocated consumer 2/2; separate prospective MinGW joint session 2/2 | Regular #779 CI/Packaging passed at `52da814c`. Private jobs did not start because of billing: **hosted D1 NOT RUN** | Restack after #799; do not make ADELIA access part of public CI. **Not integrated or release eligible** |
+| #755 → #770 → #784; CODE-102 | Search owner agreed pins/order, not merge. #784 `11860e6a` / `fcacd25f`, same qualified MinGW 7/7 and relocated 2/2 | #755 Packaging succeeded after a capacity retry. #770 all checks passed after missing macOS retry. #784 two missing macOS jobs retried, pending | All Draft, **not integrated or release eligible**. #798 evidence-only |
+| #828 Recovery Holds | `dae8a06fe3a96e665fac36c5d74ba7383fc80141` / `3851e122b609869766e9b8112ef91ce8503b821e`, MinGW 9/9. Negative baseline `1d730e51` admitted false size into Active/Finalized | CI 49359457406 and Packaging 49359457597 passed on the explicit nonmerge preflight base | Narrow Draft; needs #770, R2 and narrow Holds foundations, **not #784**. #800 evidence-only; no destructive GC |
+| #831 substrate and logical ownership | `50ab2cba`; scanned 127 immutable cuts, supported sync OFF 4/4; no MDBX 1/1; unsupported sync ON configuration and compile fail closed | Hosted qualification pending | Draft. No default, profile or dependency pin change. Before release, zero direct production MDBX debt |
+| RuntimeEpisode | Based on locally qualified R2 + #785 tree; v3 mixed-source fixture does not establish production resolvers | No product qualification | Not merged; first vertical must reuse the publication/storage contract, not duplicate it |
+
+```text
+#735 + #801 in main
+  -> #799 -> #785 (authorized in order; must pass exact hosted checks)
+       \-> #779 Draft + private ADELIA -> joint exact-head D1
+#799 + #785 -> RuntimeEpisode Draft -> independent mixed-source admission
+#755 -> #770 -> #784 Draft
+           \-> #828 Draft (also needs R2 and #758 / #760; no #784 dependency)
+mdbx-containers #338 -> #339 inspection, #340 bounded mapped reads -> downstream ports
+```
+
+CODE-001 remains **OPEN** until actual compositions, not simulated merges,
+have been checked. #691 remains **OPEN / ROOT_CAUSE_UNKNOWN**. The Linux
+session control verified the original batch guards, wrong-session and
+foreign-source refusal, restart before/after commit, lost acknowledgement,
+no repeated completion, same-journal exclusion across session IDs, MDBX
+independent-prefix progress and normal/exception/crash release. These are
+fixture bounds, not a distributed lock, external exactly-once effect or
+authority to activate a workflow.
+
+All sections below retain their original evidence and checkpoint context.
+
 ## Disposition vocabulary
 
 - **OPEN** — the audited violation or evidence gap remains on the stated
