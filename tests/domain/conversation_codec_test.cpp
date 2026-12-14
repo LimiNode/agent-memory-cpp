@@ -326,6 +326,19 @@ void literal_goldens(const std::vector<am::ConversationEnvelope>& values) {
             const auto expected = unhex(kLiterals[i].hex);
             expect(digest_hex(expected) == kLiterals[i].sha256, "literal independent SHA-256 mismatch");
             expect(am::serialize_conversation_envelope(values[i]) == expected, "independent literal encoding mismatch");
+            if(values[i].metadata.source && values[i].metadata.source->object) {
+                am::ConversationCodecLimits limits;
+                limits.max_frame_bytes = expected.size();
+                expect(am::serialize_conversation_envelope(values[i], limits) == expected,
+                    "sized nested reference changed exact-fit bytes");
+                --limits.max_frame_bytes;
+                expect_code([&] { (void)am::serialize_conversation_envelope(values[i], limits); },
+                    am::ConversationCodecCode::ResourceLimit);
+                auto invalid = values[i];
+                invalid.metadata.source->object->provider.clear();
+                expect_code([&] { (void)am::serialize_conversation_envelope(invalid); },
+                    am::ConversationCodecCode::InvalidValue);
+            }
             const auto decoded = am::deserialize_conversation_envelope(view(expected));
             expect_envelope(decoded, values[i]);
             expect(am::serialize_conversation_envelope(decoded) == expected, "literal re-encoding mismatch");
