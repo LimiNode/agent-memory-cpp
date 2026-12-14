@@ -645,6 +645,53 @@ partition-selected, exact-set-filtered, bitmap/posting/range-filtered or
 filter-aware, together with the eligible count when available and the read
 frontier, so quality and latency effects remain measurable.
 
+### 7.1.4. Product Lexical metadata authority proposal (M)
+
+Implementation decision (2026-12-11): the first opt-in profile accepts no
+additional metadata predicates. It rejects a nonempty filter list as
+`UnsupportedQuery` before candidate work; filtered profiles still require the
+per-key authority specified below. No new metadata storage is introduced.
+
+Status: **Bounded semantics accepted for research** (2026-12-06); concrete key
+bindings still require canonical-owner approval. This refines eligibility for
+the [Product Lexical Path](product-lexical-path-proposal.md#canonical-owner-decisions);
+it does not activate the M2 planner or the separate
+[typed-metadata proposal](adr/2026-11-typed-metadata-compatibility.md).
+
+Retain [`MetadataFilter`](../src/agent_memory/domain/MetadataFilter.hpp): exact
+string equality, AND over every predicate, no case folding, normalization,
+numeric coercion or inferred aliases. A profile supports a key only after its
+canonical owner records all of the following in the profile specification:
+
+- the exact input key and authoritative canonical record/field;
+- the record identity and revision or change predicate, including changes that
+  do not increment `KnowledgeUnitEnvelope::revision`;
+- the exact string representation and absence semantics;
+- the existing reader and same-frontier publication binding required by F.
+
+This is a capability declaration, not a new runtime registry or metadata map.
+The audited bounded profile has **no approved key bindings**: its supported-key
+set remains empty and every nonempty `metadata_filters` query is rejected as
+`UnsupportedQuery` before candidate work. Empty predicates add no metadata
+constraint, but confer no access rights. Adding a supported key requires an
+explicit owner decision and the positive/negative A07/A08 controls. The first
+profile does not require such a binding; it does not claim filtered retrieval.
+
+| Observation for a predicate | Proposed behavior |
+| --- | --- |
+| Supported key, present authoritative value | Compare exact strings; every conjunct must pass |
+| Supported key, authoritative field absent | Definite non-match, not an authority error |
+| Unsupported key or comparison semantics | `UnsupportedQuery`, never ignore the predicate |
+| Unreadable, stale, conflicting or frontier-unbound authority | Required-route failure/unavailable outcome, not an absent field or successful empty result |
+| Authority budget exhausted | Explicit budget outcome; no completeness upgrade |
+
+Copied postings, projection tags, legacy result metadata and URI-derived
+lookups are not authority. A field named `role`, `scope` or `trusted` cannot
+replace [application access admission](policies-roadmap.md#121-product-lexical-access-decision-proposal-a).
+M's values and change predicates must participate in the
+[query frontier](storage-backend-integration-roadmap.md#631-product-lexical-query-frontier-proposal-f).
+Concrete key mappings remain **OPEN**, not silently supplied by this proposal.
+
 ### 7.2. IUnitRetriever
 
 ```cpp
