@@ -2643,6 +2643,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxPersistentLexicalReadInternal.hpp" EXCLUDE
         PATTERN "MdbxProjectionReadInternal.hpp" EXCLUDE
         PATTERN "MdbxResourceManifestReadInternal.hpp" EXCLUDE
+        PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
