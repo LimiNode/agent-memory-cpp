@@ -1,237 +1,305 @@
+#include <agent_memory/domain/Artifact.hpp>
 #include <agent_memory/domain/ByteView.hpp>
-#include <agent_memory/index/VectorIndex.hpp>
+#include <agent_memory/domain/ExternalObjectRef.hpp>
 #include <agent_memory/retrieval/RevisionBoundRetrieval.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
-#include <limits>
+#include <iterator>
 #include <optional>
-#include <stdexcept>
-#include <string>
+#include <string_view>
 #include <type_traits>
-#include <utility>
+#include <variant>
 #include <vector>
 
-// Review-only value shapes. No index, persistence, host authority, or fake results.
+// Review-only shapes. Nothing here opens an index, authorizes or returns a hit.
 namespace {
 
 namespace am = agent_memory;
 
-struct GenerationId { std::uint64_t value; };
-struct UnitOrdinal { std::uint32_t value; };
+struct DocumentOrdinal { std::uint32_t value; };
 struct PrototypeId { std::uint32_t value; };
-struct RoutingAddress { std::uint32_t value; };
-struct LocalCandidate { GenerationId generation; UnitOrdinal ordinal; };
-
-enum class Route { Bm25, Exact, PrIvf, ModernR4, ThqAdc, Hybrid };
-enum class Metric { Dot, Cosine, OrdinalL1, IntervalSquaredAdc, ReconstructedCosine };
-enum class Normalization { None, L2 };
+enum class Route { Postings, Flat, PrIvf, ModernR4 };
+enum class Scorer { Bm25, Dot, Cosine, Int8Cosine, Tq1, Tq1Pq8, Lsq32 };
+enum class Prefilter { IntervalAdcThq4 };
+enum class Layer { Fp32, Int8, Thq4, Tq1, Tq1Pq8, Lsq32 };
+enum class Layout { Blocks, DocMajor, RowKv };
+enum class Fusion { None, Rrf60 };
 enum class Coverage { Exhaustive, Approximate, Incomplete, Unknown };
-enum class Completion { Finished, BudgetExceeded, Refused };
-
-struct RemainingWork {
-    std::size_t visited_postings;  // Lexical and routed membership reads.
-    std::size_t routing_probes;
-    std::size_t unique_candidates;
-    std::size_t scored_rows;
-    std::size_t reranked_rows;
-    std::size_t decoded_bytes;
+enum class Failure {
+    UnsupportedInput, UnsupportedProfile, BudgetExceeded, AuthorityUnavailable, InconsistentSnapshot, SourceUnavailable
 };
 
-struct VectorProfile {
-    const char* model;
-    const char* recipe;
-    std::uint32_t dimensions;
-    Metric metric;
-    Normalization normalization;
-    const char* layout_version;
-    std::size_t code_bytes;
-    std::size_t row_stride;
-    const char* trained_artifact_id;  // Immutable codebook or threshold artifact identity.
+bool same_digest(const am::BlobDigest& left, const am::BlobDigest& right) {
+    return left.algorithm == right.algorithm && left.value == right.value;
+}
+
+am::BlobDigest fixture_digest(std::uint8_t marker) {
+    am::BlobDigest digest;
+    digest.value[0] = marker;
+    return digest;
+}
+
+struct Space {
+    am::EmbeddingModelInfo model;
+    std::string_view recipe;
+    am::BlobDigest model_digest;
+    am::BlobDigest preprocessing_digest;
 };
 
-struct CanonicalObservation {
-    am::ScopeId scope;
-    am::KnowledgeUnitId unit;
-    std::uint64_t unit_revision;
-    am::ProjectionKind projection;
-    am::ProjectionVersionRef projection_version;
-    am::ResourceRevisionRef source_revision;  // Raw Markdown example, not a universal source DTO.
+bool same_space(const Space& left, const Space& right) {
+    return left.model.model_id == right.model.model_id && left.model.dimension == right.model.dimension &&
+           left.model.normalized == right.model.normalized && left.recipe == right.recipe &&
+           same_digest(left.model_digest, right.model_digest) &&
+           same_digest(left.preprocessing_digest, right.preprocessing_digest);
+}
+
+struct QualifiedEmbedding {
+    const am::Embedding& value;
+    const Space& space;
 };
 
-struct CandidateObservation {
-    LocalCandidate key;
-    CanonicalObservation binding;
-    double score;  // Finite route-specific score, oriented so higher is better.
+struct SearchRequest {
+    const am::RetrievalQuery& query;
+    std::vector<QualifiedEmbedding> external_embeddings;
 };
 
-struct RouteEvidence {
-    Coverage coverage = Coverage::Unknown;
-    Completion completion = Completion::Refused;
-    bool exact_visit_scores = false;
+struct EncodedLayer {
+    Layer id;
+    std::uint32_t codec_version;
+    std::uint32_t row_bytes;
+    am::BlobDigest codec_config;
+    std::vector<am::BlobDigest> model_artifacts;
+    std::vector<Layer> dependencies;
 };
 
-struct SafeReplyShape {
-    am::ByteBuffer verified_bytes;
-    std::optional<double> disclosed_score;
-    std::optional<std::size_t> disclosed_work;
+struct LayerStorage {
+    Layer layer;
+    Layout layout;
+    std::uint32_t rows_per_value;
+    std::uint32_t wire_version;
 };
 
-struct Request {
+struct Arm {
     Route route;
-    am::RetrievalQuery query;
+    const Space* input_space;
+    std::optional<Prefilter> prefilter;
+    std::optional<Layer> final_layer;
+    Scorer final_scorer;
+    std::size_t shortlist;
 };
 
-struct Operation {
-    const am::ScopeId& scope;
-    RemainingWork remaining;
+struct ConfiguredProfile {
+    Arm first;
+    std::optional<Arm> second;
+    Fusion fusion;
+    std::vector<EncodedLayer> layers;
+    std::vector<LayerStorage> storage;
+    am::BlobDigest identity{};
 };
 
-constexpr VectorProfile raw_dot{"fixture-model", "original-fp32", 384, Metric::Dot,
-                                 Normalization::None, "fp32-le-v1", 1536, 1536, nullptr};
-constexpr VectorProfile explicit_cosine{"fixture-model", "original-fp32", 384, Metric::Cosine,
-                                        Normalization::None, "fp32-le-v1", 1536, 1536, nullptr};
-constexpr VectorProfile thq{"fixture-model", "thq4-384", 384, Metric::IntervalSquaredAdc,
-                             Normalization::L2, "packed-ordinal-draft", 96, 96, "threshold-fixture"};
-constexpr VectorProfile int8{"fixture-model", "int8-384", 384, Metric::ReconstructedCosine,
-                              Normalization::L2, "int8-reconstructed-control", 392, 392, "int8-fixture"};
-
-Request bm25(am::RetrievalQuery query) { return {Route::Bm25, std::move(query)}; }
-
-struct ExactControl {
-    const VectorProfile& profile;
-    am::VectorSearchQuery query;
+struct Generation {
+    std::string_view index_incarnation;
+    std::uint64_t number;
+    am::BlobDigest profile;
+    am::BlobDigest manifest;
 };
 
-ExactControl exact_control(const Request& request, const VectorProfile& profile, const Operation& operation) {
-    if(request.route != Route::Exact || !request.query.embedding ||
-       request.query.embedding->values.size() != profile.dimensions ||
-       (profile.metric != Metric::Dot && profile.metric != Metric::Cosine)) {
-        throw std::invalid_argument("fixture requires a matched exact query");
+bool same_generation(const Generation& left, const Generation& right) {
+    return left.index_incarnation == right.index_incarnation && left.number == right.number &&
+           same_digest(left.profile, right.profile) && same_digest(left.manifest, right.manifest);
+}
+
+// Reservation units are separate. Target, overshoot, and K are not allowances.
+enum Work : std::size_t {
+    Postings, Addresses, Representatives, UniqueCandidates, ScoredRows, ScoreCoordinates, CodeBytes,
+    DecodedBytes, MetadataBytes, CasOpens, OutputBytes, ScratchBytes, WorkCount
+};
+using WorkVector = std::array<std::size_t, WorkCount>;
+struct OperationBudget {
+    WorkVector remaining;
+
+    bool charge(const WorkVector& required) {
+        for(std::size_t i = 0; i != WorkCount; ++i)
+            if(required[i] > remaining[i]) return false;
+        for(std::size_t i = 0; i != WorkCount; ++i)
+            remaining[i] -= required[i];
+        return true;
     }
-    // The control index is selected by profile; its argument does not carry
-    // metric or generation identity. Its limit is not final product K.
-    return {profile, {*request.query.embedding, operation.remaining.scored_rows, {}}};
-}
-
-struct PrIvfStage { const Request& request; const VectorProfile& rerank; };
-struct R4Stages {
-    const Request& request;
-    std::optional<VectorProfile> prefilter;
-    const VectorProfile& final_scorer;
 };
 
-// The backend selects prototype IDs and routing addresses itself.
-PrIvfStage pr_ivf(const Request& request) { return {request, explicit_cosine}; }
-R4Stages modern_r4(const Request& request, bool use_thq) {
-    return {request, use_thq ? std::optional<VectorProfile>{thq} : std::nullopt, int8};
-}
+// One host-issued authorization and operation allowance across arms. This
+// placeholder tests equality of evidence, not validity of a real host grant.
+struct SelectionEvidence {
+    Generation generation;
+    am::ScopeId scope;
+};
 
-am::ByteView thq_document_code(am::ByteView block, UnitOrdinal ordinal, const VectorProfile& profile) {
-    const auto index = static_cast<std::size_t>(ordinal.value);
-    if(!block.data || profile.dimensions == 0 || profile.dimensions % 4 != 0 ||
-       profile.code_bytes != profile.dimensions / 4 || profile.code_bytes > profile.row_stride ||
-       index > (std::numeric_limits<std::size_t>::max)() / profile.row_stride) {
-        return {};
+bool input_matches(const Arm& arm, const SearchRequest& request) {
+    if(!arm.input_space) return !request.query.text.empty();
+    for(const auto& input : request.external_embeddings) {
+        if(same_space(*arm.input_space, input.space) && input.value.values.size() == input.space.model.dimension)
+            return true;
     }
-    const auto offset = index * profile.row_stride;
-    if(offset > block.size || profile.code_bytes > block.size - offset) return {};
-    return {block.data + offset, profile.code_bytes};
+    return false;
 }
 
-struct PreparedThqQuery {
-    const Request& request;
-    const VectorProfile& profile;
-    am::ByteView bounded_adc_table;
+bool valid_layer_map(const ConfiguredProfile& profile) {
+    if(profile.layers.size() != profile.storage.size()) return false;
+    for(auto layer = profile.layers.begin(); layer != profile.layers.end(); ++layer) {
+        const auto seen = [&](Layer id) {
+            return std::any_of(profile.layers.begin(), layer, [id](const EncodedLayer& row) { return row.id == id; });
+        };
+        if(seen(layer->id) || !layer->row_bytes || !layer->codec_version ||
+           !std::all_of(layer->dependencies.begin(), layer->dependencies.end(), seen)) return false;
+        // A dependency must be an earlier layer; cycles and forward references
+        // cannot be accepted by this small descriptor, without a graph executor.
+        if(std::count_if(profile.storage.begin(), profile.storage.end(), [&](const LayerStorage& layout) {
+               return layout.layer == layer->id && layout.rows_per_value != 0 && layout.wire_version != 0 &&
+                      (layout.layout != Layout::RowKv || layout.rows_per_value == 1);
+           }) != 1) return false;
+    }
+    const auto contains = [&](Layer id) {
+        return std::any_of(profile.layers.begin(), profile.layers.end(),
+                           [id](const EncodedLayer& layer) { return layer.id == id; });
+    };
+    const auto binds_arm = [&](const Arm& arm) {
+        if(arm.prefilter && (!contains(Layer::Thq4) || !arm.shortlist)) return false;
+        return !arm.final_layer || contains(*arm.final_layer);
+    };
+    return static_cast<bool>(profile.second) == (profile.fusion != Fusion::None) &&
+           binds_arm(profile.first) && (!profile.second || binds_arm(*profile.second));
+}
+
+std::optional<Failure> check_shape(const ConfiguredProfile& profile, const SearchRequest& request,
+                                  const Generation& active, const SelectionEvidence& selected) {
+    if(!valid_layer_map(profile)) return Failure::UnsupportedProfile;
+    if(!same_digest(profile.identity, active.profile) || !same_generation(active, selected.generation))
+        return Failure::InconsistentSnapshot;
+    // Product execution would also bind the exact request, scope, profile,
+    // routing influence and grants, and revalidate them at T1.
+    if(!input_matches(profile.first, request) || (profile.second && !input_matches(*profile.second, request)))
+        return Failure::UnsupportedInput;
+    return std::nullopt;
+}
+
+// Keep ordinals local; resolve canonical/versioned identity before fusion.
+template<class Score>
+struct RankedRow { DocumentOrdinal ordinal; Score score; };
+template<class Score>
+struct CandidateBatch {
+    Generation generation;
+    Scorer scorer;
+    Coverage coverage;
+    std::vector<RankedRow<Score>> rows;
 };
 
-std::optional<PreparedThqQuery> thq_adc(const Request& request, am::ByteView table) {
-    // Fixture-only byte shape: four binary32 costs per coordinate. Not a wire format.
-    if(request.route != Route::ThqAdc || !table.data || table.size != thq.dimensions * 4U * 4U)
-        return std::nullopt;
-    return PreparedThqQuery{request, thq, table};
-}
-
-struct HybridInputs {
-    Operation& operation;
-    const Request& envelope;
-    const Request& text;
-    const Request& dense;
+// The derived alternative models an exact dependency set, not a claim that
+// durable storage alone proves episode admission or that a DTO is approved.
+using Provenance = std::variant<am::ResourceRevisionRef, std::vector<am::ExternalObjectRef>>;
+struct VerifiedHit {
+    am::KnowledgeUnitId unit;
+    am::ProjectionVersionRef projection;
+    Provenance provenance;
+    am::ByteBuffer bytes;
+    std::optional<double> disclosed_score;
 };
-HybridInputs hybrid(Operation& operation, const Request& envelope, const Request& text, const Request& dense) {
-    // Only the coordinator admits and releases. Both arms share one scope
-    // and one remaining envelope, not independent copyable budgets.
-    return {operation, envelope, text, dense};
-}
+struct Success { Coverage coverage; std::vector<VerifiedHit> hits; };
+struct Refused { Failure reason; };
+using Response = std::variant<Success, Refused>;
 
-constexpr bool route_completed_exhaustively(RouteEvidence evidence) {
-    return evidence.completion == Completion::Finished && evidence.coverage == Coverage::Exhaustive;
-}
-
-constexpr bool ordered_before(double left_score, am::KnowledgeUnitId left_id,
-                              double right_score, am::KnowledgeUnitId right_id) {
-    return left_score != right_score ? left_score > right_score : left_id.value() < right_id.value();
-}
-
-static_assert(!std::is_convertible<UnitOrdinal, am::KnowledgeUnitId>::value);
-static_assert(!std::is_convertible<RoutingAddress, PrototypeId>::value);
-static_assert(!route_completed_exhaustively({Coverage::Approximate, Completion::Finished, true}));
-static_assert(!route_completed_exhaustively({Coverage::Exhaustive, Completion::BudgetExceeded, true}));
-static_assert(ordered_before(1, am::KnowledgeUnitId{2}, 1, am::KnowledgeUnitId{3}));
+static_assert(!std::is_convertible_v<DocumentOrdinal, am::KnowledgeUnitId>);
+static_assert(!std::is_convertible_v<DocumentOrdinal, PrototypeId>);
+static_assert(!std::is_constructible_v<Response, Refused, std::vector<VerifiedHit>>);
 
 } // namespace
 
 int main() {
-    const RemainingWork work{4096, 32, 5000, 5000, 128, 1048576};
-    const am::ScopeId scope;  // A shape-only placeholder, not a valid host grant.
-    Operation operation{scope, work};
-    const auto lexical = bm25({"bounded search", std::nullopt, 10, {}});
-    Request exact{Route::Exact, {"", am::Embedding{std::vector<float>(384)}, 10, {}}};
-    const auto dot = exact_control(exact, raw_dot, operation);
-    const auto cosine = exact_control(exact, explicit_cosine, operation);
-    const Request ivf_request{Route::PrIvf, exact.query};
-    const Request r4_request{Route::ModernR4, exact.query};
-    const Request thq_request{Route::ThqAdc, exact.query};
-    const Request hybrid_request{Route::Hybrid, lexical.query};
-    const auto ivf = pr_ivf(ivf_request);
-    const auto r4 = modern_r4(r4_request, true);
-    const auto direct = modern_r4(r4_request, false);
-    const auto fused = hybrid(operation, hybrid_request, lexical, r4_request);
+    const Space space{{"model", 384}, "query/document", fixture_digest(1), fixture_digest(2)};
+    auto other_model = space;
+    other_model.model_digest = fixture_digest(3);
+    auto other_recipe = space;
+    other_recipe.preprocessing_digest = fixture_digest(4);
+    const am::Embedding embedding{std::vector<float>(384)};
+    const am::RetrievalQuery query{"search text", std::nullopt, 10, {}};
+    const SearchRequest request{query, {{embedding, space}}};
+    const Arm bm25{Route::Postings, nullptr, std::nullopt, std::nullopt, Scorer::Bm25, 0};
+    const Arm dot{Route::Flat, &space, std::nullopt, Layer::Fp32, Scorer::Dot, 0};
+    const Arm cosine{Route::Flat, &space, std::nullopt, Layer::Fp32, Scorer::Cosine, 0};
+    const Arm ivf{Route::PrIvf, &space, Prefilter::IntervalAdcThq4, Layer::Tq1, Scorer::Tq1, 128};
+    const Arm r4{Route::ModernR4, &space, Prefilter::IntervalAdcThq4, Layer::Tq1Pq8, Scorer::Tq1Pq8, 128};
+    const Arm direct{Route::ModernR4, &space, std::nullopt, Layer::Int8, Scorer::Int8Cosine, 0};
+    const Arm lsq{Route::Flat, &space, std::nullopt, Layer::Lsq32, Scorer::Lsq32, 0};
+    const EncodedLayer thq{Layer::Thq4, 1, 96, fixture_digest(5), {fixture_digest(6)}, {}};
+    const EncodedLayer tq{Layer::Tq1, 1, 52, fixture_digest(7), {fixture_digest(8)}, {Layer::Thq4}};
+    const EncodedLayer pq{Layer::Tq1Pq8, 1, 64, fixture_digest(9),
+                         {fixture_digest(8), fixture_digest(10)}, {Layer::Thq4}};
+    const EncodedLayer compact_lsq{Layer::Lsq32, 1, 36, fixture_digest(11), {fixture_digest(12)}, {}};
+    const LayerStorage with_thq{Layer::Thq4, Layout::DocMajor, 64, 1};
+    ConfiguredProfile profiles[] {
+        {bm25, std::nullopt, Fusion::None, {}, {}},
+        {dot, std::nullopt, Fusion::None, {{Layer::Fp32, 1, 1536, fixture_digest(13), {}, {}}},
+         {{Layer::Fp32, Layout::Blocks, 64, 1}}},
+        {cosine, std::nullopt, Fusion::None, {{Layer::Fp32, 1, 1536, fixture_digest(13), {}, {}}},
+         {{Layer::Fp32, Layout::Blocks, 64, 1}}},
+        {ivf, std::nullopt, Fusion::None, {thq, tq}, {with_thq, {Layer::Tq1, Layout::RowKv, 1, 1}}},
+        {r4, std::nullopt, Fusion::None, {thq, pq}, {with_thq, {Layer::Tq1Pq8, Layout::RowKv, 1, 1}}},
+        {direct, std::nullopt, Fusion::None, {{Layer::Int8, 1, 392, fixture_digest(14), {}, {}}},
+         {{Layer::Int8, Layout::Blocks, 64, 1}}},
+        {lsq, std::nullopt, Fusion::None, {compact_lsq}, {{Layer::Lsq32, Layout::RowKv, 1, 1}}},
+        {bm25, r4, Fusion::Rrf60, {thq, pq}, {with_thq, {Layer::Tq1Pq8, Layout::RowKv, 1, 1}}},
+    };
 
-    const am::ByteBuffer codes(192, 0);
-    const am::ByteBuffer adc_table(384 * 4 * 4, 0);
-    const auto adc = thq_adc(thq_request, {adc_table.data(), adc_table.size()});
-    if(!adc || thq_adc(thq_request, {adc_table.data(), adc_table.size() - 1}) ||
-       thq_adc(exact, {adc_table.data(), adc_table.size()})) return 1;
-    const am::ByteView packed{codes.data(), codes.size()};
-    const auto code = thq_document_code(packed, UnitOrdinal{1}, adc->profile);
-    const auto absent = thq_document_code(packed, UnitOrdinal{2}, adc->profile);
-    const auto short_block = thq_document_code({codes.data(), 191}, UnitOrdinal{1}, adc->profile);
-    const auto invalid = thq_document_code({nullptr, 192}, UnitOrdinal{0}, adc->profile);
-    auto invalid_stride = adc->profile;
-    invalid_stride.row_stride = (std::numeric_limits<std::size_t>::max)();
-    const auto overflow = thq_document_code(packed, UnitOrdinal{2}, invalid_stride);
-    const CandidateObservation observation{{GenerationId{1}, UnitOrdinal{7}},
-        {am::ScopeId{}, am::KnowledgeUnitId{2}, 1, am::ProjectionKind::Original,
-         {1, 1, 1, "fixture"}, {}}, 1.0};
-    auto other = observation;
-    other.key.ordinal = UnitOrdinal{1};
-    other.binding.unit = am::KnowledgeUnitId{3};
-    const SafeReplyShape undisclosed{};
-    if(&fused.operation != &operation || fused.envelope.route != Route::Hybrid || fused.text.route != Route::Bm25 ||
-       fused.dense.route != Route::ModernR4 || dot.profile.metric != Metric::Dot || dot.query.limit != work.scored_rows ||
-       cosine.profile.metric != Metric::Cosine || cosine.query.embedding.values.size() != 384 ||
-       ivf.request.route != Route::PrIvf || ivf.rerank.metric != Metric::Cosine ||
-       !r4.prefilter || r4.prefilter->metric != Metric::IntervalSquaredAdc || direct.prefilter ||
-       r4.final_scorer.metric != Metric::ReconstructedCosine || direct.final_scorer.metric != r4.final_scorer.metric ||
-       code.size != 96 || code.data != codes.data() + 96 || absent.data || short_block.data || invalid.data ||
-       overflow.data || adc->bounded_adc_table.size != adc_table.size() ||
-       observation.key.ordinal.value <= other.key.ordinal.value ||
-       !ordered_before(observation.score, observation.binding.unit, other.score, other.binding.unit) ||
-       undisclosed.disclosed_score || undisclosed.disclosed_work) {
-        return 1;
+    for(std::size_t i = 0; i < std::size(profiles); ++i) {
+        auto& profile = profiles[i];
+        profile.identity = fixture_digest(static_cast<std::uint8_t>(20 + i));
+        const Generation active{"fixture-index-incarnation", 1, profile.identity,
+                                fixture_digest(static_cast<std::uint8_t>(40 + i))};
+        const SelectionEvidence allowed{active, {}};
+        if(check_shape(profile, request, active, allowed)) return 1;
+        auto wrong_generation = allowed;
+        wrong_generation.generation.manifest = fixture_digest(60);
+        if(check_shape(profile, request, active, wrong_generation) != Failure::InconsistentSnapshot) return 2;
+        auto wrong_incarnation = allowed;
+        wrong_incarnation.generation.index_incarnation = "replacement";
+        if(check_shape(profile, request, active, wrong_incarnation) != Failure::InconsistentSnapshot) return 3;
+        if(i != 0 && (check_shape(profile, {query, {{embedding, other_model}}}, active, allowed) !=
+                         Failure::UnsupportedInput ||
+                      check_shape(profile, {query, {{embedding, other_recipe}}}, active, allowed) !=
+                         Failure::UnsupportedInput)) return 4;
     }
-    std::cout << "six review-only C++17 consumer shapes passed; no search backend executed\n";
+
+    auto invalid_layers = profiles[4];
+    std::swap(invalid_layers.layers[0], invalid_layers.layers[1]);
+    if(valid_layer_map(invalid_layers)) return 7;
+    invalid_layers = profiles[4];
+    invalid_layers.layers.front().dependencies.push_back(Layer::Thq4);
+    if(valid_layer_map(invalid_layers)) return 8;
+    invalid_layers = profiles[4];
+    invalid_layers.storage.back().rows_per_value = 32;
+    if(valid_layer_map(invalid_layers)) return 9;
+
+    OperationBudget shared{};
+    shared.remaining[CodeBytes] = 1000000;
+    shared.remaining[MetadataBytes] = 4096;
+    WorkVector lexical_work{};
+    lexical_work[MetadataBytes] = 3000;
+    WorkVector dense_work{};
+    dense_work[MetadataBytes] = 2000;
+    dense_work[CodeBytes] = 384;
+    if(!shared.charge(lexical_work) || shared.charge(dense_work) ||
+       shared.remaining[CodeBytes] != 1000000 || shared.remaining[MetadataBytes] != 1096) return 5;
+
+    const Response denied = Refused{Failure::BudgetExceeded};
+    const Response approximate_empty = Success{Coverage::Approximate, {}};
+    const VerifiedHit derived_shape{{}, {}, std::vector<am::ExternalObjectRef>{}, {}, std::nullopt};
+    if(!std::holds_alternative<Refused>(denied) ||
+       std::get<Success>(approximate_empty).coverage == Coverage::Exhaustive ||
+       derived_shape.disclosed_score ||
+       !std::holds_alternative<std::vector<am::ExternalObjectRef>>(derived_shape.provenance)) return 6;
+
+    std::cout << "configured C++17 profile shapes and rejection controls passed; no search backend executed\n";
 }

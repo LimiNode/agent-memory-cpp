@@ -38,15 +38,21 @@ and reviewed fusion; Runtime Core and Artifact Storage ownership stay separate.
 | `RetrievalQuery`, `RetrievalResult` | **Reuse** text, optional input `Embedding`, filters and requested K. Keep legacy result as a compatibility surface; it cannot encode unobserved coverage, typed revision evidence or omission of diagnostics. Do not overload K with probe, admission or rerank limits. |
 | `VectorSearchQuery`, `VectorSearchResult`, `IVectorIndex` | **Reuse** isolated FP32 exact control, not a backend base class. Current records own FP32; current results use `ChunkId` and float score. A shared compact route must not reconstruct FP32 or narrow an exact double score to fit these types. |
 | `IBinarySignatureIndex` | **Reuse** for its packed binary/Hamming contract; it does not represent packed ordinal L1, asymmetric ADC, codebook state or a cascade. No new method on it in this slice. |
-| `ExactIndexSpaceDescriptor` | **Reuse** supported immutable FP32 dot/L2 v1 identity; it cannot advertise durable cosine or compact storage. **Extend** the review contract with a separate descriptor tuple for each compact route/layout, only after approval. Explicit binary64 cosine has separate numeric controls, not a persisted descriptor. |
+| `ExactIndexSpaceDescriptor` | **Reuse** supported immutable FP32 dot/L2 v1 identity; it cannot advertise durable cosine or compact storage. **Extend** the review contract with separate space, logical layer, physical layout and qualified generation identities. Do not change the existing exact wire format. Explicit binary64 cosine has separate numeric controls, not a persisted descriptor. |
 | `SearchProjection`, revision-bound and persistent lexical candidates | **Reuse** full `ProjectionVersionRef`, unit revision, scope and exact resource generation/digest. The lexical observation is not the canonical proof. **Extend** the internal route lowering to preserve the same binding when a typed local ordinal is resolved from its immutable generation. Verified bytes and final K follow authoritative admission, CAS and T1. |
 | Generation/frontier | **Reuse** non-reused generation, independently established canonical population and publication/transaction evidence. **Extend** for codebook, thresholds, membership and sidecars. Keep coverage (`Exhaustive`, `Approximate`, `Incomplete`, `Unknown` sketch) independent of operation success and accurate scoring on the visited set. Neither a full window nor exact rerank proves population coverage. |
 | `ByteView`, `ByteBuffer` | **Reuse** explicit borrowing/ownership. Borrowed subranges require owner + generation lifetime; validate the descriptor, byte count and offset before use. An owned result must not carry views, MDBX handles, SIMD state or scratch. No new universal binary `std::string`. |
-| Shared consumer shape | **New only as review sketch**: one selected profile, query envelope/operation budget, internal per-stage diagnostics and an omission-capable result review. Do not freeze new enums, bytes DTO, `SearchEngine` or installed surface. Backend-specific prepared query state stays inside the operation; the consumer supplies text or an embedding, not centroid/address choices. |
+| `EmbeddingModelInfo`, `Embedding` | **Reuse** model metadata and dense query values. **Extend** external input with a checked space identity (including model and preprocessing digests), not a size check. Multiple inputs are optional; model choice, LUTs, transforms and scratch are not parts of a routine `RetrievalQuery`. |
+| Shared consumer shape | **New only as review sketch**: configure a profile before passing a common query, authority and one operation envelope. Keep coverage on successful owning results; a refusal cannot carry hits. Reuse typed provenance and verify revision/source evidence at the existing boundary. Do not freeze new enums, bytes DTO, `SearchEngine` or installed surface. |
 
-The compiled [fixture](../tools/compact-search-api-sketch/usage.cpp) exercises
-BM25, exact dot/cosine, PR-IVF, Modern R4, THQ/ADC, and hybrid usage shapes. Route
-evidence separates coverage, completion and score exactness. Rank comparisons
+The compiled [fixture](../tools/compact-search-api-sketch/usage.cpp) uses one
+unchanged query with BM25, Exact Dot, Exact Cosine, PR-IVF/THQ/TQ1,
+Modern R4/THQ/TQ1+PQ8, Modern R4/INT8, compact flat LSQ32 and BM25+compact Hybrid.
+It checks malformed layer dependencies, changed generation/incarnation, and
+same-dimension inputs with different model or preprocessing digests. The
+derived-source result shape is not a ConversationEpisode retrieval test or a
+replacement for that line's exact-source contract. Route evidence separates
+coverage, completion and score exactness. Rank comparisons
 use finite scores, descending score and ascending canonical ID without epsilon.
 Use the complete tuple locally, across blocks and globally; otherwise post-sort
 cannot recover the smaller ID lost at a cutoff. Hybrid keeps route-local scores
@@ -73,8 +79,29 @@ not a new matrix-scale ANN bake-off.
 | PRR / PR-IVF | [Fresh route](experiments/2026-10-03-fresh-routed-and-persistence-followup.md); frozen runner source `bd2350763f9dd371b5bc91abb5ee4e9b4b6e7359`. Spherical offline training, centroids and posting memberships, normalized scoring and original FP32 rerank. 305-query nDCG@10 `0.6597` vs exact `0.6724`; no compact final proof. [#742](https://github.com/LimiNode/agent-memory-cpp/pull/742) `387c72694aa1da05d7005d5094814239cea1f2c1` records the unordered tile cutoff fault: `[0,0,1,1]`, K=1 yielded ordinal 3 instead of 2. | Keep old receipts. Fix and independently verify ties at local, cross-block and final selection, then port first bounded native routing adapter; original FP32 rerank is a control, not compact storage. |
 | Real Modern R4 | [Historical native end-to-end route](experiments/2026-08-31-neuroute-r4-native-end-to-end.md), audited runner source `88a33546c7099276845c3539297025dd36fb0070`: frozen NeuRoute state, INT8 representatives, learned R0, shortlist/address/posting route, Hamming/ADC and exact final rerank. Preserve seeds, model, representative layout, address/posting artifacts and hashes. The [matched finalist wave](experiments/2026-10-03-native-flat-and-r4-finalist-wave.md) `9bd438f310f70316853bd638db55282b2a39fe35` measures downstream stages on frozen candidates; the [fresh R4-shaped surrogate](experiments/2026-10-03-modern-r4-fresh-replay.result.json) is three-seed IVF, not canonical R4. | Reconstruct the historical route inputs and accept a new query against an already built index. Route, cap overshoot, deduplicate memberships, score and rerank natively. Restore absent canonical model/THQ sources before a fresh quality claim; do not time frozen candidate replay as search. |
 | THQ4 / ordinal / ADC | [Packed gate](experiments/2026-09-11-native-packed-thq-adc-gate-result.json) records harness compile, external run pending; native [kernel source](../tools/agent-memory-bench/native_packed_thq_adc_benchmark.cpp) at `9bd438f310f70316853bd638db55282b2a39fe35`. Threshold-qualified ordinals are 96 B at D=384, versus 144 B thermometer. Ordinal L1 is equivalent to thermometer Hamming; XOR/POPCNT on two-bit ordinals is not. Interval-squared ADC is query-conditioned; [progressive and ADC evidence](experiments/2026-09-19-thq-adc-production-shaped.md) is not a deployed stage. | Recover exact threshold equality/packing convention and operand order, seal training and thresholds, validate malformed/tail/padding cases, then scalar-oracle vs optimized score/order across compilers and bounded batch scratch. Progressive pruning needs parity under the same total cutoff order. |
-| Shared INT8 and packed finalists | [INT8 source-bound storage screen](experiments/2026-10-03-mdbx-packed-int8-prototype.result.json) targets `9bd438f310f70316853bd638db55282b2a39fe35`; 392 B logical rows with norm side data in the matched reconstructed-cosine control. Physical reads isolated with FP32 top-128, not routing. [Fresh packed quality](experiments/2026-10-03-fresh-packed-quality-and-layouts.md), receipt check-in `a49014f1a38c774940bd95f08c40074ee6ec026a`: LSQ32/48, PLSQ8x4/x6, TQ1/+PQ8, RSLM1 offer different code and model/codebook trade-offs. | **Choose shared reconstructed-cosine INT8 as the first native/persistence integration control**, not a production winner. Compare direct shared INT8 with THQ4 prefilter → the same INT8 final scorer under matched corpus and route; carry compact finalist alternatives only after deciding a material quality/footprint advantage with matched sidecars and training identities. No document FP32 in the compact serving index. |
-| Layout / framing | [Z0](experiments/2026-10-04-mdbx-z0-compression-screen.md), receipt check-in `bfc0febd3d8881f81fd3d5add6c6c9b028014b0b`: offline native memory screen, best FP32 shuffle ~10.8%, INT8 ~4.0%, compact learned codes no savings in tested order. [Three-mode comparison](experiments/2026-10-02-serving-mode-bakeoff.md) and [R5 registry](experiments/2026-11-18-algorithm-research-sweep.md) are evidence maps, not acceptance. [R6 disposition](search-integration.md#r6-disposition-2026-11-21) remains historical. | Plain shared packed blocks and posting ordinals first. Compare row-KV, AoS/SoA/AoSoA or independent blocks only at a measured access bottleneck. No blanket Zstd switch. |
+| Shared INT8 and packed finalists | [INT8 source-bound storage screen](experiments/2026-10-03-mdbx-packed-int8-prototype.result.json) targets `9bd438f310f70316853bd638db55282b2a39fe35`; 392 B logical rows with norm side data. [Fresh packed quality](experiments/2026-10-03-fresh-packed-quality-and-layouts.md), receipt check-in `a49014f1a38c774940bd95f08c40074ee6ec026a`: LSQ32/48, PLSQ8x4/x6, TQ1/+PQ8, RSLM1 were compared as native research arms. | **Reuse INT8 as a direct control. Port TQ1/+PQ8 and LSQ32 now** from their native research kernels; retain LSQ48, PLSQ8x4/x6 and RSLM1 as separately tracked ports. Bind codebooks/transforms, shared bases and norms explicitly. No original FP32 document vectors in the compact serving index. |
+| Layout / framing | [Segment sweep](experiments/2026-09-30-native-mdbx-segment-sweep.md) and [finalist storage bake-off](experiments/2026-10-04-mdbx-finalist-storage-bakeoff.md) already cover sparse access at scale. [Z0](experiments/2026-10-04-mdbx-z0-compression-screen.md), receipt check-in `bfc0febd3d8881f81fd3d5add6c6c9b028014b0b`: FP32 shuffle ~10.8%, INT8 ~4.0%, no savings on tested packed finalist code layouts. | **Reuse** access traces and plain packed baseline. **Qualify** sparse final-code Row-KV or independently verified small blocks against the current 64-row baseline only with current generation binding, integrity and end-to-end costs. Do not repeat the 16–4096 sweep or add blanket compression. |
+
+### Historical controls and release evidence (2026-12-14)
+
+| Historical control | Current boundary | Next disposition |
+| --- | --- | --- |
+| [K1/K16-max, three streams, A=8192/16384](experiments/2026-09-15-r4-k1-seed-pareto.md): historical FP32 teacher survival about 0.9928/0.9974 | [#813](https://github.com/LimiNode/agent-memory-cpp/pull/813) proves experimental reopen with a different RP-sign5 population and route. Learned K8/K32/R0 is a separate historical line. | **Recover** exact topology/model/materializations and freeze the original stream. If unavailable, **qualify** a faithful builder with new generation identity; do not relabel an RP-sign5 fixture. |
+| [THQ North Star](thq-north-star.md) and [FastScan v3](experiments/2026-09-21-thq-fastscan-v3.md) | [#815](https://github.com/LimiNode/agent-memory-cpp/pull/815) is a persistent INT8 comparison, not a determination that shortlists 16/32/64 or block32 are optimal. | **Port** routed doc-major byte-LUT and compare at the historical ~5000 → THQ128 → final10 control. Keep dense SIMD a separate access mode. Report routed work, verified bytes and pages, not only scores. |
+| [TQ1+PQ8 closure](experiments/2026-09-26-packed-tq1-pq8-serving-closure.md), [LSQ](experiments/2026-09-23-native-compressed-lsq-result.md), [PLSQ](experiments/2026-10-02-native-plsq-packed-cascade.md), [RSLM1](experiments/2026-10-02-native-rslm1-packed-cascade.md) | Native research kernels are not installed library scorers. Historical side bytes are not standalone footprint: TQ1+PQ8 uses a 64-byte final-only row and a 96-byte THQ base at D=384, before models and bindings. | **Port** rather than reimplement; require independent score/order parity, malformed input refusals, bounded query state, source/license review, and read-path integration with qualified layers. |
+| [305-to-152 query lineage](experiments/2026-09-24-canonical-query-lineage.receipt.json) | The receipt proves row identity, not selection independence. Neither all 305 queries nor their 153-row complement can be called untouched holdout. #815's two-query overlap is not judged quality. | **Qualify** on an independently sourced/audited evaluation split. Record digests of training population, tuning and evaluation IDs, qrels, scoring policy and candidate budgets before opening held-out outcomes. If that is unavailable, report only reproduction or tuning evidence. |
+
+For matched quality, run exhaustive FP32, exhaustive compact, routed candidate
+survival, routed FP32 rerank, THQ128 → FP32, and THQ128 → compact on the
+same queries, model identities and tie rules. The frozen historical routes
+are reproduction controls, not native search timing. Choose using qrels
+nDCG@10 with paired per-query deltas and confidence intervals; record p05,
+minimum and worst-query loss alongside recall and teacher overlap. An
+agreed margin and an audited split are prerequisites to a release claim.
+
+Release evidence is cumulative, not inferred from a green fixture:
+historical research → native kernel → library implementation → persistence
+tested → Product integrated → quality qualified → release eligible.
 
 ## Persistence, safety, and promotion gates
 
@@ -139,7 +166,7 @@ profile before using any offset or ID. A candidate row set is:
 | Per-stream route parameters | PR-IVF centroids; or Modern R4 AoSoA32, K16 representatives and compatible learned model | Bind each block to stream, dimension and digest; do not reuse K32 weights as K16 evidence |
 | Memberships | Ordered route-cell or route-address lists of shared numeric document ordinals | Bound per-list and total visits, include duplicates in work; preserve whole-list overshoot and distinct document counts |
 | Canonical bindings | One ordinal-to-unit mapping with full unit/projection version and exact source revision reference | No duplicate ordinal or unit binding; prove coverage independently before an exhaustive claim |
-| Shared code blocks | One contiguous logical code row per ordinal; optional separate THQ4 layer, no routing-seed copies | At D=384, 392 B/document for historical INT8 plus side data; optional 96 B for THQ4, 488 B combined, before key/index/model amortization |
+| Encoded layers | One logical row per ordinal per representation; independent access layouts, no routing-seed or shared-base copies. Route and final scorer need not use the same representation. | Bind codec/version, model digests, dependencies, layout and independently verified row/block directory. Preserve logical row identity on physical relayout; mint a new materialization identity. |
 | Seal and selector | Exact descriptor, ordered family counts and block digest set; active pointer changes only to a sealed generation | Reject missing, extra, malformed and swapped blocks; build/append failures never move selector |
 
 Publish with a transaction that validates completion and advances the selector.
@@ -151,7 +178,11 @@ delete/update with stale bindings and independent omissions. Retention and
 reclamation must respect old readers and remain separate from canonical delete.
 Never equate a generation-internal exhaustive scan with current-corpus coverage.
 
-Begin with plain fixed-stride blocks. If a selected representation has measured
+Keep plain storage as a baseline. Use block-oriented routing and ordered numeric
+postings, doc-major THQ gather, and qualify Row-KV or small verified blocks for
+sparse final scoring. At scale, do not load a flat one-digest-per-row seal for
+every query; bound the verification directory and preserve generation
+membership when reading an individual value. If a selected representation has measured
 compressibility, compare the same block contents and access trace with
 independent framed Zstd blocks. Bind both physical checksum and decoded digest
 and cap decoded bytes before decompression. Verify an entire independently
@@ -171,5 +202,6 @@ ctest --test-dir <fresh-build-dir> -C Release --output-on-failure
 
 The fixture uses repository value-type headers and C++17 only. It tests
 consumer shapes, exact-vs-approximate discrimination, optional diagnostics,
-numeric ID separation and bounded byte views. It links no backend, installs
-nothing, and emits no simulated retrieval or quality result.
+numeric ID separation, representation dependencies, exact generation binding
+and a shared operation allowance. It links no backend, installs nothing, and
+emits no simulated retrieval or quality result.
