@@ -820,3 +820,14 @@ python T/r4_screen_maintenance.py S R/training-1 R/edits-1 R/journal-6 R/mainten
 The independent replay (edits-2, journal-7, maintenance-7) matched
 schedule, centers, dump, cold rankings and all checkpoint quality
 fields. Sample timing and concurrency counts vary by run.
+
+[Input, tool and observation hashes](r4-routing-recomposition.receipt.json)
+bind the original runs to their actual inputs and record the separate
+Windows rebuild with target-local `NOMINMAX`. On that rebuild MinGW
+Release and MSVC x64 Release/Debug verified 212, 204 and 100 concurrent
+full-frontier observations respectively, plus both interrupted-process
+cuts and 384 cold rankings per run. All three journal dumps matched
+the original SHA-256 `4d036fa4026c083007155ea0fb92123d89d7ceb81b1a378a209f6b97a19fb245`.
+This is replay agreement, not a comparability claim about wall time or
+a storage format guarantee. MSVC used the matching static libmdbx build
+for each runtime; no project dependency or provider selection changed.
