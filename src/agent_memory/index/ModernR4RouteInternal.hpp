@@ -100,6 +100,8 @@ struct R4PostingView final {
 // Borrowed list must stay valid through traversal (until the next call or
 // return). Return a null view for a missing list; do not truncate to the limit.
 using R4PostingReader = std::function<R4PostingView(R4PostingRef, std::size_t expected_count)>;
+// Invoked once per first-seen ordinal, after charging the posting visit.
+using R4OrdinalAdmission = std::function<bool(std::uint32_t)>;
 
 // Owns route parameters, not memberships. The caller must bind the reader to
 // this same generation and independently verify the complete partition when
@@ -108,7 +110,8 @@ class ModernR4StagedRoute final {
 public:
     explicit ModernR4StagedRoute(R4StagedInput&& input);
     [[nodiscard]] R4ReferenceResult generate(
-        const std::vector<float>& query, const R4ReferenceLimits& limits, const R4PostingReader& read_posting
+        const std::vector<float>& query, const R4ReferenceLimits& limits, const R4PostingReader& read_posting,
+        const R4OrdinalAdmission& admit = {}
     ) const;
 private:
     R4StagedInput m_input;

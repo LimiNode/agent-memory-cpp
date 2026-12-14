@@ -176,7 +176,7 @@ bool rank_address_streams(
 
 R4ReferenceResult fuse_ranked_streams(
     const R4StagedInput& input, const R4ReferenceLimits& limits, const RankedStreams& streams,
-    const R4PostingReader& read_posting, R4ReferenceResult result
+    const R4PostingReader& read_posting, const R4OrdinalAdmission& admit, R4ReferenceResult result
 ) {
     const auto max_unique = limits.target_candidates +
         std::min(limits.max_overshoot, limits.max_candidates - limits.target_candidates);
@@ -218,7 +218,8 @@ R4ReferenceResult fuse_ranked_streams(
                 throw std::runtime_error("duplicate or invalid ordinal in Modern R4 posting");
             const bool is_repeat = seen[doc] != 0;
             seen[doc] = list_number;
-            if(is_repeat) continue;
+            // Denied ordinals still cost a posting visit, but cannot fill the window.
+            if(is_repeat || (admit && !admit(doc))) continue;
             if(candidates.size() == max_unique) return result;
             candidates.push_back(doc);
             ++result.unique_accepted;
@@ -238,12 +239,13 @@ ModernR4StagedRoute::ModernR4StagedRoute(R4StagedInput&& input) {
 }
 
 R4ReferenceResult ModernR4StagedRoute::generate(
-    const std::vector<float>& query, const R4ReferenceLimits& limits, const R4PostingReader& read_posting
+    const std::vector<float>& query, const R4ReferenceLimits& limits, const R4PostingReader& read_posting,
+    const R4OrdinalAdmission& admit
 ) const {
     RankedStreams streams;
     R4ReferenceResult result;
     if(!rank_address_streams(m_input, query, limits, streams, result)) return result;
-    return fuse_ranked_streams(m_input, limits, streams, read_posting, std::move(result));
+    return fuse_ranked_streams(m_input, limits, streams, read_posting, admit, std::move(result));
 }
 
 R4StagedInput ModernR4ReferenceRoute::separate(R4ReferenceInput&& input, Postings& postings) {

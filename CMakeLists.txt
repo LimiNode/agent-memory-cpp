@@ -2671,6 +2671,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "FileRawBlobStoreInternal.hpp" EXCLUDE
         PATTERN "MdbxCompactGenerationInternal.hpp" EXCLUDE
         PATTERN "MdbxCompactInt8Internal.hpp" EXCLUDE
+        PATTERN "MdbxKb0CompactReadInternal.hpp" EXCLUDE
         PATTERN "MdbxPersistentR4Internal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "ModernR4RouteInternal.hpp" EXCLUDE

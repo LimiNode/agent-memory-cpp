@@ -10,10 +10,16 @@
 
 namespace agent_memory::mdbx_detail {
 
+class CompactGenerationMismatch final : public std::runtime_error {
+public:
+    CompactGenerationMismatch() : std::runtime_error("active compact generation was not approved") {}
+};
+
 struct PersistentR4Result final {
     index_detail::R4ReferenceStatus route_status;
     std::array<index_detail::R4ReferenceWork, index_detail::kModernR4SeedOrder.size()> route_work;
     std::vector<index_detail::SharedInt8Score> provisional_hits;
+    bool exhaustive_eligible_coverage = false;
 };
 
 // First bounded review profile: <=32 occupied addresses per seed, one route
@@ -28,12 +34,14 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
 
 // Internal candidate generation, not a result-release boundary. The caller
 // proves authority, binds expected/eligible sets to the same T0, and verifies
-// sources and T1 before releasing any bytes. Successful coverage is approximate.
+// sources and T1 before releasing any bytes. When an exact generation is
+// requested, admission precedes accumulation and all retained rows must fit.
 [[nodiscard]] PersistentR4Result query_compact_r4(
     const MdbxCompactGeneration& store, const mdbxc::Transaction& read, const CompactInt8Descriptor& descriptor,
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const index_detail::R4ReferenceLimits& limits, std::size_t limit,
-    std::size_t& bytes_remaining, std::size_t max_score_code_bytes);
+    std::size_t& bytes_remaining, std::size_t max_score_code_bytes,
+    std::optional<std::uint64_t> required_generation = std::nullopt);
 
 } // namespace agent_memory::mdbx_detail
 

@@ -76,6 +76,8 @@ public:
 
     MdbxCompactGeneration(std::shared_ptr<MdbxStorageContext> context, std::string name);
 
+    [[nodiscard]] bool matches_index(const MdbxStorageContext& context, const std::string& name) const noexcept;
+
     // Explicit creation and writes in a caller-owned transaction. Abort on
     // exceptions. A failed or interrupted build does not move the selector.
     void begin(const mdbxc::Transaction& write, std::uint64_t generation, const CompactBlockLayout& layout) const;

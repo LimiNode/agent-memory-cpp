@@ -257,7 +257,8 @@ PersistentR4Result query_compact_r4(
     const MdbxCompactGeneration& store, const mdbxc::Transaction& read, const CompactInt8Descriptor& descriptor,
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const R4ReferenceLimits& limits, std::size_t limit,
-    std::size_t& bytes_remaining, std::size_t max_score_code_bytes) try {
+    std::size_t& bytes_remaining, std::size_t max_score_code_bytes,
+    std::optional<std::uint64_t> required_generation) try {
     (void)compact_int8_block_count(descriptor);
     if(query.values.size() != compact_int8_dimensions || limit == 0 || limit > 1024 ||
        expected.size() != descriptor.documents || eligible.size() > expected.size() ||
@@ -266,10 +267,14 @@ PersistentR4Result query_compact_r4(
     const auto normalized = normalized_query(query);
     const auto opened = store.open_active(read, compact_int8_profile(descriptor), bytes_remaining);
     if(!opened) reject("no active compact R4 generation");
+    if(required_generation && opened->generation() != *required_generation) throw CompactGenerationMismatch{};
     const auto bindings = read_compact_int8_population(*opened, read, descriptor, expected, bytes_remaining);
     auto params = open_route(*opened, read, descriptor, bytes_remaining);
     const ModernR4StagedRoute route(std::move(params.parameters));
     std::vector<std::uint32_t> posting_scratch;
+    const R4OrdinalAdmission admit = [&](std::uint32_t ordinal) {
+        return eligible.find(bindings.at(ordinal).unit) != eligible.end();
+    };
     const auto routed = route.generate(normalized.values, limits, [&](R4PostingRef address, std::size_t count) {
         const auto found = params.directory.find({address.seed, address.numeric_address});
         if(found == params.directory.end()) reject("missing compact R4 posting identity");
@@ -279,15 +284,15 @@ PersistentR4Result query_compact_r4(
             reject("wrong compact R4 posting count or directory digest");
         posting_scratch = decode_compact_memberships(view(payload[0]), descriptor.documents);
         return R4PostingView{posting_scratch.data(), posting_scratch.size()};
-    });
+    }, required_generation ? admit : R4OrdinalAdmission{});
     PersistentR4Result result{routed.status, routed.work, {}};
     if(routed.status == R4ReferenceStatus::BudgetExceeded) return result;
 
     std::vector<std::uint32_t> admitted;
     for(const auto ordinal : routed.candidates) {
-        if(eligible.find(bindings.at(ordinal).unit) != eligible.end()) admitted.push_back(ordinal);
+        if(required_generation || admit(ordinal)) admitted.push_back(ordinal);
     }
-    if(admitted.size() > max_score_code_bytes / compact_int8_dimensions) {
+    if((required_generation && admitted.size() > limit) || admitted.size() > max_score_code_bytes / compact_int8_dimensions) {
         result.route_status = R4ReferenceStatus::BudgetExceeded;
         return result;
     }
@@ -305,6 +310,7 @@ PersistentR4Result query_compact_r4(
     auto ranked = rank_shared_int8(normalized, candidates, limit, max_score_code_bytes);
     if(!ranked) reject("invalid compact R4 scoring input");
     result.provisional_hits = std::move(*ranked);
+    result.exhaustive_eligible_coverage = result.provisional_hits.size() == eligible.size();
     return result;
 } catch(const CompactByteBudgetExceeded&) {
     return {R4ReferenceStatus::BudgetExceeded, {}, {}};

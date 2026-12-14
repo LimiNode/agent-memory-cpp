@@ -5,6 +5,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxKb0CompactReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
@@ -1346,9 +1347,184 @@ void test_product_hybrid(
     expect_hits(run(&grant), {1});
 }
 
+int test_product_compact_process(int argc, char** argv) try {
+    using namespace mdbx_detail;
+    using namespace index_detail;
+    using Status = MdbxKb0ProductStatus;
+    const std::string mode = argv[1];
+    expect((mode == "compact-build" && argc == 3) || (mode == "compact-query" && argc == 4),
+           "invalid Product Compact process fixture arguments");
+    const auto root = std::filesystem::path{argv[2]};
+    const auto database = root / "product.mdbx";
+    const auto cas = root / "cas";
+    const auto context = MdbxStorageContext::open(database.string());
+    const std::string prefix = "raw_catalog_test";
+    const std::string dbi = "search_compact_experimental_raw_product";
+    const ScopeId scope{"kb0-compact-scope"};
+    const std::array<std::string, 4> bodies{"# Leader\n\nPrivate route leader.\n",
+        "# Nearby\n\nAllowed alternative in the first posting.\n",
+        "# Later\n\nAllowed alternative in a later posting.\n",
+        "# Omitted\n\nCurrent but not in the compact generation.\n"};
+    const auto resource = [](std::size_t i) { return ResourceId{"compact:" + std::to_string(i)}; };
+    const auto bytes_to_hex = [](const auto& bytes) {
+        std::string output;
+        for(const auto byte : bytes) {
+            output += "0123456789abcdef"[byte >> 4];
+            output += "0123456789abcdef"[byte & 15];
+        }
+        return output;
+    };
+    const auto import = [&](MdbxRawMarkdownProductIngestion& ingestion, std::size_t i) {
+        const auto result = ingestion.import(ObservedResource{scope, resource(i),
+            "https://example.test/compact-" + std::to_string(i) + ".md", bodies.at(i),
+            SourceTextOrigin::OriginalText, std::nullopt, 1});
+        expect(result.status == RawMarkdownProductImportStatus::Published && result.resource &&
+               result.resource->raw_units.size() == 1, "Compact fixture did not publish its Markdown Chunk");
+        return result.resource->raw_units.front();
+    };
+    constexpr std::size_t count = 3;
+    CompactInt8Descriptor profile{scope, "fixture-compact-model", "fixture-compact-recipe", {}, count};
+    MdbxCompactGeneration compact(context, dbi);
+    MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
+    MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
+    const auto target = [&](const KnowledgeUnitEnvelope& unit) {
+        const auto projection = projections.list(scope, unit.id, ProjectionKind::Original).at(0);
+        const auto& source = unit.sources.at(0);
+        return MdbxKb0ProductTarget{unit.id, projection.version, source.resource_revision.value(), source.excerpt};
+    };
+    if(mode == "compact-build") {
+        MdbxRawMarkdownProductIngestion ingestion(options(database, cas, context));
+        std::vector<NonlearnedR4Document> documents;
+        std::vector<CompactCanonicalBinding> bindings;
+        for(std::size_t i = 0; i < count; ++i) {
+            const auto admitted = target(units.find(import(ingestion, i)).value());
+            bindings.push_back({admitted.unit, admitted.projection, admitted.resource});
+            const auto group = static_cast<std::uint16_t>(i == 2 ? 1 : 0);
+            auto& doc = documents.emplace_back(NonlearnedR4Document{admitted.unit, {}, {group, group, group}});
+            if(i == 1) {
+                doc.coordinates[0] = 0.6F;
+                doc.coordinates[1] = 0.8F;
+            } else doc.coordinates[group] = 1.0F;
+        }
+        const auto built = build_nonlearned_r4("product-fixture", documents);
+        profile.routing_identity = compact_r4_routing_identity(built.route);
+        for(const std::uint64_t id : {1U, 2U}) {
+            auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            std::size_t remaining = 256U * 1024U;
+            publish_compact_r4(compact, write, id, id == 1 ? std::nullopt : std::optional<std::uint64_t>{1},
+                profile, built, bindings, remaining);
+            write.commit();
+        }
+        std::cout << bytes_to_hex(profile.routing_identity) << '\n';
+        return 0;
+    }
+
+    const std::string hash = argv[3];
+    expect(hash.size() == profile.routing_identity.size() * 2, "wrong compact build receipt length");
+    for(std::size_t i = 0; i < profile.routing_identity.size(); ++i)
+        profile.routing_identity[i] = static_cast<std::uint8_t>(std::stoul(hash.substr(2 * i, 2), nullptr, 16));
+    std::array<MdbxKb0ProductTarget, count> targets;
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto census = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+        read, {128, 64U * 1024U});
+    read.commit();
+    expect(census.status == MdbxCanonicalCensusStatus::Complete && census.units.size() == count,
+           "reader did not independently find the real canonical population");
+    for(const auto& unit : census.units) {
+        const auto current = target(unit);
+        for(std::size_t i = 0; i < count; ++i) {
+            if(current.resource.resource_id == resource(i)) targets[i] = current;
+        }
+    }
+    MdbxResourceManifestStorage manifests(preflight_store_options<MdbxResourceManifestStorageOptions>(context));
+    MdbxResourceArtifactBindingStore joins(preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
+    auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
+    catalog_options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog(catalog_options);
+    const MdbxKb0CompactSources sources{compact, units, projections, manifests, joins, catalog};
+    StandardTokenizer tokenizer;
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
+    MdbxKb0RetrievalFacade facade(context, scope, tokenizer, admission, prefix);
+    Embedding embedding{std::vector<float>(compact_int8_dimensions)};
+    embedding.values[0] = 1.0F;
+    const RetrievalQuery query{"", embedding, 1, {}};
+    MdbxKb0TrustedLocalCompactGrant grant{"reader", "local", prefix, dbi, 2, profile, embedding.values, 1,
+        std::chrono::steady_clock::time_point::max(), true, true, {targets[0], targets[1], targets[2]}};
+    MdbxKb0CompactLimits limits;
+    limits.routing = {1, 1, 1, 6, 9, 9, 2};
+    const auto run = [&] { return MdbxKb0CompactReadAccess::retrieve(facade, query, sources, &grant, limits); };
+    const auto hit = [&](std::size_t i, Status status) {
+        const auto result = run();
+        expect(result.status == status && result.hits.size() == 1 && result.hits[0].unit == targets[i].unit &&
+               result.hits[0].source_bytes == bodies[i], "wrong Product Compact coverage or verified hit");
+    };
+    const auto empty = [&](Status status) {
+        const auto result = run();
+        expect(result.status == status && result.hits.empty(), "wrong empty Product Compact outcome");
+    };
+    hit(0, Status::Approximate); // K is not a completeness witness.
+    grant.targets = {targets[1]};
+    hit(1, Status::Complete); // A denied leader cannot occupy the window.
+    grant.targets = {targets[2]};
+    empty(Status::Approximate); // All selected streams exhausted, but later postings were not selected.
+    limits.routing.refine_addresses_per_seed = 2;
+    hit(2, Status::Complete); // The entirely denied first window must not stop routing.
+    limits.routing.max_posting_entries = 2;
+    empty(Status::BudgetExceeded); // The denied posting was still charged against the hard cap.
+    limits.routing.max_posting_entries = 9;
+    limits.persisted_bytes = 0;
+    empty(Status::BudgetExceeded);
+    limits.persisted_bytes = MdbxKb0CompactLimits{}.persisted_bytes;
+    limits.score_code_bytes = compact_int8_dimensions - 1;
+    empty(Status::BudgetExceeded);
+    limits.score_code_bytes = MdbxKb0CompactLimits{}.score_code_bytes;
+    grant.generation_id = 1;
+    empty(Status::AuthorityUnavailable); // Same profile, different exact generation.
+    grant.generation_id = 2;
+    grant.approved_embedding[0] = 2.0F;
+    empty(Status::AuthorityUnavailable); // Exact FP32 bytes, not normalization equivalence.
+    grant.approved_embedding = embedding.values;
+    grant.index_name += "_other";
+    empty(Status::AuthorityUnavailable);
+    grant.index_name = dbi;
+    grant.population.model = "wrong-model";
+    empty(Status::Unavailable);
+    grant.population = profile;
+    grant.permits_ranking_population = false;
+    empty(Status::AuthorityUnavailable);
+    grant.permits_ranking_population = true;
+
+    mdbxc::KeyValueTable<std::string, std::string> unrelated{context->connection(), prefix + "_compact_t1"};
+    facade.set_candidate_hook_for_testing([&] { unrelated.insert_or_assign("commit", "after-cas"); });
+    empty(Status::InconsistentSnapshot);
+    facade.set_candidate_hook_for_testing({});
+
+    limits.routing = {1, 1, 1, 6, 9, 9, 2};
+    const auto digest = bytes_to_hex(sha256(bodies[1]));
+    const auto cas_file = cas / "sha256" / digest.substr(0, 2) / (digest + ".raw");
+    expect(std::filesystem::is_regular_file(cas_file), "lower rank CAS object is missing from fixture");
+    std::ofstream corrupt(cas_file, std::ios::binary | std::ios::trunc);
+    corrupt << "the wrong source";
+    corrupt.close();
+    expect(static_cast<bool>(corrupt), "could not corrupt lower-ranked CAS fixture");
+    grant.targets = {targets[0]};
+    hit(0, Status::Complete); // Denied CAS bytes are not needed even when routed.
+    grant.targets = {targets[0], targets[1]};
+    empty(Status::SourceUnavailable); // Do not truncate at K before checking the whole admitted window.
+    MdbxRawMarkdownProductIngestion ingestion(options(database, cas, context));
+    (void)import(ingestion, 3);
+    empty(Status::InconsistentSnapshot); // A canonical omission is not an approximate miss.
+    return 0;
+} catch(const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if(argc > 1) return test_product_compact_process(argc, argv);
     const auto database = unique_path("agent_memory_raw_markdown_product_");
     const auto cas = database.parent_path() / (database.stem().string() + "_cas");
     std::error_code error;

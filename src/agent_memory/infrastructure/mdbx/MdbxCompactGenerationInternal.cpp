@@ -165,6 +165,10 @@ MdbxCompactGeneration::MdbxCompactGeneration(std::shared_ptr<MdbxStorageContext>
         throw std::invalid_argument("invalid experimental compact DBI");
 }
 
+bool MdbxCompactGeneration::matches_index(const MdbxStorageContext& context, const std::string& name) const noexcept {
+    return m_context.get() == &context && m_name == name;
+}
+
 void MdbxCompactGeneration::begin(const mdbxc::Transaction& write, std::uint64_t generation,
                                  const CompactBlockLayout& layout) const {
     if(!generation) throw std::invalid_argument("invalid compact generation ID");
