@@ -1,4 +1,4 @@
-#include "MdbxExactIndexGenerationStore.hpp"
+#include "MdbxExactIndexGenerationStoreInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 #include "MdbxKnowledgeUnitStore.hpp"
@@ -12,28 +12,78 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 namespace agent_memory {
 namespace {
 using Failure = IndexGenerationFailure;
 constexpr std::size_t max_binding_bytes = 65536;
+constexpr std::size_t max_generation_rows = 1024;
+constexpr std::size_t max_generation_id_bytes = 128;
+constexpr std::size_t max_space_text_bytes = 256;
+constexpr std::size_t max_profile_text_bytes = 64;
+// V1 fixed-width counters and fingerprint fields bound every mapped value.
+constexpr std::size_t max_descriptor_bytes = 10 * 8 + 3 * max_space_text_bytes + 3 * max_profile_text_bytes;
+constexpr std::size_t progress_bytes = 2 * 8;
+constexpr std::size_t completion_bytes = 2 * 8 + 2 * (8 + 32);
 [[noreturn]] void fail(Failure code, const char* message) { throw IndexGenerationError(code, message); }
+
+template<class Value> Value require_generation_value(std::optional<Value> value) {
+    if(!value) fail(Failure::Incomplete, "missing generation row");
+    return std::move(*value);
+}
+
+// Captured native values are only consumed within this read transaction.
+// Successful reads charge the same aggregate budget, including the selector.
+class BoundedGenerationRead final {
+public:
+    BoundedGenerationRead(MDBX_txn* transaction, const std::string& dbi_name, std::size_t limit)
+        : m_transaction(transaction), m_limit(limit) {
+        mdbxc::check_mdbx(mdbx_dbi_open(m_transaction, dbi_name.c_str(), MDBX_DB_DEFAULTS, &m_dbi),
+                          "open exact index generation read table");
+    }
+
+    std::optional<std::string_view> operator()(const std::string& key, std::size_t max_value_bytes) {
+        mdbxc::SerializeScratch scratch;
+        const auto persisted_key = mdbxc::serialize_key(key, scratch);
+        MDBX_val value{};
+        const auto status = mdbx_get(m_transaction, m_dbi, &persisted_key, &value);
+        if(status == MDBX_NOTFOUND) return std::nullopt;
+        mdbxc::check_mdbx(status, "read exact index generation value");
+        if(value.iov_len > m_limit - m_charged) {
+            throw MdbxExactDotReadBudgetExceeded("exact dot capture exceeds its generation byte budget");
+        }
+        if(value.iov_len == 0 || value.iov_len > max_value_bytes) {
+            fail(Failure::Corrupt, "invalid persisted exact generation value size");
+        }
+        m_charged += value.iov_len;
+        return std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
+    }
+
+    [[nodiscard]] std::size_t charged() const noexcept { return m_charged; }
+private:
+    MDBX_txn* m_transaction;
+    MDBX_dbi m_dbi{};
+    std::size_t m_limit;
+    std::size_t m_charged = 0;
+};
 
 // This small fixed-width codec is private to schema v1. Every variable field
 // is length framed, every decode is bounded, and floats retain IEEE FP32 bits.
 void number(std::string& out, std::uint64_t value) {
     for(unsigned i = 0; i < 8; ++i) out.push_back(static_cast<char>((value >> (i * 8U)) & 255U));
 }
-void field(std::string& out, const std::string& value) { number(out, value.size()); out += value; }
+void field(std::string& out, std::string_view value) { number(out, value.size()); out += value; }
 template<std::size_t N> std::string bytes(const std::array<std::uint8_t, N>& value) {
     return std::string(reinterpret_cast<const char*>(value.data()), value.size());
 }
 std::string digest(const std::string& value) { return bytes(sha256(value)); }
 class Reader final {
 public:
-    explicit Reader(const std::string& value) : m_value(value) {}
+    explicit Reader(std::string_view value) : m_value(value) {}
     std::uint64_t number() {
         if(m_value.size() - m_position < 8) fail(Failure::Corrupt, "truncated generation integer");
         std::uint64_t result = 0;
@@ -45,7 +95,7 @@ public:
         const auto size = number();
         if(size > maximum || size > m_value.size() - m_position)
             fail(Failure::Corrupt, "invalid generation field length");
-        const auto result = m_value.substr(m_position, static_cast<std::size_t>(size));
+        std::string result{m_value.substr(m_position, static_cast<std::size_t>(size))};
         m_position += static_cast<std::size_t>(size);
         return result;
     }
@@ -60,7 +110,7 @@ public:
         return result;
     }
 private:
-    const std::string& m_value;
+    std::string_view m_value;
     std::size_t m_position = 0;
 };
 void validate_descriptor(const ExactIndexSpaceDescriptor& d) {
@@ -69,7 +119,8 @@ void validate_descriptor(const ExactIndexSpaceDescriptor& d) {
        d.codec != "fp32-le-v1" || d.projection_kind != ProjectionKind::Original)
         fail(Failure::Incompatible, "unsupported exact generation descriptor");
     if(d.model_id.empty() || d.recipe_id.empty() || d.scope_id.empty() ||
-       d.model_id.size() > 256 || d.recipe_id.size() > 256 || d.scope_id.value().size() > 256)
+       d.model_id.size() > max_space_text_bytes || d.recipe_id.size() > max_space_text_bytes ||
+       d.scope_id.value().size() > max_space_text_bytes)
         fail(Failure::InvalidInput, "missing or oversized space identity");
 }
 std::string encode_descriptor(const ExactIndexSpaceDescriptor& d) {
@@ -81,17 +132,18 @@ std::string encode_descriptor(const ExactIndexSpaceDescriptor& d) {
     number(out, static_cast<std::uint64_t>(d.projection_kind));
     return out;
 }
-ExactIndexSpaceDescriptor decode_descriptor(const std::string& value) {
+ExactIndexSpaceDescriptor decode_descriptor(std::string_view value) {
     Reader r(value);
     ExactIndexSpaceDescriptor d;
     const auto version = r.number();
     if(version != 1) fail(Failure::Incompatible, "unknown exact generation schema");
-    d.model_id = r.field(256); d.recipe_id = r.field(256);
+    d.model_id = r.field(max_space_text_bytes); d.recipe_id = r.field(max_space_text_bytes);
     const auto dimensions = r.number(), bits = r.number();
     if(dimensions > 4096 || bits != 32) fail(Failure::Incompatible, "unsupported vector layout");
     d.dimensions = static_cast<std::uint32_t>(dimensions);
-    d.metric = r.field(64); d.normalization = r.field(64); d.codec = r.field(64);
-    d.scope_id = ScopeId{r.field(256)};
+    d.metric = r.field(max_profile_text_bytes); d.normalization = r.field(max_profile_text_bytes);
+    d.codec = r.field(max_profile_text_bytes);
+    d.scope_id = ScopeId{r.field(max_space_text_bytes)};
     if(r.number() != static_cast<std::uint64_t>(ProjectionKind::Original))
         fail(Failure::Incompatible, "unsupported projection family");
     r.end(); validate_descriptor(d); return d;
@@ -118,7 +170,7 @@ std::string encode_row(const Row& row) {
     }
     return out;
 }
-Row decode_row(const std::string& value, const ExactIndexSpaceDescriptor& d) {
+Row decode_row(std::string_view value, const ExactIndexSpaceDescriptor& d) {
     Reader r(value); Row row;
     row.input.unit_id = KnowledgeUnitId{r.number()}; row.input.unit_revision = r.number();
     row.binding = r.field();
@@ -131,6 +183,14 @@ Row decode_row(const std::string& value, const ExactIndexSpaceDescriptor& d) {
     if(row.input.unit_id.empty() || row.input.unit_revision == 0 || row.binding.empty())
         fail(Failure::Corrupt, "incomplete canonical candidate identity");
     return row;
+}
+
+std::pair<std::size_t, std::size_t> decode_counts(std::string_view payload) {
+    Reader reader(payload);
+    const auto expected = reader.number(), actual = reader.number(); reader.end();
+    if(expected == 0 || expected > max_generation_rows || actual > expected)
+        fail(Failure::Corrupt, "invalid build counts");
+    return {static_cast<std::size_t>(expected), static_cast<std::size_t>(actual)};
 }
 
 // Canonical values come from existing authorities. The binding records exact
@@ -155,6 +215,68 @@ std::string binding_for(const KnowledgeUnitEnvelope& unit, const SearchProjectio
     number(out, projection.version.derivation_generation); field(out, projection.version.derivation_fingerprint);
     field(out, digest(projection.body));
     return out;
+}
+
+bool ranks_before(const ExactIndexHit& a, const ExactIndexHit& b) {
+    return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
+}
+
+double score_row(const std::vector<float>& query, const Row& row, bool dot) {
+    double score = 0;
+    for(std::size_t i = 0; i < query.size(); ++i) {
+        const double a = query[i], b = row.input.values[i];
+        score += dot ? a * b : -(a - b) * (a - b);
+    }
+    return score;
+}
+
+MDBX_txn* require_dot_read(
+    MDBX_env* environment, const mdbxc::Transaction& txn,
+    const ExactIndexSpaceDescriptor& expected
+) {
+    const auto handle = txn.handle();
+    const auto flags = handle ? mdbx_txn_flags(handle) : MDBX_TXN_INVALID;
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0 ||
+       mdbx_txn_env(handle) != environment || mdbx_txn_id(handle) == 0) {
+        fail(Failure::InvalidInput, "capture requires an active read-only transaction from the exact index environment");
+    }
+    if(expected.metric != "dot") fail(Failure::Incompatible, "capture requires the exact dot descriptor");
+    return handle;
+}
+
+void check_expected_binding(
+    const Row& row, const MdbxExactDotExpectedMember& member,
+    const ExactIndexSpaceDescriptor& space, std::size_t& bytes_left
+) {
+    const auto& unit = member.unit;
+    const auto& projection = member.original;
+    if(unit.id != row.input.unit_id || unit.revision != row.input.unit_revision ||
+       unit.scope_id != space.scope_id || unit.kind != KnowledgeUnitKind::Chunk ||
+       unit.lifecycle_state != KnowledgeUnitLifecycleState::Active || unit.sources.size() != 1 ||
+       projection.scope_id != unit.scope_id || projection.unit_id != unit.id ||
+       projection.kind != space.projection_kind || projection.version.unit_revision_at_build != unit.revision ||
+       projection.version.projection_revision != unit.revision || projection.version.derivation_generation != 1) {
+        fail(Failure::StaleBinding, "retained row disagrees with the expected canonical identity");
+    }
+    const auto& source = unit.sources.front();
+    if(source.reference_mode != SourceReferenceMode::RevisionBoundQuote || !source.resource_revision)
+        fail(Failure::StaleBinding, "expected canonical member has no exact source revision");
+    const auto charge = [&bytes_left](std::size_t size) {
+        if(size > bytes_left)
+            throw MdbxExactDotReadBudgetExceeded("exact dot population exceeds its binding input byte budget");
+        bytes_left -= size;
+    };
+    for(const auto size : {unit.scope_id.value().size(), projection.scope_id.value().size(), unit.primary_text.size(),
+                           source.resource_id.value().size(), source.resource_revision->resource_id.value().size(),
+                           source.uri.size(), source.preview.size(), projection.version.derivation_fingerprint.size(),
+                           projection.body.size()}) {
+        charge(size);
+    }
+    if(projection.version.derivation_fingerprint != "m0.original.primary_text.v1" ||
+       projection.body != unit.primary_text || !is_valid_search_projection(projection) ||
+       !is_valid_source_ref_summary(source) || binding_for(unit, projection) != row.binding) {
+        fail(Failure::StaleBinding, "retained row disagrees with the expected canonical binding");
+    }
 }
 } // namespace
 
@@ -204,22 +326,21 @@ public:
     MdbxResourceManifestStorageOptions manifest_options() {
         MdbxResourceManifestStorageOptions o; o.context = context; o.table_prefix = prefix; return o;
     }
-    std::string key(const std::string& generation, char kind, std::uint64_t ordinal = 0) const {
-        if(generation.size() > 128) fail(Failure::InvalidInput, "generation identity too long");
+    std::string key(std::string_view generation, char kind, std::uint64_t ordinal = 0) const {
+        if(generation.size() > max_generation_id_bytes) fail(Failure::InvalidInput, "generation identity too long");
         std::string out; field(out, index); field(out, generation); out.push_back(kind); number(out, ordinal);
         return out;
     }
     std::string required(const std::string& k, const mdbxc::Transaction& txn) const {
-        const auto value = table.find(k, txn);
-        if(!value) fail(Failure::Incomplete, "missing generation row");
-        return *value;
+        return require_generation_value(table.find(k, txn));
     }
     std::pair<std::size_t, std::size_t> counts(const std::string& generation,
                                              const mdbxc::Transaction& txn) const {
-        const auto payload = required(key(generation, 'p'), txn); Reader r(payload);
-        const auto expected = r.number(), actual = r.number(); r.end();
-        if(expected == 0 || expected > 1024 || actual > expected) fail(Failure::Corrupt, "invalid build counts");
-        return {static_cast<std::size_t>(expected), static_cast<std::size_t>(actual)};
+        return decode_counts(required(key(generation, 'p'), txn));
+    }
+
+    auto read_owned(const mdbxc::Transaction& txn) const {
+        return [this, &txn](const std::string& k, std::size_t) { return table.find(k, txn); };
     }
     std::optional<std::pair<KnowledgeUnitEnvelope, std::string>> current(
         KnowledgeUnitId id, std::uint64_t revision, const ExactIndexSpaceDescriptor& d,
@@ -252,22 +373,23 @@ public:
         }
         return std::nullopt;
     }
-    std::shared_ptr<ExactIndexGenerationData> load(const std::string& generation,
-                                                 const mdbxc::Transaction& txn, bool check_current,
-                                                 bool require_complete) const {
+    template<class Read> std::shared_ptr<ExactIndexGenerationData> load(
+        std::string_view generation, const mdbxc::Transaction& txn, bool check_current,
+        bool require_complete, Read&& read, std::string* completed_record = nullptr) const {
         auto data = std::make_shared<ExactIndexGenerationData>(); data->generation = generation;
         data->owner_connection = context->connection();
         data->owner_index = index;
         data->owner_prefix = prefix;
-        const auto encoded = required(key(generation, 'd'), txn);
+        const auto encoded = require_generation_value(read(key(generation, 'd'), max_descriptor_bytes));
         data->descriptor = decode_descriptor(encoded);
-        const auto count = counts(generation, txn);
+        const auto count = decode_counts(require_generation_value(read(key(generation, 'p'), progress_bytes)));
         if(count.first != count.second) fail(Failure::Incomplete, "generation build is incomplete");
         Sha256Accumulator rows_hash, frontier;
         rows_hash.update(encoded);
         std::set<KnowledgeUnitId> seen;
+        const auto max_row_bytes = 4 * 8 + max_binding_bytes + 4 * data->descriptor.dimensions;
         for(std::size_t i = 0; i < count.first; ++i) {
-            const auto retained = table.find(key(generation, 'r', i), txn);
+            const auto retained = read(key(generation, 'r', i), max_row_bytes);
             if(!retained) fail(Failure::Corrupt, "missing retained exact vector row");
             const auto& payload = *retained;
             auto row = decode_row(payload, data->descriptor);
@@ -282,9 +404,33 @@ public:
         data->frontier = bytes(frontier.finish());
         std::string completion; number(completion, 1); number(completion, count.first);
         field(completion, bytes(rows_hash.finish())); field(completion, data->frontier);
-        if(require_complete && required(key(generation, 'c'), txn) != completion)
+        if(require_complete && require_generation_value(read(key(generation, 'c'), completion_bytes)) != completion)
             fail(Failure::Corrupt, "generation completion checksum mismatch");
+        if(completed_record) *completed_record = std::move(completion);
         return data;
+    }
+
+    template<class Read> std::shared_ptr<ExactIndexGenerationData> load_selected(
+        const std::string& encoded_descriptor, const mdbxc::Transaction& txn, Read&& read) const {
+        const auto selected = read(key("", 'a'), max_generation_id_bytes);
+        if(!selected) fail(Failure::NotFound, "no active exact generation");
+        auto data = load(*selected, txn, false, true, read);
+        if(encode_descriptor(data->descriptor) != encoded_descriptor)
+            fail(Failure::Incompatible, "selected descriptor mismatch");
+        return data;
+    }
+
+    template<class Retain> void score_current(
+        const ExactIndexGenerationData& data, const std::vector<float>& vector,
+        const mdbxc::Transaction& txn,
+        const std::function<bool(const KnowledgeUnitEnvelope&)>* authorize,
+        Retain&& retain) const {
+        for(const auto& row : data.rows) {
+            auto evidence = current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
+            if(!evidence || evidence->second != row.binding || (authorize && !(*authorize)(evidence->first))) continue;
+            const auto score = score_row(vector, row, data.descriptor.metric == "dot");
+            retain(ExactIndexHit{std::move(evidence->first), score});
+        }
     }
 };
 
@@ -310,7 +456,7 @@ MdbxExactIndexGenerationStore::~MdbxExactIndexGenerationStore() = default;
 
 void MdbxExactIndexGenerationStore::begin(const std::string& generation, const ExactIndexSpaceDescriptor& d,
                                          std::size_t expected_count) {
-    if(generation.empty() || expected_count == 0 || expected_count > 1024)
+    if(generation.empty() || expected_count == 0 || expected_count > max_generation_rows)
         fail(Failure::InvalidInput, "invalid generation identity or cardinality");
     const auto encoded = encode_descriptor(d);
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
@@ -350,12 +496,13 @@ void MdbxExactIndexGenerationStore::append(const std::string& generation,
 void MdbxExactIndexGenerationStore::complete(const std::string& generation) {
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     const bool exists = m_impl->table.find(m_impl->key(generation, 'c'), txn).has_value();
-    const auto data = m_impl->load(generation, txn, true, exists);
+    std::string completion;
+    m_impl->load(generation, txn, true, exists, m_impl->read_owned(txn),
+                 exists ? nullptr : &completion);
     if(!exists) {
-        Sha256Accumulator hash; hash.update(encode_descriptor(data->descriptor));
-        for(const auto& row : data->rows) hash.update(encode_row(row));
-        std::string completion; number(completion, 1); number(completion, data->rows.size());
-        field(completion, bytes(hash.finish())); field(completion, data->frontier);
+        // The v1 descriptor/rows have one byte encoding: exact field lengths,
+        // fixed-width little-endian integers and the original finite FP32 bits.
+        // load() validated the same canonical stream in this transaction.
         m_impl->table.insert_or_assign(m_impl->key(generation, 'c'), completion, txn);
     }
     txn.commit();
@@ -363,7 +510,7 @@ void MdbxExactIndexGenerationStore::complete(const std::string& generation) {
 void MdbxExactIndexGenerationStore::activate(const std::string& generation, const ExactIndexSpaceDescriptor& expected) {
     const auto encoded = encode_descriptor(expected);
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-    const auto data = m_impl->load(generation, txn, true, true);
+    const auto data = m_impl->load(generation, txn, true, true, m_impl->read_owned(txn));
     if(encode_descriptor(data->descriptor) != encoded) fail(Failure::Incompatible, "activation descriptor mismatch");
     m_impl->table.insert_or_assign(m_impl->key("", 'a'), generation, txn);
     if(m_impl->before_commit) m_impl->before_commit();
@@ -372,10 +519,7 @@ void MdbxExactIndexGenerationStore::activate(const std::string& generation, cons
 ExactIndexGenerationSnapshot MdbxExactIndexGenerationStore::pin(const ExactIndexSpaceDescriptor& expected) const {
     const auto encoded = encode_descriptor(expected);
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    const auto selected = m_impl->table.find(m_impl->key("", 'a'), txn);
-    if(!selected) fail(Failure::NotFound, "no active exact generation");
-    const auto data = m_impl->load(*selected, txn, false, true);
-    if(encode_descriptor(data->descriptor) != encoded) fail(Failure::Incompatible, "selected descriptor mismatch");
+    const auto data = m_impl->load_selected(encoded, txn, m_impl->read_owned(txn));
     txn.commit(); return ExactIndexGenerationSnapshot{data};
 }
 std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndexGenerationSnapshot& snapshot,
@@ -391,24 +535,89 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
     validate_vector(vector, data.descriptor);
     if(limit == 0) return {};
     std::vector<ExactIndexHit> result;
+    result.reserve(std::min(limit, data.rows.size()));
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    for(const auto& row : data.rows) {
-        auto current = m_impl->current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
-        if(!current || current->second != row.binding || !authorize(current->first)) continue;
-        double score = 0;
-        for(std::size_t i = 0; i < vector.size(); ++i) {
-            const double a = vector[i], b = row.input.values[i];
-            score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
+    m_impl->score_current(data, vector, txn, &authorize, [&](ExactIndexHit hit) {
+        if(result.size() < limit) {
+            result.push_back(std::move(hit));
+        } else {
+            // The heap root is the worst retained hit under the final order.
+            if(!ranks_before(hit, result.front())) return;
+            std::pop_heap(result.begin(), result.end(), ranks_before);
+            result.back() = std::move(hit);
         }
-        result.push_back(ExactIndexHit{std::move(current->first), score});
-    }
-    txn.commit();
-    std::sort(result.begin(), result.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
-        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
+        std::push_heap(result.begin(), result.end(), ranks_before);
     });
-    if(result.size() > limit) result.resize(limit);
+    txn.commit();
+    std::sort_heap(result.begin(), result.end(), ranks_before);
     return result;
 }
+
+MdbxExactDotCapture MdbxExactDotReadAccess::capture(
+    const MdbxExactIndexGenerationStore& store, const mdbxc::Transaction& txn,
+    const ExactIndexSpaceDescriptor& expected, const std::vector<float>& vector,
+    std::size_t max_generation_payload_bytes) {
+    const auto& impl = *store.m_impl;
+    const auto handle = require_dot_read(impl.context->connection()->env_handle(), txn, expected);
+    const auto encoded = encode_descriptor(expected);
+    validate_vector(vector, expected);
+    BoundedGenerationRead read(handle, impl.table.dbi_name(), max_generation_payload_bytes);
+    const auto data = impl.load_selected(encoded, txn, read);
+    std::vector<ExactIndexHit> hits;
+    impl.score_current(*data, vector, txn, nullptr,
+                       [&hits](ExactIndexHit hit) { hits.push_back(std::move(hit)); });
+    std::sort(hits.begin(), hits.end(), ranks_before);
+    return {std::move(data->generation), std::move(data->frontier), data->rows.size(), read.charged(), std::move(hits)};
+}
+
+MdbxExactDotPopulationCapture MdbxExactDotReadAccess::capture_population(
+    const MdbxExactIndexGenerationStore& store, const mdbxc::Transaction& txn,
+    std::string_view table_prefix, const ExactIndexSpaceDescriptor& expected, const std::vector<float>& vector,
+    const std::map<KnowledgeUnitId, MdbxExactDotExpectedMember>& population,
+    const std::set<KnowledgeUnitId>& eligible, MdbxExactDotPopulationLimits limits
+) {
+    const auto& impl = *store.m_impl;
+    const auto handle = require_dot_read(impl.context->connection()->env_handle(), txn, expected);
+    if(table_prefix != impl.prefix)
+        fail(Failure::Incompatible, "exact dot population belongs to another namespace");
+    const auto encoded = encode_descriptor(expected);
+    validate_vector(vector, expected);
+    if(population.size() > max_generation_rows || eligible.size() > population.size())
+        fail(Failure::InvalidInput, "invalid exact dot population or eligible cardinality");
+    for(const auto id : eligible) {
+        if(population.find(id) == population.end())
+            fail(Failure::InvalidInput, "eligible member is outside the expected exact dot population");
+    }
+    if(eligible.size() > limits.score_coordinates / vector.size())
+        throw MdbxExactDotReadBudgetExceeded("exact dot population exceeds its scoring coordinate budget");
+
+    BoundedGenerationRead read(handle, impl.table.dbi_name(), limits.generation_payload_bytes);
+    const auto data = impl.load_selected(encoded, txn, read);
+    if(data->rows.size() != population.size())
+        fail(Failure::Incomplete, "retained generation does not cover the expected exact dot population");
+    auto binding_bytes_left = limits.binding_input_bytes;
+    for(const auto& row : data->rows) {
+        const auto member = population.find(row.input.unit_id);
+        if(member == population.end())
+            fail(Failure::Incomplete, "retained generation has an unexpected exact dot member");
+        check_expected_binding(row, member->second, data->descriptor, binding_bytes_left);
+    }
+
+    std::vector<MdbxExactDotPopulationHit> hits;
+    hits.reserve(eligible.size());
+    std::size_t scored_coordinates = 0;
+    for(const auto& row : data->rows) {
+        if(eligible.find(row.input.unit_id) == eligible.end()) continue;
+        scored_coordinates += vector.size();
+        hits.push_back({row.input.unit_id, score_row(vector, row, true)});
+    }
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) {
+        return a.score != b.score ? a.score > b.score : a.unit < b.unit;
+    });
+    return {std::move(data->generation), std::move(data->frontier), data->rows.size(), read.charged(),
+            limits.binding_input_bytes - binding_bytes_left, scored_coordinates, std::move(hits)};
+}
+
 void MdbxExactIndexGenerationStore::set_before_activation_commit_hook_for_testing(std::function<void()> hook) {
     m_impl->before_commit = std::move(hook);
 }
