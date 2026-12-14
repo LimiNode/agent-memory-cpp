@@ -20,6 +20,7 @@ constexpr std::size_t addresses_cap = 32;
 constexpr std::size_t max_representative_bytes = addresses_cap * kMaxR4RepresentativesPerAddress * (384 + 4);
 constexpr std::size_t coarse_bytes_cap = addresses_cap * compact_int8_dimensions;
 constexpr std::string_view route_recipe = "nonlearned-r4-384-k1-mean-k16-prefix-v1";
+constexpr std::size_t thq_stride = compact_int8_dimensions / 4;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 [[noreturn]] void reject(const char* reason) { throw std::invalid_argument(reason); }
@@ -221,11 +222,16 @@ CompactDigest compact_r4_routing_identity(const R4ReferenceInput& route) { retur
 void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transaction& write,
                         std::uint64_t id, std::optional<std::uint64_t> expected_active,
                         const CompactInt8Descriptor& descriptor, const NonlearnedR4Build& built,
-                        const std::vector<CompactCanonicalBinding>& bindings, std::size_t& bytes_remaining) {
+                        const std::vector<CompactCanonicalBinding>& bindings, std::size_t& bytes_remaining,
+                        const CompactR4ThqBuild* thq) {
     const auto blocks = compact_int8_block_count(descriptor);
     if(built.route.document_count != descriptor.documents || built.units_by_ordinal.size() != descriptor.documents ||
        bindings.size() != descriptor.documents || built.document_codes.size() != descriptor.documents * compact_int8_dimensions)
         reject("invalid compact R4 generation population geometry");
+    if(descriptor.thq.has_value() != (thq != nullptr) ||
+       (thq && (thq->transformed_rows.size() != descriptor.documents || thq->codec.dimensions() != compact_int8_dimensions ||
+                thq->codec.profile_id(descriptor.thq->transform) != descriptor.thq->threshold_and_transform)))
+        reject("incompatible compact R4 THQ build input");
     const auto packed = pack_route(built.route);
     if(packed.identity != descriptor.routing_identity) reject("compact R4 source plan does not match route parameters");
     std::set<KnowledgeUnitId> seen;
@@ -235,7 +241,8 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
     }
     const auto typed = encode_compact_int8_descriptor(descriptor);
     store.begin(write, id, {compact_int8_profile(descriptor),
-        {static_cast<std::uint32_t>(seeds + 1), static_cast<std::uint32_t>(packed.memberships.size()), blocks, blocks}});
+        {static_cast<std::uint32_t>(seeds + 1), static_cast<std::uint32_t>(packed.memberships.size()), blocks,
+         blocks * (thq ? 2 : 1)}});
     store.put(write, id, {CompactBlockFamily::Route, 0}, view(typed));
     for(std::uint32_t s = 0; s < seeds; ++s) store.put(write, id, {CompactBlockFamily::Route, s + 1}, view(packed.parameters[s]));
     for(std::uint32_t i = 0; i < packed.memberships.size(); ++i)
@@ -249,6 +256,16 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
                              (to - from) * compact_int8_dimensions};
         for(auto ordinal = from; ordinal < to; ++ordinal) (void)compact_int8_code_row(descriptor, b, codes, ordinal);
         store.put(write, id, {CompactBlockFamily::DocumentCode, b}, codes);
+        if(thq) {
+            ByteBuffer codes_thq;
+            codes_thq.reserve((to - from) * thq_stride);
+            for(auto ordinal = from; ordinal < to; ++ordinal) {
+                const auto& row = thq->transformed_rows[ordinal];
+                const auto packed_thq = thq->codec.encode({row.begin(), row.end()});
+                codes_thq.insert(codes_thq.end(), packed_thq.begin(), packed_thq.end());
+            }
+            store.put(write, id, {CompactBlockFamily::DocumentCode, blocks + b}, view(codes_thq));
+        }
     }
     store.seal_and_activate(write, id, expected_active, bytes_remaining);
 }
@@ -257,13 +274,17 @@ PersistentR4Result query_compact_r4(
     const MdbxCompactGeneration& store, const mdbxc::Transaction& read, const CompactInt8Descriptor& descriptor,
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const R4ReferenceLimits& limits, std::size_t limit,
-    std::size_t& bytes_remaining, std::size_t max_score_code_bytes) try {
+    std::size_t& bytes_remaining, std::size_t max_score_code_bytes, const CompactR4ThqQuery* thq) try {
     (void)compact_int8_block_count(descriptor);
     if(query.values.size() != compact_int8_dimensions || limit == 0 || limit > 1024 ||
        expected.size() != descriptor.documents || eligible.size() > expected.size() ||
        std::any_of(eligible.begin(), eligible.end(), [&](const auto& unit) { return expected.find(unit) == expected.end(); }))
         reject("invalid compact R4 query, limit or eligibility set");
     const auto normalized = normalized_query(query);
+    if(thq && (!descriptor.thq || thq->shortlist < limit || thq->shortlist > compact_int8_max_rows ||
+               thq->transformed_query.size() != compact_int8_dimensions || thq->codec.dimensions() != compact_int8_dimensions ||
+               thq->codec.profile_id(descriptor.thq->transform) != descriptor.thq->threshold_and_transform))
+        reject("incompatible compact R4 THQ query profile");
     const auto opened = store.open_active(read, compact_int8_profile(descriptor), bytes_remaining);
     if(!opened) reject("no active compact R4 generation");
     const auto bindings = read_compact_int8_population(*opened, read, descriptor, expected, bytes_remaining);
@@ -280,12 +301,47 @@ PersistentR4Result query_compact_r4(
         posting_scratch = decode_compact_memberships(view(payload[0]), descriptor.documents);
         return R4PostingView{posting_scratch.data(), posting_scratch.size()};
     });
-    PersistentR4Result result{routed.status, routed.work, {}};
+    PersistentR4Result result{routed.status, routed.work, 0, 0, {}};
     if(routed.status == R4ReferenceStatus::BudgetExceeded) return result;
 
     std::vector<std::uint32_t> admitted;
     for(const auto ordinal : routed.candidates) {
         if(eligible.find(bindings.at(ordinal).unit) != eligible.end()) admitted.push_back(ordinal);
+    }
+    if(thq && !admitted.empty()) {
+        if(admitted.size() > thq->max_thq_code_bytes / thq_stride)
+            return {R4ReferenceStatus::BudgetExceeded, result.route_work, 0, 0, {}};
+        ByteBuffer thq_codes;
+        thq_codes.reserve(admitted.size() * thq_stride);
+        std::map<std::uint32_t, ByteBuffer> blocks;
+        for(const auto ordinal : admitted) {
+            const auto block = ordinal / compact_int8_rows_per_block;
+            auto found = blocks.find(block);
+            if(found == blocks.end()) {
+                const auto address = compact_int8_block_count(descriptor) + block;
+                auto payload = opened->read_blocks(read, {{CompactBlockFamily::DocumentCode, address}}, bytes_remaining);
+                const auto rows = std::min(compact_int8_rows_per_block, descriptor.documents - block * compact_int8_rows_per_block);
+                if(payload[0].size() != rows * thq_stride) reject("invalid compact THQ code row geometry");
+                found = blocks.emplace(block, std::move(payload[0])).first;
+            }
+            const auto begin = found->second.begin() + (ordinal % compact_int8_rows_per_block) * thq_stride;
+            thq_codes.insert(thq_codes.end(), begin, begin + thq_stride);
+        }
+        const auto prepared = thq->codec.prepare_bound(thq->transformed_query, descriptor.thq->transform);
+        const auto scores = thq->codec.score_bound(prepared, descriptor.thq->threshold_and_transform,
+                                                    view(thq_codes), admitted.size(), thq->max_thq_code_bytes);
+        if(!scores) reject("incompatible compact THQ prepared query or codes");
+        result.scored_thq_bytes = thq_codes.size();
+        std::vector<std::pair<double, std::uint32_t>> ranked;
+        ranked.reserve(admitted.size());
+        for(std::size_t i = 0; i < admitted.size(); ++i) ranked.emplace_back((*scores)[i], admitted[i]);
+        const auto take = std::min(thq->shortlist, ranked.size());
+        std::partial_sort(ranked.begin(), ranked.begin() + take, ranked.end(), [&](const auto& a, const auto& b) {
+            if(a.first != b.first) return a.first < b.first;
+            return bindings[a.second].unit < bindings[b.second].unit;
+        });
+        admitted.clear();
+        for(std::size_t i = 0; i < take; ++i) admitted.push_back(ranked[i].second);
     }
     if(admitted.size() > max_score_code_bytes / compact_int8_dimensions) {
         result.route_status = R4ReferenceStatus::BudgetExceeded;
@@ -305,9 +361,10 @@ PersistentR4Result query_compact_r4(
     auto ranked = rank_shared_int8(normalized, candidates, limit, max_score_code_bytes);
     if(!ranked) reject("invalid compact R4 scoring input");
     result.provisional_hits = std::move(*ranked);
+    result.scored_int8_bytes = candidates.size() * compact_int8_dimensions;
     return result;
 } catch(const CompactByteBudgetExceeded&) {
-    return {R4ReferenceStatus::BudgetExceeded, {}, {}};
+    return {R4ReferenceStatus::BudgetExceeded, {}, 0, 0, {}};
 }
 
 } // namespace agent_memory::mdbx_detail

@@ -34,3 +34,41 @@ until source verification and T1. Both `TargetReached` and `StreamsExhausted`
 describe the approximate routed window, never exhaustive eligible coverage.
 No live quality, THQ, learned R0, persisted format acceptance, expanded DBI
 admission, migration, installed API or default changes are implied.
+
+## Matched persisted THQ4 to INT8 control
+
+The optional side layer binds the threshold table with the transform digest
+under a separate typed descriptor. THQ rows use 96 bytes and independent
+64-row blocks; the same signed INT8 code blocks and final scorer are used by
+both arms. The trusted producer supplies transformed coordinates and records
+their identity; this does not prove an external embedding was derived by a
+given model. The same operation first authorizes candidates, then scores
+ADC over those rows only and uses the canonical numeric ID to break ADC
+ties. THQ byte exhaustion or profile mismatch returns no partial hits.
+
+The synthetic separate-process test proves exact keep-all parity, shortlist
+cutoff control, a one-byte ADC refusal and threshold mismatch before MDBX
+reads. `run-persistent-r4-nested256.py` separately verifies every file in the
+frozen external cohort manifest, starts a builder, and launches a query
+process that opens the database without reading the offline document vectors.
+The 256 documents are real 384D E5 embeddings; the three assignments use a
+new deterministic RP-sign5 fixture, not historical addresses, IVF or learned
+R0. The INT8 and THQ build output is compared byte-for-byte to separately
+computed source-row oracles. No real canonical publication is simulated as
+admitted product evidence by the vector-only fixture.
+
+On two queries from the lineage complement (not an independent holdout), the
+direct route scored 101 and 69 candidates. Relative to its top ten, the THQ
+shortlists 16, 32 and 64 retained 16/20, 19/20 and 20/20 respectively; keep-all
+matched the direct ordering and scores exactly. Direct ranking overlapped
+only 13/20 exhaustive INT8 leaders. The cohort has no known positive qrels;
+do not compute judged quality or select a release profile from this result.
+
+Every THQ arm fetched 24,576 additional verified logical record bytes per
+query: shortlisted rows still touched all four shared INT8 blocks. This is
+why a lower scorer-coordinate budget does not imply less MDBX work with
+this access pattern. The CSV records separate scored bytes, persisted
+record bytes and single-run timing; the latter does not qualify latency.
+Footprint, source admission after reopen, fresh qrels, and layout selection
+remain open. The raw local receipt and CSV are retained separately from the
+historical supplied-candidate comparison.
