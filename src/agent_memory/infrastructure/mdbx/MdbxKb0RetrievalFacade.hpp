@@ -159,7 +159,9 @@ enum class MdbxKb0ProductStatus : std::uint8_t {
     AuthorityUnavailable,
     InconsistentSnapshot,
     SourceUnavailable,
-    Unavailable
+    Unavailable,
+    /// A valid source-verified window; unvisited eligible members may remain.
+    Approximate
 };
 
 /// \brief The only fields the first profile can disclose.
@@ -237,6 +239,7 @@ public:
     void set_candidate_hook_for_testing(std::function<void()> hook);
 
 private:
+    friend struct mdbx_detail::MdbxKb0CompactReadAccess;
     MdbxSnapshotRevisionBoundRetriever m_retriever;
     ProjectionAwareLexicalRetrieverOptions m_options;
     ScopeId m_scope_id;

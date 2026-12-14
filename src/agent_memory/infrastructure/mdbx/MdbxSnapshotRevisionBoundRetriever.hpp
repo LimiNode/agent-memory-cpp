@@ -17,6 +17,8 @@
 
 namespace agent_memory {
 
+namespace mdbx_detail { struct MdbxKb0CompactReadAccess; }
+
 /// \brief Revalidates lexical candidates from one MDBX read snapshot.
 ///
 /// Candidate production and ranking remain the existing bounded in-memory
@@ -65,6 +67,7 @@ public:
 
 private:
     friend class MdbxKb0RetrievalFacade;
+    friend struct mdbx_detail::MdbxKb0CompactReadAccess;
     std::shared_ptr<MdbxStorageContext> m_context;
     ScopeId m_scope_id;
     ITokenizer* m_tokenizer;

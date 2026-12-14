@@ -165,6 +165,10 @@ MdbxCompactGeneration::MdbxCompactGeneration(std::shared_ptr<MdbxStorageContext>
         throw std::invalid_argument("invalid experimental compact DBI");
 }
 
+bool MdbxCompactGeneration::matches_index(const MdbxStorageContext& context, const std::string& name) const noexcept {
+    return m_context.get() == &context && m_name == name;
+}
+
 void MdbxCompactGeneration::begin(const mdbxc::Transaction& write, std::uint64_t generation,
                                  const CompactBlockLayout& layout) const {
     if(!generation) throw std::invalid_argument("invalid compact generation ID");
@@ -272,14 +276,15 @@ std::optional<MdbxCompactGeneration::ActiveRead> MdbxCompactGeneration::open_act
     const auto layout = decode_layout(seal);
     if(layout.profile != expected_profile || seal.size != descriptor_size + block_count(layout) * digest_size)
         throw std::runtime_error("incompatible compact generation");
-    return ActiveRead{m_context, handle, mdbx_txn_id(handle), *dbi, generation, layout, seal};
+    return ActiveRead{m_context, handle, mdbx_txn_id(handle), *dbi, generation, layout, digest, seal};
 }
 
 MdbxCompactGeneration::ActiveRead::ActiveRead(std::shared_ptr<MdbxStorageContext> context, const void* handle,
                                              std::uint64_t snapshot, std::uint32_t dbi, std::uint64_t generation,
-                                             const CompactBlockLayout& layout, ByteView seal)
+                                             const CompactBlockLayout& layout, const CompactDigest& seal_digest,
+                                             ByteView seal)
     : m_context(std::move(context)), m_handle(handle), m_snapshot(snapshot), m_dbi(dbi), m_generation(generation),
-      m_layout(layout), m_seal(seal.data, seal.data + seal.size) {}
+      m_layout(layout), m_seal_digest(seal_digest), m_seal(seal.data, seal.data + seal.size) {}
 
 std::vector<ByteBuffer> MdbxCompactGeneration::ActiveRead::read_blocks(
     const mdbxc::Transaction& read, const std::vector<CompactBlockAddress>& addresses,
