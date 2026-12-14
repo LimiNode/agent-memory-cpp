@@ -14,6 +14,12 @@ BASE = Path(__file__).resolve().parent
 FIXTURES = BASE / "fixtures"
 NAMES = ("bm25", "bm25_plus", "bm25l", "bm25f")
 INPUT_SHA = "6efb0473967e7873fead20b0d74b2e603bc90767b2e4d20abc81d3734fd79b8b"
+FIXTURE_SHA = {
+    "lexical_retrieval_qualification_r2_corpus.tsv": "e4eab2d352d76126bf5abae3d7e5588127116550fcf52aba5f6883c4bf983da8",
+    "lexical_retrieval_qualification_r2_queries.tsv": "aa616958a0eaa47ae4e0295bf68d82f5d05e2b0b94080636ce5d9a6e453109d8",
+    "independent_retrieval_quality_v1.json": "e012ca1c4964714ab5c29794d8a5bfdbbc32bb0997dce2dc0a4f204d89f6f4ce",
+    "persistent_lexical_oracle_v1.json": "bd0402600376a4b873b4144eccc2d3461f57c26aa2e34fa95822ca40419021f1"
+}
 
 
 def require(condition, why):
@@ -207,11 +213,59 @@ def measure(directory, name, data):
             "arms": stats}
 
 
+def manually_judged(work, binary, verify=False):
+    """Reuse the existing judged/scope/zero controls on a two-field projection."""
+    from validate_independent_retrieval_quality import validate as validate_quality
+    from evaluate_lexical_quality import K, validate_receipt
+
+    path = FIXTURES / "independent_retrieval_quality_v1.json"
+    fixture = json.loads(path.read_bytes())
+    validate_quality(fixture)
+    # Test the ranking primitive, not the public retriever. The foreground
+    # corpus includes private rows in N and DF; eligibility is per query.
+    # Do not silently flatten headings, tags, code or derived fields into body.
+    docs = [(d["id"], d["title"], d["body"]) for d in fixture["documents"]
+            if not d["source_kind"].startswith("derived_")]
+    excluded = {d["id"] for d in fixture["documents"]} - {row[0] for row in docs}
+    require(not any(j["item_id"] in excluded and j["relevance_grade"] > 0
+                    for j in fixture["judgments"]), "positive lost by role restriction")
+    queries = [(q["id"], q["text"]) for q in fixture["queries"]]
+    skips = [{i for i, d in enumerate(docs) if d[0] not in q["eligible_document_ids"]}
+             for q in fixture["queries"]]
+    data = docs, queries, None, skips
+    files = send(work, "manual", data, binary, 1.2, .5, verify)
+    results = ranks(work / "manual.rows", len(docs), len(queries))
+    arms = {}
+    for k, scorer in enumerate(NAMES):
+        runs = []
+        for query, skip, group in zip(fixture["queries"], skips, results, strict=True):
+            ids, scores = group[k][:2]
+            require(not skip.intersection(ids), "out-of-scope field result")
+            runs.append({"query_id": query["id"], "scope_id": query["scope_id"], "returned": [
+                {"document_id": docs[i][0], "score": score}
+                for i, score in zip(ids[:K], scores[:K], strict=True)]})
+        # Feed the existing evaluator its ephemeral DTO. The outer report
+        # records the executable hash rather than guessing a Git revision.
+        result = validate_receipt(fixture, {
+            "receipt_id": "lexical_quality_baseline_v1", "fixture_id": fixture["fixture_id"],
+            "fixture_sha256": sha(path), "execution_status": "EXECUTED", "source_commit": "UNPINNED",
+            "runs": runs}, expected_fixture_sha256=sha(path))
+        agg = result["aggregate"]
+        require(agg["measured_query_count"] == 7 and not agg["scope_leak_violations"] and
+                not agg["no_answer_violations"], "manual controls")
+        arms[scorer] = agg
+    return {"binary": sha(binary), "scope": "synthetic Original title/body only; manual qrels; not Product",
+            "fixture_sha256": sha(path), "documents": len(docs), "queries": len(queries), "files": files, "arms": arms}
+
+
 def execute(work, binary, input_reader, source, verify, names):
     # The reader is pinned to the document/query/qrels protocol in the
     # matched R4 study, not fetched at runtime.
     require(hashlib.sha256(input_reader.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == INPUT_SHA,
             "unexpected corpus parser")
+    for file, digest in FIXTURE_SHA.items():
+        raw = (FIXTURES / file).read_bytes().replace(b"\r\n", b"\n")
+        require(hashlib.sha256(raw).hexdigest() == digest, f"fixture drift: {file}")
     reader = runpy.run_path(str(input_reader))["read_collection"]
     if not verify:
         work.mkdir()
@@ -225,16 +279,31 @@ def execute(work, binary, input_reader, source, verify, names):
         result["collections"][name] = {"files": files, **measure(work, name, data)}
     return result
 
+
+def compare_run(result, path):
+    original = json.loads(path.read_bytes())
+    for key in ("binary", "reader", "controls", "collections", "manual"):
+        require(result.get(key) == original.get(key), f"recorded run mismatch: {key}")
+    require(original.get("verified_against") is None, "expected the producing receipt")
+    result["verified_against"] = sha(path)
+    result["producer_runner"] = original["runner"]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("work", "binary", "input-reader", "source", "receipt"):
         parser.add_argument("--" + key, required=True, type=Path)
-    parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--manual", action="store_true", help="also measure the Original two-role control")
+    parser.add_argument("--verify-against", type=Path, help="check the original files and metrics without re-running")
     parser.add_argument("--collection", choices=("tech", "cran", "arg"), action="append")
     args = parser.parse_args()
     names = args.collection or ("tech", "cran", "arg")
     require(len(names) == len(set(names)), "duplicate collection")
-    result = execute(args.work, args.binary, args.input_reader, args.source, args.verify_only, names)
+    result = execute(args.work, args.binary, args.input_reader, args.source, args.verify_against is not None, names)
+    if args.manual:
+        result["manual"] = manually_judged(args.work, args.binary, args.verify_against is not None)
+    if args.verify_against:
+        compare_run(result, args.verify_against)
     with args.receipt.open("x", encoding="utf-8") as file:
         json.dump(result, file, allow_nan=False, sort_keys=True, indent=2)
         file.write("\n")

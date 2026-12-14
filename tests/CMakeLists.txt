@@ -1156,10 +1156,14 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     )
 
     if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
-        add_executable(agent_memory_selected_lexical_screen EXCLUDE_FROM_ALL
+        add_executable(agent_memory_selected_lexical_screen
             ../tools/lexical-research/selected_lexical_screen.cpp)
         target_link_libraries(agent_memory_selected_lexical_screen
             PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        add_test(NAME agent_memory_selected_lexical_controls
+            COMMAND ${Python3_EXECUTABLE} -B
+                ${PROJECT_SOURCE_DIR}/tools/lexical-research/test_selected_lexical_screen.py
+                $<TARGET_FILE:agent_memory_selected_lexical_screen>)
     endif()
 
     add_executable(agent_memory_mdbx_persistent_lexical_candidate_adapter_test

@@ -861,13 +861,26 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
         }
     }
     const auto alpha_terms = tokenizer.tokenize("alpha").tokens;
-    const auto weighted = score_authorized_selected_daat(*view, alpha_terms, {}, eligible, limits, title_body);
-    const auto for_id = [&](KnowledgeUnitId id) {
-        for(const auto& item : weighted.response.candidates)
-            if(item.identity.knowledge_unit_id == id) return item.identity.score;
-        throw std::runtime_error("missing field candidate");
-    };
-    require(for_id(title_id) != for_id(KnowledgeUnitId{7}), "title/body roles collapsed");
+    // Nine docs, 7 containing alpha. Title is empty in eight (including
+    // unit 7). The one nonempty title takes a token from the 33 total.
+    for(float b : {0.0F, 0.75F, 1.0F}) {
+        const Bm25Options params{1.5F, b};
+        const auto weighted = score_authorized_selected_daat(*view, alpha_terms, params, eligible, limits, title_body);
+        require_same_window(score_authorized_selected_taat(*view, alpha_terms, params, eligible, limits, title_body),
+                            weighted.response);
+        const auto compare = [&](KnowledgeUnitId id, double normalized) {
+            const double idf = std::log1p(2.5 / 7.5);
+            const double expected = idf * 2.5 * normalized / (1.5 + normalized);
+            const auto& hits = weighted.response.candidates;
+            const auto row = std::find_if(hits.begin(), hits.end(), [&](const auto& item) {
+                return item.identity.knowledge_unit_id == id;
+            });
+            require(row != hits.end() && std::abs(row->identity.score - expected) < 1e-6,
+                    "field TF, normalization or saturation changed");
+        };
+        compare(title_id, 2.0 / (1.0 - b + b * 9.0) + 1.0 / (1.0 - b + b * 27.0 / 32.0));
+        compare(KnowledgeUnitId{7}, 2.0 / (1.0 - b + b * 36.0 / 32.0));
+    }
     auto& title = fields.units.at(title_id);
     const auto bad_split = [&] {
         const auto actual = score_authorized_selected_daat(*view, query, {}, eligible, limits, title_body);
