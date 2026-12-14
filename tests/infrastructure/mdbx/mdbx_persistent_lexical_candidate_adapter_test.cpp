@@ -998,6 +998,15 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
                 score_cap.response.examined_postings < visited, "DAAT scoring cap became a retention cap");
     const auto retain_cap = score_authorized_selected_daat(*view, query, {}, eligible,
         {query.size(), 7, visited, scored, scored - 1});
+    const auto term_cap = score_authorized_selected_taat(*view, query, {}, eligible,
+        {query.size(), 7, visited, scored, scored - 1});
+    const auto no_window = score_authorized_selected_taat(*view, query, {}, eligible,
+        {query.size(), 7, visited, scored, 0});
+    require(no_window.completeness == Completeness::Truncated && no_window.candidates.capacity() == 0 &&
+                no_window.examined_postings == visited, "TAAT allocated a forbidden output window");
+    require(term_cap.completeness == Completeness::Truncated && term_cap.candidates.empty() &&
+                !term_cap.diagnostic.empty() && term_cap.examined_postings == visited,
+            "TAAT retained the excess candidate before refusing");
     check_refusal(retain_cap, Completeness::Truncated);
     require(retain_cap.scored_units == scored && retain_cap.retained_peak == scored - 1 &&
                 retain_cap.response.examined_postings == visited, "DAAT retention cap became a top-K or scoring cap");
@@ -1012,11 +1021,17 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
         mutate(broken);
         const auto failure = score_authorized_selected_daat(broken, query, {}, permitted, limits);
         check_refusal(failure, Completeness::InconsistentSnapshot);
+        const auto taat = score_authorized_selected_taat(broken, query, {}, permitted, limits);
+        require(taat.completeness == Completeness::InconsistentSnapshot && taat.candidates.empty(),
+                "TAAT accepted invalid selected postings");
         return failure;
     };
     const std::set<KnowledgeUnitId> nobody;
     check_mutation([&](auto& broken) { broken.terms.erase(alpha); }, nobody);
     check_mutation([&](auto& broken) { broken.terms.at(alpha).statistics.reset(); }, nobody);
+    check_mutation([&](auto& broken) { broken.terms.at(alpha).statistics->token_id = {}; }, nobody);
+    check_mutation([&](auto& broken) { broken.terms.at(alpha).postings.front().term_frequency = 0; }, nobody);
+    check_mutation([&](auto& broken) { broken.terms.at(alpha).postings.front().unit_id = {}; }, nobody);
     check_mutation([&](auto& broken) { --broken.terms.at(alpha).statistics->document_frequency; }, nobody);
     check_mutation([&](auto& broken) { broken.terms.at(alpha).postings.back().token_id = {}; }, nobody);
     check_mutation([&](auto& broken) {

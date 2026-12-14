@@ -112,6 +112,25 @@ std::vector<Token> query_tokens(
 
 using mdbx_detail::SelectedBm25;
 using mdbx_detail::SelectedBm25Policy;
+using mdbx_detail::SelectedPersistentLexicalView;
+
+const SelectedPersistentLexicalView::Term* checked_term(
+    const SelectedPersistentLexicalView& view, TokenId token
+) {
+    const auto at = view.terms.find(token);
+    if(token.empty() || at == view.terms.end()) return nullptr;
+    const auto& term = at->second;
+    // A retired dictionary ID still has a selected entry, but no DF or rows.
+    if(!term.statistics) return term.postings.empty() ? &term : nullptr;
+    if(term.postings.empty() || term.statistics->token_id != token ||
+       !is_consistent_flat_lexical_posting_count(term.statistics->document_frequency, term.postings.size()) ||
+       term.statistics->document_frequency > view.collection.unit_count) return nullptr;
+    return &term;
+}
+
+bool valid_posting(const FlatLexicalPosting& posting, TokenId token) {
+    return posting.token_id == token && !posting.unit_id.empty() && posting.term_frequency != 0;
+}
 
 void validate_policy(SelectedBm25Policy policy) {
     const auto kind = policy.formula;
@@ -210,7 +229,7 @@ float selected_score(
     return static_cast<float>(value);
 }
 
-template<typename View>
+template<bool StrictSelected = false, typename View>
 PersistentLexicalCandidateResponse score_terms(
     const View& view,
     const LexicalReadFrontier& frontier,
@@ -218,14 +237,16 @@ PersistentLexicalCandidateResponse score_terms(
     const PersistentLexicalCandidateOptions& options,
     const std::set<KnowledgeUnitId>* eligible = nullptr,
     std::size_t posting_budget = std::numeric_limits<std::size_t>::max(),
-    SelectedBm25Policy policy = {}
+    SelectedBm25Policy policy = {},
+    std::size_t retained_limit = std::numeric_limits<std::size_t>::max()
 ) {
     PersistentLexicalCandidateResponse response;
     response.frontier = frontier;
     const auto collection = view.collection_stats();
     if(options.scoring == PersistentLexicalScoring::Bm25 &&
        (collection.unit_count != view.size() ||
-        collection.total_token_count < collection.unit_count)) {
+        collection.total_token_count < collection.unit_count ||
+        (StrictSelected && !collection.unit_count && collection.total_token_count))) {
         response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
         response.diagnostic = "persistent lexical collection statistics are inconsistent";
         return response;
@@ -235,6 +256,13 @@ PersistentLexicalCandidateResponse score_terms(
     for(const auto& token : tokens) {
         const auto token_id = view.find_token_id(token.text);
         if(!token_id) continue;
+        if constexpr(StrictSelected) {
+            if(!checked_term(view, *token_id)) {
+                response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
+                response.diagnostic = "invalid selected term";
+                return response;
+            }
+        }
         const auto token_stats = view.find_token_stats(*token_id);
         const auto physical_posting_count = view.posting_count(*token_id);
         if(!token_stats) {
@@ -294,6 +322,12 @@ PersistentLexicalCandidateResponse score_terms(
         for(std::size_t index = 0; index < postings.size(); ++index) {
             ++response.examined_postings;
             const auto& posting = postings[index];
+            if(StrictSelected && (!valid_posting(posting, *token_id) ||
+               (index && !(postings[index - 1].unit_id < posting.unit_id)))) {
+                response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
+                response.diagnostic = "invalid or unordered selected posting";
+                return response;
+            }
             if(eligible && eligible->find(posting.unit_id) == eligible->end()) continue;
             auto found = accumulated.find(posting.unit_id);
             if(found == accumulated.end()) {
@@ -357,9 +391,15 @@ PersistentLexicalCandidateResponse score_terms(
         }
     }
 
-    response.candidates.reserve(accumulated.size());
+    response.candidates.reserve(std::min(retained_limit, accumulated.size()));
     for(auto& entry : accumulated) {
         if(entry.second.score <= 0.0F) continue;
+        if(response.candidates.size() == retained_limit) {
+            response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
+            response.diagnostic = "persistent TAAT retained candidate budget exceeded";
+            response.candidates.clear();
+            return response;
+        }
         entry.second.candidate.identity.score = entry.second.score;
         response.candidates.push_back(std::move(entry.second.candidate));
     }
@@ -519,16 +559,14 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_taat(
         PersistentLexicalScoring::Bm25, options};
     PersistentLexicalCandidateResponse response;
     try {
-        response = score_terms(view, view.frontier, terms, selected, &eligible_ids,
-                               limits.max_posting_visits, policy);
+        response = score_terms<true>(view, view.frontier, terms, selected, &eligible_ids,
+                                     limits.max_posting_visits, policy, limits.max_retained_candidates);
     } catch(const std::overflow_error&) {
         response.frontier = view.frontier;
         response.completeness = Completeness::InconsistentSnapshot;
         response.diagnostic = "persistent TAAT score accumulation overflowed";
         return response;
     }
-    if(response.candidates.size() > limits.max_retained_candidates)
-        response.completeness = Completeness::Truncated;
     if(response.completeness != Completeness::Complete) response.candidates.clear();
     return response;
 }
@@ -579,21 +617,13 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_da
     for(const auto& token : terms) {
         const auto token_id = view.find_token_id(token.text);
         if(!token_id) continue;
-        const auto at = view.terms.find(*token_id);
-        if(at == view.terms.end()) {
-            return refuse(Completeness::InconsistentSnapshot, "persistent DAAT is missing a selected term");
-        }
-        const auto& term = at->second;
-        if(!term.statistics && term.postings.empty()) continue; // Retired token.
-        if(!term.statistics || term.postings.empty() || term.statistics->token_id != *token_id ||
-           !is_consistent_flat_lexical_posting_count(term.statistics->document_frequency, term.postings.size()) ||
-           term.statistics->document_frequency > collection.unit_count) {
-            return refuse(Completeness::InconsistentSnapshot, "persistent DAAT posting/statistics counts disagree");
-        }
-        if(term.postings.size() > limits.max_postings_per_term) {
+        const auto* term = checked_term(view, *token_id);
+        if(!term) return refuse(Completeness::InconsistentSnapshot, "invalid selected term");
+        if(!term->statistics) continue;
+        if(term->postings.size() > limits.max_postings_per_term) {
             return refuse(Completeness::Truncated, "persistent DAAT per-term posting budget exceeded");
         }
-        cursors.push_back(Cursor{*token_id, term.postings});
+        cursors.push_back(Cursor{*token_id, term->postings});
     }
 
     for(;;) {
@@ -620,8 +650,8 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_da
             }
             ++response.examined_postings;
             ++cursor.index;
-            if(posting->token_id != cursor.token) {
-                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT posting belongs to another term");
+            if(!valid_posting(*posting, cursor.token)) {
+                return refuse(Completeness::InconsistentSnapshot, "invalid selected posting");
             }
             if(const auto* head = cursor.head(); head && !(*next < head->unit_id)) {
                 return refuse(Completeness::InconsistentSnapshot, "persistent DAAT postings are not strictly ID-ordered");
