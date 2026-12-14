@@ -25,6 +25,7 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/index/SharedInt8ScoringInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -36,6 +37,11 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/MdbxPersistentLexicalReadInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxProjectionReadInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxResourceManifestReadInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxCompactGenerationInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxCompactInt8Internal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxPersistentR4Internal.hpp"
+    "agent_memory/index/ModernR4RouteInternal.hpp"
+    "agent_memory/index/NonlearnedR4BuilderInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -509,6 +515,22 @@ target_link_libraries(agent_memory_exact_vector_index_test
 )
 
 add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_vector_index_test)
+
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_r4_three_stream_reference_test
+        index/r4_three_stream_reference_test.cpp)
+    target_link_libraries(agent_memory_r4_three_stream_reference_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_r4_three_stream_reference_test COMMAND agent_memory_r4_three_stream_reference_test)
+
+    add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
+    target_link_libraries(agent_memory_shared_int8_scoring_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
+
+    add_executable(agent_memory_r4_built_int8_control
+        index/r4_built_int8_control.cpp)
+    target_link_libraries(agent_memory_r4_built_int8_control PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_r4_built_int8_control COMMAND agent_memory_r4_built_int8_control)
+endif()
 
 add_executable(agent_memory_retrieval_contracts_test
     retrieval/retrieval_contracts_test.cpp
@@ -1280,6 +1302,30 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     )
     add_test(NAME agent_memory_mdbx_exact_index_generation_test
         COMMAND agent_memory_mdbx_exact_index_generation_test)
+    add_executable(agent_memory_mdbx_compact_generation_test
+        infrastructure/mdbx/mdbx_compact_generation_test.cpp
+    )
+    target_link_libraries(agent_memory_mdbx_compact_generation_test
+        PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
+    )
+    add_test(NAME agent_memory_mdbx_compact_generation_test
+        COMMAND agent_memory_mdbx_compact_generation_test)
+    add_executable(agent_memory_mdbx_compact_int8_test
+        infrastructure/mdbx/mdbx_compact_int8_test.cpp
+    )
+    target_link_libraries(agent_memory_mdbx_compact_int8_test
+        PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
+    )
+    add_test(NAME agent_memory_mdbx_compact_int8_test COMMAND agent_memory_mdbx_compact_int8_test)
+    if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+        add_executable(agent_memory_mdbx_persistent_r4_test infrastructure/mdbx/mdbx_persistent_r4_test.cpp)
+        target_link_libraries(agent_memory_mdbx_persistent_r4_test
+            PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        add_test(NAME agent_memory_mdbx_persistent_r4_test
+            COMMAND "${CMAKE_COMMAND}"
+                -DTEST_BINARY=$<TARGET_FILE:agent_memory_mdbx_persistent_r4_test>
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/run_persistent_r4_processes.cmake")
+    endif()
     target_link_libraries(agent_memory_mdbx_raw_markdown_product_ingestion_test
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
     )
