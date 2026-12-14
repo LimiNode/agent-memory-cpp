@@ -215,10 +215,8 @@ std::string binding_for(const KnowledgeUnitEnvelope& unit, const SearchProjectio
     return out;
 }
 
-void sort_hits(std::vector<ExactIndexHit>& hits) {
-    std::sort(hits.begin(), hits.end(), [](const ExactIndexHit& a, const ExactIndexHit& b) {
-        return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
-    });
+bool ranks_before(const ExactIndexHit& a, const ExactIndexHit& b) {
+    return a.score != b.score ? a.score > b.score : a.unit.id < b.unit.id;
 }
 } // namespace
 
@@ -317,7 +315,7 @@ public:
     }
     template<class Read> std::shared_ptr<ExactIndexGenerationData> load(
         std::string_view generation, const mdbxc::Transaction& txn, bool check_current,
-        bool require_complete, Read&& read) const {
+        bool require_complete, Read&& read, std::string* completed_record = nullptr) const {
         auto data = std::make_shared<ExactIndexGenerationData>(); data->generation = generation;
         data->owner_connection = context->connection();
         data->owner_index = index;
@@ -348,6 +346,7 @@ public:
         field(completion, bytes(rows_hash.finish())); field(completion, data->frontier);
         if(require_complete && require_generation_value(read(key(generation, 'c'), completion_bytes)) != completion)
             fail(Failure::Corrupt, "generation completion checksum mismatch");
+        if(completed_record) *completed_record = std::move(completion);
         return data;
     }
 
@@ -361,11 +360,11 @@ public:
         return data;
     }
 
-    std::vector<ExactIndexHit> score_current(
+    template<class Retain> void score_current(
         const ExactIndexGenerationData& data, const std::vector<float>& vector,
         const mdbxc::Transaction& txn,
-        const std::function<bool(const KnowledgeUnitEnvelope&)>* authorize) const {
-        std::vector<ExactIndexHit> result;
+        const std::function<bool(const KnowledgeUnitEnvelope&)>* authorize,
+        Retain&& retain) const {
         for(const auto& row : data.rows) {
             auto evidence = current(row.input.unit_id, row.input.unit_revision, data.descriptor, txn);
             if(!evidence || evidence->second != row.binding || (authorize && !(*authorize)(evidence->first))) continue;
@@ -374,9 +373,8 @@ public:
                 const double a = vector[i], b = row.input.values[i];
                 score += data.descriptor.metric == "dot" ? a * b : -(a - b) * (a - b);
             }
-            result.push_back(ExactIndexHit{std::move(evidence->first), score});
+            retain(ExactIndexHit{std::move(evidence->first), score});
         }
-        return result;
     }
 };
 
@@ -442,12 +440,13 @@ void MdbxExactIndexGenerationStore::append(const std::string& generation,
 void MdbxExactIndexGenerationStore::complete(const std::string& generation) {
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     const bool exists = m_impl->table.find(m_impl->key(generation, 'c'), txn).has_value();
-    const auto data = m_impl->load(generation, txn, true, exists, m_impl->read_owned(txn));
+    std::string completion;
+    m_impl->load(generation, txn, true, exists, m_impl->read_owned(txn),
+                 exists ? nullptr : &completion);
     if(!exists) {
-        Sha256Accumulator hash; hash.update(encode_descriptor(data->descriptor));
-        for(const auto& row : data->rows) hash.update(encode_row(row));
-        std::string completion; number(completion, 1); number(completion, data->rows.size());
-        field(completion, bytes(hash.finish())); field(completion, data->frontier);
+        // The v1 descriptor/rows have one byte encoding: exact field lengths,
+        // fixed-width little-endian integers and the original finite FP32 bits.
+        // load() validated the same canonical stream in this transaction.
         m_impl->table.insert_or_assign(m_impl->key(generation, 'c'), completion, txn);
     }
     txn.commit();
@@ -479,11 +478,22 @@ std::vector<ExactIndexHit> MdbxExactIndexGenerationStore::query(const ExactIndex
     if(scope != data.descriptor.scope_id) fail(Failure::Incompatible, "query scope mismatch");
     validate_vector(vector, data.descriptor);
     if(limit == 0) return {};
+    std::vector<ExactIndexHit> result;
+    result.reserve(std::min(limit, data.rows.size()));
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    auto result = m_impl->score_current(data, vector, txn, &authorize);
+    m_impl->score_current(data, vector, txn, &authorize, [&](ExactIndexHit hit) {
+        if(result.size() < limit) {
+            result.push_back(std::move(hit));
+        } else {
+            // The heap root is the worst retained hit under the final order.
+            if(!ranks_before(hit, result.front())) return;
+            std::pop_heap(result.begin(), result.end(), ranks_before);
+            result.back() = std::move(hit);
+        }
+        std::push_heap(result.begin(), result.end(), ranks_before);
+    });
     txn.commit();
-    sort_hits(result);
-    if(result.size() > limit) result.resize(limit);
+    std::sort_heap(result.begin(), result.end(), ranks_before);
     return result;
 }
 
@@ -503,8 +513,10 @@ MdbxExactDotCapture MdbxExactDotReadAccess::capture(
     validate_vector(vector, expected);
     BoundedGenerationRead read(handle, impl.table.dbi_name(), max_generation_payload_bytes);
     const auto data = impl.load_selected(encoded, txn, read);
-    auto hits = impl.score_current(*data, vector, txn, nullptr);
-    sort_hits(hits);
+    std::vector<ExactIndexHit> hits;
+    impl.score_current(*data, vector, txn, nullptr,
+                       [&hits](ExactIndexHit hit) { hits.push_back(std::move(hit)); });
+    std::sort(hits.begin(), hits.end(), ranks_before);
     return {std::move(data->generation), std::move(data->frontier), data->rows.size(), read.charged(), std::move(hits)};
 }
 
