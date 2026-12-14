@@ -758,6 +758,160 @@ void require_same_window(const PersistentLexicalCandidateResponse& full,
     }
 }
 
+void test_authorized_daat_window(const std::filesystem::path& path) {
+    using namespace mdbx_detail;
+    using Completeness = PersistentLexicalCandidateCompleteness;
+
+    const ScopeId scope{"daat-window"};
+    const auto context = MdbxStorageContext::open(path.string());
+    auto config = options(path, context, scope);
+    config.table_prefix = "daat_window_test";
+    MdbxPersistentLexicalIndex index{config};
+    index.upsert(unit(scope, 98, 1, "retired", {"retired"}));
+    require(index.erase(KnowledgeUnitId{98}), "DAAT fixture failed to retire term");
+    const std::vector<std::string> tie{"alpha", "alpha", "beta", "gamma"};
+    std::map<KnowledgeUnitId, FlatLexicalUnitInput> publication;
+    std::set<KnowledgeUnitId> eligible;
+    const KnowledgeUnitId denied{120};
+    const KnowledgeUnitId wide{0x100000001ULL};
+    for(const auto& row : {
+        unit(scope, 401, 2, "tie-a", tie), unit(scope, 7, 3, "tie-b", tie),
+        unit(scope, wide.value(), 4, "tie-wide", tie),
+        unit(scope, denied.value(), 5, "denied-leader", std::vector<std::string>(8, "rare")),
+        unit(scope, 2, 1, "near-tie", {"alpha", "alpha", "beta", "gamma", "pad"}),
+        unit(scope, 256, 1, "short", {"beta", "alpha"}),
+        unit(scope, 601, 1, "nonmatch", {"noise"}),
+        unit(scope, 111, 1, "dual", {"alpha", "gamma"}),
+        unit(scope, 513, 1, "repeat", {"alpha", "alpha", "alpha"})
+    }) {
+        index.upsert(row); // Persist in deliberately non-numeric order.
+        publication.emplace(row.unit_id, row);
+        if(row.unit_id != denied) eligible.insert(row.unit_id);
+    }
+    StandardTokenizer tokenizer;
+    const auto query = tokenizer.tokenize(
+        "gamma alpha beta alpha beta rare alpha gamma alpha retired unknown rare rare").tokens;
+    constexpr auto payload_cap = 16'384;
+    constexpr std::size_t visited = 51;
+    constexpr std::size_t scored = 7;
+    const SelectedDaatScoringLimits limits{query.size(), 7, visited, scored, scored};
+    auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto view = PersistentLexicalReadAccess::capture_matching_selected_publication(
+        index, read, publication, query, payload_cap, 18);
+    require(view && view->work.postings_constructed == 18 && view->find_token_id("retired"),
+            "DAAT fixture did not capture strict B1 with a retired dictionary term");
+    const auto reference = [&](const std::vector<Token>& terms, const auto& permitted,
+                               const Bm25Options& bm25 = Bm25Options{}) {
+        PersistentLexicalCandidateOptions policy{16, 7, query.size(), PersistentLexicalScoring::Bm25, bm25};
+        return score_authorized_selected_reference_terms(index, read, publication, payload_cap,
+            terms, policy, permitted, ReferenceLexicalScoringLimits{256, visited, 18});
+    };
+    const auto result = score_authorized_selected_daat(*view, query, {}, eligible, limits);
+    require(result.response.completeness == Completeness::Complete && result.scored_units == scored &&
+                result.retained_peak == scored && result.response.examined_postings == visited &&
+                result.response.candidates.size() == scored,
+            "DAAT did not retain the complete authorized window at exact caps");
+    require_same_window(reference(query, eligible), result.response);
+    const auto& ranked = result.response.candidates;
+    require(ranked[0].identity.knowledge_unit_id == KnowledgeUnitId{7} &&
+                ranked[1].identity.knowledge_unit_id == KnowledgeUnitId{401} &&
+                ranked[2].identity.knowledge_unit_id == wide &&
+                ranked[0].identity.score == ranked[2].identity.score,
+            "DAAT changed numeric tie order across sparse/wide IDs");
+
+    auto all = eligible;
+    all.insert(denied);
+    auto unbounded = limits;
+    ++unbounded.max_scored_units;
+    ++unbounded.max_retained_candidates;
+    const auto allowed = score_authorized_selected_daat(*view, query, {}, all, unbounded);
+    require_same_window(reference(query, all), allowed.response);
+    require(allowed.response.candidates.size() == 8 &&
+                allowed.response.candidates.front().identity.knowledge_unit_id == denied,
+            "DAAT denied-leader fixture was not a leader before eligibility");
+
+    auto reordered = query;
+    std::sort(reordered.begin(), reordered.end(), [](const Token& a, const Token& b) { return a.text < b.text; });
+    require(reference(reordered, eligible).candidates.front().identity.score != ranked.front().identity.score,
+            "DAAT fixture does not distinguish reordered repeated FP32 contributions");
+    const std::set<KnowledgeUnitId> near_tie{KnowledgeUnitId{2}, KnowledgeUnitId{7}};
+    const Bm25Options near_options{1.5F, 0x1p-14F};
+    const auto near_result = score_authorized_selected_daat(*view, query, near_options, near_tie,
+        {query.size(), 7, visited, 2, 2});
+    require_same_window(reference(query, near_tie, near_options), near_result.response);
+    const auto& near_hits = near_result.response.candidates;
+    require(near_hits.size() == 2 && near_hits[0].identity.knowledge_unit_id == KnowledgeUnitId{7} &&
+                near_hits[0].identity.score > near_hits[1].identity.score &&
+                near_hits[0].identity.score - near_hits[1].identity.score < 1e-4F,
+            "DAAT rounded a near-tie into a numeric ID tie");
+
+    const auto only_denied = score_authorized_selected_daat(*view, query, {}, {},
+        {query.size(), 7, visited, 0, 0});
+    require(only_denied.response.completeness == Completeness::Complete &&
+                only_denied.response.candidates.empty() && only_denied.response.examined_postings == visited &&
+                only_denied.scored_units == 0 && only_denied.retained_peak == 0,
+            "DAAT scored denied units or hid their consumed posting visits");
+    auto without_denied_stats = *view;
+    require(without_denied_stats.units.erase(denied) == 1, "DAAT fixture lost the denied unit");
+    require_same_window(result.response, score_authorized_selected_daat(
+        without_denied_stats, query, {}, eligible, limits).response);
+    const auto missed = score_authorized_selected_daat(*view, tokenizer.tokenize("retired unknown").tokens,
+        {}, eligible, {2, 0, 0, 0, 0});
+    require(missed.response.completeness == Completeness::Complete && missed.response.candidates.empty() &&
+                missed.response.examined_postings == 0 && missed.scored_units == 0,
+            "DAAT consumed a budget on retired or unknown terms");
+
+    const auto check_refusal = [](const SelectedDaatScoringResult& run, Completeness reason) {
+        require(run.response.completeness == reason && run.response.candidates.empty() &&
+                    !run.response.diagnostic.empty(), "DAAT refusal leaked hits or lost its failure outcome");
+    };
+    const auto visit_cap = score_authorized_selected_daat(*view, query, {}, eligible,
+        {query.size(), 7, visited - 1, scored, scored});
+    check_refusal(visit_cap, Completeness::Truncated);
+    require(visit_cap.response.examined_postings == visited - 1 && visit_cap.scored_units == scored - 1 &&
+                visit_cap.retained_peak == scored - 1, "DAAT visit cap counted a partial unit score");
+    const auto score_cap = score_authorized_selected_daat(*view, query, {}, eligible,
+        {query.size(), 7, visited, scored - 1, scored});
+    check_refusal(score_cap, Completeness::Truncated);
+    require(score_cap.scored_units == scored - 1 && score_cap.retained_peak == scored - 1 &&
+                score_cap.response.examined_postings < visited, "DAAT scoring cap became a retention cap");
+    const auto retain_cap = score_authorized_selected_daat(*view, query, {}, eligible,
+        {query.size(), 7, visited, scored, scored - 1});
+    check_refusal(retain_cap, Completeness::Truncated);
+    require(retain_cap.scored_units == scored && retain_cap.retained_peak == scored - 1 &&
+                retain_cap.response.examined_postings == visited, "DAAT retention cap became a top-K or scoring cap");
+    check_refusal(score_authorized_selected_daat(*view, query, {}, eligible,
+        {query.size(), 6, visited, scored, scored}), Completeness::Truncated);
+    check_refusal(score_authorized_selected_daat(*view, query, {}, eligible,
+        {query.size() - 1, 7, visited, scored, scored}), Completeness::UnsupportedQuery);
+
+    const auto alpha = view->find_token_id("alpha").value();
+    const auto check_mutation = [&](auto mutate, const auto& permitted) {
+        auto broken = *view;
+        mutate(broken);
+        const auto failure = score_authorized_selected_daat(broken, query, {}, permitted, limits);
+        check_refusal(failure, Completeness::InconsistentSnapshot);
+        return failure;
+    };
+    const std::set<KnowledgeUnitId> nobody;
+    check_mutation([&](auto& broken) { broken.terms.erase(alpha); }, nobody);
+    check_mutation([&](auto& broken) { broken.terms.at(alpha).statistics.reset(); }, nobody);
+    check_mutation([&](auto& broken) { --broken.terms.at(alpha).statistics->document_frequency; }, nobody);
+    check_mutation([&](auto& broken) { broken.terms.at(alpha).postings.back().token_id = {}; }, nobody);
+    check_mutation([&](auto& broken) {
+        auto& rows = broken.terms.at(alpha).postings;
+        std::swap(rows[0], rows[1]);
+    }, nobody);
+    check_mutation([&](auto& broken) {
+        auto& rows = broken.terms.at(alpha).postings;
+        rows[1] = rows[0];
+    }, nobody);
+    const auto wrong_binding = check_mutation([&](auto& broken) {
+        ++broken.terms.at(alpha).postings.back().projection_version.derivation_generation;
+    }, eligible);
+    require(wrong_binding.retained_peak > 0, "DAAT binding mutation did not test clearing retained candidates");
+}
+
 std::string wire_fields(std::initializer_list<std::string_view> values) {
     std::string bytes;
     for(const auto value : values) {
@@ -1096,6 +1250,7 @@ int main() {
             test_bm25_window(path);
             test_operation_owned_read(path);
             test_selective_materialization(path);
+            test_authorized_daat_window(path);
             const ScopeId scope{"candidate-scope"};
             {
                 auto context = MdbxStorageContext::open(path.string());
