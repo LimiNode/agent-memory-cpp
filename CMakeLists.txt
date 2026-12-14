@@ -133,6 +133,9 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
         src/agent_memory/index/ModernR4RouteInternal.cpp
         src/agent_memory/index/NonlearnedR4BuilderInternal.cpp)
     target_sources(agent_memory PRIVATE ${_r4_sources} src/agent_memory/index/SharedInt8ScoringInternal.cpp)
+    if(AGENT_MEMORY_ENABLE_MDBX)
+        target_sources(agent_memory PRIVATE src/agent_memory/infrastructure/mdbx/MdbxPersistentR4Internal.cpp)
+    endif()
     if(MSVC)
         set_property(SOURCE ${_r4_sources} APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
     else()
@@ -2658,6 +2661,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "MdbxCompactGenerationInternal.hpp" EXCLUDE
         PATTERN "MdbxCompactInt8Internal.hpp" EXCLUDE
+        PATTERN "MdbxPersistentR4Internal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "ModernR4RouteInternal.hpp" EXCLUDE
         PATTERN "NonlearnedR4BuilderInternal.hpp" EXCLUDE

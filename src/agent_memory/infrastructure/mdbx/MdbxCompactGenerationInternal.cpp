@@ -119,7 +119,7 @@ std::uint64_t selector_generation(ByteView selector) {
 ByteView charge(ByteView value, std::size_t maximum, std::size_t& bytes_remaining) {
     if(!value.size || value.size > maximum)
         throw std::runtime_error("missing or oversized compact record");
-    if(value.size > bytes_remaining) throw std::runtime_error("compact record byte budget exceeded");
+    if(value.size > bytes_remaining) throw CompactByteBudgetExceeded{};
     bytes_remaining -= value.size;
     return value;
 }
