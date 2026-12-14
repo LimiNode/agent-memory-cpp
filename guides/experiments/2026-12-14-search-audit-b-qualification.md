@@ -133,3 +133,43 @@ Supplied compact receipts under `.artifacts/2026-12-14-r4-supplied-compact/`:
 
 No schema, default, training corpus, or production activation follows from this
 register.
+
+## Audited-base refresh and persistent retrieval follow-up
+
+The newer development baseline `53301b1e` includes #776 Catalog correction,
+#777 accounting and #778 Packaging. The [#755](https://github.com/LimiNode/agent-memory-cpp/pull/755)
+`4976f42e` and [#770](https://github.com/LimiNode/agent-memory-cpp/pull/770)
+`f593b316` readers reuse the Catalog decoder on that baseline. GNU targeted
+CTest passed 2/2 and 6/6 respectively. #784 and #798 are not modified by the
+Search stack. #735's previous successful evidence does not substitute for the
+required check on the later `ef99257a` base (`bf29fb7b` is the new PR head).
+
+- Scoped Product BM25 #808 `68ad7885` incorporates the audited Catalog and
+  canonical readers. The unchanged product route passed 6/6 GNU tests on
+  the identical composition tree `6b7b679f`; the older package evidence above
+  remains bound to its old source. Promotion still requires dependency merges.
+- #812 `3a181998` executes bounded Product Exact Dot via the same T0/CAS/T1
+  boundary. Focused GNU/MSVC 8/8 each and installed/relocated controls passed.
+- #805 `57874103` verifies the compact seal once in a caller-owned snapshot;
+  #810 `a2a603a8` rejects sealed semantic mutants. #813 `b6379f42` performs
+  fresh native R4 INT8 queries in a separate process after build and activate.
+  GNU/MSVC 3/3 each. None is approval of a public stored profile.
+- #815 `3f482161` compares the same persistent R4 generation and final INT8
+  scorer using a threshold/transform-bound THQ layer. GNU/MSVC 4/4 each.
+  The frozen 256-document E5 input uses new non-learned RP-sign5 addresses,
+  not the historical route. Two complement queries are characterization:
+  shortlists 16/32/64 preserve 16/19/20 of 20 direct leaders. Compared with
+  exhaustive INT8, the live direct route itself overlaps only 13/20 leaders.
+  Every THQ arm reads 24,576 additional logical record bytes because the INT8
+  block fetch set did not shrink. No relevant qrels were available for the
+  bounded cohort; there is no semantic quality or latency verdict.
+- #814 `63fe38d3` establishes DAAT arithmetic and cutoff parity on complete
+  sorted numeric postings, without changing the #808 accumulator or its caps.
+
+Native persistent comparison receipts in
+`.artifacts/2026-12-14-persistent-r4-nested256/` retain both raw CSVs:
+
+| File | SHA-256 |
+| --- | --- |
+| `gnu-verified/receipt.json` | `4316db92d905183f6032e9a9584fc6bc56100c457fa1cff7d9d8fb673272d3da` |
+| `msvc-verified/receipt.json` | `844ac05f2b3de994292d8b7dce06a383c12af73a21fa51923d926d5713524c9e` |
