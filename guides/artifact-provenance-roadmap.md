@@ -1656,11 +1656,25 @@ API.
 Publication is intentionally a recoverable protocol, not a distributed
 transaction:
 
-1. validate the normalized binding intent and derive the full digest;
-2. persist an ingest intent/lease in MDBX;
+1. validate the normalized binding intent, derive the full digest, and check
+   all future keys against the attached MDBX environment's native limit;
+2. reserve the exact immutable proposal in MDBX (intent phase `0`), with no
+   binding or receipt for this binding ID;
 3. publish and verify the CAS body;
-4. commit artifact, binding and source-revision rows in one MDBX transaction;
-5. finalize the receipt in a second MDBX transaction.
+4. recheck the reservation and commit the artifact, binding, source-revision
+   rows and intent phase `1` in one MDBX transaction;
+5. verify the binding and phase `1` intent match, then finalize the receipt
+   and remove the intent in a second MDBX transaction.
+
+A reservation, publication and finalization each recheck the live MDBX state
+in their own write transaction. An exact replay may complete the matching
+pending proposal or reuse the finalized binding. A different proposal against
+a consistent stored state conflicts; contradictory binding, receipt or intent
+state is refused as corruption, even when the new request matches one of its
+rows. A finalized binding has no intent. Recovery never removes a conflicting
+or unreplayable legacy intent, and does not infer a replacement proposal.
+Preserve the rows for read-only inspection; any repair requires a separate
+owner decision.
 
 Reopen recovery reconciles intents whose CAS body is already present and leaves
 pre-CAS intents safe to retry. Any missing, corrupt or size-mismatched body is

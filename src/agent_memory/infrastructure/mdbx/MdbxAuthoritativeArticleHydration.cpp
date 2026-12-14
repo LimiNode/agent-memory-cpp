@@ -531,7 +531,8 @@ mdbx_detail::RawMarkdownSourcePreparation mdbx_detail::RawMarkdownSourceReadAcce
            source.reference_mode != SourceReferenceMode::RevisionBoundQuote ||
            source.text_origin != SourceTextOrigin::OriginalText ||
            revision.body_digest.algorithm != ResourceBodyDigestAlgorithm::Sha256 ||
-           revision.resource_id != hit.root_resource_id || revision.generation != hit.root_generation ||
+           revision.resource_id != hit.root_resource_id || revision.generation == 0 ||
+           revision.generation != hit.root_generation ||
            !same_digest(revision.body_digest, *hit.root_digest) ||
            source.excerpt.length != hit.text.size() ||
            source.preview.size() > hit.text.size() ||
