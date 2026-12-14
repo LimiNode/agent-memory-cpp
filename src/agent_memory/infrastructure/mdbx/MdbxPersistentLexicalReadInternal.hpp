@@ -176,6 +176,35 @@ struct ReferenceLexicalScoringLimits final {
     const std::set<KnowledgeUnitId>& eligible_ids,
     ReferenceLexicalScoringLimits limits);
 
+struct SelectedDaatScoringLimits final {
+    std::size_t max_query_terms;
+    std::size_t max_postings_per_term;
+    std::size_t max_posting_visits;
+    std::size_t max_scored_units;
+    std::size_t max_retained_candidates;
+};
+
+struct SelectedDaatScoringResult final {
+    PersistentLexicalCandidateResponse response;
+    std::size_t scored_units = 0;
+    std::size_t retained_peak = 0;
+};
+
+// Opt-in scoring only, using the same query terms as the independently
+// matched B1 capture. The trusted caller admits the query and supplies
+// eligibility bound to that same view.
+// examined_postings charges every consumed occurrence, including denied rows;
+// scored_units counts completed eligible scores, including zero scores.
+// Retention bounds the whole positive window, not the user K: all candidates
+// are still provisional until canonical admission, CAS and T1. No partial hits
+// or public diagnostics may escape this internal seam.
+[[nodiscard]] SelectedDaatScoringResult score_authorized_selected_daat(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits);
+
 struct PersistentLexicalAdmissionLimits final {
     std::size_t unit_payload_bytes = 0;
     std::size_t projection_payload_bytes = 0;

@@ -233,6 +233,21 @@ writer and that an unrelated scope's extra row can exhaust an exact census
 budget only when the host elected this environment-sensitive profile.
 Runtime cancellation, high-load qualification, and dynamic host policy remain open.
 
+An internal DAAT scorer is available for comparison on the same independently
+matched B1 view. It borrows the sorted postings without changing flat-v2 reads
+or materialization. A cursor per query occurrence preserves the reference FP32
+addition order; equal scores use numeric unit IDs. Eligibility is checked
+before scoring. Posting visits (including denied and repeated occurrences),
+completed eligible scores, and the peak retained positive window are tracked
+separately. A short budget refuses the whole window, never returns a ranked
+prefix, and does not apply the user K before admission, CAS, and T1.
+
+The MDBX adapter fixture compares revision bindings, order, scores and visits
+against TAAT on the same snapshot. It also checks ties, an FP32-order-sensitive
+query, a denied leader, and refusal on caps and corrupt selected rows. Only the
+fixture calls DAAT in this slice. No facade, default, hybrid fusion, or persisted
+format changes, and no whole-route performance conclusion follow from it.
+
 ## Fail-closed acceptance matrix
 
 `E1`–`E6` below are **existing component checks**, not new product-path proofs.

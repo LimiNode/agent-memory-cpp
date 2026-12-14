@@ -391,6 +391,132 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_refere
     return response;
 }
 
+mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_daat(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits
+) {
+    using Completeness = PersistentLexicalCandidateCompleteness;
+    SelectedDaatScoringResult result;
+    auto& response = result.response;
+    response.frontier = view.frontier;
+    const auto refuse = [&](Completeness reason, const char* diagnostic) {
+        response.completeness = reason;
+        response.diagnostic = diagnostic;
+        response.candidates.clear();
+        return std::move(result);
+    };
+    if(!is_valid(options)) throw std::invalid_argument("invalid persistent lexical BM25 options");
+    if(terms.empty() || terms.size() > limits.max_query_terms) {
+        return refuse(Completeness::UnsupportedQuery, "persistent DAAT query term count is out of bounds");
+    }
+    const auto collection = view.collection_stats();
+    if(collection.total_token_count < collection.unit_count ||
+       (collection.unit_count == 0 && collection.total_token_count != 0)) {
+        return refuse(Completeness::InconsistentSnapshot, "persistent DAAT collection statistics are inconsistent");
+    }
+
+    struct Cursor final {
+        TokenId token;
+        const std::vector<FlatLexicalPosting>& postings;
+        std::size_t index = 0;
+        const FlatLexicalPosting* head() const noexcept {
+            return index < postings.size() ? &postings[index] : nullptr;
+        }
+    };
+    // One cursor per occurrence, in the original order; no posting copies or
+    // per-unit accumulation map. Repeated terms revisit the same owned rows.
+    std::vector<Cursor> cursors;
+    cursors.reserve(terms.size());
+    for(const auto& token : terms) {
+        const auto token_id = view.find_token_id(token.text);
+        if(!token_id) continue;
+        const auto at = view.terms.find(*token_id);
+        if(at == view.terms.end()) {
+            return refuse(Completeness::InconsistentSnapshot, "persistent DAAT is missing a selected term");
+        }
+        const auto& term = at->second;
+        if(!term.statistics && term.postings.empty()) continue; // Retired token.
+        if(!term.statistics || term.postings.empty() || term.statistics->token_id != *token_id ||
+           !is_consistent_flat_lexical_posting_count(term.statistics->document_frequency, term.postings.size()) ||
+           term.statistics->document_frequency > collection.unit_count) {
+            return refuse(Completeness::InconsistentSnapshot, "persistent DAAT posting/statistics counts disagree");
+        }
+        if(term.postings.size() > limits.max_postings_per_term) {
+            return refuse(Completeness::Truncated, "persistent DAAT per-term posting budget exceeded");
+        }
+        cursors.push_back(Cursor{*token_id, term.postings});
+    }
+
+    for(;;) {
+        std::optional<KnowledgeUnitId> next;
+        for(const auto& cursor : cursors) {
+            if(const auto* head = cursor.head(); head && (!next || head->unit_id < *next))
+                next = head->unit_id;
+        }
+        if(!next) break;
+        const bool eligible = eligible_ids.count(*next) != 0;
+        if(eligible && result.scored_units == limits.max_scored_units) {
+            return refuse(Completeness::Truncated, "persistent DAAT scored-unit budget exceeded");
+        }
+        const auto* unit = eligible ? view.find_unit_stats(*next) : nullptr;
+        if(eligible && !unit) {
+            return refuse(Completeness::InconsistentSnapshot, "persistent DAAT is missing eligible unit statistics");
+        }
+        float score = 0.0F;
+        for(auto& cursor : cursors) {
+            const auto* posting = cursor.head();
+            if(!posting || posting->unit_id != *next) continue;
+            if(response.examined_postings == limits.max_posting_visits) {
+                return refuse(Completeness::Truncated, "persistent DAAT total posting budget exceeded");
+            }
+            ++response.examined_postings;
+            ++cursor.index;
+            if(posting->token_id != cursor.token) {
+                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT posting belongs to another term");
+            }
+            if(const auto* head = cursor.head(); head && !(*next < head->unit_id)) {
+                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT postings are not strictly ID-ordered");
+            }
+            if(!eligible) continue;
+            if(unit->resource_id != posting->resource_id ||
+               unit->resource_generation != posting->resource_generation ||
+               unit->unit_revision != posting->projection_version.unit_revision_at_build ||
+               !same_projection_version(unit->projection_version, posting->projection_version)) {
+                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT posting/unit statistics disagree");
+            }
+            try {
+                score += bm25_term_score(posting->term_frequency, cursor.postings.size(),
+                    unit->token_count, collection.unit_count, collection.total_token_count, options);
+            } catch(const std::invalid_argument&) {
+                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT BM25 statistics are inconsistent");
+            } catch(const std::overflow_error&) {
+                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT BM25 term arithmetic overflowed");
+            }
+            if(!std::isfinite(score)) {
+                return refuse(Completeness::InconsistentSnapshot, "persistent DAAT score accumulation overflowed");
+            }
+        }
+        if(!eligible) continue;
+        ++result.scored_units;
+        if(score <= 0.0F) continue;
+        if(response.candidates.size() == limits.max_retained_candidates) {
+            return refuse(Completeness::Truncated, "persistent DAAT retained candidate budget exceeded");
+        }
+        const auto& ref = view.frontier.index_descriptor.ref;
+        response.candidates.push_back({{*next, unit->unit_revision, ref.projection_kind, score},
+            ref.scope_id, unit->resource_id, unit->resource_generation, unit->projection_version});
+        result.retained_peak = response.candidates.size();
+    }
+    std::sort(response.candidates.begin(), response.candidates.end(), [](const auto& lhs, const auto& rhs) {
+        return lhs.identity.score != rhs.identity.score ? lhs.identity.score > rhs.identity.score
+            : lhs.identity.knowledge_unit_id < rhs.identity.knowledge_unit_id;
+    });
+    return result;
+}
+
 std::optional<TokenId> mdbx_detail::SelectedPersistentLexicalView::find_token_id(
     const std::string& text
 ) const {
