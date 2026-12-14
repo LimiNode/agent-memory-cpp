@@ -81,3 +81,97 @@ for native serving claims. A follow-up must materialize all 1M rows and
 collect repeated p50/p95/p99 plus encode/materialization throughput and
 storage-page measurements. OPQ/direct ADC and native RSLM remain separate open
 gates.
+
+## 2026-12-14 internal static-library port
+
+Starting point: `liminode/main` at
+`ef99257a5039c64a4c60b0b4123b9967b5d29514`. The bounded question is whether
+the already-qualified final-only native scorer can be reused by the static
+library without changing its numerical profile, copying the corpus or adding
+another public search API. No new training, codec bakeoff or quality trial is
+part of this port.
+
+### Disposition and contract
+
+| Existing component | Disposition |
+| --- | --- |
+| Repository-written `native-tq1-pq-direct-benchmark.cpp` candidate-gate kernel | PORT transform, packed LUTs and reduction order to internal compiled library code |
+| Root MIT-licensed C++ source using only standard-library includes | REUSE; no external TurboQuant or Faiss implementation copied/linked |
+| Frozen 64 B payload and original native JSONL | REUSE read-only for source-bound replay; no model/payload is committed or redistributed |
+| Original runner and independent Python replay | KEEP as historical independent controls; not a second production path |
+| TQ1-only and LSQ32 | NOT PORTED; alternatives retain prior research status, not reopened bakeoffs |
+| MDBX, encoder/training, model admission from durable descriptors, fresh R4/qrels | QUALIFY SEPARATELY; not supplied by this kernel |
+
+The owning numerical/layout contract is in
+[derived representations and codecs](../derived-representations-and-codecs.md#internal-tq1pq8-numerical-kernel).
+Two internal classes have concrete ownership roles: the model validates and
+owns centroids plus the profile digest; the query owns query-specific LUTs and
+rejects mismatched batches. The header is excluded from installation. No
+codec registry, virtual dispatch, public Query/Hit/Response DTO, FP32 document
+reconstruction or new default is introduced.
+
+The hot loop reads 96 B THQ plus 64 B final code and performs 152 LUT lookups
+per row, a TQ scale multiplication and cosine division. It does not scan 384
+document floats. The row cap bounds both input bytes and scoring work; all
+sidecar checks run before output writes. Model admission and query preparation
+are separate from scoring and are not hidden in the per-row measurement.
+Byte counts are logical payload/table sizes, not allocator overhead or RSS.
+Admission deliberately rejects zero cosine queries and negative residual
+scales; the old research harness allowed these inputs. The port claims parity
+on the admitted profile, not identical behavior for all harness inputs.
+
+### Reproduction
+
+Configure the usual C++17 static-library tests with JSON/MDBX/research tests
+disabled. Build `agent_memory_packed_tq1_pq8_scorer_test`,
+`agent_memory_sha256_test`, `agent_memory_asymmetric_binary_signature_scorer_test`
+and the local `agent_memory_packed_tq1_pq8_replay` target. Run CTest for those
+three test names. The replay target is not a CTest test requiring private data.
+
+`tools/agent-memory-bench/replay-library-tq1-pq8.py` takes `--payload`, `--thq`,
+`--queries`, `--native-reference`, `--executable`, `--build-cache` and a new
+`--output-dir`. It refuses changed frozen source hashes, repacks only the
+selected rows, invokes the library-linked executable and compares every score
+and final top10 against the frozen original native output. Its comparator
+also rejects an intentional score delta and NaN. Full invocations, source and
+binary hashes, CMake cache identity and raw output hashes are retained in the
+compact receipt beside this note. Raw replay inputs/outputs stay outside Git
+under `E:/_repoz/agent-memory-workspaces/2026-12-14-library-tq1-pq8-v1/`.
+
+### Results and limitations
+
+The [source/binary-bound receipt](2026-12-14-library-tq1-pq8-port.receipt.json)
+records both Release runs on Windows 11 / Xeon E5-2696 v3:
+
+| Check | GNU 15.2 | MSVC 19.44 |
+| --- | ---: | ---: |
+| Focused CTest | 3/3 | 3/3 |
+| Independent decoded-vector scores | 256/256 | 256/256 |
+| Independent oracle maximum absolute error | `1.67e-16` | `1.67e-16` |
+| Historical native scores / maximum absolute error | 19,456 / `0` | 19,456 / `0` |
+| Historical final top10 exact queries | 152/152 | 152/152 |
+| Warm query preparation median / p95 sample, ms | 0.3082 / 0.4256 | 0.5058 / 0.5462 |
+| Warm packed top128 median / p95 sample, ms | 0.0308 / 0.0551 | 0.0268 / 0.0324 |
+| Successful batch allocations | 0 | 0 |
+
+Both comparator mutations (`+1e-3` score, NaN score) were rejected. A GNU
+`cmake --install` check confirmed the internal header is absent. Existing
+warnings outside this change remain in the broader library build; the new
+scorer produced no compiler warnings. The test oracle
+independently decodes packed coordinates and applies an O(n^2) Walsh matrix
+inverse; it does not call the serving butterfly or LUT construction. Its 256
+mixed rows exercise every value of each packed byte and compare cosine scores.
+It also tests model/profile identity, model/query lifetime independence,
+unaligned LE payloads, zero/NaN/infinite query rejection, malformed sidecars,
+byte sizes, row budget and no partial writes on validation failure. Zero
+residual scale is accepted. An allocation counter covers successful batch
+scoring; exact duplicate scores are independent of batch boundaries.
+
+The historical 152-query replay is previously exposed candidate-local
+evidence, not fresh or independent qrels. Supplied THQ shortlists are reused,
+so this run verifies only the final scorer, not THQ filtering or historical
+Modern R4 routing. Timings are one warm-buffer pass on the local host, not
+stable p99, cold-MDBX behavior, speedup over another implementation or a
+production acceptance threshold. Persisted row authentication, reopen,
+update/stale handling, crash recovery, migration refusal and product-path
+retrieval remain unimplemented in this slice.

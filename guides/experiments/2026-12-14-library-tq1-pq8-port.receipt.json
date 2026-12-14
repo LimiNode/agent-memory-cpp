@@ -1,0 +1,131 @@
+{
+  "status": "EXECUTED_PASS",
+  "base_commit": "ef99257a5039c64a4c60b0b4123b9967b5d29514",
+  "scope": "Internal 384D native-direct-v1 TQ1+PQ8 final scorer port; no persistence/product qualification",
+  "source_sha256": {
+    "CMakeLists.txt": "29f95bc8c8c68100ded35929e3ccf2c078194f8dc6adb07001785f7fc20ea5ea",
+    "tests/CMakeLists.txt": "66fce01ce67dafac856477217ca8a6cb526514adef82fce266de9e3f0c7a66e6",
+    "tools/agent-memory-bench/replay-library-tq1-pq8.py": "6dd673aee9b7b4e0e1296e9eec62a28a3afe349fcd6d11743f35f84d2cd8f614",
+    "src/agent_memory/index/PackedTq1Pq8ScorerInternal.hpp": "21c90e851abb3e2ca3303c6e09f11677386ce9eb0104d8ee06fe42772be7ab98",
+    "src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp": "f8fbeeb11fb9324b1d7a3184e2f8f560857ebfcce1b5cc2afc7279e242053f4a",
+    "src/agent_memory/domain/Sha256.cpp": "873a3a33be9dd0722ba110cea015d1a8b691bedbff4498f2db305d9d430826b8",
+    "tests/index/packed_tq1_pq8_scorer_test.cpp": "2418666820c63c05be219aca4e8f5ad581d17cfb711a3cda6307b3203834554c",
+    "tests/index/packed_tq1_pq8_replay.cpp": "3ee09bbf7d638a03b58ac02e041b460517663c93771cb5cfe2cd7c97dbd1c9ef"
+  },
+  "frozen_input_sha256": {
+    "payload": "5b479224262413de885f9880d99cb046ea10e3c9051979b91b00621f8a31f0da",
+    "thq": "0a0c825720bccef97a0fd1af5c7727671b5e0a79be09b643e0fcb558236e2b70",
+    "queries": "abe14a8790bd488fc91b01b4b1d6ab664db1d2f2d69e67147ed8439f54c73191",
+    "native_reference": "5a8aa8d4d1e497f4dea625c891a585df8153fdc6b575950a1c1b895d0aeaf591"
+  },
+  "input_locations": {
+    "payload": "E:/_repoz/agent-memory-cpp/.artifacts/legacy/codec-serving-closure-output/tq1-pq8-64.payload.bin",
+    "thq": "E:/_repoz/agent-memory-cpp/.artifacts/legacy/canonical-thq4-table-v1/thq4-document-codes.u8",
+    "queries": "E:/_repoz/agent-memory-cpp/.artifacts/legacy/fidelity-heavy-batch-v1/inputs/queries.f32",
+    "native_reference": "E:/_repoz/agent-memory-cpp/.artifacts/legacy/codec-serving-closure-output/tq1-pq8-64.native.jsonl"
+  },
+  "model_identity": "5e3bda63290b51347f544764d9f98bc47d97e05b4ee09465a05315b4ceffba56",
+  "logical_bytes": {
+    "thq_per_row": 96,
+    "final_per_row": 64,
+    "shared_model": 399360,
+    "prepared_luts": 311296,
+    "lookup_adds_per_row": 152
+  },
+  "host": "Windows 11 x64 10.0.26100; Intel Xeon E5-2696 v3 @ 2.30GHz, 18C/36T",
+  "tests": {
+    "per_compiler": "3/3 focused CTest: packed_tq1_pq8_scorer, sha256, asymmetric_binary_signature_scorer",
+    "independent_oracle": "256 packed rows; explicit inverse Walsh matrix in original coordinates; max abs error 1.6653345369377348e-16",
+    "batch_allocations": 0,
+    "negative_controls": "foreign model/profile digest; malformed shape/budget; invalid query/model/scale/norm; late invalid row leaves output unchanged; moved-from and IEEE extrema",
+    "installed_internal_header": "ABSENT after GNU CMake install"
+  },
+  "limitations": [
+    "Previously exposed 152-query candidate-local historical data; no fresh qrels",
+    "THQ shortlist supplied; no route/prefilter or historical R4 qualification",
+    "No TQ1-only/LSQ32 port, encoder, MDBX, reopen/update/stale/crash/migration, row authentication or production default",
+    "Logical table/row sizes exclude allocation overhead; one warm-buffer timing pass is directional, not a speedup or stable tail claim"
+  ],
+  "runs": {
+    "gnu": {
+      "compiler": "GNU 15.2.0, CMake Ninja Release (-O3 -DNDEBUG, C++17)",
+      "configuration": "JSON/MDBX/research tests OFF; tests ON; warnings ON",
+      "binary_sha256": "e196c147f2e9b7e807b2be8f410fe58a07a09a51e43a15453bfc8d9071fe2fe7",
+      "build_cache_sha256": "202e40b86aadc372a910af278beac92f7f0cdc9227ba4f2a9c215e181c5b097d",
+      "build_cache": "E:\\_repoz\\agent-memory-cpp\\.build\\am-packed-tq1-gnu\\CMakeCache.txt",
+      "invocation": [
+        "E:\\_repoz\\agent-memory-cpp\\.build\\am-packed-tq1-gnu\\tests\\agent_memory_packed_tq1_pq8_replay.exe",
+        "E:\\_repoz\\agent-memory-workspaces\\2026-12-14-library-tq1-pq8-v1\\gnu-binary64\\replay-input.bin",
+        "E:\\_repoz\\agent-memory-workspaces\\2026-12-14-library-tq1-pq8-v1\\gnu-binary64\\scores.f64le"
+      ],
+      "raw_sha256": {
+        "replay-input.bin": "6f28d6536f364b19c9636ba44f1aaceaef8e25d7d1d20180258f9e53a50906c2",
+        "scores.f64le": "188dd9b7afd9943696a977ba744e6d25b1bc1a58ae32ca52f02790577978897c",
+        "native.stdout.json": "ad4507470a88137eb1e6f1c7dde3edf061939f9e1bd9d2791df31b7bf6fe586c",
+        "native.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "result": {
+        "scores_compared": 19456,
+        "top10_exact_queries": 152,
+        "maximum_absolute_error": 0,
+        "tolerance": 1e-8
+      },
+      "comparator_mutations": {
+        "score_delta": "REJECTED",
+        "score_nan": "REJECTED"
+      },
+      "timing_scope": "single warm-buffer pass; 152 exposed-query samples, independence not established, no stable tail claim",
+      "model_admission_ms": 3.1764,
+      "timing_ms": {
+        "prepare_ms": {
+          "median": 0.3082,
+          "p95_nearest_rank": 0.4256
+        },
+        "score_ms": {
+          "median": 0.0308,
+          "p95_nearest_rank": 0.0551
+        }
+      }
+    },
+    "msvc": {
+      "compiler": "MSVC 19.44.35228, VS 2022 x64 Release (/O2 /Ob2 /DNDEBUG, C++17)",
+      "configuration": "JSON/MDBX/research tests OFF; tests ON; warnings ON",
+      "binary_sha256": "84a28281cec7ad8fb7d3856c7793a5f4bb4dc73bfbf49dfa16354511ceba0f02",
+      "build_cache_sha256": "bbb72b47793f43d5f6c168604af8aecbafb222b0dcdce7625b7697e9792ff29d",
+      "build_cache": "E:\\_repoz\\agent-memory-cpp\\.build\\am-packed-tq1-msvc\\CMakeCache.txt",
+      "invocation": [
+        "E:\\_repoz\\agent-memory-cpp\\.build\\am-packed-tq1-msvc\\tests\\Release\\agent_memory_packed_tq1_pq8_replay.exe",
+        "E:\\_repoz\\agent-memory-workspaces\\2026-12-14-library-tq1-pq8-v1\\msvc-binary64\\replay-input.bin",
+        "E:\\_repoz\\agent-memory-workspaces\\2026-12-14-library-tq1-pq8-v1\\msvc-binary64\\scores.f64le"
+      ],
+      "raw_sha256": {
+        "replay-input.bin": "6f28d6536f364b19c9636ba44f1aaceaef8e25d7d1d20180258f9e53a50906c2",
+        "scores.f64le": "188dd9b7afd9943696a977ba744e6d25b1bc1a58ae32ca52f02790577978897c",
+        "native.stdout.json": "ce099983aeec8046c45f8bb671615fd699dd3d6a5517ef0537fd725f5c946d06",
+        "native.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "result": {
+        "scores_compared": 19456,
+        "top10_exact_queries": 152,
+        "maximum_absolute_error": 0,
+        "tolerance": 1e-8
+      },
+      "comparator_mutations": {
+        "score_delta": "REJECTED",
+        "score_nan": "REJECTED"
+      },
+      "timing_scope": "single warm-buffer pass; 152 exposed-query samples, independence not established, no stable tail claim",
+      "model_admission_ms": 3.9031,
+      "timing_ms": {
+        "prepare_ms": {
+          "median": 0.5058,
+          "p95_nearest_rank": 0.5462
+        },
+        "score_ms": {
+          "median": 0.0268,
+          "p95_nearest_rank": 0.0324
+        }
+      }
+    }
+  }
+}

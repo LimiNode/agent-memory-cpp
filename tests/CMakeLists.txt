@@ -31,6 +31,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
+    "agent_memory/index/PackedTq1Pq8ScorerInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -426,6 +427,16 @@ add_test(
     NAME agent_memory_asymmetric_binary_signature_scorer_test
     COMMAND agent_memory_asymmetric_binary_signature_scorer_test
 )
+
+add_executable(agent_memory_packed_tq1_pq8_scorer_test
+    index/packed_tq1_pq8_scorer_test.cpp
+)
+target_link_libraries(agent_memory_packed_tq1_pq8_scorer_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_packed_tq1_pq8_scorer_test COMMAND agent_memory_packed_tq1_pq8_scorer_test)
+
+# Explicit local replay tool; no external research data is required by CTest.
+add_executable(agent_memory_packed_tq1_pq8_replay index/packed_tq1_pq8_replay.cpp)
+target_link_libraries(agent_memory_packed_tq1_pq8_replay PRIVATE agent_memory::agent_memory)
 
 add_executable(agent_memory_aggregate_binary_signature_test
     index/aggregate_binary_signature_test.cpp
