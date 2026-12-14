@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -218,10 +219,37 @@ OpenRoute open_route(const MdbxCompactGeneration::ActiveRead& opened, const mdbx
 
 CompactDigest compact_r4_routing_identity(const R4ReferenceInput& route) { return pack_route(route).identity; }
 
-void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transaction& write,
+CompactPackedProfile PackedR4Models::profile() const {
+    if(thq.dimensions() != compact_int8_dimensions || space == CompactDigest{} ||
+       transform == CompactDigest{} || producer == CompactDigest{})
+        reject("missing compact packed model dependency");
+    return {space, transform, producer, thq.profile_id(coordinate_profile()), final_model.identity()};
+}
+
+CompactDigest PackedR4Models::coordinate_profile() const {
+    Sha256Accumulator hash;
+    hash.update("original-384;unit-coordinates;strict-gt;lsb;tq1-pq8-f64-builder-v1");
+    for(const auto* dependency : {&space, &transform, &producer})
+        hash.update({reinterpret_cast<const char*>(dependency->data()), dependency->size()});
+    return hash.finish();
+}
+
+static void require_profile(const CompactInt8Descriptor& descriptor, const PackedR4Models* models) {
+    if(descriptor.packed.has_value() != (models != nullptr)) throw CompactGenerationMismatch{};
+    if(!models) return;
+    const auto actual = models->profile();
+    const auto& expected = *descriptor.packed;
+    if(actual.space != expected.space || actual.transform != expected.transform ||
+       actual.producer != expected.producer || actual.thq != expected.thq ||
+       actual.final_model != expected.final_model) throw CompactGenerationMismatch{};
+}
+
+static void publish_rows(const MdbxCompactGeneration& store, const mdbxc::Transaction& write,
                         std::uint64_t id, std::optional<std::uint64_t> expected_active,
                         const CompactInt8Descriptor& descriptor, const NonlearnedR4Build& built,
-                        const std::vector<CompactCanonicalBinding>& bindings, std::size_t& bytes_remaining) {
+                        const std::vector<CompactCanonicalBinding>& bindings, std::size_t& bytes_remaining,
+                        const PackedR4Models* models, const std::vector<NonlearnedR4Document>* documents) {
+    require_profile(descriptor, models);
     const auto blocks = compact_int8_block_count(descriptor);
     if(built.route.document_count != descriptor.documents || built.units_by_ordinal.size() != descriptor.documents ||
        bindings.size() != descriptor.documents || built.document_codes.size() != descriptor.documents * compact_int8_dimensions)
@@ -235,7 +263,7 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
     }
     const auto typed = encode_compact_int8_descriptor(descriptor);
     store.begin(write, id, {compact_int8_profile(descriptor),
-        {static_cast<std::uint32_t>(seeds + 1), static_cast<std::uint32_t>(packed.memberships.size()), blocks, blocks}});
+        {static_cast<std::uint32_t>(seeds + 1), static_cast<std::uint32_t>(packed.memberships.size()), blocks, blocks * (models ? 2U : 1U)}});
     store.put(write, id, {CompactBlockFamily::Route, 0}, view(typed));
     for(std::uint32_t s = 0; s < seeds; ++s) store.put(write, id, {CompactBlockFamily::Route, s + 1}, view(packed.parameters[s]));
     for(std::uint32_t i = 0; i < packed.memberships.size(); ++i)
@@ -245,6 +273,20 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
         const auto to = std::min(descriptor.documents, from + compact_int8_rows_per_block);
         const auto binding_rows = encode_compact_bindings(descriptor, b, {bindings.begin() + from, bindings.begin() + to});
         store.put(write, id, {CompactBlockFamily::CanonicalBinding, b}, view(binding_rows));
+        if(models) {
+            ByteBuffer base, side;
+            for(auto ordinal = from; ordinal < to; ++ordinal) {
+                const auto& doc = documents->at(ordinal);
+                const std::vector<float> fp(doc.coordinates.begin(), doc.coordinates.end());
+                const auto code = models->thq.encode(fp);
+                const auto residual = models->final_model.encode_side(fp, code);
+                base.insert(base.end(), code.begin(), code.end());
+                side.insert(side.end(), residual.begin(), residual.end());
+            }
+            store.put(write, id, {CompactBlockFamily::DocumentCode, b}, view(base));
+            store.put(write, id, {CompactBlockFamily::DocumentCode, blocks + b}, view(side));
+            continue;
+        }
         const ByteView codes{built.document_codes.data() + from * compact_int8_dimensions,
                              (to - from) * compact_int8_dimensions};
         for(auto ordinal = from; ordinal < to; ++ordinal) (void)compact_int8_code_row(descriptor, b, codes, ordinal);
@@ -253,12 +295,34 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
     store.seal_and_activate(write, id, expected_active, bytes_remaining);
 }
 
+void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transaction& write,
+                        std::uint64_t id, std::optional<std::uint64_t> expected_active,
+                        const CompactInt8Descriptor& descriptor, const NonlearnedR4Build& built,
+                        const std::vector<CompactCanonicalBinding>& bindings, std::size_t& bytes_remaining) {
+    publish_rows(store, write, id, expected_active, descriptor, built, bindings, bytes_remaining, nullptr, nullptr);
+}
+
+void publish_packed_r4(const MdbxCompactGeneration& store, const mdbxc::Transaction& write,
+                       std::uint64_t id, std::optional<std::uint64_t> expected_active,
+                       const CompactInt8Descriptor& descriptor, const PackedR4Models& models,
+                       const std::vector<NonlearnedR4Document>& documents,
+                       const std::vector<CompactCanonicalBinding>& bindings, std::size_t& bytes_remaining) {
+    if(!descriptor.packed || documents.size() != descriptor.documents) reject("unbound packed population");
+    (void)compact_int8_block_count(descriptor);
+    const auto route = build_nonlearned_r4("packed-stage", documents);
+    publish_rows(store, write, id, expected_active, descriptor, route, bindings, bytes_remaining, &models, &documents);
+}
+
 PersistentR4Result query_compact_r4(
     const MdbxCompactGeneration& store, const mdbxc::Transaction& read, const CompactInt8Descriptor& descriptor,
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const R4ReferenceLimits& limits, std::size_t limit,
     std::size_t& bytes_remaining, std::size_t max_score_code_bytes,
-    std::optional<CompactGenerationIdentity> required_generation) try {
+    std::optional<CompactGenerationIdentity> required_generation, PackedR4Execution packed) try {
+    if(packed.models && packed.model_bytes < 403968) throw CompactByteBudgetExceeded{};
+    require_profile(descriptor, packed.models);
+    if(packed.models && (!required_generation || packed.shortlist > limit))
+        reject("unapproved packed query");
     (void)compact_int8_block_count(descriptor);
     if(query.values.size() != compact_int8_dimensions || limit == 0 || limit > 1024 ||
        expected.size() != descriptor.documents || eligible.size() > expected.size() ||
@@ -293,11 +357,71 @@ PersistentR4Result query_compact_r4(
     for(const auto ordinal : routed.candidates) {
         if(required_generation || admit(ordinal)) admitted.push_back(ordinal);
     }
-    if((required_generation && admitted.size() > limit) || admitted.size() > max_score_code_bytes / compact_int8_dimensions) {
+    if((required_generation && admitted.size() > limit) ||
+       (!packed.models && admitted.size() > max_score_code_bytes / compact_int8_dimensions)) {
         result.route_status = R4ReferenceStatus::BudgetExceeded;
         return result;
     }
     std::map<std::uint32_t, ByteBuffer> code_cache; // Requested blocks in this operation only.
+    if(packed.models) {
+        const auto& models = *packed.models;
+        const auto blocks = compact_int8_block_count(descriptor);
+        const auto row = [&](std::uint32_t ordinal, bool side) {
+            const auto block = ordinal / compact_int8_rows_per_block;
+            const auto key = block + (side ? blocks : 0U);
+            const auto width = side ? 64U : 96U;
+            auto [pos, inserted] = code_cache.try_emplace(key);
+            if(inserted) {
+                auto bytes = opened->read_blocks(read, {{CompactBlockFamily::DocumentCode, key}}, bytes_remaining);
+                pos->second = std::move(bytes.front());
+                const auto n = std::min(compact_int8_rows_per_block, descriptor.documents -
+                                        compact_int8_rows_per_block * block);
+                if(pos->second.size() != n * width) reject("bad packed row extent");
+            }
+            return ByteView{pos->second.data() + ordinal % compact_int8_rows_per_block * width, width};
+        };
+        const auto finals = packed.shortlist ? std::min(admitted.size(), packed.shortlist) : admitted.size();
+        // Reusing a cached THQ block saves storage reads, not a second scoring pass.
+        const auto score_bytes = finals * 160 + (packed.shortlist ? admitted.size() * 96 : 0);
+        if(score_bytes > max_score_code_bytes ||
+           packed.prepared_bytes < 311296 + (packed.shortlist ? detail::Thq4IntervalAdc::routed_lut_bytes : 0))
+            throw CompactByteBudgetExceeded{};
+        if(packed.shortlist) {
+            const auto lut = models.thq.prepare_routed_byte_lut(normalized.values,
+                models.coordinate_profile(), detail::Thq4IntervalAdc::routed_lut_bytes);
+            if(!lut) reject("invalid packed prefilter LUT");
+            std::vector<ByteView> rows;
+            for(const auto ordinal : admitted) rows.push_back(row(ordinal, false));
+            const auto costs = models.thq.score_routed_byte_lut(*lut, descriptor.packed->thq, rows, score_bytes);
+            if(!costs) reject("invalid packed prefilter input");
+            std::vector<std::size_t> order(admitted.size());
+            std::iota(order.begin(), order.end(), 0);
+            std::sort(order.begin(), order.end(), [&](auto a, auto b) {
+                if((*costs)[a] != (*costs)[b]) return (*costs)[a] < (*costs)[b];
+                return bindings[admitted[a]].unit < bindings[admitted[b]].unit;
+            });
+            std::vector<std::uint32_t> selected;
+            for(std::size_t i = 0; i < finals; ++i) selected.push_back(admitted[order[i]]);
+            admitted = std::move(selected);
+        }
+        const auto prepared = models.final_model.prepare(normalized.values);
+        const auto as_string = [](ByteView bytes) {
+            return std::string_view{reinterpret_cast<const char*>(bytes.data), bytes.size};
+        };
+        for(const auto ordinal : admitted) {
+            const auto code = row(ordinal, false);
+            const auto side = row(ordinal, true);
+            double score = 0;
+            prepared.score_batch(descriptor.packed->final_model, as_string(code), as_string(side), &score, 1, 1);
+            if(!std::isfinite(score)) reject("nonfinite packed cosine");
+            result.provisional_hits.push_back({bindings[ordinal].unit, score});
+        }
+        std::sort(result.provisional_hits.begin(), result.provisional_hits.end(), [](const auto& a, const auto& b) {
+            return a.score != b.score ? a.score > b.score : a.unit < b.unit;
+        });
+        result.exhaustive_eligible_coverage = result.provisional_hits.size() == eligible.size();
+        return result;
+    }
     std::vector<SharedInt8Row> candidates;
     for(const auto ordinal : admitted) {
         const auto block = ordinal / compact_int8_rows_per_block;

@@ -18,6 +18,7 @@ struct MdbxKb0CompactSources final {
     const MdbxResourceManifestStorage& manifests;
     const MdbxResourceArtifactBindingStore& joins;
     const MdbxArtifactCatalog& catalog;
+    const PackedR4Models* models = nullptr;
 };
 
 // The trusted local host approves the actual DBI, exact selector ID and seal,
@@ -38,6 +39,7 @@ struct MdbxKb0TrustedLocalCompactGrant final {
     bool permits_ranking_population = false;
     bool permits_environment_influence = false;
     std::vector<MdbxKb0ProductTarget> targets;
+    std::size_t approved_shortlist = 0;
 };
 
 struct MdbxKb0CompactLimits final {
@@ -45,6 +47,8 @@ struct MdbxKb0CompactLimits final {
     index_detail::R4ReferenceLimits routing{1, 16, 0, 96, 1536, 1024, 16};
     std::size_t persisted_bytes = 1024U * 1024U;
     std::size_t score_code_bytes = 16U * compact_int8_dimensions;
+    std::size_t model_bytes = 403968;
+    std::size_t prepared_bytes = 409600;
 };
 
 // Explicit opt-in, private profile. Same source release and public hit shape

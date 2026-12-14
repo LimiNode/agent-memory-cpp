@@ -92,7 +92,14 @@ ByteBuffer encode_compact_int8_descriptor(const CompactInt8Descriptor& descripto
     static_cast<void>(compact_int8_block_count(descriptor));
     if(descriptor.routing_identity == CompactDigest{}) reject("missing compact routing identity");
     ByteBuffer out;
-    field(out, identity);
+    if(descriptor.packed) {
+        field(out, "am-compact-original-k1-k16-thq96-tq1pq8-64-cosine-v1");
+        const auto& p = *descriptor.packed;
+        for(const auto* digest : {&p.space, &p.transform, &p.producer, &p.thq, &p.final_model}) {
+            if(*digest == CompactDigest{}) reject("incomplete packed dependencies");
+            out.insert(out.end(), digest->begin(), digest->end());
+        }
+    } else field(out, identity);
     field(out, descriptor.scope.value());
     field(out, descriptor.model);
     field(out, descriptor.recipe);
@@ -135,7 +142,7 @@ std::vector<CompactCanonicalBinding> read_compact_int8_population(
     const auto blocks = compact_int8_block_count(descriptor);
     const auto& layout = opened.layout();
     if(layout.profile != compact_int8_profile(descriptor) ||
-       layout.block_counts[2] != blocks || layout.block_counts[3] != blocks)
+       layout.block_counts[2] != blocks || layout.block_counts[3] != blocks * (descriptor.packed ? 2U : 1U))
         reject("incompatible compact INT8 profile or block geometry");
     if(expected.size() != descriptor.documents) reject("incomplete independent compact population");
     const auto descriptor_rows = opened.read_blocks(read, {{CompactBlockFamily::Route, 0}}, bytes_remaining);
@@ -198,7 +205,7 @@ std::vector<std::uint32_t> decode_compact_memberships(ByteView data, std::uint32
 ByteView compact_int8_code_row(const CompactInt8Descriptor& descriptor, std::uint32_t block,
                                ByteView codes, std::uint32_t ordinal) {
     const auto rows = block_rows(descriptor, block);
-    if(!codes.data || codes.size != rows * compact_int8_dimensions ||
+    if(descriptor.packed || !codes.data || codes.size != rows * compact_int8_dimensions ||
        ordinal / compact_int8_rows_per_block != block || ordinal >= descriptor.documents)
         reject("invalid compact INT8 row geometry");
     const auto* row = codes.data + (ordinal % compact_int8_rows_per_block) * compact_int8_dimensions;

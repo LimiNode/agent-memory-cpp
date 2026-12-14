@@ -151,6 +151,39 @@ int main() {
                 "PQ model excluded from identity");
 
         const auto prepared = model.prepare(query);
+        {
+            const std::vector<std::uint8_t> base(96, 0xE4U);
+            const auto side = model.encode_side(query, base);
+            const auto from_le = [&](std::size_t offset) {
+                std::uint32_t bits = 0;
+                for(unsigned lane = 0; lane < 4; ++lane)
+                    bits |= std::uint32_t{side[offset + lane]} << (lane * 8);
+                float value = 0;
+                std::memcpy(&value, &bits, sizeof(value));
+                return value;
+            };
+            const auto decoded = decode_residual(side.data(), from_le(48));
+            double length = 0, projection = 0, norm_query = 0;
+            for(std::size_t i = 0; i < kDimension; ++i) {
+                const double x = thq[4 * i + i % 4] + decoded[i] +
+                    pq[(i / 48 * 256 + side[52 + i / 48]) * 48 + i % 48];
+                length += x * x;
+                projection += x * query[i];
+                norm_query += static_cast<double>(query[i]) * query[i];
+            }
+            require(std::abs(from_le(60) - std::sqrt(length)) < 1e-6, "encoded norm is not reconstruction norm");
+            double actual_score = 0;
+            prepared.score_batch(model.identity(),
+                {reinterpret_cast<const char*>(base.data()), base.size()},
+                {reinterpret_cast<const char*>(side.data()), side.size()}, &actual_score, 1, 1);
+            require(std::abs(actual_score - projection / std::sqrt(length * norm_query)) < 1e-6,
+                    "encoded row cosine differs from independent Walsh matrix");
+            rejects([&] { (void)model.encode_side(query, {}); });
+            rejects([&] { (void)model.encode_side({}, base); });
+            auto nonfinite = query;
+            nonfinite.front() = std::numeric_limits<float>::infinity();
+            rejects([&] { (void)model.encode_side(nonfinite, base); });
+        }
         constexpr std::size_t rows = 256;
         // Deliberately unaligned views also check LE decoding without float casts.
         std::string base_storage(1 + rows * 96, '\0'), side_storage(1 + rows * 64, '\0');

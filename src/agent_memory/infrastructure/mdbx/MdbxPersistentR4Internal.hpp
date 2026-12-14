@@ -6,6 +6,9 @@
 #include <agent_memory/index/NonlearnedR4BuilderInternal.hpp>
 #include <agent_memory/index/SharedInt8ScoringInternal.hpp>
 
+#include <agent_memory/index/Thq4IntervalAdcInternal.hpp>
+#include <agent_memory/index/PackedTq1Pq8ScorerInternal.hpp>
+
 #include <set>
 
 namespace agent_memory::mdbx_detail {
@@ -37,6 +40,31 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
                         const std::vector<CompactCanonicalBinding>& bindings,
                         std::size_t& bytes_remaining);
 
+struct PackedR4Models final {
+    CompactDigest space;
+    CompactDigest transform;
+    CompactDigest producer;
+    detail::Thq4IntervalAdc thq;
+    detail::PackedTq1Pq8Model final_model;
+
+    [[nodiscard]] CompactDigest coordinate_profile() const;
+    [[nodiscard]] CompactPackedProfile profile() const;
+};
+
+struct PackedR4Execution final {
+    const PackedR4Models* models = nullptr;
+    std::size_t shortlist = 0; // 0 is direct; positive caps the THQ prefilter.
+    std::size_t model_bytes = 403968;
+    std::size_t prepared_bytes = 409600;
+};
+
+void publish_packed_r4(const MdbxCompactGeneration& store, const mdbxc::Transaction& write,
+                       std::uint64_t id, std::optional<std::uint64_t> expected_active,
+                       const CompactInt8Descriptor& descriptor, const PackedR4Models& models,
+                       const std::vector<index_detail::NonlearnedR4Document>& documents,
+                       const std::vector<CompactCanonicalBinding>& bindings,
+                       std::size_t& bytes_remaining);
+
 // Internal candidate generation, not a result-release boundary. The caller
 // proves authority, binds expected/eligible sets to the same T0, and verifies
 // sources and T1 before releasing any bytes. When an exact generation is
@@ -46,7 +74,8 @@ void publish_compact_r4(const MdbxCompactGeneration& store, const mdbxc::Transac
     const CompactCanonicalPopulation& expected, const std::set<KnowledgeUnitId>& eligible,
     const Embedding& query, const index_detail::R4ReferenceLimits& limits, std::size_t limit,
     std::size_t& bytes_remaining, std::size_t max_score_code_bytes,
-    std::optional<CompactGenerationIdentity> required_generation = std::nullopt);
+    std::optional<CompactGenerationIdentity> required_generation = std::nullopt,
+    PackedR4Execution packed = {});
 
 } // namespace agent_memory::mdbx_detail
 
