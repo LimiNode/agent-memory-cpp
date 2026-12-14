@@ -16,7 +16,18 @@
     {"id": "jade-original", "revision": 7, "terms": "jade JD-6 recovery command", "facts": {"command": "jdctl recover --strict"}},
     {"id": "jade-summary", "revision": 9, "terms": "jade JD-6 recovery summary", "facts": {"summary": "recover carefully"}},
     {"id": "amber-fact", "revision": 1, "terms": "amber AM-9 range", "facts": {"range": "0..31"}},
-    {"id": "ember-private", "revision": 1, "terms": "ember EM-2 rule", "facts": {"rule": "not for this subject"}}
+    {"id": "ember-private", "revision": 1, "terms": "ember EM-2 rule", "facts": {"rule": "not for this subject"}},
+    {"id":"packed0","revision":1,"terms":"PE-11 limit","facts":{"limit":64}},
+    {"id":"packed1","revision":1,"terms":"PE-11 limit","facts":{"limit":128}},
+    {"id":"versioned0","revision":1,"terms":"VE-12 limit","facts":{"limit":64,"_version":"v1"}},
+    {"id":"versioned1","revision":1,"terms":"VE-12 limit","facts":{"limit":128,"_version":"v2"}},
+    {"id":"dated0","revision":1,"terms":"DA-13 limit","facts":{"limit":64,"_start":2,"_end":6}},
+    {"id":"dated1","revision":1,"terms":"DA-13 limit","facts":{"limit":128,"_start":6,"_end":8}},
+    {"id":"replacement0","revision":1,"terms":"RE-14 limit","facts":{"limit":64,"_key":"line","_seq":1}},
+    {"id":"replacement1","revision":1,"terms":"RE-14 limit","facts":{"limit":128,"_key":"line","_seq":2,"_supersedes":"replacement0@1"}},
+    {"id":"negative0","revision":1,"terms":"NO-15 limit","facts":{"limit":"forbidden"}},
+    {"id":"missing0","revision":1,"terms":"MI-16 limit","facts":{"adapter":"local"}},
+    {"id":"offline0","revision":1,"terms":"OF-17 limit","facts":{"limit":128}}
   ],
   "tasks": [
     {"id": "single", "original": "lumen LX-21 identifier", "cues": {"identifier": "lumen LX-21 ID"}},
@@ -28,6 +39,13 @@
     {"id": "unavailable", "original": "onyx ON-3 policy", "cues": {"policy": "onyx ON-3 policy"}, "unavailable": ["onyx-rule"]},
     {"id": "compaction", "original": "jade JD-6 recovery summary", "cues": {"command": "jade JD-6 recovery command"}},
     {"id": "corrupt", "original": "amber AM-9 range", "cues": {"range": "amber AM-9 range"}, "corrupt": ["amber-fact"]},
-    {"id": "denied", "original": "ember EM-2 rule", "cues": {"rule": "ember EM-2 rule"}, "denied": ["ember-private"]}
+    {"id": "denied", "original": "ember EM-2 rule", "cues": {"rule": "ember EM-2 rule"}, "denied": ["ember-private"]},
+    {"id":"packed","original":"PE-11 limit","cues":{"limit":"PE-11 limit"},"pack_cap":14},
+    {"id":"versioned","original":"VE-12 limit","cues":{"limit":"VE-12 limit"},"version":"v2"},
+    {"id":"dated","original":"DA-13 limit","cues":{"limit":"DA-13 limit"},"at":6},
+    {"id":"replacement","original":"RE-14 limit","cues":{"limit":"RE-14 limit"}},
+    {"id":"negative","original":"NO-15 limit","cues":{"limit":"NO-15 limit"}},
+    {"id":"missing","original":"MI-16 limit","cues":{"limit":"MI-16 limit"}},
+    {"id":"offline","original":"OF-17 limit","cues":{"limit":"OF-17 limit"},"unavailable":["offline0"]}
   ]
 }

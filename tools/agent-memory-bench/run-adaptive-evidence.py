@@ -13,7 +13,7 @@ import re
 
 ROOT = Path(__file__).resolve().parent
 TOKEN = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
-ARMS = ("one_shot", "multi_query", "fixed", "adaptive", "selective", "population_scan")
+ARMS = ("always_unknown", "generated", "one_shot", "multi_query", "fixed", "adaptive", "selective", "population_scan")
 
 
 def tokens(text):
@@ -48,6 +48,7 @@ class Operation:
     opened: dict = field(default_factory=dict)
     refusals: Counter = field(default_factory=Counter)
     exhausted: bool = False
+    diagnostics: set = field(default_factory=set)
 
     def charge(self, key, amount):
         if self.exhausted:
@@ -84,9 +85,11 @@ class Operation:
         observed_revision = doc["revision"] + (doc_id in self.task.get("changed", []))
         if observed_revision != revision:
             self.refusals["changed_revision"] += 1
+            self.diagnostics.add(("changed_revision", ref_key(ref)))
             return
         if doc_id in self.task.get("unavailable", []):
             self.refusals["unavailable"] += 1
+            self.diagnostics.add(("unavailable", ref_key(ref)))
             return
         if ref in self.opened:
             self.work["dedup_hits"] += 1
@@ -98,6 +101,7 @@ class Operation:
             return
         if hashlib.sha256(data).hexdigest() != digest:
             self.refusals["digest_mismatch"] += 1
+            self.diagnostics.add(("digest_mismatch", ref_key(ref)))
             return
         self.opened[ref] = json.loads(data)
 
@@ -144,10 +148,39 @@ def fuse(branches, original, limit):
     return (ranked + sorted(scores.keys() - set(ranked), key=lambda r: (-scores[r], r)))[:limit]
 
 
+def evidence_state(opened, task):
+    applicable = {}
+    for ref, facts in opened.items():
+        if "version" in task and task["version"] != facts.get("_version"):
+            continue
+        if "at" in task and not (facts.get("_start", 0) <= task["at"] < facts.get("_end", 2**63)):
+            continue
+        applicable[ref] = facts
+    # Fixture-only explicit, exact-revision replacement for the same key.
+    # An unverified, denied or out-of-scope successor cannot suppress a root.
+    retired = {facts["_supersedes"] for facts in applicable.values() if "_supersedes" in facts
+               and any(facts.get("_key") and facts["_key"] == old.get("_key")
+                       and facts["_supersedes"] == ref_key(ref)
+                       and facts.get("_seq", 0) > old.get("_seq", 0)
+                       for ref, old in applicable.items())}
+    active = {r: v for r, v in applicable.items() if ref_key(r) not in retired}
+    conflicts = sorted(f for f in task["cues"] if len({v[f] for v in active.values() if f in v}) > 1)
+    return active, conflicts
+
+
+def automatic(original):
+    pieces = list(dict.fromkeys(TOKEN.findall(original.lower())))
+    return [" ".join(pieces[::2]), " ".join(pieces[1::2])]
+
+
 def execute(task, docs, index, cap, arm):
     op = Operation(docs, index, task, cap)
     cues = task["cues"]
     facets = set(cues)
+    if arm == "always_unknown":
+        return {"answer": None, "packed_evidence": [], "opened_evidence": [],
+                "context_bytes": 0, "coverage": "abstained", "work": {}, "open_refusals": {},
+                "conflicts": [], "diagnostics": [], "missing": []}
     if arm == "population_scan":
         # A lower-layer counterexample, not an LLM long-context baseline.
         # No labels inform ordering; common open/byte caps still apply.
@@ -156,10 +189,13 @@ def execute(task, docs, index, cap, arm):
             op.open(ref)
             if op.exhausted:
                 break
-    elif arm == "multi_query":
+    elif arm in ("multi_query", "generated"):
         original = op.discover(task["original"])
         branches = [("original", original)]
-        for q in list(dict.fromkeys(cues.values()))[:cap["searches"] - 1]:
+        # Auto expansions see the original text only. Cue-assisted
+        # decomposition is deliberately a separate arm.
+        queries = cues.values() if arm == "multi_query" else automatic(task["original"])
+        for q in list(dict.fromkeys(queries))[:cap["searches"] - 1]:
             if q != task["original"]:
                 branches.append(("derived", op.discover(q)))
         for ref in fuse(branches, original, cap["open_checks"]):
@@ -180,15 +216,21 @@ def execute(task, docs, index, cap, arm):
                     or (arm in ("adaptive", "selective") and extract(op.opened, facets) is not None)
                     or len(used) >= cap["searches"]):
                 break
-    pack, size = plan_context(op.opened, facets, cap["context_bytes"], arm == "selective")
+    # Resolve scope and explicit supersession on all opened sources. A
+    # context pack is a projection of this state, never its replacement.
+    active, conflicts = evidence_state(op.opened, task)
+    pack, size = plan_context(active, facets, task.get("pack_cap", cap["context_bytes"]), arm == "selective")
     if op.exhausted:
         pack, size = {}, 0
     answer = extract(pack, facets)
-    if answer != extract(op.opened, facets):
+    if conflicts or answer != extract(active, facets):
         # Packing cannot hide the fact that already-opened evidence disagreed.
         answer = None
     return {
         "answer": answer,
+        "conflicts": conflicts,
+        "missing": sorted(f for f in facets if not any(f in v for v in active.values())),
+        "diagnostics": sorted(op.diagnostics),
         "packed_evidence": [ref_key(r) for r in pack],
         "opened_evidence": [ref_key(r) for r in op.opened],
         "context_bytes": size,
@@ -202,14 +244,21 @@ def assess(result, gold):
     """External task oracle: no API back into search, packing or stopping."""
     packed = set(result["packed_evidence"])
     sufficient = any(set(roots) <= packed for roots in gold["support"])
-    correct = result["answer"] == gold["answer"]
     if result["coverage"] == "work_refused":
-        return "work_refused", False, None
-    elif result["answer"] is None:
-        outcome = "correct_unknown" if correct else "missed_closure"
-    else:
-        outcome = "verified_closure" if correct and sufficient else "false_closure"
-    return outcome, sufficient, correct
+        return "budget_refusal", False, None
+    if result["answer"] is not None:
+        verified = result["answer"] == gold["answer"] and sufficient and not result["conflicts"]
+        return ("verified_closure" if verified else "false_closure"), sufficient, verified
+    if gold["answer"] is not None:
+        return "missed_closure", sufficient, False
+    expected = gold.get("diagnostic")
+    informed = bool(expected and (expected.get("roots") or expected.get("refusals"))) and (
+        set(expected.get("missing", [])) <= set(result["missing"])
+        and set(expected.get("roots", [])) <= set(result["opened_evidence"])
+        and set(expected.get("conflicts", [])) <= set(result["conflicts"])
+        and set(map(tuple, expected.get("refusals", []))) <= set(map(tuple, result["diagnostics"]))
+    )
+    return ("informed_unknown" if informed else "safe_abstention"), False, None
 
 
 def fixture_controls(fixture, index):
@@ -305,10 +354,27 @@ def main():
                 assessed += 1
                 correct += accurate
         report[arm] = {"outcomes": outcomes, "support_sufficient": sufficient,
-                       "extractor_correct": correct, "extractor_evaluated": assessed,
+                       "answerable_or_claimed_correct": correct, "answerable_or_claimed": assessed,
                        "execution_coverage": coverages, "work": work, "open_refusals": errors}
-    assert report["adaptive"]["outcomes"] == {"verified_closure": 4, "correct_unknown": 6}
-    assert report["selective"]["outcomes"]["false_closure"] == 1
+    assert report["adaptive"]["outcomes"] == {
+        "verified_closure": 8, "informed_unknown": 8, "safe_abstention": 1}
+    assert report["always_unknown"]["outcomes"] == {"missed_closure": 8, "safe_abstention": 9}
+    assert not report["always_unknown"]["work"]
+    by_id = {t["id"]: t for t in fixture["tasks"]}
+    hidden = execute(by_id["packed"], fixture["records"], index, fixture["budget"], "adaptive")
+    assert len(hidden["packed_evidence"]) == 1 and hidden["conflicts"] == ["limit"]
+    assert assess(hidden, oracle["packed"])[0] == "informed_unknown"
+    assert assess({**hidden, "opened_evidence": []}, oracle["packed"])[0] == "safe_abstention"
+    assert assess({**hidden, "coverage": "work_refused"}, oracle["packed"])[0] == "budget_refusal"
+    assert not assess({**hidden, "answer": {"limit": 64}}, oracle["packed"])[1]
+    assert assess({**hidden, "diagnostics": [("unavailable", "wrong@1")]},
+                  oracle["offline"])[0] == "safe_abstention"
+    absent = execute(by_id["absent"], fixture["records"], index, fixture["budget"], "adaptive")
+    assert absent["missing"] == ["protocol"]
+    for lost in ("missing", "opened_evidence"):
+        assert assess({**absent, lost: []}, oracle["absent"])[0] == "safe_abstention"
+    assert assess(absent, {**oracle["absent"], "diagnostic": {"roots": []}})[0] == "safe_abstention"
+    assert report["selective"]["outcomes"]["false_closure"] >= 2
     for reason in ("changed_revision", "unavailable", "digest_mismatch"):
         assert report["adaptive"]["open_refusals"][reason] > 0
     print(json.dumps({"scope": "MECHANISM_ONLY", "fixture_sha256": hashlib.sha256(raw_fixture).hexdigest(),

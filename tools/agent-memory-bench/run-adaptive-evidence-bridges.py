@@ -242,7 +242,7 @@ def main():
                       "denied": denied_result, "missing": missing_result, "contradiction": conflict_result,
                       "bridge_without_conflict_discovery": missed_conflict, "exhausted": exhausted,
                       "not_run": {"answer_correctness": "no model or answerer",
-                                  "ppr_spreading_activation_beam": "no implementations in this fixture",
+                                  "separate_reference_holdout": "run adaptive_reference_holdout.py for link controls",
                                   "real_corpus": "synthetic mechanism control only"}}, indent=2, sort_keys=True))
 
 

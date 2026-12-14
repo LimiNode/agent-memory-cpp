@@ -124,7 +124,7 @@ python -B tools/agent-memory-bench/run-adaptive-evidence.py
 
 The [runner](../../tools/agent-memory-bench/run-adaptive-evidence.py) and
 [public corpus/task inputs](../../tools/agent-memory-bench/adaptive-evidence-fixture.json)
-contain 16 hand-built sources and 10 tasks. An
+contain 27 hand-built sources and 17 tasks. An
 [external task oracle](../../tools/agent-memory-bench/adaptive-evidence-oracle.json)
 defines exact answers and acceptable supporting revision sets; it is passed
 only to the checker, never policy. The fixture is a deterministic structured
@@ -142,18 +142,34 @@ fixture; budget refused never releases a partial pack as an answer. “Bounded
 plan” does not assert an exhaustive result or enough evidence. Work below is
 instrumented operation counts and decoded fixture payload, not wall time,
 disk I/O, token measurements, price or TCO. Discovery uses prebuilt references
-and terms; 442 bytes of fact payload hashed in offline index preparation are
+and terms; 777 bytes of fact payload hashed in offline index preparation are
 not attributed to query opening. Once work is refused the operation cannot
 continue, and no correctness outcome is credited to the extractor.
 
-| Arm | Verified closure | Correct Unknown | Missed / false / refused | Search calls / open checks / decoded bytes |
-| --- | ---: | ---: | --- | --- |
-| One-shot | 3 | 6 | 1 / 0 / 0 | 10 / 12 / 261 |
-| Multi-query (bounded family fusion) | 3 | 6 | 1 / 0 / 0 | 14 / 13 / 303 |
-| Fixed sequence | 4 | 6 | 0 / 0 / 0 | 15 / 20 / 344 |
-| Adaptive after opening the returned window | 4 | 6 | 0 / 0 / 0 | 13 / 17 / 344 |
-| Selective stop as soon as every facet has a value | 4 | 5 | 0 / 1 / 0 | 13 / 15 / 329 |
-| Alphabetic population-scan control | 0 | 0 | 0 / 0 / 10 | 0 / 60 / 1690 |
+The earlier ten-task “Correct Unknown” count is superseded: matching a
+null label alone is never informed. Require exact diagnostic roots and
+the specified missing facet or live conflict, or a specific failed check
+on a named revision. A permission boundary with no releasable evidence
+permits safe abstention, not information credit. This is scoped absence,
+not proof about the open world. The checker scores budget refusal first,
+then explicit answers with their packed support, missed answerable tasks,
+and finally diagnostic versus undiagnosed abstention. Never infer closure
+solely from disjoint version/time values, or suppress a live contradiction
+by choosing a smaller pack. Only a scoped, exact, later replacement for
+the same key supersedes an opened predecessor. The new cases include a
+negative rule, explicit offline and missing-facet cases and a pack that
+fits just one side of the known conflict.
+
+| Arm | Verified | Informed Unknown | Safe abstention | Missed / false / refused | Search calls / open checks / decoded bytes |
+| --- | ---: | ---: | ---: | --- | --- |
+| Always Unknown | 0 | 0 | 9 | 8 / 0 / 0 | 0 / 0 / 0 |
+| One-shot | 7 | 8 | 1 | 1 / 0 / 0 | 17 / 23 / 582 |
+| Generated token splits | 4 | 7 | 2 | 4 / 0 / 0 | 51 / 36 / 1051 |
+| Cue-assisted fusion | 7 | 8 | 1 | 1 / 0 / 0 | 21 / 24 / 624 |
+| Fixed sequence | 8 | 8 | 1 | 0 / 0 / 0 | 22 / 31 / 665 |
+| Adaptive after window | 8 | 8 | 1 | 0 / 0 / 0 | 20 / 28 / 665 |
+| Stop at first values | 5 | 6 | 1 | 2 / 3 / 0 | 20 / 22 / 492 |
+| Alphabetic scan | 0 | 0 | 0 | 0 / 0 / 17 | 0 / 102 / 3231 |
 
 The selective arm completes the bounded plan on OP-4 yet stops after only
 one of two contradictory candidates. It returns 64 while the oracle requires
@@ -185,8 +201,10 @@ source, while bridge-only stops with insufficient corpus coverage. The
 fixture rejects stale/denied/missing dependencies and budget exhaustion;
 supersession is not a semantic edge or a substitute for an exact retained
 revision. [Linked derived knowledge](../linked-derived-knowledge.md) remains
-the owner of exact-input semantics. Typed traversal, PPR and beam search
-for real corpora remain separate comparisons, not library capability claims.
+the owner of exact-input semantics. An independent navigation holdout in that experiment compares typed
+lookup, traversal, PPR and beam on pinned real references. It is not a
+semantic QA holdout. Generated variants here use alternating original
+tokens only; authored cues and real model answers are separate lanes.
 
 ### Real-source calibration (not holdout)
 
@@ -214,9 +232,10 @@ not the accuracy of generated answers or stale behavior of live storage.
 | Arm | Full support on 3 answerable tasks | Unknown boundary quote | Searches / opens / opened value bytes |
 | --- | ---: | ---: | --- |
 | One-shot | 2/3 | 1/1 | 4 / 8 / 130362 |
-| Multi-query | 3/3 | 1/1 | 10 / 11 / 173932 |
+| Generated token splits | 2/3 | 1/1 | 12 / 13 / 220100 |
+| Cue-assisted multi-query | 3/3 | 1/1 | 10 / 11 / 173932 |
 
-Both recover the legacy cutoff and T0/CAS/T1 sources. Only multi-query
+All three recover the legacy cutoff and T0/CAS/T1 sources. Only cue-assisted multi-query
 retrieves both prompt composition and ContextPack sources. It consumes
 more opens/bytes overall, including on the missing-payload task. This
 four-task, single-project, hand-authored slate is calibration; no lift or
@@ -229,9 +248,10 @@ with line endings normalized to LF and no final newline.
 
 | Runner | Output SHA-256 |
 | --- | --- |
-| Mechanism A/C/D | `1d23155aa51175ed52364bff83d75c3b2c8553d4d62c486ba3023883d8799dd1` |
-| Mechanism B | `4b7bacfefe3f12b15801680e5cd3e1a16a22ff8d796e3e4c8fb61cb092f14f38` |
-| Real-source calibration | `cc8eec03ebb63bc8b3385cf8f4e2fc37cd4016eefcce0ae036e570c868f961de` |
+| Mechanism A/C/D | `ac01bfa9d7329b4903e5a1d9af0322453d4699b29bbb5a8178b6d5ee511fc334` |
+| Mechanism B | `5d8c99bfa83465bb5103a5d2be2c37757dd6a12c3f9acfe4c0be299e50271dbb` |
+| Real-source calibration | `fbedf3a8fc7872c04c70555d403efd364b5b432495bfce249785cfe504b7d8c3` |
+| Reference holdout | `0afc4156d0de9369a4c0b0492a30a38f299ea18f124b202cfc12011b6f1a3402` |
 
 ### Pilot gates and development handoff
 
@@ -260,7 +280,7 @@ search/postings/graph/rerank, metadata/decoded bytes/open/hydrate/context,
 host calls/tokens/latency; measured, provider-reported and estimated columns
 must remain separate.
 
-**NOT_RUN**: independent real-corpus holdout, provider calls/long-context,
+**NOT_RUN**: blind semantic answer holdout, provider calls/long-context,
 dense/Hybrid quality, learned rewrite/HyDE/cross-encoder, extractive versus
 abstractive compression and model position effects. The fixture has no
 approved blind task split, frozen provider configuration or admitted common

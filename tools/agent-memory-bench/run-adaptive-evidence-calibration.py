@@ -49,9 +49,13 @@ def load_sources(fixture):
     return index, total
 
 
-def discover_and_open(index, task, use_cues):
+def discover_and_open(index, task, mode):
     ranked_lists = []
-    queries = [task["question"], *(task["cues"] if use_cues else [])]
+    original = task["question"]
+    pieces = list(dict.fromkeys(TOKEN.findall(original.lower())))
+    generated = [" ".join(pieces[::2]), " ".join(pieces[1::2])]
+    extra = {"one_shot": [], "generated": generated, "cue_assisted": task["cues"]}
+    queries = [original, *extra[mode]]
     require(len(queries) <= MAX_SEARCHES, "search count allowance")
     for query in queries:
         needle = words(query)
@@ -102,8 +106,8 @@ def main():
     for task in fixture["tasks"]:
         gold = oracle[task["id"]]
         row = {"id": task["id"], "target": "unknown_boundary" if gold["expected"] is None else "support"}
-        for mode, cues in (("one_shot", False), ("multi_query", True)):
-            opened, work = discover_and_open(index, task, cues)
+        for mode in ("one_shot", "generated", "cue_assisted"):
+            opened, work = discover_and_open(index, task, mode)
             row[mode] = {**work, "proof_complete": all(
                 proof_spans(opened.get(path, ""), spans) for path, spans in gold["proof"].items())}
         rows.append(row)

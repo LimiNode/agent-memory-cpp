@@ -1,15 +1,19 @@
 {
-  "single": {"answer": {"identifier": "LX-21"}, "support": [["lumen-id@1"]]},
-  "multi": {
-    "answer": {"command": "qzctl upgrade --to 4.7", "compatibility": "4.7 accepts format v3", "exception": "Do not upgrade a replica"},
-    "support": [["quartz-command@2", "quartz-rule@4", "quartz-exception@1"], ["quartz-copy@1", "quartz-rule@4", "quartz-exception@1"]]
-  },
-  "identifier": {"answer": {"version": "2.8"}, "support": [["nova-2@2"]]},
-  "conflict": {"answer": null, "support": []},
-  "changed": {"answer": null, "support": []},
-  "absent": {"answer": null, "support": []},
-  "unavailable": {"answer": null, "support": []},
-  "compaction": {"answer": {"command": "jdctl recover --strict"}, "support": [["jade-original@7"]]},
-  "corrupt": {"answer": null, "support": []},
-  "denied": {"answer": null, "support": []}
+  "single": {"answer":{"identifier":"LX-21"},"support":[["lumen-id@1"]]},
+  "multi": {"answer":{"command":"qzctl upgrade --to 4.7","compatibility":"4.7 accepts format v3","exception":"Do not upgrade a replica"},"support":[["quartz-command@2","quartz-rule@4","quartz-exception@1"],["quartz-copy@1","quartz-rule@4","quartz-exception@1"]]},
+  "identifier": {"answer":{"version":"2.8"},"support":[["nova-2@2"]]},
+  "conflict": {"answer":null,"support":[],"diagnostic":{"roots":["opal-a@1","opal-b@1"],"conflicts":["limit"]}},
+  "changed": {"answer":null,"support":[],"diagnostic":{"refusals":[["changed_revision","mica-copy@3"]]}},
+  "absent": {"answer":null,"support":[],"diagnostic":{"roots":["ion-note@1"],"missing":["protocol"]}},
+  "unavailable": {"answer":null,"support":[],"diagnostic":{"refusals":[["unavailable","onyx-rule@1"]]}},
+  "compaction": {"answer":{"command":"jdctl recover --strict"},"support":[["jade-original@7"]]},
+  "corrupt": {"answer":null,"support":[],"diagnostic":{"refusals":[["digest_mismatch","amber-fact@1"]]}},
+  "denied": {"answer":null,"support":[]},
+  "packed": {"answer":null,"support":[],"diagnostic":{"roots":["packed0@1","packed1@1"],"conflicts":["limit"]}},
+  "versioned": {"answer":{"limit":128},"support":[["versioned1@1"]]},
+  "dated": {"answer":{"limit":128},"support":[["dated1@1"]]},
+  "replacement": {"answer":{"limit":128},"support":[["replacement1@1"]]},
+  "negative": {"answer":{"limit":"forbidden"},"support":[["negative0@1"]]},
+  "missing": {"answer":null,"support":[],"diagnostic":{"roots":["missing0@1"],"missing":["limit"]}},
+  "offline": {"answer":null,"support":[],"diagnostic":{"refusals":[["unavailable","offline0@1"]]}}
 }
