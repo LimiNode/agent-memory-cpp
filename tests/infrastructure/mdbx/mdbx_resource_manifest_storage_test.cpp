@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceManifestReadInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceIndexRecordOwnerStorage.hpp>
 
 #include <mdbx_containers/KeyValueTable.hpp>
@@ -246,6 +247,51 @@ int main() {
     const agent_memory::ResourceId resource_id{"resource:mdbx"};
     const agent_memory::DocumentId owner_document_id{"doc:mdbx:owner"};
     const agent_memory::ChunkId owner_chunk_id{"chunk:mdbx:owner"};
+
+    {
+        using namespace agent_memory;
+        using mdbx_detail::ResourceManifestReadAccess;
+        const auto context = MdbxStorageContext::open(database_path.string());
+        MdbxResourceManifestStorageOptions options;
+        options.context = context;
+        options.table_prefix = "bounded_manifest_test";
+        MdbxResourceManifestStorage storage(options);
+        auto value = make_manifest(resource_id, 1, "bucket:bounded");
+        value.pending_reclaim_records.push_back(
+            {DerivedRecordKind::Chunk, ChunkId{"chunk:pending"}, {}, 2});
+        storage.upsert_manifest(value);
+        mdbxc::KeyValueTable<std::string, std::string> raw{
+            context->connection(), "bounded_manifest_test_resource_manifests"};
+        const auto stored = raw.find(resource_id.value()).value();
+        raw.insert_or_assign("oversized", std::string(4097, 'x'));
+        raw.insert_or_assign("wrong-id", stored);
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto admitted = ResourceManifestReadAccess::find_bounded(
+            storage, resource_id, read, stored.size(), 3);
+        if(!admitted || admitted->records.size() != 2 || admitted->pending_reclaim_records.size() != 1)
+            return fail("bounded manifest read lost records at the exact limit");
+        if(ResourceManifestReadAccess::find_bounded(storage, ResourceId{"missing"}, read, 0, 0))
+            return fail("bounded manifest read confused a missing row with exhausted work");
+        try {
+            (void)ResourceManifestReadAccess::find_bounded(storage, resource_id, read, stored.size(), 2);
+            return fail("pending records did not count against the shared record budget");
+        } catch(const std::length_error&) {}
+        try {
+            (void)ResourceManifestReadAccess::find_bounded(storage, ResourceId{"oversized"}, read, 4096, 3);
+            return fail("oversized malformed value escaped the byte budget");
+        } catch(const std::length_error&) {}
+        try {
+            (void)ResourceManifestReadAccess::find_bounded(storage, ResourceId{"wrong-id"}, read, stored.size(), 3);
+            return fail("bounded manifest read accepted a substituted resource identity");
+        } catch(const std::runtime_error&) {}
+        read.commit();
+        if(admitted->revision.resource_id != resource_id)
+            return fail("manifest did not retain owned metadata");
+        try {
+            (void)ResourceManifestReadAccess::find_bounded(storage, resource_id, read, stored.size(), 3);
+            return fail("bounded manifest read accepted a closed transaction");
+        } catch(const std::invalid_argument&) {}
+    }
 
     {
         agent_memory::MdbxResourceIndexRecordOwnerStorage owner_storage(

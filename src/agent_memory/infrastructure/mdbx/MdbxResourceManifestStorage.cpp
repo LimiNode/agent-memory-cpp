@@ -2,6 +2,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxResourceManifestReadInternal.hpp"
+
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <cctype>
@@ -318,7 +320,9 @@ namespace agent_memory {
             return payload;
         }
 
-        ResourceManifest deserialize_manifest(std::string_view payload) {
+        ResourceManifest deserialize_manifest(
+            std::string_view payload,
+            std::size_t max_records = std::numeric_limits<std::size_t>::max()) {
             PayloadReader reader{payload};
             const auto version = reader.read_string();
             if(
@@ -359,6 +363,9 @@ namespace agent_memory {
             }
 
             const auto count = reader.read_size();
+            if(count > max_records) {
+                throw std::length_error("resource manifest exceeds its record budget");
+            }
             for(std::size_t i = 0; i < count; ++i) {
                 manifest.records.push_back(read_record(reader));
             }
@@ -368,6 +375,9 @@ namespace agent_memory {
                 version == RESOURCE_MANIFEST_PAYLOAD_VERSION_V6
             ) {
                 const auto pending_count = reader.read_size();
+                if(pending_count > max_records - count) {
+                    throw std::length_error("resource manifest exceeds its record budget");
+                }
                 for(std::size_t i = 0; i < pending_count; ++i) {
                     manifest.pending_reclaim_records.push_back(read_record(reader));
                 }
@@ -545,6 +555,44 @@ namespace agent_memory {
             return m_manifests.erase(resource_id.value());
         }
 
+        [[nodiscard]] std::optional<ResourceManifest> find_bounded(
+            const ResourceId& resource_id,
+            const mdbxc::Transaction& transaction,
+            std::size_t max_payload_bytes,
+            std::size_t max_records
+        ) const {
+            auto* handle = transaction.handle();
+            auto* env = m_connection->env_handle();
+            if(!env || !handle || mdbx_txn_env(handle) != env)
+                throw std::invalid_argument("manifest read requires the local MDBX environment");
+            const auto flags = mdbx_txn_flags(handle);
+            if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 ||
+               (flags & MDBX_TXN_RDONLY) == 0)
+                throw std::invalid_argument("manifest read requires an active read-only snapshot");
+            const auto max_key_size = mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS);
+            if(resource_id.empty() || max_key_size <= 0 ||
+               resource_id.value().size() > static_cast<std::size_t>(max_key_size))
+                throw std::invalid_argument("manifest read identity is invalid");
+
+            MDBX_dbi dbi{};
+            mdbxc::check_mdbx(mdbx_dbi_open(handle, m_manifests.dbi_name().c_str(),
+                                           MDBX_DB_DEFAULTS, &dbi), "open manifest read table");
+            mdbxc::SerializeScratch scratch;
+            const auto key = mdbxc::serialize_key(resource_id.value(), scratch);
+            MDBX_val value{};
+            const auto status = mdbx_get(handle, dbi, &key, &value);
+            if(status == MDBX_NOTFOUND) return std::nullopt;
+            mdbxc::check_mdbx(status, "read resource manifest");
+            if(value.iov_len > max_payload_bytes)
+                throw std::length_error("resource manifest exceeds its byte budget");
+            const auto bytes = value.iov_len == 0 ? std::string_view{} :
+                std::string_view{static_cast<const char*>(value.iov_base), value.iov_len};
+            auto manifest = deserialize_manifest(bytes, max_records);
+            if(manifest.revision.resource_id != resource_id)
+                throw std::runtime_error("Resource manifest key does not match payload resource id");
+            return manifest;
+        }
+
     private:
         std::string m_table_prefix;
         std::shared_ptr<MdbxStorageContext> m_context;
@@ -615,6 +663,16 @@ namespace agent_memory {
 
     bool MdbxResourceManifestStorage::erase_manifest(const ResourceId& resource_id) {
         return m_impl->erase_manifest(resource_id);
+    }
+
+    std::optional<ResourceManifest> mdbx_detail::ResourceManifestReadAccess::find_bounded(
+        const MdbxResourceManifestStorage& store,
+        const ResourceId& resource,
+        const mdbxc::Transaction& transaction,
+        std::size_t max_payload_bytes,
+        std::size_t max_records
+    ) {
+        return store.m_impl->find_bounded(resource, transaction, max_payload_bytes, max_records);
     }
 
 } // namespace agent_memory
