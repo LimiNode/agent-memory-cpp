@@ -258,6 +258,7 @@ struct InMemoryDurableRecordStore::Impl final {
     std::size_t m_record_count = 0;
     std::size_t m_retained_charge = 0;
     std::optional<std::size_t> m_fail_after_prepare;
+    detail::RecordStoreAppendPhaseHookForTest m_append_phase_hook = nullptr;
 };
 
 InMemoryDurableRecordStore::InMemoryDurableRecordStore(RecordStoreOptions options) {
@@ -353,7 +354,17 @@ RecordHeadResult InMemoryDurableRecordStore::head(const RecordStreamId& id,
 }
 
 RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch& batch) {
-    std::lock_guard<std::mutex> lock(m_impl->m_mutex);
+    const auto hook = m_impl->m_append_phase_hook;
+    std::unique_lock<std::mutex> lock(m_impl->m_mutex, std::defer_lock);
+    if(hook) {
+        hook(detail::RecordStoreAppendPhaseForTest::BeforeLock);
+        if(!lock.try_lock()) {
+            hook(detail::RecordStoreAppendPhaseForTest::WaitingForLock);
+            lock.lock();
+        }
+    } else {
+        lock.lock();
+    }
     const auto& opt = m_impl->m_options;
     const auto batch_count = batch.appends.size();
     if(!m_impl->accepts_id(batch.id) || !batch_count || batch.expected_heads.empty()) {
@@ -478,6 +489,10 @@ RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch&
     prepared_commits.emplace(batch.id.name, Impl::PublishedCommit{std::move(receipt), logical_charge.receipt});
     fail_if_requested(batch_count + 1);
 
+    if(hook) {
+        hook(detail::RecordStoreAppendPhaseForTest::BeforePublication);
+    }
+
     m_impl->m_streams.merge(prepared_streams);
     for(auto& stream : prepared_streams) {
         m_impl->m_streams.find(stream.first)->second.merge(stream.second);
@@ -492,6 +507,12 @@ RecordMutationStatus InMemoryDurableRecordStore::append_batch(const RecordBatch&
 void InMemoryDurableRecordStore::fail_after_preparing_records_for_test(std::size_t count) {
     std::lock_guard<std::mutex> lock(m_impl->m_mutex);
     m_impl->m_fail_after_prepare = count;
+}
+
+void InMemoryDurableRecordStore::set_append_phase_hook_for_test(
+    const detail::RecordStoreAppendPhaseHookForTest hook) noexcept {
+    // Test fixtures set this before launching workers and clear it after joining.
+    m_impl->m_append_phase_hook = hook;
 }
 
 RecordFrontierResult InMemoryDurableRecordStore::capture_frontier(const RecordReadLimits& limits) const {
