@@ -100,6 +100,13 @@ ByteBuffer encode_compact_int8_descriptor(const CompactInt8Descriptor& descripto
     number(out, descriptor.documents, 4);
     number(out, compact_int8_dimensions, 4);
     number(out, compact_int8_rows_per_block, 4);
+    if(descriptor.thq) {
+        if(descriptor.thq->transform == CompactDigest{} || descriptor.thq->threshold_and_transform == CompactDigest{})
+            reject("missing compact THQ profile identity");
+        field(out, "thq4-interval-adc-side-blocks-v1");
+        out.insert(out.end(), descriptor.thq->transform.begin(), descriptor.thq->transform.end());
+        out.insert(out.end(), descriptor.thq->threshold_and_transform.begin(), descriptor.thq->threshold_and_transform.end());
+    }
     return out;
 }
 
@@ -135,7 +142,7 @@ std::vector<CompactCanonicalBinding> read_compact_int8_population(
     const auto blocks = compact_int8_block_count(descriptor);
     const auto& layout = opened.layout();
     if(layout.profile != compact_int8_profile(descriptor) ||
-       layout.block_counts[2] != blocks || layout.block_counts[3] != blocks)
+       layout.block_counts[2] != blocks || layout.block_counts[3] != blocks * (descriptor.thq ? 2 : 1))
         reject("incompatible compact INT8 profile or block geometry");
     if(expected.size() != descriptor.documents) reject("incomplete independent compact population");
     const auto descriptor_rows = opened.read_blocks(read, {{CompactBlockFamily::Route, 0}}, bytes_remaining);
