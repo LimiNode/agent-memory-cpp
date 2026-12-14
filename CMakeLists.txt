@@ -2643,6 +2643,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "PrIvfReferenceInternal.hpp" EXCLUDE
         PATTERN "ExactCosineScoringInternal.hpp" EXCLUDE
         PATTERN "ExactNumericalPrimitivesInternal.hpp" EXCLUDE
+        PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
