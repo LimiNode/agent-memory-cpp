@@ -293,3 +293,24 @@ INT8/THQ arms, shared document-major K16, full-corpus THQ Flow, asymmetric R4
 budgets, persistent posting layouts, held-out confirmation, and optional
 independently decodable compression controls.  The protocol is recorded in
 `2026-09-15-next-native-research-plan.md`.
+
+### Input-only and build clarification (before dense evaluation)
+
+The original Cranfield archive really contains empty title AND text at
+IDs 471 and 995. The latter is relevant to query 125. ArguAna ordinal
+7735 is punctuation-only. Preserve their original ordinals, N, judgments
+and encoder input (including prefix); no fake lexical token or hit. This
+is a scorer screen, not proof that an empty original can be published.
+The lexical preflight found these before completion; keep the two failed
+attempts as scheduling diagnostics, not performance results.
+
+Use the historical 384→96→64→bits raw-Euclidean mined-pairs trainer and
+all 80 epochs, with a new **document-only** training population: pseudo
+queries are every sixteenth document, positive neighbors exclude self;
+no test queries or labels enter training. Quantize at a one-time median
+for the initial population and retain it across incremental changes.
+Reuse the historical centroid-first, farthest-first 32 actual-document
+selection, representative prefix then ascending remaining ordinal,
+un-normalized FP32 K16 prefix mean and three per-seed streams. Evaluate
+on 8-bit addresses and retain a separate 16-bit layout builder smoke test.
+This is not the lost German training split or the missing layout.
