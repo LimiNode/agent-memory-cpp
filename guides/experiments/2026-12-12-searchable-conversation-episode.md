@@ -40,13 +40,66 @@ fingerprint binds scope, recipe, body and all ordered evidence; the projection
 generation is the largest generation of those dependencies, not environment
 head. Unrelated changes do not create a new unit or stale the old one.
 
+## Persisted compatibility boundary (2026-12-14)
+
+Compared with pre-Episode main, this slice adds the experimental
+`agent_memory.derived_publication.v3` **manifest** from #761. It is an additive
+persisted contract, not a byte-compatible downgrade. The existing derived DBI,
+key families, legacy v1 unit manifest and v1 unfenced/v2 fenced marker formats
+are unchanged. A v3 publication uses a v1 unfenced marker whose digests cover
+its actual body and v3 manifest. No automatic migration or rewriting of old
+publications occurs. Distinct publication IDs can share the same derived DBI;
+an existing ID cannot be rebound across formats. Keep v3 opt-in where old
+consumers must keep reading every publication.
+
+The focused derived-store test seeds actual legacy unfenced and fenced
+publications, replays both through the normal writers, adds v3, then closes and
+reopens the same database. All six legacy body/manifest/marker values remain
+byte-identical. The fenced legacy publication still passes canonical unit/root
+Current revalidation. The new direct reader matches exact ordered binary
+dependencies and refuses a different order. The unit-based storage reader
+returns `StoredMismatch` without a body for v3; the unit-fenced Current reader
+returns `Unavailable`. Generic historical inspection can return the stored
+v3 publication, but does not check exact source availability or Current.
+
+An independent cross-version run built the same test translation unit with
+`AGENT_MEMORY_TEST_LEGACY_DERIVED_READER` against pre-v3 headers and archive.
+That archive was built from `54db1e516796ae90a74ded79d5cebc0ee5f7b320`, whose
+complete tree `5b74db4d40470fd000e49bd4ca1d8f5b7bfeea05` is identical to actual
+main merge `53301b1e78c4ebc04e2872b7afa42fb60be74456`. The control used MinGW
+15.2 Release, strict C++17, pinned MDBX providers, JSON/Zstd OFF, and new
+library sources from #785 `10f28371`. The old/new archive SHA-256 values were
+`61f123a736dbc6d1d452d2d3dc7c96733590f48588797dc5eb2464affe391076` and
+`ac970c2b0bcc390e4aa062ca1d7f588d88bdecdea34dfcc5404c6060681e9a23`.
+Run four separate processes on a fresh scratch database, with the current
+binary built from the `agent_memory_mdbx_derived_publication_store_test` target
+and the old binary compiled with the old tree's `src` include root, same MDBX
+dependency includes/definitions, and the old linked archives:
+
+```text
+old-reader --compat seed-legacy <scratch.mdbx>
+current-test --compat add-direct <scratch.mdbx>
+old-reader --compat verify-mixed <scratch.mdbx>
+current-test --compat verify-mixed <scratch.mdbx>
+```
+
+The old reader still opens the database and serves legacy data, but returns
+`Unavailable` for the present v3 publication (no body, not `NotFound`), on
+both the storage read and resource-reader Current/historical paths. It refuses
+a legacy publication under the occupied v3 ID. The last three commands emit
+identical body/manifest/marker SHA-256 values for all three publications; the
+first command's two legacy lines match their final values. This is serialized
+reader/writer interoperability on the derived-store profile, not a guarantee
+for simultaneous mixed-version writes, arbitrary downgrade, or old binaries
+interpreting typed ConversationEpisode outputs.
+
 ## Consistency and work limits
 
 The destination uses existing DBI families in an isolated caller-selected
 prefix. Unit and projection writes precede the existing derived marker commit;
 this candidate claims neither cross-adapter atomicity nor orphan-free writes.
 No marker means no searchable unit; a missing/mismatched projection, canonical
-revision, lifecycle or exact source also suppresses the hit. Publication and
+revision, lifecycle or exact source also suppresses the hit. Publication,
 projection and typed unit are read together in one destination read transaction;
 that transaction closes before any source callback. Caller-held exclusive serialization
 of relevant source and destination writers is required across each operation.
@@ -114,8 +167,9 @@ or publication setup. Standalone inspection applies the default whole-operation
 cap in addition to its original per-source-read ceilings.
 
 Private native point readers reuse the existing publication, projection and
-typed-unit codecs, identities, schema and no-reuse/index validation. They do
-not add tables, change stored bytes or install a private header. Publication
+typed-unit codecs, identities, schema and no-reuse/index validation. This
+bounded-read follow-up does not add tables, change stored bytes or install a
+private header; the underlying v3 extension is described above. Publication
 body/manifest/marker, the exact projection, typed primary/schema/used marker
 and content/kind index rows all have pre-copy ceilings. No whole-table census
 is introduced. Publication still has separate preparatory writes and a final
