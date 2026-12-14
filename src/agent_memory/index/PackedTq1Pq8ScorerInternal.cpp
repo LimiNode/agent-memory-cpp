@@ -100,18 +100,23 @@ namespace agent_memory::detail {
             }
         }
 
+        auto permutation(std::uint64_t seed) {
+            std::array<std::size_t, kDimension> order{};
+            std::iota(order.begin(), order.end(), 0);
+            auto state = seed;
+            for(std::size_t index = kDimension - 1; index > 0; --index) {
+                state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+                std::swap(order[index], order[(state >> 32U) % (index + 1)]);
+            }
+            return order;
+        }
+
         std::array<double, kDimension> rotate(const std::vector<float>& query) {
             std::array<double, kDimension> result{};
             std::copy(query.begin(), query.end(), result.begin());
             wht(result);
             for(const auto seed : kSeeds) {
-                std::array<std::size_t, kDimension> order{};
-                std::iota(order.begin(), order.end(), 0);
-                auto state = seed;
-                for(std::size_t index = kDimension - 1; index > 0; --index) {
-                    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
-                    std::swap(order[index], order[(state >> 32U) % (index + 1)]);
-                }
+                const auto order = permutation(seed);
                 const auto previous = result;
                 for(std::size_t index = 0; index < kDimension; ++index) {
                     result[index] = previous[order[index]];
@@ -130,6 +135,75 @@ namespace agent_memory::detail {
 
     const PackedTq1Pq8Identity& PackedTq1Pq8Model::identity() const noexcept {
         return m_identity;
+    }
+
+    std::array<std::uint8_t, 64> PackedTq1Pq8Model::encode_side(
+        const std::vector<float>& values, const std::vector<std::uint8_t>& base
+    ) const {
+        if(values.size() != kDimension || base.size() != kThqBytes ||
+           m_thq_centroids.size() != kDimension * 4 ||
+           m_pq_centroids.size() != kPqSubspaces * 256 * kPqWidth) {
+            throw std::invalid_argument("invalid TQ1+PQ8 encoder shape");
+        }
+        std::array<std::uint8_t, 64> side{};
+        const auto store = [&](std::size_t offset, float value) {
+            if(!std::isfinite(value)) throw std::invalid_argument("nonfinite TQ1+PQ8 field");
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &value, sizeof(bits));
+            for(unsigned lane = 0; lane < 4; ++lane)
+                side[offset + lane] = static_cast<std::uint8_t>(bits >> (8 * lane));
+        };
+        std::vector<float> residual(kDimension);
+        double norm2 = 0;
+        for(std::size_t i = 0; i < kDimension; ++i) {
+            const auto code = (base[i / 4] >> (2 * (i % 4))) & 3U;
+            residual[i] = values[i] - m_thq_centroids[4 * i + code];
+            if(!std::isfinite(residual[i])) throw std::invalid_argument("nonfinite TQ1+PQ8 residual");
+            norm2 += static_cast<double>(residual[i]) * residual[i];
+        }
+        const float scale = norm2 <= 1e-24 ? 0.0F : static_cast<float>(std::sqrt(norm2 / kDimension));
+        store(48, scale);
+        auto correction = rotate(residual);
+        for(std::size_t i = 0; i < kDimension; ++i) {
+            const bool positive = correction[i] > 0;
+            if(positive) side[i / 8] |= static_cast<std::uint8_t>(1U << (i % 8));
+            correction[i] = positive ? kTqCentroid : -kTqCentroid;
+        }
+        for(auto it = kSeeds.rbegin(); it != kSeeds.rend(); ++it) {
+            wht(correction);
+            const auto order = permutation(*it);
+            const auto previous = correction;
+            for(std::size_t i = 0; i < kDimension; ++i) correction[order[i]] = previous[i];
+        }
+        wht(correction);
+        double reconstructed2 = 0;
+        for(std::size_t part = 0; part < kPqSubspaces; ++part) {
+            double best = std::numeric_limits<double>::infinity();
+            for(unsigned code = 0; code < 256; ++code) {
+                double d2 = 0;
+                for(std::size_t j = 0; j < kPqWidth; ++j) {
+                    const auto i = part * kPqWidth + j;
+                    const double error = residual[i] - scale * correction[i] -
+                        m_pq_centroids[(part * 256 + code) * kPqWidth + j];
+                    d2 += error * error;
+                }
+                if(d2 < best) {
+                    best = d2;
+                    side[52 + part] = static_cast<std::uint8_t>(code);
+                }
+            }
+            for(std::size_t j = 0; j < kPqWidth; ++j) {
+                const auto i = part * kPqWidth + j;
+                const auto code = (base[i / 4] >> (2 * (i % 4))) & 3U;
+                const double x = m_thq_centroids[4 * i + code] + scale * correction[i] +
+                    m_pq_centroids[(part * 256 + side[52 + part]) * kPqWidth + j];
+                reconstructed2 += x * x;
+            }
+        }
+        const float norm = static_cast<float>(std::sqrt(reconstructed2));
+        if(!(norm > 0)) throw std::invalid_argument("zero TQ1+PQ8 reconstruction");
+        store(60, norm);
+        return side;
     }
 
     PackedTq1Pq8Query PackedTq1Pq8Model::prepare(const std::vector<float>& query) const {

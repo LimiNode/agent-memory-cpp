@@ -1354,7 +1354,10 @@ int test_product_compact_process(int argc, char** argv) try {
     using namespace mdbx_detail;
     using namespace index_detail;
     using Status = MdbxKb0ProductStatus;
-    const std::string mode = argv[1];
+    std::string mode = argv[1];
+    const bool packed = mode.rfind("packed-", 0) == 0;
+    const bool real = mode.rfind("packed-real-", 0) == 0;
+    if(packed) mode = "compact-" + mode.substr(real ? 12 : 7);
     const bool building = mode == "compact-build" || mode == "compact-build-alt";
     expect((building && argc == 3) || ((mode == "compact-query" || mode == "compact-query-alt") && argc == 4),
            "invalid Product Compact process fixture arguments");
@@ -1365,7 +1368,7 @@ int test_product_compact_process(int argc, char** argv) try {
     const std::string prefix = "raw_catalog_test";
     const std::string dbi = "search_compact_experimental_raw_product";
     const ScopeId scope{"kb0-compact-scope"};
-    const std::array<std::string, 4> bodies{"# Leader\n\nPrivate route leader.\n",
+    std::array<std::string, 4> bodies{"# Leader\n\nPrivate route leader.\n",
         "# Nearby\n\nAllowed alternative in the first posting.\n",
         "# Later\n\nAllowed alternative in a later posting.\n",
         "# Omitted\n\nCurrent but not in the compact generation.\n"};
@@ -1388,6 +1391,60 @@ int test_product_compact_process(int argc, char** argv) try {
     };
     constexpr std::size_t count = 3;
     CompactInt8Descriptor profile{scope, "fixture-compact-model", "fixture-compact-recipe", {}, count};
+    const auto model = [](float middle, float correction) {
+        using Thq = agent_memory::detail::Thq4IntervalAdc;
+        std::vector<Thq::Thresholds> thresholds(compact_int8_dimensions, {-0.1F, middle, 0.75F});
+        std::vector<float> centroids;
+        for(std::size_t d = 0; d < compact_int8_dimensions; ++d)
+            centroids.insert(centroids.end(), {-0.2F, 0.0F, 0.5F, 1.0F});
+        std::vector<float> pq(8 * 256 * 48);
+        pq[48] = correction;
+        return PackedR4Models{sha256("fixture/source-e384"), sha256("unit-l2/no-rotation"),
+            sha256("fixture/document-model-v1"), Thq(std::move(thresholds)),
+            agent_memory::detail::PackedTq1Pq8Model(std::move(centroids), std::move(pq))};
+    };
+    std::optional<PackedR4Models> models;
+    std::array<std::array<float, 384>, count> fp{};
+    std::array<ByteBuffer, count> expected_codes;
+    const auto model_start = std::chrono::steady_clock::now();
+    if(real) {
+        using Thq = agent_memory::detail::Thq4IntervalAdc;
+        std::ifstream input(root / "model-and-rows.bin", std::ios::binary);
+        const auto take = [&](auto& data) {
+            input.read(reinterpret_cast<char*>(data.data()),
+                static_cast<std::streamsize>(data.size() * sizeof(data.front())));
+            expect(static_cast<bool>(input), "short packed input");
+        };
+        std::vector<Thq::Thresholds> thresholds(384);
+        std::vector<float> centroids(384 * 4), pq(8 * 256 * 48);
+        take(thresholds);
+        take(centroids);
+        take(pq);
+        models.emplace(PackedR4Models{sha256("intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3"),
+            sha256("e5-l2-passage-f32le384"), sha256("989240cab7e6928cb6542af007ccd2997f57399d0575d5aa799332fd9dc15fd0"),
+            Thq(std::move(thresholds)), agent_memory::detail::PackedTq1Pq8Model(std::move(centroids), std::move(pq))});
+        profile.packed = models->profile();
+        profile.model = "intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3";
+        profile.recipe = "unit384-thq4-tq1-pq8";
+        expect(bytes_to_hex(profile.packed->final_model) ==
+            "5e3bda63290b51347f544764d9f98bc47d97e05b4ee09465a05315b4ceffba56", "wrong candidate model");
+        for(std::size_t i = 0; i < count; ++i) {
+            take(fp[i]);
+            expected_codes[i].resize(96);
+            take(expected_codes[i]);
+            std::uint32_t length = 0;
+            input.read(reinterpret_cast<char*>(&length), 4);
+            expect(length > 0 && length <= 2048, "wrong real body length");
+            bodies[i].resize(length);
+            take(bodies[i]);
+        }
+        expect(input.peek() == std::char_traits<char>::eof(), "trailing packed bytes");
+    } else if(packed) {
+        models.emplace(model(0.25F, 0.02F));
+        profile.packed = models->profile();
+    }
+    const auto model_us = std::chrono::duration<double, std::micro>(
+        std::chrono::steady_clock::now() - model_start).count();
     MdbxCompactGeneration compact(context, dbi);
     MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
     MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
@@ -1405,7 +1462,8 @@ int test_product_compact_process(int argc, char** argv) try {
             bindings.push_back({admitted.unit, admitted.projection, admitted.resource});
             const auto group = static_cast<std::uint16_t>(i == 2 ? 1 : 0);
             auto& doc = documents.emplace_back(NonlearnedR4Document{admitted.unit, {}, {group, group, group}});
-            if(i == 1) {
+            if(real) doc.coordinates = fp[i];
+            else if(i == 1) {
                 doc.coordinates[0] = 0.6F;
                 doc.coordinates[1] = 0.8F;
             } else doc.coordinates[group] = 1.0F;
@@ -1416,7 +1474,9 @@ int test_product_compact_process(int argc, char** argv) try {
         for(const std::uint64_t id : {1U, 2U}) {
             auto write = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
             std::size_t remaining = 256U * 1024U;
-            publish_compact_r4(compact, write, id, id == 1 ? std::nullopt : std::optional<std::uint64_t>{1},
+            if(models) publish_packed_r4(compact, write, id,
+                id == 1 ? std::nullopt : std::optional<std::uint64_t>{1}, profile, *models, documents, bindings, remaining);
+            else publish_compact_r4(compact, write, id, id == 1 ? std::nullopt : std::optional<std::uint64_t>{1},
                 profile, built, bindings, remaining);
             write.commit();
         }
@@ -1455,13 +1515,15 @@ int test_product_compact_process(int argc, char** argv) try {
     auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
     catalog_options.raw_cas_root = cas;
     MdbxArtifactCatalog catalog(catalog_options);
-    const MdbxKb0CompactSources sources{compact, units, projections, manifests, joins, catalog};
+    MdbxKb0CompactSources sources{compact, units, projections, manifests, joins, catalog,
+        models ? &*models : nullptr};
     StandardTokenizer tokenizer;
     ProjectionAwareLexicalRetrieverOptions admission;
     admission.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
     MdbxKb0RetrievalFacade facade(context, scope, tokenizer, admission, prefix);
     Embedding embedding{std::vector<float>(compact_int8_dimensions)};
     embedding.values[0] = 1.0F;
+    if(real) embedding.values.assign(fp[0].begin(), fp[0].end());
     const RetrievalQuery query{"", embedding, 1, {}};
     MdbxKb0TrustedLocalCompactGrant grant{"reader", "local", prefix, dbi, generation, profile, embedding.values, 1,
         std::chrono::steady_clock::time_point::max(), true, true, {targets[0], targets[1], targets[2]}};
@@ -1477,6 +1539,54 @@ int test_product_compact_process(int argc, char** argv) try {
         const auto result = run();
         expect(result.status == status && result.hits.empty(), "wrong empty Product Compact outcome");
     };
+    if(real) {
+        grant.targets = {targets[0], targets[1], targets[2]};
+        limits.routing = {2, 3, 0, 6, 9, 9, 3};
+        auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        auto remaining = limits.persisted_bytes;
+        const auto opened = compact.open_active(t0, compact_int8_profile(profile), remaining);
+        expect(opened && opened->layout().block_counts[3] == 2, "wrong packed code geometry");
+        const auto rows = opened->read_blocks(t0, {{CompactBlockFamily::DocumentCode, 0},
+            {CompactBlockFamily::DocumentCode, 1}}, remaining);
+        t0.commit();
+        expect(rows.at(0).size() == 96 * count && rows.at(1).size() == 64 * count, "duplicated THQ");
+        for(std::size_t i = 0; i < count; ++i)
+            expect(std::equal(expected_codes[i].begin(), expected_codes[i].end(), rows[0].begin() + i * 96),
+                "THQ does not match historical table");
+        std::vector<double> prepare, scores, lut_times, total;
+        double out[count]{};
+        const auto micros = [](auto start) {
+            return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+        };
+        for(unsigned i = 0; i < 31; ++i) {
+            auto start = std::chrono::steady_clock::now();
+            const auto lut = models->thq.prepare_routed_byte_lut(embedding.values,
+                models->coordinate_profile(), 98304);
+            lut_times.push_back(micros(start));
+            expect(lut.has_value(), "real THQ LUT failed");
+            start = std::chrono::steady_clock::now();
+            const auto tables = models->final_model.prepare(embedding.values);
+            prepare.push_back(micros(start));
+            start = std::chrono::steady_clock::now();
+            tables.score_batch(models->final_model.identity(),
+                {reinterpret_cast<const char*>(rows[0].data()), rows[0].size()},
+                {reinterpret_cast<const char*>(rows[1].data()), rows[1].size()}, out, count, count);
+            scores.push_back(micros(start));
+            expect(out[0] > out[1] && out[0] > out[2], "expected self match in direct control");
+            grant.approved_shortlist = 2;
+            start = std::chrono::steady_clock::now();
+            hit(0, Status::Approximate);
+            total.push_back(micros(start));
+        }
+        grant.approved_shortlist = 0;
+        hit(0, Status::Complete);
+        const auto median = [](auto& v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+        std::cout << "model_and_fixture_us=" << model_us << " thq_lut_us=" << median(lut_times)
+                  << " final_prepare_us=" << median(prepare) << " three_scores_us=" << median(scores)
+                  << " product_cascade_us=" << median(total) << " model=" << bytes_to_hex(profile.packed->final_model)
+                  << " thq=" << bytes_to_hex(profile.packed->thq) << '\n';
+        return 0;
+    }
     if(mode == "compact-query-alt") {
         auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         std::size_t remaining = 256U * 1024U;
@@ -1491,6 +1601,44 @@ int test_product_compact_process(int argc, char** argv) try {
         return 0;
     }
     hit(0, Status::Approximate); // K is not a completeness witness.
+    if(packed) {
+        grant.approved_shortlist = 2;
+        hit(0, Status::Approximate);
+        limits.score_code_bytes = 2 * (96 + 160);
+        hit(0, Status::Approximate);
+        limits.score_code_bytes--;
+        empty(Status::BudgetExceeded);
+        limits.score_code_bytes++;
+        limits.model_bytes--;
+        empty(Status::BudgetExceeded);
+        limits.model_bytes++;
+        limits.prepared_bytes--;
+        empty(Status::BudgetExceeded);
+        limits.prepared_bytes++;
+        sources.models = nullptr;
+        empty(Status::AuthorityUnavailable);
+        auto alternate_thresholds = model(0.35F, 0.02F);
+        sources.models = &alternate_thresholds;
+        empty(Status::AuthorityUnavailable);
+        auto alternate_codebook = model(0.25F, 0.04F);
+        sources.models = &alternate_codebook;
+        empty(Status::AuthorityUnavailable);
+        sources.models = &*models;
+        for(auto* field : {&models->space, &models->transform, &models->producer}) {
+            field->back() ^= 1;
+            empty(Status::AuthorityUnavailable);
+            field->back() ^= 1;
+        }
+        grant.targets = {targets[0], targets[1]};
+        grant.approved_shortlist = 1;
+        hit(0, Status::Approximate); // Eligible tail discarded, never Complete.
+        grant.approved_shortlist = 2;
+        hit(0, Status::Complete);
+        grant.approved_shortlist = 0;
+        limits.score_code_bytes = MdbxKb0CompactLimits{}.score_code_bytes;
+        hit(0, Status::Complete);
+    }
+
     grant.targets = {targets[1]};
     hit(1, Status::Complete); // A denied leader cannot occupy the window.
     grant.targets = {targets[2]};
@@ -1503,7 +1651,7 @@ int test_product_compact_process(int argc, char** argv) try {
     limits.persisted_bytes = 0;
     empty(Status::BudgetExceeded);
     limits.persisted_bytes = MdbxKb0CompactLimits{}.persisted_bytes;
-    limits.score_code_bytes = compact_int8_dimensions - 1;
+    limits.score_code_bytes = (packed ? 160U : compact_int8_dimensions) - 1;
     empty(Status::BudgetExceeded);
     limits.score_code_bytes = MdbxKb0CompactLimits{}.score_code_bytes;
     grant.generation.id = 1;

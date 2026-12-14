@@ -67,6 +67,7 @@ bool bounded_compact(const mdbx_detail::MdbxKb0CompactLimits& limits, std::size_
            route.max_overshoot <= ceiling.common.candidates && route.max_coarse_addresses <= ceiling.routing.max_coarse_addresses &&
            route.max_representatives <= ceiling.routing.max_representatives &&
            route.max_posting_entries <= ceiling.routing.max_posting_entries &&
+           limits.model_bytes <= ceiling.model_bytes && limits.prepared_bytes <= ceiling.prepared_bytes &&
            limits.persisted_bytes <= ceiling.persisted_bytes && limits.score_code_bytes <= ceiling.score_code_bytes;
 }
 #endif
@@ -206,6 +207,7 @@ struct CompactRequest final {
     const mdbx_detail::MdbxCompactGeneration& index;
     const mdbx_detail::MdbxKb0TrustedLocalCompactGrant& grant;
     const mdbx_detail::MdbxKb0CompactLimits& limits;
+    const mdbx_detail::PackedR4Models* models;
 };
 using ProductRanker = std::variant<Bm25Request, DotRequest, HybridRequest, CompactRequest>;
 #else
@@ -476,7 +478,9 @@ MdbxKb0ProductResponse read_current_product(
             auto remaining = compact->limits.persisted_bytes;
             const auto ranked = query_compact_r4(compact->index, t0, compact->grant.population, compact_population,
                 eligible, *query.embedding, compact->limits.routing, limits.candidates, remaining,
-                compact->limits.score_code_bytes, compact->grant.generation);
+                compact->limits.score_code_bytes, compact->grant.generation,
+                {compact->models, compact->grant.approved_shortlist,
+                 compact->limits.model_bytes, compact->limits.prepared_bytes});
             if(ranked.route_status == index_detail::R4ReferenceStatus::BudgetExceeded)
                 return {ProductStatus::BudgetExceeded, {}};
             success = ranked.exhaustive_eligible_coverage ? ProductStatus::Complete : ProductStatus::Approximate;
@@ -650,12 +654,15 @@ MdbxKb0ProductResponse mdbx_detail::MdbxKb0CompactReadAccess::retrieve(
        grant->approved_embedding.size() != embedding.dimension() ||
        std::memcmp(grant->approved_embedding.data(), embedding.values.data(), embedding.dimension() * sizeof(float)) != 0)
         return {ProductStatus::AuthorityUnavailable, {}};
-    if(!sources.index.matches_index(*retriever.m_context, grant->index_name))
+    if(grant->population.packed.has_value() != (sources.models != nullptr) ||
+       (grant->approved_shortlist && (!sources.models || grant->approved_shortlist < query.limit ||
+                                     grant->approved_shortlist > limits.common.candidates)) ||
+       !sources.index.matches_index(*retriever.m_context, grant->index_name))
         return {ProductStatus::AuthorityUnavailable, {}};
     return read_current_product(query,
         {*retriever.m_context, prefix, scope, facade.m_options, sources.units, sources.projections,
          sources.manifests, sources.joins, sources.catalog, retriever.m_candidate_hook_for_testing},
-        CompactRequest{sources.index, *grant, limits}, grant->targets, grant->valid_until, limits.common);
+        CompactRequest{sources.index, *grant, limits, sources.models}, grant->targets, grant->valid_until, limits.common);
 }
 #endif
 

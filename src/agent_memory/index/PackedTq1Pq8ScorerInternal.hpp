@@ -52,6 +52,10 @@ namespace agent_memory::detail {
         PackedTq1Pq8Model(std::vector<float> thq_centroids, std::vector<float> pq_centroids);
 
         [[nodiscard]] const PackedTq1Pq8Identity& identity() const noexcept;
+        /// Experimental build only: derive the residual from the exact THQ
+        /// row emitted by the same producer. Not historical bit parity.
+        [[nodiscard]] std::array<std::uint8_t, 64> encode_side(
+            const std::vector<float>& values, const std::vector<std::uint8_t>& base) const;
         /// Requires exactly 384 finite coordinates and a nonzero query norm.
         /// A moved-from model/query rejects operations that require its tables.
         [[nodiscard]] PackedTq1Pq8Query prepare(const std::vector<float>& query) const;

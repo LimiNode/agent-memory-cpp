@@ -15,13 +15,22 @@ constexpr std::uint32_t compact_int8_max_rows = 8192;
 
 // First experimental profile: Original/Chunk, three-stream non-learned
 // K1/K16-max, reconstructed cosine, symmetric signed INT8 without side fields.
-// The optional THQ arm will need a separate descriptor and code geometry.
+// A separately identified packed record shares route and canonical geometry.
+struct CompactPackedProfile final {
+    CompactDigest space;
+    CompactDigest transform;
+    CompactDigest producer;
+    CompactDigest thq;
+    CompactDigest final_model;
+};
+
 struct CompactInt8Descriptor final {
     ScopeId scope;
     std::string model;
     std::string recipe;
     CompactDigest routing_identity;
     std::uint32_t documents;
+    std::optional<CompactPackedProfile> packed = std::nullopt;
 };
 
 struct CompactCanonicalBinding final {

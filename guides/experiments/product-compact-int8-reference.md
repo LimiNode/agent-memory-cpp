@@ -65,3 +65,67 @@ canonical Chunk is a snapshot inconsistency, not an approximate miss.
 
 PR-IVF, THQ, installed-consumer/API promotion, large-corpus quality, and
 generation retention/capacity decisions remain separate work.
+
+## 2026-12-14: shared THQ4 to TQ1+PQ8 on the Product path
+
+Research-only composition of #820 2b0e80aa, #817 d1a7c79d and
+#819 eb4baad7. Base 2efa0b72 is dependency glue, **not a merge target**.
+Question: can an admitted document share one base across two different
+numerical methods, and still pass the real Product source gate?
+
+- Yes for this new build. Build route and residual from the same
+  ordinal/ID/vector population. Use the actual THQ encoder (strict greater
+  than, packed low bits first) exactly once per persisted row; derive
+  the side from those bytes. The rotation applies to the residual, not
+  the input to THQ. The experimental encoder ports the [historical
+  materializer](../../tools/agent-memory-bench/materialize-native-tq1-pq-full.py)
+  with binary64 transforms, squared-error PQ selection and low-ID tie
+  breaks. No byte identity claim for the historical residual encoder.
+- Same routing and typed Original geometry, different descriptor tag, two
+  disjoint DocumentCode ranges. Commit separately to the host's embedding
+  space, transform and producer, SHA-256 of actual thresholds with those
+  inputs, numerical profile and the actual THQ/PQ centroid identity.
+  A generation ID alone is insufficient. Product requires the exact seal,
+  DBI, host-approved query and prefilter window. A missing or mismatched
+  layer, model, bytes or authority fails closed. Host-supplied producer
+  lineage is not a cryptographic proof that a particular encoder ran.
+- No second persistent document vector or full INT8 table. The reference
+  K1 and K16 router still materializes INT8 routing copies and uses build
+  scratch. Packed search still runs independent primary census, full
+  binding admission, eligibility before route accumulation and common
+  CAS verification and T1 before final K. Pruning any eligible member
+  prevents Complete. No scores leave the internal boundary.
+
+### Executed checks and costs
+
+MinGW 15.2 Release, MDBX and research tests on, JSON off, containers
+b28ce3a. 11 focused tests including the new separate-process packed
+fixture, historical direct INT8, new encoder versus explicit Walsh matrix,
+THQ and TQ1+PQ8. A separate library replay on the old 152-query shortlist
+matched all 19456 scores and all top tens, max absolute error zero.
+That is regression, not live routing. Reproduce the artifact smoke from
+the repository root with a fresh output directory:
+
+```powershell
+python -B tools/agent-memory-bench/check-product-packed-artifacts.py --artifacts .artifacts --output .artifacts/packed-de-check-2 --executable .build/s-product-packed/bin/agent_memory_mdbx_raw_markdown_product_ingestion_test.exe
+```
+
+Pinned DE ordinals 54/137/138 with matching source IDs, import as Markdown
+and self-vector probe, no qrels. Packed THQ matched the independently
+computed codes and canonical table byte for byte. Model SHA-256
+`5e3bda63290b51347f544764d9f98bc47d97e05b4ee09465a05315b4ceffba56`,
+THQ identity `7d1367bbb606bc8ef4fc958323321abe3209378c2112f98e3507c7259a032480`.
+Per row 96 + 64 B (48 signs, 4 scale, 8 PQ, 4 norm); two blocks of
+288/192 B. Model payload 399360 + 4608 threshold bytes. LUT work budgets
+98304 prefilter + 311296 final bytes, not RSS. Score charges 96 per
+prefilter row and 160 per finalist even on shared cached blocks.
+The MDBX file length was 16777216 B including canonical stores, routing,
+bindings, seals, two generations and geometry slack, not a row cost.
+Model plus fixture load 4834 us; median of 31 repeated warm probes:
+THQ LUT 177 us, final prepare 524 us, three direct scores 1.5 us,
+Product cascade 2739 us. No tail or comparative performance claim.
+
+Still blocked on scalable publication, activation lifetime, full writer
+coverage, independent end-to-end qrels, API and format reviews. Do not
+transfer these results to an installed profile or equate 384-byte direct
+INT8 with the historical 392-byte reconstruction.
