@@ -20,9 +20,10 @@ ctest --test-dir .build/probe --output-on-failure
 python tools/compact-generation-probe/audit.py .artifacts/compact-proof-1m-v2
 ```
 
-The parent must exist; use a fresh output directory. Smoke: replace 1m
+The parent must exist; use a fresh output directory. Commands above
+refer to the initial run. For current paths and caps see the v3 receipt. Smoke: replace 1m
 with smoke (8192 live slots). No user database argument. Each run removes
-only its own scratch database. The retained local 1M measurements.csv
+only its own scratch database. The original retained local 1M measurements.csv
 SHA-256 is `42175b3782f42e84907fa477656371c855e6154a0c7c9a306f3c764c6bd366da`.
 The [auditor](../../tools/compact-generation-probe/audit.py) recomputes
 page extents, logical bytes, operation counts and sample coverage from
@@ -118,3 +119,47 @@ DBI write, corrupted data/page/selector, exact/minus-one budget, concurrent
 old snapshot, replacement, tombstone, reinsertion and reopen. Only
 inclusion paths are checked on sparse reads. A unit here is a physical
 row slot, not a proof of complete application-level membership.
+
+## Byte-limited staging and interior edits (2026-12-14)
+
+[Follow-up receipt](compact-authenticated-pages.receipt.json). Same source
+generator, host, layers, populations and four trace hashes. Use fresh
+directories in the listed workspace. Earlier staging and right-edge results
+above describe `4b95096c`; the current probe caps each writer at **4096
+puts and 512 KiB of key + value bytes**. This is not a wall-clock, total
+scratch or dirty-page limit. The only declared exceptions are two
+indivisible 1M flat digest values. The control explicitly fails a
+512 KiB admission check on such a root. The current auditor also accepts
+the original v2 measurements, not mixed or incomplete sets.
+
+| Fanout | Batches | Peak KV B | Stage s / longest batch ms | Interior KV B/edit | Replace / delete / reinsert ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| flat | 494 | 36000068 | 20.27 / 330.50 | 72000459 | 1493.685 / 1541.185 / 1687.955 |
+| 8 | 678 | 524256 | 28.70 / 72.56 | 4227–4515 | 0.750 / 0.780 / 0.858 |
+| 32 | 644 | 524256 | 26.29 / 66.16 | 8643–9723 | 0.961 / 1.259 / 1.189 |
+| 128 | 636 | 524256 | 26.48 / 64.81 | 23411 | 2.789 / 2.918 / 2.750 |
+| 512 | 636 | 524256 | 23.52 / 60.89 | 67763–74531 | 2.933 / 3.016 / 2.896 |
+
+Timing medians for the **same four** interior slots, one
+replace → tombstone → reinsert sequence per slot; as before, include
+commit and fresh verified read-back. The KV ranges cover four flat and
+32 paged slots. Use indices `2 + 4*((9*r) mod 32)` of the saved 128 spread
+trace. More flat edits would exceed the probe's non-reclaiming map.
+For eight-way pages the full 32-slot medians were 0.783 / 0.788 / 0.736 ms.
+The old 2,355 B right-edge cost is **not** representative. Staging
+needed 678 eight-way transactions; the longest observed dropped from
+212 ms to 73 ms, not an upper bound or a controlled throughput speedup.
+
+After all edits a full authenticated pass verified every byte of both
+layers including the spare slot. Operation, extent and sample accounting
+passed on both sizes and the archived 1M result. Six in-memory mutations
+of the measurement stream (missing post-edit pass, exception count, slot,
+peak size, write and read bytes) were rejected. In the CSV, the final
+field is a checksum for reads, peak logical KV for stage, count exceeding
+the 512 KiB ceiling for chunks, and ordinal for the three interior
+operations. The chunks n column is a transaction count.
+
+This keeps eight-way proofs as the first sparse candidate. The builder
+still holds a full level of digest references and the certification
+pass still scans all blocks. The writer cap does not solve builder memory,
+unbounded versions or old-reader retention. No persisted-format decision.

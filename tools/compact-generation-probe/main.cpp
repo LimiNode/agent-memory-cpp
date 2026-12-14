@@ -244,7 +244,21 @@ struct Stage {
     Seal root{1};
     Work write;
     double longest_writer_ms = 0;
+    std::uint64_t peak_kv = 0, batches = 0, over_limit = 0;
 };
+constexpr Id stage_limit = 512 * 1024;
+constexpr Id count_limit = 4096;
+
+Id extent(const Shape& s, Id layer, Id level, Id first, Id budget) {
+    const auto count = s.count(level);
+    require(first < count, "invalid chunk offset");
+    const auto single = 32 + s.width(layer, level, first);
+    require(single <= budget, "block exceeds stage budget");
+    // All non-final nodes at this level have equal width; the last
+    // can only be smaller. No sum of untrusted sizes.
+    return std::min({count_limit, count - first, static_cast<Id>(budget / single)});
+}
+
 Stage stage(Env& db, const Shape& s) {
     Stage staged;
     const auto depth = s.height();
@@ -254,10 +268,16 @@ Stage stage(Env& db, const Shape& s) {
             std::vector<Ref> next;
             const auto count = s.count(level);
             next.reserve(count);
-            for(Id start = 0; start < count; start += 8192) {
+            for(Id start = 0; start < count;) {
+                const bool flat = s.fanout == s.capacity && level == 1;
+                // The monolithic control has a 36 MB root at 1M.
+                // Keep it as a measured, explicit exception.
+                const Id budget = flat ? std::max(stage_limit, 32u+ref_width*s.capacity) : stage_limit;
+                const auto end = start + extent(s, l, level, start, budget);
+                const auto before = staged.write.bytes_written;
                 const auto t = Clock::now();
                 Tx tx(db, true);
-                for(Id i = start; i < std::min(start + 8192, count); ++i) {
+                for(Id i = start; i < end; ++i) {
                     const auto key = s.key(1, l, level, i);
                     Bytes data;
                     if(level == 0) data = row(l, i, i + 1 < s.capacity ? 1 : 0);
@@ -269,8 +289,14 @@ Stage stage(Env& db, const Shape& s) {
                     staged.write.write(tx, key, data);
                     next.push_back({1, hash(key, view(data))});
                 }
+                const auto added = staged.write.bytes_written - before;
+                require(added <= budget && end > start, "stage byte cap");
                 tx.commit();
                 staged.longest_writer_ms = std::max(staged.longest_writer_ms, elapsed(t));
+                staged.peak_kv = std::max(staged.peak_kv, added);
+                staged.over_limit += added > stage_limit;
+                ++staged.batches;
+                start = end;
             }
             children = std::move(next);
         }
@@ -390,6 +416,15 @@ void expect_state(const Tx& tx, const Shape& s, const Seal& root, Id index, Id s
 
 void controls() {
     const Shape s{67, 8};
+    require(extent(s, 0, 0, 0, 129) == 1, "wrong exact batch");
+    refuses([&] { extent(s, 0, 0, 0, 128); }, "short stage budget");
+    refuses([&] { extent({maximum, maximum}, 0, 1, 0, stage_limit); }, "flat stage passed");
+    for(Id fanout : {8, 32, 128, 512}) {
+        const Shape test{maximum, fanout};
+        const auto cap = 32 + ref_width * fanout;
+        require(extent(test, 1, 1, 0, cap) == 1, "wrong exact digest batch");
+        refuses([&] { extent(test, 1, 1, 0, cap-1); }, "short digest budget");
+    }
     Scratch sandbox(".");
     Stage staged;
     {
@@ -524,7 +559,8 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
     }
     const auto built = elapsed(start);
     emit(out, s, "stage", s.capacity, layers, false, true, 0, staged.write, built,
-         size(), staged.longest_writer_ms, 0);
+         size(), staged.longest_writer_ms, staged.peak_kv);
+    emit(out, s, "chunks", static_cast<Id>(staged.batches), layers, false, true, 0, {}, 0, size(), 0, staged.over_limit);
     Env db(scratch.dir);
     // Compare the same strict build certification under writer and reader;
     // abort the first activation so the second sees identical rows.
@@ -589,6 +625,33 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
         emit(out, s, state == 1 ? "insert" : state == 2 ? "replace" : "delete",
              1, layers, false, true, 0, work, visible, size(), duration, 0);
     }
+    const auto ids = sample(n, 128, false);
+    // At 1M the flat baseline retains 72 MB more per edit. Compare
+    // four matched triples on every arm, then cover 28 more triples
+    // only on paged arms, staying inside the same map-size ceiling.
+    for(Id r = 0; r < (s.fanout == s.capacity ? 4u : 32u); ++r) {
+        const auto ordinal = ids[2 + ((r * 9) % 32) * 4];
+        for(Id state : {2, 0, 1}) {
+            Work work;
+            start = Clock::now();
+            root = edit(db, s, root, ordinal, state, work, fence);
+            duration = elapsed(start);
+            expect_state(Tx(db), s, root, ordinal, state);
+            const auto visible = elapsed(start);
+            emit(out, s, state == 1 ? "reinsert" : state == 2 ? "overwrite" : "tombstone",
+                 1, layers, false, true, r, work, visible, size(), duration, ordinal);
+        }
+    }
+    // A dense post-edit check follows both old and revised branches.
+    // The test prefix and the spare slot must be back at their original values.
+    Trace all(s.capacity);
+    std::iota(all.begin(), all.end(), 0);
+    Work checked;
+    start = Clock::now();
+    query(Tx(db), s, root, all, layers, true, checked, [n](Id l, Id i, View v) {
+        require(equal(v, row(l, i, i == n ? 0 : 1)), "changed untouched row");
+    });
+    emit(out, s, "post_edit", s.capacity, layers, false, true, 0, checked, elapsed(start), size(), 0, 0);
 }
 } // namespace
 

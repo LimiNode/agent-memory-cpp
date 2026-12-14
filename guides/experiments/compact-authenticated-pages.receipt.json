@@ -1,0 +1,52 @@
+{
+  "profile": "compact-directory-512KiB-v3",
+  "status": "EXECUTED_MECHANISM_ONLY",
+  "base": "4b95096cdcbcf6597f97ae69b68e66bbbfb124f8",
+  "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-directory-v3",
+  "source": "deterministic generator in main.cpp, mt19937 seed 714, two layers, 8192 and 1000000 live slots",
+  "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+  "commands": [
+    "compact_generation_probe controls",
+    "compact_generation_probe {smoke|1m} WORKSPACE/{smoke|1m}",
+    "python tools/compact-generation-probe/audit.py WORKSPACE/{smoke|1m}"
+  ],
+  "stage_caps": {
+    "bytes_including_keys": 524288,
+    "records": 4096,
+    "exception": "one indivisible root per layer in 1M flat control only"
+  },
+  "source_sha256": {
+    "tools/compact-generation-probe/main.cpp": "84137fa7cdbdaee4c4c2cd99245a68f8858e90e8e522663d53be257640198b72",
+    "tools/compact-generation-probe/audit.py": "04dc10485b3908d13341fb0fb2c992e1027ae014bd331c4823c67b6742c5c998",
+    "tools/compact-generation-probe/CMakeLists.txt": "ce9616f1f35e509be41250363133dfe041676c6615c4f3401341635af84080f5",
+    "src/agent_memory/domain/Sha256.cpp": "873a3a33be9dd0722ba110cea015d1a8b691bedbff4498f2db305d9d430826b8",
+    "src/agent_memory/domain/Sha256.hpp": "5af38eb22aa621b25420345772dbccbdcddbdf1e47824ed1de9d9ab6d678cd27",
+    "src/agent_memory/domain/ByteView.hpp": "d644ad0146bf8e8e31f2cf8caffccf094dc608a525e9831190c33cbe22f75036"
+  },
+  "executable_sha256": {
+    ".build/s-compact-directory/compact_generation_probe.exe": "f3044dd660dfa90f24e7e1697b6639c3b9863b992b59a8e60a6b8679f63bba3a"
+  },
+  "artifacts_sha256": {
+    "1m/ids-128-local": "5baabbd3c07eede0d0032e188aa0f2678a03e3f89bb8ff95196167dee0bfc922",
+    "1m/ids-128-spread": "310690bbe042081740bfa72f1349f86205739b1078f9f36a37c50a27fd2db386",
+    "1m/ids-5000-local": "5a4542acaaf8381d9afb5ea301d13c1c4642dc958739a298d58a0d8f02c1f38e",
+    "1m/ids-5000-spread": "6244b2ae1dcccefffe1f1811bfb937036abadbff0556b000c301ae6bac20941f",
+    "1m/measurements.csv": "0dd2bee2979ffc265e1e634bb1f83304d5fb048a39df5e0cec94de6814e1934d",
+    "smoke/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+    "smoke/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+    "smoke/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+    "smoke/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+    "smoke/measurements.csv": "467199810e42e1e88a9f2b52e1a5f8ad990c7fc5cabf2b2c8c305cd2a2bab847"
+  },
+  "source_sha256_note": "Observed MinGW measurement before target-local NOMINMAX and mixed-layout auditor guard; same C++ source. Final audit repeated on both protocols.",
+  "final_check_source_sha256": {
+    "tools/compact-generation-probe/main.cpp": "84137fa7cdbdaee4c4c2cd99245a68f8858e90e8e522663d53be257640198b72",
+    "tools/compact-generation-probe/audit.py": "97e0873dcd732ab8ef517fe8f3d1d438bb45f0efe916226f8faeee7e2205ddba",
+    "tools/compact-generation-probe/CMakeLists.txt": "8abfeb4fc41a5f7791430bdafc73129b9841c0568e9865c5e43ece580fdc3db3"
+  },
+  "checks_sha256": {
+    ".build/s-compact-directory/compact_generation_probe.exe": "2565c8801d286a5ca2b7c2e56a23318f4417a270d85194c527288971ff50a627",
+    ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "b3111ca95e167a8a60cf0e32e58d51b0e8ee0bb6782e39b35db0a1fabd7fc0d8",
+    ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "a59b7e111ca6270a6bbae7e95894f6466a94d72b4fafcca7327672f3563fcabf"
+  }
+}

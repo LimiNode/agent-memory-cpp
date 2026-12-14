@@ -36,6 +36,30 @@ def expected(ids, cap, fan, layers, batch):
     return nodes * layers, refs * layers * 36
 
 
+def stage_shape(cap, fan):
+    # Reconstruct each chunk only from layer widths, counts and arity.
+    limit = 512 * 1024
+    batches = peak = over = 0
+    for size in (97, 65):
+        count, record, last = cap, size + 32, size + 32
+        while True:
+            if count > 1:
+                k = min(4096, limit // record)
+                full, tail = divmod(count - 1, k)
+                remaining = tail * record + last
+                batches += full + 1
+                peak = max(peak, k * record if full else 0, remaining)
+            else:
+                batches += 1
+                peak = max(peak, last)
+                over += int(last > limit)
+                break
+            last = 32 + ((count - 1) % fan + 1) * 36
+            record = 32 + fan * 36
+            count = (count + fan - 1) // fan
+    return batches, peak, over
+
+
 def audit(path):
     report = path / "measurements.csv"
     with report.open(encoding="ascii", newline="") as src:
@@ -54,6 +78,8 @@ def audit(path):
         else:
             require(all(i*n//count <= v < (i+1)*n//count for i, v in enumerate(ids)), "not spread")
         traces[count, local] = ids
+    layouts = {int(r["fanout"]) for r in rows if r["op"] == "post_edit"}
+    require(not layouts or layouts == {cap, 8, 32, 128, 512}, "mixed staging protocols")
     samples = {}
     for row in rows:
         key = (int(row["fanout"]), row["op"], *[int(row[k]) for k in ("n", "layers", "local", "batch", "repeat")])
@@ -78,7 +104,22 @@ def audit(path):
         nodes, meta = expected(range(cap), cap, fan, 2, True)
         records, payload = 2*cap + nodes, 162*cap
         args = (cap, 2, 0, 1, 0)
-        check((fan, "stage", *args), writes=records, size=records*32+meta+payload)
+        baseline = check((fan, "stage", *args), writes=records, size=records*32+meta+payload)
+        if (fan, "post_edit", *args) in samples:
+            batches, peak, over = stage_shape(cap, fan)
+            require(int(baseline["checksum"]) == peak, "stage extent")
+            counts = check((fan, "chunks", batches, 2, 0, 1, 0))
+            require(int(counts["checksum"]) == over and (not over or fan == cap), "oversize writer")
+            check((fan, "post_edit", *args), 96+meta, payload, records+1)
+            for i in range(4 if fan == cap else 32):
+                ordinal = traces[128, 0][2 + ((i * 9) % 32)*4]
+                touched, read = expected([ordinal], cap, fan, 2, True)
+                for op in ("overwrite", "tombstone", "reinsert"):
+                    result = check((fan, op, 1, 2, 0, 1, i), 96+read, 162, touched+3, touched+3,
+                                   97+read+162+(touched+2)*32)
+                    require(int(result["checksum"]) == ordinal, "wrong stratified mutation")
+        else:
+            require(int(baseline["checksum"]) == 0, "missing post-edit verification")
         check((fan, "writer_rollback", *args), meta, payload, records, 1, 97)
         check((fan, "certify", *args), meta, payload, records)
         check((fan, "activate", *args), writes=1, size=97)
