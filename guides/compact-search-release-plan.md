@@ -11,11 +11,19 @@ and coverage work continues. The historically qualified Markdown-only preview
 remains narrow and its [release gate](markdown-technical-preview-release-candidate.md#decision-boundary)
 remains separate. No tag or activation follows from this decision.
 
+Owner clarification (2026-12-14): include a bounded incremental lifecycle
+and BM25, BM25+, BM25L and opt-in field-aware BM25F in this program.
+Use historical artifacts as controls; optimize and requalify new
+compositions under their own identities. The required outcome is not
+byte-for-byte restoration of the old German layout. The [lexical
+foundation](persistent-lexical-index-foundation.md) owns field and scorer
+semantics. No independent product capability follows from these targets.
+
 ## Dependencies and scope
 
 ```text
                              +--> S: BM25 / Exact / canonical admission -------+
-review six call shapes ------+--> C: THQ/ADC / shared compact scorers ----------+-->
+review bounded call shapes --+--> C: THQ/ADC / shared compact scorers ----------+-->
                              +--> R: PR-IVF and real Modern R4 routing ---------+   matched
 agree generation identity --+--> P: physical rows, immutable publication -----+   integration
                                                                                    -> quality
@@ -164,15 +172,16 @@ expanded numeric example from 89 to 90 DBIs and from 16 to 15 free slots at
 the DBI, not a change to the library limit. See [the DBI manifest](dbi-manifest.yaml).
 
 Use a bounded, fixed-size generation ID with no reuse and an unsigned
-big-endian block ordinal in bytewise keys. Separate an active-pointer key
-from generation-prefixed keys; a row family discriminator makes `{generation,
-family, ordinal}` unambiguous. Match a decoded row to that full key and
-profile before using any offset or ID. A candidate row set is:
+big-endian block ordinal in bytewise keys. Separate the active pointer from
+the generation selector and immutable blocks. The logical address
+`{generation, layer, family, ordinal}` resolves through the selected root,
+not by assuming each generation owns a new physical copy. Validate the
+immutable identity **and** the proof of that resolution before exposing bytes. A candidate row set is:
 
 | Family | Proposed contents | First checks |
 | --- | --- | --- |
 | Descriptor and progress | Scope/projection, model and feature identities, dimensions, score/rounding policy, counts and limits per family | Validate all sizes and products before allocation; repeated build input must match |
-| Per-stream route parameters | PR-IVF centroids; or Modern R4 AoSoA32, K16 representatives and compatible learned model | Bind each block to stream, dimension and digest; do not reuse K32 weights as K16 evidence |
+| Per-stream route parameters | PR-IVF centroids; or learned addresses, mean-K16 coarse rows and FF32 actual-document references; independently chosen packing | Bind each block to stream, dimension and digest; do not reuse K32 weights as K16 evidence |
 | Memberships | Ordered route-cell or route-address lists of shared numeric document ordinals | Bound per-list and total visits, include duplicates in work; preserve whole-list overshoot and distinct document counts |
 | Canonical bindings | One ordinal-to-unit mapping with full unit/projection version and exact source revision reference | No duplicate ordinal or unit binding; prove coverage independently before an exhaustive claim |
 | Encoded layers | One logical row per ordinal per representation; independent access layouts, no routing-seed or shared-base copies. Route and final scorer need not use the same representation. | Bind codec/version, model digests, dependencies, layout and independently verified row/block directory. Preserve logical row identity on physical relayout; mint a new materialization identity. |
@@ -199,7 +208,7 @@ sealed block, never call a partial frame read verified. Report logical payload,
 side data, page/DBI overhead, bytes touched, decompression/scratch, reopen and
 corruption behavior, not just compressed file size. The [#778 packaging control](https://github.com/LimiNode/agent-memory-cpp/pull/778)
 tests installed/relocated MDBX+Zstd consumers; it does not qualify this layout or
-select Zstd. These rows and operational checks are proposed, not implemented.
+select Zstd. These rows are not an approved installed layout.
 
 ## Composition and incremental release gates (2026-12-14, review only)
 
@@ -232,7 +241,10 @@ promotion of existing experimental PRs follows from a sketch.
    reuse additionally requires the same branch, query bytes, metric and LUT
    recipe. No embedding, projection fallback or physical layer is guessed.
    The example checks equality against a separately retained input, not
-   cryptographic verification. Its one-use selection is local to the fixture;
+   cryptographic verification. Bind the complete selected profile, not
+   just a valid storage shape: replacing the producer, scorer or reranker
+   limit must fail even when physical sizes are unchanged. The one-use
+   selection is local to the fixture;
    only the trusted host can issue grants, bind descriptor bytes and police
    replay. Never authorize from a fixture digest.
 4. **Budget and release.** Charge postings, unique visits, duplicate work,
@@ -296,6 +308,82 @@ uniform; never choose from asymptotics alone.
 These are work items, not additions to the default release. Only an
 explicit follow-up decision may change defaults, physical formats, migration
 policy or installed ABI.
+
+### Decisions from the matched controls (2026-12-14)
+
+The following are choices for the **next implementation**, not permission
+to install the probes, adopt a new on-disk format or merge a synthetic base.
+
+- **Read lifetime.** [Transaction activation](https://github.com/LimiNode/mdbx-containers/pull/338)
+  distinguishes renewed guards even at identical handle and snapshot.
+  Prefer it to a reusable raw handle. Keep borrowed reads inside T0,
+  fail if the activation or live owner changes, and keep the dependency
+  pin until independent acceptance. A scope-local callback is an alternative
+  only if it cannot leak a reader. Activation is not a publication fence.
+- **Sparse integrity.** Start with [eight-way copy-on-write proofs](https://github.com/LimiNode/agent-memory-cpp/pull/825),
+  keep 32-way and flat controls for dense runs. At 1M live two-layer
+  slots, spread 128 / 5,000 required 312,864 / 6,995,904 metadata bytes
+  vs 72,000,168 flat; full scan instead read 82,286,016 vs 74,322,744
+  at 32-way. Interior edits wrote 4,227–4,515 logical KV bytes, not
+  the favorable 2,355 B right-edge case. Start with **both** 4,096 puts
+  and 512 KiB per stage. Certify outside the final writer; fence the
+  cut-over against all relevant intervening changes. Bound builder RSS,
+  outstanding versions, backpressure and safe reclamation before Product.
+- **Population.** [T0/T1 audit](https://github.com/LimiNode/agent-memory-cpp/pull/826):
+  all old root identities survived three in-scope additions across the
+  tested sizes. Even eleven DBI stamps changed for imports in another
+  scope. Neither test proves completeness. Require an independent scoped
+  publication sequence and authenticated ordered canonical membership,
+  matched derived coverage and an unbroken delta chain. Any writer gap
+  requires full census or refusal. Keep strict CAS before K. A future
+  discovery profile may return unverified IDs only under its own grant.
+- **Updates.** [Frozen stream](https://github.com/LimiNode/agent-memory-cpp/pull/830):
+  retain published addresses, even on the same weights (batch shape
+  changed old addresses). Prefer small visible flat deltas, explicit
+  revision masks and fenced compaction. Check the last committed selector
+  after process cuts on either side of commit, including replacement.
+  Recheck quality at every maintenance threshold. On the final edited
+  sample R4 delta / dirty / fresh median survival was .861 / .838 / .898;
+  none warrants automatic local rebalancing. These are storage probes;
+  any library implementation must follow the agreed MDBX owner boundary.
+- **Kernels.** Review [TQ1+PQ8](https://github.com/LimiNode/agent-memory-cpp/pull/819)
+  and [LSQ32](https://github.com/LimiNode/agent-memory-cpp/pull/823)
+  independently for internal use. The [packed Product control](https://github.com/LimiNode/agent-memory-cpp/pull/827)
+  uses one 96 B THQ base plus 64 B PQ side. A standalone cosine TQ1 side
+  needs 48 B signs, 4 B scale **and its own** 8 B norm here; the PQ norm
+  is not interchangeable. LSQ48, PLSQ and RSLM1 remain native controls.
+  Do not promote the Product dependency assembly.
+- **Routes.** [Original layout audit](https://github.com/LimiNode/agent-memory-cpp/pull/818)
+  and [new matched screen](https://github.com/LimiNode/agent-memory-cpp/pull/829)
+  are separate. Do not infer the original memberships from representatives.
+  Use the new document-trained address identity and hold out the next
+  acceptance set. On ArguAna changing only the coarse stage to THQ retained
+  .935 vs .937 for FP32, changing only the fine stage retained .847.
+  Test a shared prefilter plus higher-fidelity fine stage before paying for
+  routing copies. At least .95 pre-final teacher survival, at most .01
+  mean and .25 worst nDCG@10 loss per corpus vs FP32, and zero identity
+  failures are minimum research checks. No compact-only arm cleared both
+  corpora; FP32-backed controls are not compact-only release candidates.
+- **Lexical.** Test three policies over the same posting/statistics view;
+  add a bound field split for BM25F rather than a fourth index. Require
+  TAAT and DAAT to agree on all eligible hits and scores, independent
+  top-ten replay and explicit missing/stale-field rejection. On Cranfield
+  the two-role profile changed mean nDCG@10 from .405 to .417, but on
+  ArguAna it fell from .458 to .452. Keep defaults and review field
+  storage separately; visits are not proof of Product latency.
+- **Typed links.** The [reference holdout](https://github.com/LimiNode/agent-memory-cpp/pull/824)
+  reached 64/64 by role lookup, ordinary multi-query and adjacency on
+  the same relations. Use bounded typed references now. Require either
+  additional verified closures or a material cost win under equal work,
+  authority and source evidence to justify a dedicated graph index.
+  Documents, composite elements and n-ary facts need no mandatory triples.
+  Real generative model behavior remains unmeasured.
+
+Contingencies stay independent: an approved private numerical kernel
+does not qualify persisted search; a complete immutable directory cannot
+attest a current source; a successful short run does not establish a host
+p99. Require host-approved limits for reader/writer latency, peak live
+memory, mapped file and retention before enabling a Product profile.
 
 ## Compile the review fixture
 
