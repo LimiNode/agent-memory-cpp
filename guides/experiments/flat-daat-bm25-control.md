@@ -28,6 +28,9 @@ One-short visits and scored-unit limits independently refuse the operation
 without releasing previously retained hits. An all-denied query still
 charges the visits, but never scores a unit.
 
+Windows x64 GNU 15.2 and MSVC 19.44 Release passed both focused CTests.
+The DAAT target is absent when research tests are disabled.
+
 This reference materializes the complete selected lists before DAAT and
 does not bound that acquisition or prove any I/O or latency benefit. The
 visit allowance counts processed occurrences, not cursor-head probes.
