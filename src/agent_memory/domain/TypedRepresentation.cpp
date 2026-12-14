@@ -112,9 +112,16 @@ void put(std::string& out, std::string_view text) {
     out += length; out.push_back(':'); out.append(text.data(), text.size());
 }
 std::string get(std::string_view in, std::size_t& p) {
-    if(p >= in.size()) throw std::runtime_error("locator string is truncated"); std::size_t n = 0; bool digit = false;
+    if(p >= in.size()) throw std::runtime_error("locator string is truncated");
+    std::size_t n = 0;
+    bool digit = false;
     while(p < in.size() && in[p] != ':') { const auto c = static_cast<unsigned char>(in[p++]); if(c < '0' || c > '9') throw std::runtime_error("locator length is invalid"); digit = true; const auto d = static_cast<std::size_t>(c - '0'); if(n > (std::numeric_limits<std::size_t>::max() - d) / 10U) throw std::runtime_error("locator length overflows"); n = n * 10U + d; }
-    if(!digit || p >= in.size()) throw std::runtime_error("locator length is missing"); ++p; if(n > in.size() - p) throw std::runtime_error("locator string is truncated"); auto result = std::string(in.substr(p, n)); p += n; return result;
+    if(!digit || p >= in.size()) throw std::runtime_error("locator length is missing");
+    ++p;
+    if(n > in.size() - p) throw std::runtime_error("locator string is truncated");
+    auto result = std::string(in.substr(p, n));
+    p += n;
+    return result;
 }
 void put_u64(std::string& out, std::uint64_t value) {
     ensure_capacity(out, 8U);
@@ -128,7 +135,8 @@ std::optional<std::string> get_opt(std::string_view in, std::size_t& p) { const 
 }
 
 std::string serialize_typed_locator(const TypedLocator& value) {
-    if(!is_valid_locator(value)) throw std::invalid_argument("invalid typed locator"); std::string out{"TL1"};
+    if(!is_valid_locator(value)) throw std::invalid_argument("invalid typed locator");
+    std::string out{"TL1"};
     std::visit([&](const auto& locator) {
         using T = std::decay_t<decltype(locator)>;
         if constexpr(std::is_same_v<T, TextLocator>) { out.push_back('T'); put(out, locator.source_revision_id.value()); put_span(out, locator.span); }
