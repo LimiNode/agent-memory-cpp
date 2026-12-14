@@ -30,8 +30,9 @@ selected.
 ## 2026-12-14 internal static-library port
 
 Starting base: `liminode/main` at
-`ef99257a5039c64a4c60b0b4123b9967b5d29514`; the final head is synchronized
-separately before publication. This continuation ports one existing numerical
+`ef99257a5039c64a4c60b0b4123b9967b5d29514`; synchronized with `main`
+`5f868beba8dcfcced86146e4b04d7dcfc42e71b0` before final checks, with LSQ
+source/test SHA-256 unchanged. This continuation ports one existing numerical
 kernel; it does not rerun training, a codec bakeoff or the full 1M flat scan.
 
 ### Reuse and numerical boundary
@@ -51,6 +52,10 @@ The model's 12,589,056 B and prepared query's 262,144 B are shared logical
 table sizes, not allocator overhead or RSS. Query preparation performs the
 full 32-stage codebook dot products; that cost is reported separately from
 the 128-lookup-per-row scoring loop and is not hidden in timing labels.
+Timing regions are not a matched speed comparison: native preparation starts
+after ID mapping/query norm, whereas library preparation includes query
+validation/norm. Native scoring owns a result vector and validates LUT entries;
+library scoring validates all attached norms and writes caller-owned output.
 
 The original full-flat runner narrows a `double` score to FP32 before heap
 selection. This port returns `double` and leaves score/ID selection to the
@@ -78,14 +83,33 @@ rejects deliberate score-delta/NaN mutations.
 
 The shared replay fixture is about 15.4 MB and is reused across compilers;
 no duplicate 1M corpus/model or decoded document file is created. Raw output
-stays under
-`E:/_repoz/agent-memory-workspaces/2026-12-14-library-lsq32-v1/`. The compact
-receipt records actual source/binary/build-cache identities and invocations.
+stays under the caller-selected `<workspace>`. The compact receipt records
+source/binary/build-cache identities and logical invocation placeholders;
+absolute workspace and developer paths are not part of the proof.
 
 ### Results and remaining gates
 
-Compiler results and the final source-bound receipt are added after the
-synchronized-head checks. The independent unit oracle reconstructs coordinates
+The [source/binary-bound receipt](2026-12-14-library-lsq32-port.receipt.json)
+records final synchronized-head Release controls:
+
+| Check | GNU 15.2 | MSVC 19.44 |
+| --- | ---: | ---: |
+| Focused CTest | 2/2 | 2/2 |
+| Independent coordinate-major scores / maximum error | 256 / 0 | 256 / 0 |
+| Native/library scores / maximum error | 19,456 / 0 | 19,456 / 0 |
+| Supplied-list double top10 exact | 152/152 | 152/152 |
+| Supplied-list FP32-narrowed top10 exact | 152/152 | 152/152 |
+| Library query preparation median / p95 sample, ms | 5.6347 / 6.3353 | 5.5616 / 6.0887 |
+| Library top128 scoring median / p95 sample, ms | 0.0330 / 0.0604 | 0.0222 / 0.0445 |
+| Successful batch allocations | 0 | 0 |
+
+Both replay comparator mutations were rejected. The independent C++ comparator
+also rejects NaN, Inf and a finite delta in row17; finite checks precede its
+maximum-error reduction. Passing the same executable as both controls is
+rejected before fixture reads. GNU installation excludes the internal header,
+and the original standalone native runner's self-test still passes.
+
+The independent unit oracle reconstructs coordinates
 in coordinate-major order rather than using stage LUTs, covering 256 rows and
 all values of every code byte. It checks model/profile identity, model/query
 lifetimes and moved-from states, byte shape/row budget, unaligned LE norms,

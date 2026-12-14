@@ -59,6 +59,18 @@ namespace {
         const auto index = (stage * 256 + code) * kDimension + dimension;
         return static_cast<float>(static_cast<int>(index % 71) - 35) / 16384.0F;
     }
+    double compare_decoded_scores(
+        const std::array<double, kRows>& actual, const std::array<double, kRows>& expected
+    ) {
+        double maximum_error = 0.0;
+        for(std::size_t row = 0; row < kRows; ++row) {
+            require(std::isfinite(actual[row]) && std::isfinite(expected[row]),
+                    "non-finite independent oracle score");
+            maximum_error = std::max(maximum_error, std::abs(actual[row] - expected[row]));
+        }
+        require(maximum_error < 2e-13, "packed score differs from independent decoded oracle");
+        return maximum_error;
+    }
 }
 
 int main() {
@@ -134,11 +146,16 @@ int main() {
         prepared.score_batch(model.identity(), rows, actual.data(), kRows, kRows);
         count_allocations = false;
         require(allocations == 0, "successful batch allocated memory");
-        double maximum_error = 0.0;
-        for(std::size_t row = 0; row < kRows; ++row) {
-            maximum_error = std::max(maximum_error, std::abs(actual[row] - expected[row]));
+        const auto maximum_error = compare_decoded_scores(actual, expected);
+        for(const auto invalid : {std::numeric_limits<double>::quiet_NaN(),
+                                  std::numeric_limits<double>::infinity(), actual[17] + 1e-3}) {
+            auto mutant = actual;
+            mutant[17] = invalid;
+            bool rejected = false;
+            try { (void)compare_decoded_scores(mutant, expected); }
+            catch(const std::runtime_error&) { rejected = true; }
+            require(rejected, "independent comparator accepted a score mutation");
         }
-        require(maximum_error < 2e-13, "packed score differs from independent decoded oracle");
         prepared.score_batch(model.identity(), {}, nullptr, 0, 0);
         auto reject_batch = [&](const auto& identity, std::string_view data,
                                 std::size_t count, std::size_t budget) {

@@ -64,6 +64,8 @@ def main() -> None:
     for name in (*EXPECTED, "library", "native", "build_cache", "workspace", "output_dir"):
         parser.add_argument("--" + name.replace("_", "-"), type=Path, required=True)
     args = parser.parse_args()
+    require(args.library.resolve() != args.native.resolve() and sha256(args.library) != sha256(args.native),
+            "library/native controls must be distinct binaries, not a self-comparison")
     args.output_dir.resolve().relative_to(args.workspace.resolve())
     root = Path(__file__).resolve().parents[2]
     native_source = root / "tools/agent-memory-bench/native-full-corpus-codec-benchmark.cpp"
@@ -127,7 +129,9 @@ def main() -> None:
         raw = output.read_bytes()
         require(len(raw) == 19456 * 8, "output byte count mismatch")
         runs[name] = {"scores": struct.unpack("<19456d", raw), "timing": timing,
-                      "binary_sha256": sha256(executable), "invocation": command}
+                      "binary_sha256": sha256(executable),
+                      "invocation": [f"<{name}-executable>", "<workspace>/replay-input.bin",
+                                     f"<run>/{name}.scores.f64le"]}
     result = compare(runs["library"]["scores"], runs["native"]["scores"], ids)
     controls = {}
     for name, value in (("score_delta", runs["library"]["scores"][0] + 1e-3), ("score_nan", math.nan)):
@@ -146,11 +150,11 @@ def main() -> None:
     receipt = {"status": "EXECUTED_PASS", "scope": "bounded library/native LSQ32 kernel parity",
                "qualified_native_source_sha256_before_main_guard": "402a4cde0c89b8168fe9dc5f98d469245ccaa9b25c1365cce909c170c211208f",
                "result": result, "mutation_controls": controls, "frozen_inputs": inputs,
-               "input_paths": {name: str(getattr(args, name).resolve()) for name in EXPECTED},
+               "path_notation": "logical placeholders; inputs/builds are admitted by SHA-256, not absolute paths",
                "model_identity": model_identity, "query_id_row_bytes_sha256": row_digest.hexdigest(),
                "fixture_sha256": sha256(fixture_path), "fixture_bytes": fixture_path.stat().st_size,
                "source_sha256": {str(path).replace("\\", "/"): sha256(root / path) for path in sources},
-               "build_cache_sha256": sha256(args.build_cache), "build_cache": str(args.build_cache.resolve()),
+               "build_cache_sha256": sha256(args.build_cache),
                "platform": platform.platform(), "python": platform.python_version(),
                "raw_sha256": {path.name: sha256(path) for path in args.output_dir.iterdir() if path.is_file()},
                "logical_bytes": {"thq": 96, "lsq_codes_and_norm": 36, "row": 132,

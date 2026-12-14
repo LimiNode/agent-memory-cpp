@@ -1,0 +1,194 @@
+{
+  "status": "EXECUTED_PASS",
+  "base_main": "5f868beba8dcfcced86146e4b04d7dcfc42e71b0",
+  "starting_main": "ef99257a5039c64a4c60b0b4123b9967b5d29514",
+  "scope": "bounded library/native LSQ32 kernel parity",
+  "path_notation": "logical placeholders; inputs/builds are admitted by SHA-256, not absolute paths",
+  "source_sha256": {
+    "CMakeLists.txt": "6da8769a1a09e3379014e0ab888a96af89f9944df4182a2eea435716658000da",
+    "tests/CMakeLists.txt": "a70c979e04287487fa5c0a56b1848e7666df59b25aae948ec6d7c7a85a737674",
+    "src/agent_memory/index/PackedLsq32ScorerInternal.hpp": "9a578d35a8f8468d11f7f50c79e638571acd94cd0418e88962cc61e41cc3464d",
+    "src/agent_memory/index/PackedLsq32ScorerInternal.cpp": "68a6c25032bc2c8b7a7fcc0d69cd4fe81aef55c3a707d4678774fc3ffd540b54",
+    "src/agent_memory/domain/Sha256.cpp": "873a3a33be9dd0722ba110cea015d1a8b691bedbff4498f2db305d9d430826b8",
+    "tests/index/packed_lsq32_scorer_test.cpp": "62bf0f4b273dad29e36b6f6278ae73c43788617d1e0048df660274dec86fea24",
+    "tests/index/packed_lsq32_replay.cpp": "a5b08386252470048ba3f948425929d64d2a08470f3a6766a463c29228905fbd",
+    "tools/agent-memory-bench/replay-library-lsq32.py": "b2307b3cc8523fba2cc2403e36ceda7926b941410f73c533a8ac88fdefc495d7",
+    "tools/agent-memory-bench/native-full-corpus-codec-benchmark.cpp": "b91543177354a99517e0c1de09bcb69f30ccd490105ad5a620b1382ddf2e162b"
+  },
+  "qualified_native_source_sha256_before_main_guard": "402a4cde0c89b8168fe9dc5f98d469245ccaa9b25c1365cce909c170c211208f",
+  "frozen_inputs": {
+    "payload": "04d4a744788e5789ad4e92f3a15122f8b2ce48d3ad82e5744e8c64ccc2645698",
+    "thq": "0a0c825720bccef97a0fd1af5c7727671b5e0a79be09b643e0fcb558236e2b70",
+    "queries": "abe14a8790bd488fc91b01b4b1d6ab664db1d2f2d69e67147ed8439f54c73191",
+    "shortlists": "66b7d21e11be91b6db79a979a905ff8bb23e25c098d0b1d2c84b14a2ec2caa85"
+  },
+  "model_identity": "919e67d37cae1ef5613ea0f6129c4012a49387e46eb967dc1f5385602119b259",
+  "query_id_row_bytes_sha256": "c26857f365e4cd897bfc70f139284a43cfdeaa8c238cb0107d6d0c58e2ddf55a",
+  "fixture": {
+    "bytes": 15390736,
+    "sha256": "4beed2c4119f8ec22ca8c83845d2b2dff8fe43cb22001713d4badb121e3de48e",
+    "location": "<workspace>/replay-input.bin",
+    "reuse": "one common fixture for both compilers"
+  },
+  "logical_bytes": {
+    "thq": 96,
+    "lsq_codes_and_norm": 36,
+    "row": 132,
+    "model": 12589056,
+    "query_luts": 262144,
+    "lookups_per_row": 128
+  },
+  "host": "Windows 11 x64 10.0.26100; Xeon E5-2696 v3 @ 2.30GHz, 18C/36T",
+  "tests": {
+    "ctest_per_compiler": "2/2: agent_memory_packed_lsq32_scorer_test, agent_memory_sha256_test",
+    "decoded_oracle": "256/256 coordinate-major reconstructed scores, maximum absolute error 0",
+    "unit_comparator_mutants": "NaN, Inf, +1e-3 in row17: REJECTED",
+    "batch_allocations": 0,
+    "native_default_self_test": "GNU standalone original runner --self-test: PASS",
+    "same_executable_negative_control": "REJECTED before reading fixture inputs",
+    "installed_internal_header": "ABSENT after GNU CMake install",
+    "main_sync": "LSQ source/test SHA-256 unchanged by merging pinned main; subsequent unit comparator hardening independently reviewed"
+  },
+  "timing_scope": "single warm-buffer pass, 152 exposed-query samples; no stable tail or speedup claim",
+  "timing_boundary": "Native prep excludes ID mapping/query norm; library includes validation/norm. Native scoring owns a vector and checks LUT entries; library prevalidates norms and uses caller output. No matched speed comparison.",
+  "not_checked": [
+    "full 1M scan",
+    "routing",
+    "fresh qrels",
+    "MDBX",
+    "row authentication",
+    "reopen/update/stale/crash/migration",
+    "product path",
+    "production default"
+  ],
+  "runs": {
+    "gnu": {
+      "compiler": "GNU 15.2.0, Ninja Release (-O3 -DNDEBUG, C++17)",
+      "configuration": "JSON/MDBX/research tests OFF; tests and warnings ON",
+      "result": {
+        "scores_compared": 19456,
+        "maximum_absolute_error": 0,
+        "tolerance": 1e-10,
+        "double_top10_exact": 152,
+        "fp32_narrowed_top10_exact": 152
+      },
+      "comparator_mutations": {
+        "score_delta": "REJECTED",
+        "score_nan": "REJECTED"
+      },
+      "build_cache_sha256": "ac27a9704ea19843e7fbe702ce8542a83bcacaf274ec1a42410522e78210bfae",
+      "raw_sha256": {
+        "library.scores.f64le": "4bddcb98d2eea9ad22717101a470ffafecd226a6ac022f21e19c66f38bd2e867",
+        "library.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "library.stdout.json": "31e2e9ef8898ef87d0eeaa036908a86b6e406550d837b79f2b84ec5fc9dc98f8",
+        "native.scores.f64le": "4bddcb98d2eea9ad22717101a470ffafecd226a6ac022f21e19c66f38bd2e867",
+        "native.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "native.stdout.json": "c5941e5005babe770b5f4027514cec517a60df2bb9e710f85d6db466045f68a4"
+      },
+      "executables": {
+        "library": {
+          "binary_sha256": "ef758e624e64d3a05dce0d34e28c23f12041800485a284da681d8c32e9f88f94",
+          "invocation": [
+            "<library-executable>",
+            "<workspace>/replay-input.bin",
+            "<run>/library.scores.f64le"
+          ],
+          "model_ms": 82.8284,
+          "timing_ms": {
+            "prepare_ms": {
+              "median": 5.6347000000000005,
+              "p95_nearest_rank": 6.3353
+            },
+            "score_ms": {
+              "median": 0.033049999999999996,
+              "p95_nearest_rank": 0.0604
+            }
+          }
+        },
+        "native": {
+          "binary_sha256": "47a9c87be701fb256a13b858b50bb9e76233c0a4219d4c9d09801c136c452546",
+          "invocation": [
+            "<native-executable>",
+            "<workspace>/replay-input.bin",
+            "<run>/native.scores.f64le"
+          ],
+          "model_ms": 4.9491,
+          "timing_ms": {
+            "prepare_ms": {
+              "median": 3.6259,
+              "p95_nearest_rank": 4.0458
+            },
+            "score_ms": {
+              "median": 0.0294,
+              "p95_nearest_rank": 0.0556
+            }
+          }
+        }
+      }
+    },
+    "msvc": {
+      "compiler": "MSVC 19.44.35228, VS 2022 x64 Release (/O2 /Ob2 /DNDEBUG, C++17)",
+      "configuration": "JSON/MDBX/research tests OFF; tests and warnings ON",
+      "result": {
+        "scores_compared": 19456,
+        "maximum_absolute_error": 0,
+        "tolerance": 1e-10,
+        "double_top10_exact": 152,
+        "fp32_narrowed_top10_exact": 152
+      },
+      "comparator_mutations": {
+        "score_delta": "REJECTED",
+        "score_nan": "REJECTED"
+      },
+      "build_cache_sha256": "a0c9e642e2dc3320a77cc623e240d2a88059e196c8052afba1bf74edbd4fa0aa",
+      "raw_sha256": {
+        "library.scores.f64le": "4bddcb98d2eea9ad22717101a470ffafecd226a6ac022f21e19c66f38bd2e867",
+        "library.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "library.stdout.json": "f52db9bd8159205451fde801427fb875789367c514df66761d0f96d6aa17e9df",
+        "native.scores.f64le": "4bddcb98d2eea9ad22717101a470ffafecd226a6ac022f21e19c66f38bd2e867",
+        "native.stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "native.stdout.json": "eada4b5a8a9b8747b6d2db4e8f05938e9af55313acbc40e98f787746d102828b"
+      },
+      "executables": {
+        "library": {
+          "binary_sha256": "f4fea354a288fe042ce1c3dd9e84905c8ed0090de6cebe6d998e057fdc8c0f44",
+          "invocation": [
+            "<library-executable>",
+            "<workspace>/replay-input.bin",
+            "<run>/library.scores.f64le"
+          ],
+          "model_ms": 91.3767,
+          "timing_ms": {
+            "prepare_ms": {
+              "median": 5.5616,
+              "p95_nearest_rank": 6.0887
+            },
+            "score_ms": {
+              "median": 0.0222,
+              "p95_nearest_rank": 0.0445
+            }
+          }
+        },
+        "native": {
+          "binary_sha256": "ed2d99fe3b55661c31cca0d4c6acf37dcb664676971b94bcf04d6b94faf4f52e",
+          "invocation": [
+            "<native-executable>",
+            "<workspace>/replay-input.bin",
+            "<run>/native.scores.f64le"
+          ],
+          "model_ms": 5.3731,
+          "timing_ms": {
+            "prepare_ms": {
+              "median": 3.9208499999999997,
+              "p95_nearest_rank": 4.4995
+            },
+            "score_ms": {
+              "median": 0.03345,
+              "p95_nearest_rank": 0.0668
+            }
+          }
+        }
+      }
+    }
+  }
+}
