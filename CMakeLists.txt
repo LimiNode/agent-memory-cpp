@@ -144,6 +144,7 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
         set_property(SOURCE ${_r4_sources} APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -ffp-contract=off)
     endif()
     unset(_r4_sources)
+    target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4IntervalAdcInternal.cpp)
 endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
@@ -2655,6 +2656,7 @@ install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
         PATTERN "SharedInt8ScoringInternal.hpp" EXCLUDE
+        PATTERN "Thq4IntervalAdcInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
