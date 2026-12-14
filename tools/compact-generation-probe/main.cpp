@@ -76,22 +76,27 @@ Ref decode(View data, Id slot, Id latest) {
 }
 
 struct Shape {
-    Id capacity, fanout, incarnation = 42, profile = 17, layout = 2;
+    Id capacity, fanout, incarnation = 42, profile = 17, layout = 2, group = 1;
+    // Leave the single-slot domain unchanged. The high byte describes
+    // packing; the low byte describes the schema or the physical layout.
+    Id tag(Id version) const { return version | ((group - 1) << 8); }
     Id count(Id level) const {
-        Id n = capacity;
+        Id n = (capacity + group - 1) / group;
         for(Id i = 0; i < level; ++i) n = (n + fanout - 1) / fanout;
         return n;
     }
     Id height() const {
         require(capacity >= 2 && capacity <= maximum && fanout >= 2 &&
-                (fanout <= 512 || fanout == capacity), "invalid shape");
+                (fanout <= 512 || (fanout == capacity && group == 1)) &&
+                (layout == 2 || (layout == 1 && group == 1)) && group < capacity &&
+                (group == 1 || group == 2 || group == 4 || group == 8 || group == 64), "invalid shape");
         Id level = 1;
         while(count(level) > 1) ++level;
         return level;
     }
     std::size_t width(Id layer, Id level, Id index) const {
         require(layer < layers && level <= height() && index < count(level), "address outside shape");
-        if(level == 0) return widths[layer] + 1;
+        if(level == 0) return (widths[layer] + 1) * std::min(group, capacity - index * group);
         return ref_width * std::min(fanout, count(level - 1) - index * fanout);
     }
     // Generation is NOT in the immutable block identity. The physical block
@@ -99,8 +104,12 @@ struct Shape {
     Bytes identity(Id epoch, Id layer, Id level, Id index) const {
         Bytes k;
         k.reserve(32);
-        for(Id n : {incarnation, profile, Id{1}, epoch, level ? Id{2} : Id{1}, layer, level, index})
+        for(Id n : {incarnation, profile, tag(1), epoch, level ? Id{2} : Id{1}, layer, level, index})
             append(k, n);
+        if(group != 1) {
+            append(k, capacity);
+            append(k, fanout);
+        }
         return k;
     }
     // Same physical address space, alternate key ordering for append locality.
@@ -109,11 +118,12 @@ struct Shape {
         if(layout == 1) return identity(epoch, layer, level, index);
         require(layout == 2 && level <= height(), "invalid layout or depth");
         std::uint64_t end = std::uint64_t(index) + 1;
-        for(Id i = 0; i < level && end < capacity; ++i) end *= fanout;
+        const Id leaves = count(0);
+        for(Id i = 0; i < level && end < leaves; ++i) end *= fanout;
         Bytes k;
         k.reserve(32);
-        for(Id n : {incarnation, profile, layout, epoch, layer,
-                    static_cast<Id>(std::min<std::uint64_t>(capacity, end)), level, index})
+        for(Id n : {incarnation, profile, tag(layout), epoch, layer,
+                    static_cast<Id>(std::min<std::uint64_t>(leaves, end)), level, index})
             append(k, n);
         return k;
     }
@@ -123,7 +133,8 @@ struct Seal {
     std::array<Ref, layers> roots{};
     Bytes encode_root(const Shape& shape) const {
         Bytes out;
-        for(Id n : {shape.layout, shape.incarnation, shape.profile, shape.capacity, shape.fanout, generation}) append(out, n);
+        for(Id n : {shape.tag(shape.layout), shape.incarnation, shape.profile,
+                    shape.capacity, shape.fanout, generation}) append(out, n);
         for(const auto& ref : roots) encode(out, ref);
         return out;
     }
@@ -179,6 +190,17 @@ Bytes row(Id layer, Id ordinal, Id state) {
     }
     return out;
 }
+Bytes initial_leaf(const Shape& s, Id layer, Id index) {
+    const Id first = index * s.group;
+    if(s.group == 1) return row(layer, first, first + 1 < s.capacity ? 1 : 0);
+    Bytes out;
+    out.reserve(s.width(layer, 0, index));
+    for(Id i = first; i < std::min(first + s.group, s.capacity); ++i) {
+        const auto data = row(layer, i, i + 1 < s.capacity ? 1 : 0);
+        out.insert(out.end(), data.begin(), data.end());
+    }
+    return out;
+}
 struct Work {
     std::uint64_t metadata = 0, payload = 0, reads = 0, writes = 0, bytes_written = 0;
     std::uint64_t remaining = std::numeric_limits<std::uint64_t>::max();
@@ -218,7 +240,7 @@ void verify_all(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
     const auto visit = [&](const auto& self, Id layer, Id level, Id index, const Ref& ref) -> void {
         const auto data = verified(tx, s, layer, level, index, ref, w);
         if(!level) {
-            require(equal(data, row(layer, index, index + 1 < s.capacity ? 1 : 0)), "wrong build population");
+            require(equal(data, initial_leaf(s, layer, index)), "wrong build population");
             return;
         }
         for(Id j = 0; j < data.size / ref_width; ++j)
@@ -235,11 +257,16 @@ void walk(const Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref&
           It first, It end, Work& w, const Visit& visit) {
     const auto value = verified(tx, s, layer, level, index, ref, w);
     if(!level) {
-        require(end - first == 1 && *first == index && value.data[0] <= 1, "invalid leaf");
-        visit(layer, index, value);
+        const Id stride = widths[layer] + 1;
+        for(; first != end; ++first) {
+            require(*first / s.group == index && *first < s.capacity, "wrong leaf");
+            const auto* data = value.data + (*first % s.group) * stride;
+            require(data[0] <= 1, "invalid state");
+            visit(layer, *first, View{data, stride});
+        }
         return;
     }
-    Id span = 1;
+    Id span = s.group;
     for(Id i = 1; i < level; ++i) span *= s.fanout;
     while(first != end) {
         const Id child = *first / span;
@@ -312,7 +339,7 @@ Stage stage(Env& db, const Shape& s, bool cut_after_first = false) {
         const auto size = key.size() + width;
         const auto limit = stage_budget(size, flat);
         Bytes data;
-        if(!level) data = row(layer, index, index + 1 < s.capacity ? 1 : 0);
+        if(!level) data = initial_leaf(s, layer, index);
         else {
             data.reserve(width);
             live += data.capacity();
@@ -377,16 +404,18 @@ std::uint64_t activate(Env& db, const Shape& s, const Seal& root,
 Ref revise(Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
            Id ordinal, Id state, Id epoch, Work& w) {
     const auto value = verified(tx, s, layer, level, index, ref, w);
-    Bytes next;
+    // Detach the entire authenticated extent before any nested write.
+    Bytes next(value.data, value.data + value.size);
     if(!level) {
-        next = row(layer, ordinal, state);
+        require(ordinal / s.group == index && ordinal < s.capacity, "wrong update leaf");
+        const auto replacement = row(layer, ordinal, state);
+        const auto offset = (ordinal % s.group) * replacement.size();
+        std::copy(replacement.begin(), replacement.end(), next.begin() + offset);
     } else {
-        Id child = ordinal;
+        Id child = ordinal / s.group;
         for(Id i = 1; i < level; ++i) child /= s.fanout;
         const auto slot = child % s.fanout;
         const auto prior = decode(value, slot, ref.epoch);
-        // Detach before any nested write: write-txn values can be invalidated.
-        next.assign(value.data, value.data + value.size);
         const auto replacement = revise(tx, s, layer, level - 1, child, prior, ordinal, state, epoch, w);
         Bytes replacement_bytes;
         encode(replacement_bytes, replacement);
@@ -444,6 +473,47 @@ void expect_state(const Tx& tx, const Shape& s, const Seal& root, Id index, Id s
     query(tx, s, root, Trace{index}, layers, true, w, [state](Id l, Id i, View v) {
         require(equal(v, row(l, i, state)), "incorrect state");
     });
+}
+
+// A partial tail with two live rows and the reserved slot. A request
+// must authenticate even an unrequested neighbour in the same leaf.
+void grouped_controls() {
+    const Shape s{67, 8, 42, 17, 2, 4};
+    auto other = s;
+    other.group = 3;
+    refuses([&] { other.height(); }, "invalid grouping accepted");
+    other.group = 2;
+    require(s.identity(1, 0, 0, 0) != other.identity(1, 0, 0, 0), "ambiguous leaf identity");
+    Scratch scratch(".");
+    Env db(scratch.dir);
+    const auto base = stage(db, s).root;
+    Work w;
+    const auto proof = certify(Tx(db), s, base, w);
+    refuses([&] { activate(db, other, base, proof, w); }, "group substitution accepted");
+    auto fence = activate(db, s, base, proof, w);
+    Seal latest{};
+    {
+        Tx old(db);
+        latest = std::async(std::launch::async, [&] {
+            Work cost;
+            return edit(db, s, base, 65, 2, cost, fence);
+        }).get();
+        verify_all(old, s, base, w);
+    }
+    {
+        Tx fresh(db);
+        expect_state(fresh, s, latest, 64, 1);
+        expect_state(fresh, s, latest, 65, 2);
+        expect_state(fresh, s, latest, 66, 0);
+        refuses([&] { pin(fresh, other, latest, w); }, "different grouping approved");
+    }
+    Tx broken(db, true);
+    const auto key = s.key(2, 0, 0, 16);
+    const auto prior = broken.get(key);
+    Bytes corrupt(prior.data, prior.data + prior.size);
+    corrupt[1] ^= 1;
+    broken.put(key, corrupt, MDBX_UPSERT);
+    refuses([&] { expect_state(broken, s, latest, 65, 2); }, "sibling not authenticated");
 }
 
 void controls() {
@@ -727,7 +797,7 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
     for(Id count : {Id{128}, Id{5000}, n}) for(bool local : {false, true}) {
         if(count == n && !local) continue;
         const auto ids = sample(n, count, local);
-        if(s.fanout == s.capacity && count != n) {
+        if((s.fanout == s.capacity || s.fanout == 4) && count != n) {
             std::ofstream trace(path / ("ids-" + std::to_string(count) + (local ? "-local" : "-spread")));
             for(auto id : ids) trace << id << '\n';
             trace.flush();
@@ -803,20 +873,30 @@ int main(int argc, char** argv) try {
     if(argc == 2 && std::string(argv[1]) == "controls") {
         controls();
         pinned_retirement();
+        grouped_controls();
         return 0;
     }
-    require((argc == 3 || (argc == 4 && std::string(argv[3]) == "--level-keys")) &&
+    const bool grouped = argc == 5 && std::string(argv[3]) == "--group";
+    require((argc == 3 || (argc == 4 && std::string(argv[3]) == "--level-keys") || grouped) &&
             (std::string(argv[1]) == "1m" || std::string(argv[1]) == "smoke"),
-            "usage: compact_generation_probe controls | {smoke|1m} NEW_OUTPUT_DIR [--level-keys]");
+            "usage: compact_generation_probe {smoke|1m} NEW_OUTPUT_DIR [--level-keys | --group 1|2|4|8|64]");
+    Id group = 1;
+    if(grouped) {
+        group = 0;
+        for(Id g : {1, 2, 4, 8, 64}) if(std::to_string(g) == argv[4]) group = g;
+        require(group, "invalid group");
+    }
     const auto path = std::filesystem::path(argv[2]);
     require(std::filesystem::create_directory(path), "output directory must be new");
     std::ofstream out(path / "measurements.csv");
     out << "population,fanout,op,n,layers,local,batch,repeat,metadata,payload,reads,writes,"
            "write_bytes,ms,file_bytes,writer_ms,checksum\n";
     const Id capacity = std::string(argv[1]) == "1m" ? maximum : 8193;
-    for(Id fan : {capacity, Id{8}, Id{32}, Id{128}, Id{512}}) {
-        std::cout << "fanout " << fan << std::endl;
+    const Trace fans = grouped ? Trace{4, 8} : Trace{capacity, 8, 32, 128, 512};
+    for(Id fan : fans) {
+        std::cout << "fanout " << fan << ", group " << group << std::endl;
         Shape s{capacity, fan};
+        s.group = group;
         if(argc == 4) s.layout = 1;
         bench(path, s, out);
     }
