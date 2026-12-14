@@ -117,3 +117,24 @@ Artifacts:
 Next: run the already prepared Faiss ResidualQuantizer 32/48-byte capacity
 gate, then compare the resulting finalist against faithful RSLM and INT8 in a
 native end-to-end cascade.
+
+## 2026-12-14 — internal routed byte-LUT extraction
+
+The bounded library candidate on the model-bound THQ4 base
+[`a7027868`](https://github.com/LimiNode/agent-memory-cpp/commit/a7027868da9e5a9627f29a0e6975364c00f52cac)
+ports the [FastScan v3 byte-LUT kernel](../../tools/agent-memory-bench/thq_fastscan_v3_benchmark.cpp)
+for the 384-dimensional profile. The same 96-byte ordinal row is compatible
+with the existing threshold/transform identity; the four-lane binary32 sum
+is a different numerical policy from the coordinate-order binary64 scorer.
+Scoring borrows doc-major rows in route order without repacking. Preparation
+charges a separate 98,304-byte LUT allowance, and scoring counts repeated
+views against the input byte budget. The generation reader still owns code
+provenance and the caller owns top-128 selection.
+
+The synthetic control compares all 5,000 scores bit-for-bit with an
+independently computed clamped-interval oracle using the historical
+accumulation order. It also checks ordered top-128 with ties across the
+cutoff and rejects a different transform, malformed final row, insufficient
+LUT/input allowances and overflowing costs. This is native kernel parity
+only. It does not rerun historical timing or qrels, restore R4 routing,
+prove persisted layout performance or activate the kernel in Product Search.
