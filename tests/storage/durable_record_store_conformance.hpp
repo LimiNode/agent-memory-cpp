@@ -12,6 +12,121 @@
 
 namespace agent_memory::test {
 
+// Independent Audit B CODE-202 oracle. These exact fixture costs intentionally
+// do not come from the production accounting helper.
+template <typename Run>
+void check_record_charge_conformance(Run&& run) {
+    using Read = RecordReadStatus;
+    using Write = RecordMutationStatus;
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    const ScopeId scope{"s"};
+    const RecordStreamId existing{scope, "t"}, added{scope, "n"}, guard_only{scope, "g"}, overflow{scope, "o"};
+    const auto make_record = [](const RecordStreamId& stream, std::uint64_t sequence,
+        const std::optional<QualifiedRecordDigest>& predecessor = std::nullopt) {
+        ByteBuffer bytes{0};
+        auto digest = digest_record_payload({"p", 1}, {bytes.data(), bytes.size()});
+        return RecordEnvelope{{stream, sequence}, std::move(digest), std::move(bytes), predecessor};
+    };
+    const auto first_row = make_record(existing, 1);
+    const RecordBatch first{{scope, "b"}, {{existing, 1, {}}}, {first_row}};
+    // First batch: 150 envelope + 134 receipt (42 base + 50 head + 42 ref)
+    // + 1 batch key + 34 new stream = 319 bytes.
+    constexpr std::size_t first_bytes = 319;
+    constexpr std::size_t first_receipt_bytes = 134;
+    const auto second_row = make_record(existing, 2, first_row.content_digest);
+    const RecordBatch second{{scope, "c"}, {{existing, 2, first_row.content_digest},
+        {added, 1, {}}, {guard_only, 1, {}}}, {second_row, make_record(added, 1),
+        make_record(existing, 3, second_row.content_digest)}};
+    // Second batch: (199 + 150 + 199) envelopes + 367 receipt
+    // (42 base + 99 existing head + 50 new head + 50 guard + 126 refs)
+    // + 1 batch key + 34 for the one new written stream = 950 bytes.
+    constexpr std::size_t second_bytes = 950;
+    constexpr std::size_t second_receipt_bytes = 367;
+    const RecordBatch extra{{scope, "d"}, {{overflow, 1, {}}}, {make_record(overflow, 1)}};
+
+    const auto verify = [&](const IDurableRecordStore& store, const RecordBatch& batch,
+        bool present, std::uint64_t ordinal, std::size_t receipt_bytes) {
+        const auto commit = store.lookup_commit(batch.id);
+        require(commit.status == (present ? Read::Found : Read::NotFound) &&
+            (present ? commit.commit && commit.commit->publication_ordinal == ordinal : !commit.commit),
+            "logical charge: unexpected receipt or publication ordinal");
+        for (const auto& member : batch.appends) {
+            const auto row = store.read_exact(member.ref);
+            require(row.status == (present ? Read::Found : Read::NotFound) &&
+                (present ? row.record && row.record->envelope.content_digest == member.content_digest : !row.record),
+                "logical charge: unexpected row");
+        }
+        if (present) {
+            RecordReadLimits output;
+            output.max_output_bytes = receipt_bytes - 1;
+            const auto refused = store.lookup_commit(batch.id, output);
+            require(refused.status == Read::BudgetExhausted && !refused.commit,
+                "logical charge: one-byte-short receipt output budget accepted");
+            ++output.max_output_bytes;
+            require(store.lookup_commit(batch.id, output).status == Read::Found,
+                "logical charge: exact receipt output budget refused");
+        }
+    };
+    const auto verify_head = [&](const IDurableRecordStore& store, const RecordStreamId& stream,
+        std::uint64_t next, const std::optional<QualifiedRecordDigest>& digest = std::nullopt) {
+        const auto head = store.head(stream);
+        require(head.status == Read::Found && head.head && head.head->next_sequence == next &&
+            head.head->last_digest == digest, "logical charge: unexpected head after admission");
+    };
+    for (const bool retained : {false, true}) {
+        for (const auto limit : {std::size_t{310}, std::size_t{311}, std::size_t{318}, first_bytes}) {
+            RecordStoreOptions bounded{scope};
+            (retained ? bounded.max_retained_bytes : bounded.max_batch_bytes) = limit;
+            run(bounded, [&](const auto& with_store) {
+                const bool present = limit == first_bytes;
+                with_store([&](IDurableRecordStore& store) {
+                    require(store.append_batch(first) == (present ? Write::Committed : Write::ResourceLimit),
+                        "logical charge: first batch admission boundary mismatch");
+                });
+                with_store([&](IDurableRecordStore& store) {
+                    verify(store, first, present, 1, first_receipt_bytes);
+                    verify_head(store, existing, present ? 2 : 1,
+                        present ? std::optional<QualifiedRecordDigest>{first_row.content_digest} : std::nullopt);
+                });
+            });
+        }
+        for (const bool exact : {false, true}) {
+            RecordStoreOptions bounded{scope};
+            const auto delta = exact ? 0u : 1u;
+            if (retained) bounded.max_retained_bytes = first_bytes + second_bytes - delta;
+            else bounded.max_batch_bytes = second_bytes - delta;
+            run(bounded, [&](const auto& with_store) {
+                with_store([&](IDurableRecordStore& store) {
+                    require(store.append_batch(first) == Write::Committed, "logical charge: initial batch refused");
+                });
+                with_store([&](IDurableRecordStore& store) {
+                    require(store.append_batch(second) == (exact ? Write::Committed : Write::ResourceLimit),
+                        "logical charge: second batch admission boundary mismatch");
+                });
+                with_store([&](IDurableRecordStore& store) {
+                    require(store.append_batch(first) == Write::Conflict,
+                        "logical charge: duplicate changed status or reused quota");
+                    if (retained && exact) {
+                        require(store.append_batch(extra) == Write::ResourceLimit,
+                            "logical charge: exact retained cap did not survive admission");
+                        verify(store, extra, false, 0, 0);
+                        verify_head(store, overflow, 1);
+                    }
+                    verify(store, first, true, 1, first_receipt_bytes);
+                    verify(store, second, exact, 2, second_receipt_bytes);
+                    verify_head(store, existing, exact ? 4 : 2,
+                        exact ? second.appends.back().content_digest : first_row.content_digest);
+                    verify_head(store, added, exact ? 2 : 1,
+                        exact ? std::optional<QualifiedRecordDigest>{second.appends[1].content_digest} : std::nullopt);
+                    verify_head(store, guard_only, 1);
+                });
+            });
+        }
+    }
+}
+
 inline void check_record_store_conformance(IDurableRecordStore& store, const ScopeId& scope,
     const RecordStoreIdentity& identity) {
     using Read = RecordReadStatus;
