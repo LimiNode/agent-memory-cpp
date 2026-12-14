@@ -1,0 +1,616 @@
+// Isolated MDBX mechanism experiment. Keys, page shape and marker bytes are
+// private to this process; never open a product environment with this tool.
+#include <agent_memory/domain/ByteView.hpp>
+#include <agent_memory/domain/Sha256.hpp>
+#include <mdbx.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <limits>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+using Bytes = agent_memory::ByteBuffer;
+using View = agent_memory::ByteView;
+using Digest = std::array<std::uint8_t, 32>;
+using Id = std::uint32_t;
+using Clock = std::chrono::steady_clock;
+using Trace = std::vector<Id>;
+constexpr Id maximum = 1000001;
+constexpr Id layers = 2;
+constexpr Id ref_width = 36;
+constexpr Id widths[layers] = {96, 64};
+
+void require(bool ok, const char* message) {
+    if(!ok) throw std::runtime_error(message);
+}
+void check(int rc) {
+    if(rc != MDBX_SUCCESS) throw std::runtime_error(mdbx_strerror(rc));
+}
+double elapsed(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+View view(const Bytes& data) { return {data.data(), data.size()}; }
+void append(Bytes& out, Id x) {
+    for(int s = 24; s >= 0; s -= 8) out.push_back(static_cast<std::uint8_t>(x >> s));
+}
+Id number(const std::uint8_t* src) {
+    Id n = 0;
+    for(int i = 0; i < 4; ++i) n = (n << 8) | src[i];
+    return n;
+}
+void feed(agent_memory::Sha256Accumulator& sha, View bytes) {
+    sha.update({reinterpret_cast<const char*>(bytes.data), bytes.size});
+}
+Digest hash(const Bytes& key, View data) {
+    agent_memory::Sha256Accumulator sha;
+    feed(sha, view(key));
+    feed(sha, data);
+    return sha.finish();
+}
+struct Ref { Id epoch; Digest digest; };
+void encode(Bytes& out, const Ref& ref) {
+    append(out, ref.epoch);
+    out.insert(out.end(), ref.digest.begin(), ref.digest.end());
+}
+Ref decode(View data, Id slot, Id latest) {
+    require(slot < data.size / ref_width, "bad reference slot");
+    const auto* p = data.data + slot * ref_width;
+    Ref ref{number(p), {}};
+    require(ref.epoch && ref.epoch <= latest, "future or zero block epoch");
+    std::copy_n(p + 4, ref.digest.size(), ref.digest.begin());
+    return ref;
+}
+
+struct Shape {
+    Id capacity, fanout, incarnation = 42, profile = 17;
+    Id count(Id level) const {
+        Id n = capacity;
+        for(Id i = 0; i < level; ++i) n = (n + fanout - 1) / fanout;
+        return n;
+    }
+    Id height() const {
+        require(capacity >= 2 && capacity <= maximum && fanout >= 2 &&
+                (fanout <= 512 || fanout == capacity), "invalid shape");
+        Id level = 1;
+        while(count(level) > 1) ++level;
+        return level;
+    }
+    std::size_t width(Id layer, Id level, Id index) const {
+        require(layer < layers && level <= height() && index < count(level), "address outside shape");
+        if(level == 0) return widths[layer] + 1;
+        return ref_width * std::min(fanout, count(level - 1) - index * fanout);
+    }
+    // Generation is NOT in the immutable block identity. The physical block
+    // epoch is retained on reuse. Every edge authenticates epoch and hash.
+    Bytes key(Id epoch, Id layer, Id level, Id index) const {
+        Bytes k;
+        k.reserve(32);
+        for(Id n : {incarnation, profile, Id{1}, epoch, level ? Id{2} : Id{1}, layer, level, index})
+            append(k, n);
+        return k;
+    }
+};
+struct Seal {
+    Id generation;
+    std::array<Ref, layers> roots{};
+    Bytes encode_root(const Shape& shape) const {
+        Bytes out;
+        for(Id n : {Id{1}, shape.incarnation, shape.profile, shape.capacity, shape.fanout, generation}) append(out, n);
+        for(const auto& ref : roots) encode(out, ref);
+        return out;
+    }
+};
+const Bytes active_key{0};
+
+struct Env {
+    MDBX_env* env = nullptr;
+    explicit Env(const std::filesystem::path& dir) {
+        check(mdbx_env_create(&env));
+        try {
+            check(mdbx_env_set_geometry(env, -1, -1, 1500LL << 20, 1 << 20, -1, -1));
+            check(mdbx_env_open(env, dir.string().c_str(), MDBX_ENV_DEFAULTS, 0644));
+        } catch(...) { mdbx_env_close(env); throw; }
+    }
+    Env(const Env&) = delete;
+    ~Env() { mdbx_env_close(env); }
+};
+struct Tx {
+    MDBX_txn* txn = nullptr;
+    MDBX_dbi dbi{};
+    const Env& owner;
+    explicit Tx(Env& db, bool write = false) : owner(db) {
+        check(mdbx_txn_begin(db.env, nullptr, write ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn));
+        const auto rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
+        if(rc != MDBX_SUCCESS) { mdbx_txn_abort(txn); check(rc); }
+    }
+    Tx(const Tx&) = delete;
+    ~Tx() { if(txn) mdbx_txn_abort(txn); }
+    void commit() { check(mdbx_txn_commit(std::exchange(txn, nullptr))); }
+    View get(const Bytes& key) const {
+        const MDBX_val k{const_cast<std::uint8_t*>(key.data()), key.size()};
+        MDBX_val v{};
+        check(mdbx_get(txn, dbi, &k, &v));
+        return {static_cast<const std::uint8_t*>(v.iov_base), v.iov_len};
+    }
+    void put(const Bytes& key, const Bytes& data, MDBX_put_flags_t flags = MDBX_NOOVERWRITE) {
+        const MDBX_val k{const_cast<std::uint8_t*>(key.data()), key.size()};
+        MDBX_val v{const_cast<std::uint8_t*>(data.data()), data.size()};
+        check(mdbx_put(txn, dbi, &k, &v, flags));
+    }
+};
+
+// Bounded synthetic code oracle. State 0 is an authenticated tombstone.
+Bytes row(Id layer, Id ordinal, Id state) {
+    Bytes out(widths[layer] + 1);
+    if(!state) return out;
+    out.front() = 1;
+    Id bits = (layer + 1) * 0x9e3779b9u ^ ordinal ^ (state << 26);
+    for(std::size_t i = 1; i < out.size(); ++i) {
+        bits = bits * 1664525u + 1013904223u;
+        out[i] = static_cast<std::uint8_t>(bits >> 24);
+    }
+    return out;
+}
+struct Work {
+    std::uint64_t metadata = 0, payload = 0, reads = 0, writes = 0, bytes_written = 0;
+    std::uint64_t remaining = std::numeric_limits<std::uint64_t>::max();
+    void read(bool meta, std::size_t amount) {
+        require(amount <= remaining, "byte budget");
+        remaining -= amount;
+        ++reads;
+        (meta ? metadata : payload) += amount;
+    }
+    void write(Tx& tx, const Bytes& key, const Bytes& data, MDBX_put_flags_t flags = MDBX_NOOVERWRITE) {
+        tx.put(key, data, flags);
+        ++writes;
+        bytes_written += key.size() + data.size();
+    }
+};
+bool equal(View actual, const Bytes& expected) {
+    return actual.size == expected.size() && std::equal(expected.begin(), expected.end(), actual.data);
+}
+void pin(const Tx& tx, const Shape& s, const Seal& approved, Work& w) {
+    const auto stored = tx.get(active_key);
+    const auto expected = approved.encode_root(s);
+    w.read(true, stored.size);
+    require(equal(stored, expected), "selector does not match independent approval");
+}
+View verified(const Tx& tx, const Shape& s, Id layer, Id level, Id slot, const Ref& ref, Work& w) {
+    const auto k = s.key(ref.epoch, layer, level, slot);
+    const auto value = tx.get(k);
+    require(value.size == s.width(layer, level, slot), "bad page width");
+    w.read(level != 0, value.size);
+    require(hash(k, value) == ref.digest, "block digest mismatch");
+    return value;
+}
+
+// Sorted requests share verified ancestors without an unbounded page cache.
+// The visitor queues recursion by range, not by declared byte lengths.
+using It = Trace::const_iterator;
+template<class Visit>
+void walk(const Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
+          It first, It end, Work& w, const Visit& visit) {
+    const auto value = verified(tx, s, layer, level, index, ref, w);
+    if(!level) {
+        require(end - first == 1 && *first == index && value.data[0] <= 1, "invalid leaf");
+        visit(layer, index, value);
+        return;
+    }
+    Id span = 1;
+    for(Id i = 1; i < level; ++i) span *= s.fanout;
+    while(first != end) {
+        const Id child = *first / span;
+        const auto limit = (child + 1) * span;
+        const auto next = span == 1 ? first + 1 : std::lower_bound(first, end, limit);
+        walk(tx, s, layer, level - 1, child, decode(value, child % s.fanout, ref.epoch),
+             first, next, w, visit);
+        first = next;
+    }
+}
+
+template<class Visit>
+void query(const Tx& tx, const Shape& s, const Seal& root, const Trace& trace,
+           Id layer_count, bool batch, Work& w, const Visit& visit) {
+    const auto depth = s.height();
+    require(layer_count && layer_count <= layers && !trace.empty() && trace.size() <= s.capacity &&
+            trace.back() < s.capacity &&
+            std::adjacent_find(trace.begin(), trace.end(), std::greater_equal<Id>{}) == trace.end(), "bad trace");
+    pin(tx, s, root, w);
+    for(Id l = 0; l < layer_count; ++l) {
+        if(batch) walk(tx, s, l, depth, 0, root.roots[l], trace.begin(), trace.end(), w, visit);
+        else for(auto it = trace.begin(); it != trace.end(); ++it)
+            walk(tx, s, l, depth, 0, root.roots[l], it, it + 1, w, visit);
+    }
+}
+
+MDBX_stat stats(const Tx& tx) {
+    MDBX_stat result{};
+    check(mdbx_dbi_stat(tx.txn, tx.dbi, &result, sizeof(result)));
+    return result;
+}
+struct Stage {
+    Seal root{1};
+    Work write;
+    double longest_writer_ms = 0;
+};
+Stage stage(Env& db, const Shape& s) {
+    Stage staged;
+    const auto depth = s.height();
+    for(Id l = 0; l < layers; ++l) {
+        std::vector<Ref> children;
+        for(Id level = 0; level <= depth; ++level) {
+            std::vector<Ref> next;
+            const auto count = s.count(level);
+            next.reserve(count);
+            for(Id start = 0; start < count; start += 8192) {
+                const auto t = Clock::now();
+                Tx tx(db, true);
+                for(Id i = start; i < std::min(start + 8192, count); ++i) {
+                    const auto key = s.key(1, l, level, i);
+                    Bytes data;
+                    if(level == 0) data = row(l, i, i + 1 < s.capacity ? 1 : 0);
+                    else {
+                        data.reserve(s.width(l, level, i));
+                        for(Id j = i * s.fanout; j < std::min((i + 1) * s.fanout, s.count(level - 1)); ++j)
+                            encode(data, children.at(j));
+                    }
+                    staged.write.write(tx, key, data);
+                    next.push_back({1, hash(key, view(data))});
+                }
+                tx.commit();
+                staged.longest_writer_ms = std::max(staged.longest_writer_ms, elapsed(t));
+            }
+            children = std::move(next);
+        }
+        staged.root.roots[l] = children.at(0);
+    }
+    return staged;
+}
+
+// Operation-local only: this observation cannot cross close/reopen.
+struct Certification {
+    const Env* owner;
+    std::uint64_t modified;
+    Bytes approved;
+};
+
+Certification certify(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
+    std::uint64_t expected = 0;
+    for(Id level = 0; level <= s.height(); ++level) expected += layers * s.count(level);
+    const auto stat = stats(tx);
+    // Dedicated, initially empty DBI. Exact independent enumeration plus
+    // cardinality excludes both surplus keys and same-count substitution.
+    require(root.generation == 1 && stat.ms_entries == expected, "incomplete or extra stage");
+    Trace all(s.capacity);
+    std::iota(all.begin(), all.end(), 0);
+    for(Id l = 0; l < layers; ++l) {
+        walk(tx, s, l, s.height(), 0, root.roots[l], all.begin(), all.end(), w,
+             [&](Id layer, Id ordinal, View data) {
+            require(equal(data, row(layer, ordinal, ordinal + 1 < s.capacity ? 1 : 0)), "wrong build population");
+        });
+    }
+    return {&tx.owner, stat.ms_mod_txnid, root.encode_root(s)};
+}
+
+// The only write in a newly opened transaction. A DBI modification stamp
+// alone is neither a generation identity nor evidence about uncommitted puts.
+std::uint64_t activate(Env& db, const Shape& s, const Seal& root,
+                       const Certification& proof, Work& w, bool commit = true) {
+    Tx writer(db, true);
+    require(proof.owner == &db && proof.modified && stats(writer).ms_mod_txnid == proof.modified &&
+            proof.approved == root.encode_root(s), "stage changed after verification");
+    const auto id = mdbx_txn_id(writer.txn);
+    w.write(writer, active_key, proof.approved);
+    if(commit) writer.commit();
+    return id;
+}
+
+Ref revise(Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
+           Id ordinal, Id state, Id epoch, Work& w) {
+    const auto value = verified(tx, s, layer, level, index, ref, w);
+    Bytes next;
+    if(!level) {
+        next = row(layer, ordinal, state);
+    } else {
+        Id child = ordinal;
+        for(Id i = 1; i < level; ++i) child /= s.fanout;
+        const auto slot = child % s.fanout;
+        const auto prior = decode(value, slot, ref.epoch);
+        // Detach before any nested write: write-txn values can be invalidated.
+        next.assign(value.data, value.data + value.size);
+        const auto replacement = revise(tx, s, layer, level - 1, child, prior, ordinal, state, epoch, w);
+        Bytes replacement_bytes;
+        encode(replacement_bytes, replacement);
+        std::copy(replacement_bytes.begin(), replacement_bytes.end(), next.begin() + slot * ref_width);
+    }
+    const auto key = s.key(epoch, layer, level, index);
+    w.write(tx, key, next);
+    return {epoch, hash(key, view(next))};
+}
+
+// Fence every committed change to this dedicated DBI, including an
+// out-of-band same-count replacement of an unvisited row.
+Seal edit(Env& db, const Shape& s, const Seal& root, Id ordinal, Id state, Work& w,
+          std::uint64_t& fence, bool commit = true) {
+    Tx tx(db, true);
+    require(fence && stats(tx).ms_mod_txnid == fence, "unaccounted write");
+    require(ordinal < s.capacity && state <= 3 && root.generation < UINT32_MAX, "invalid mutation");
+    pin(tx, s, root, w);
+    const auto depth = s.height();
+    std::uint64_t expected = 1 + std::uint64_t(root.generation - 1) * layers * (depth + 1);
+    for(Id level = 0; level <= depth; ++level) expected += layers * s.count(level);
+    require(stats(tx).ms_entries == expected, "extra or missing record before update");
+    Seal next{root.generation + 1};
+    for(Id l = 0; l < layers; ++l)
+        next.roots[l] = revise(tx, s, l, depth, 0, root.roots[l], ordinal, state, next.generation, w);
+    require(stats(tx).ms_entries == expected + layers * (depth + 1), "wrong delta size");
+    w.write(tx, active_key, next.encode_root(s), MDBX_UPSERT);
+    if(commit) {
+        const auto id = mdbx_txn_id(tx.txn);
+        tx.commit();
+        fence = id;
+    }
+    return next;
+}
+
+struct Scratch {
+    std::filesystem::path dir;
+    explicit Scratch(const std::filesystem::path& parent)
+        : dir(parent / ("mdbx-probe-" + std::to_string(Clock::now().time_since_epoch().count()))) {
+        require(std::filesystem::create_directory(dir), "fresh directory required");
+    }
+    ~Scratch() {
+        std::error_code ec;
+        for(const auto* name : {"mdbx.dat", "mdbx.lck"}) std::filesystem::remove(dir / name, ec);
+        std::filesystem::remove(dir, ec);
+    }
+};
+template<class F> void refuses(F run, const char* message) {
+    try { run(); } catch(const std::runtime_error&) { return; }
+    throw std::runtime_error(message);
+}
+void expect_state(const Tx& tx, const Shape& s, const Seal& root, Id index, Id state) {
+    Work w;
+    query(tx, s, root, Trace{index}, layers, true, w, [state](Id l, Id i, View v) {
+        require(equal(v, row(l, i, state)), "incorrect state");
+    });
+}
+
+void controls() {
+    const Shape s{67, 8};
+    Scratch sandbox(".");
+    Stage staged;
+    {
+        Env db(sandbox.dir);
+        staged = stage(db, s);
+    }
+    const auto& base = staged.root;
+    Seal last{};
+    {
+        Env db(sandbox.dir);
+        Work w;
+        refuses([&] { pin(Tx(db), s, base, w); }, "interrupted stage was visible");
+        const auto certified = certify(Tx(db), s, base, w);
+        const auto key = s.key(1, 0, 0, 2);
+        for(int variant = 0; variant < 5; ++variant) {
+            Tx tx(db, true);
+            MDBX_val k{const_cast<std::uint8_t*>(key.data()), key.size()};
+            if(variant <= 1) check(mdbx_del(tx.txn, tx.dbi, &k, nullptr));
+            if(variant == 1 || variant == 2) tx.put(s.key(1, 0, 0, 67), row(0, 2, 1));
+            if(variant == 3) tx.put(key, row(0, 3, 1), MDBX_UPSERT);
+            if(variant == 4) tx.put(s.key(1, 1, 1, 2), {1}, MDBX_UPSERT);
+            refuses([&] { certify(tx, s, base, w); }, "malformed staged set accepted");
+        }
+        {
+            Tx tx(db, true);
+            tx.put(key, row(0, 2, 1), MDBX_UPSERT);
+            tx.put(key, row(0, 2, 2), MDBX_UPSERT);
+            tx.put(key, row(0, 2, 1), MDBX_UPSERT);
+            tx.commit();
+        }
+        refuses([&] { activate(db, s, base, certified, w); }, "ABA stage accepted");
+        const auto fresh = certify(Tx(db), s, base, w);
+        auto forged = base;
+        forged.roots[1].digest.back() ^= 1;
+        refuses([&] { activate(db, s, forged, fresh, w); }, "unverified root accepted");
+        auto different = s;
+        different.profile++;
+        refuses([&] { activate(db, different, base, fresh, w); }, "different profile accepted");
+        activate(db, s, base, fresh, w, false);
+        refuses([&] { pin(Tx(db), s, base, w); }, "aborted activation visible");
+        auto fence = activate(db, s, base, fresh, w);
+        edit(db, s, base, 2, 2, w, fence, false);
+        {
+            Tx old(db);
+            expect_state(old, s, base, 2, 1);
+            last = std::async(std::launch::async, [&db, &s, &base, &fence] {
+                Work counts;
+                return edit(db, s, base, 2, 2, counts, fence);
+            }).get();
+            expect_state(old, s, base, 2, 1);
+        }
+        refuses([&] { edit(db, s, base, 2, 1, w, fence); }, "stale writer accepted");
+        expect_state(Tx(db), s, last, 2, 2);
+        for(Id state : {0, 1}) {
+            last = edit(db, s, last, 2, state, w, fence);
+            expect_state(Tx(db), s, last, 2, state);
+        }
+        {
+            Tx tx(db, true);
+            tx.put(s.key(1, 0, 0, 60), row(0, 60, 2), MDBX_UPSERT);
+            tx.commit();
+        }
+        refuses([&] { edit(db, s, last, 2, 2, w, fence); }, "foreign write ignored");
+        refuses([&] { expect_state(Tx(db), s, last, 60, 1); }, "unrelated replacement accepted");
+    }
+    {
+        Env db(sandbox.dir);
+        Work exact;
+        const Trace trace{0, 2, 65, 66};
+        const auto sink = [](Id, Id, View) {};
+        auto read = [&](const Tx& tx, Work& w) { query(tx, s, last, trace, layers, true, w, sink); };
+        read(Tx(db), exact);
+        Work short_budget;
+        short_budget.remaining = exact.metadata + exact.payload - 1;
+        refuses([&] { read(Tx(db), short_budget); }, "short budget accepted");
+        Work right;
+        right.remaining = exact.metadata + exact.payload;
+        read(Tx(db), right);
+        require(!right.remaining, "wrong budget");
+        for(const auto& key : {s.key(1, 0, 0, 65), s.key(4, 0, 1, 0), s.key(4, 1, 0, 2), active_key}) {
+            Tx tx(db, true);
+            auto v = tx.get(key);
+            Bytes corrupt(v.data, v.data + v.size);
+            corrupt.back() ^= 1;
+            tx.put(key, corrupt, MDBX_UPSERT);
+            refuses([&] { read(tx, exact); }, "corrupt proof accepted");
+        }
+        auto foreign = s;
+        foreign.incarnation++;
+        refuses([&] { pin(Tx(db), foreign, last, exact); }, "different incarnation");
+        auto stale = last;
+        stale.roots[1] = base.roots[1];
+        refuses([&] { pin(Tx(db), s, stale, exact); }, "mixed generation approved");
+    }
+}
+
+Trace sample(Id population, Id n, bool local) {
+    Trace ids(n);
+    if(local) std::iota(ids.begin(), ids.end(), (population - n) / 2);
+    else {
+        // Reproducible, one sample per stratum. No corpus-sized scratch.
+        std::mt19937 rng(714);
+        for(Id i = 0; i < n; ++i) {
+            const auto lo = std::uint64_t(i) * population / n;
+            const auto hi = std::uint64_t(i + 1) * population / n;
+            ids[i] = static_cast<Id>(lo + rng() % (hi - lo));
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+void emit(std::ostream& out, const Shape& s, const char* operation, Id n, Id layer_count,
+          bool local, bool batch, Id repeat, const Work& w, double ms, std::uint64_t size,
+          double max_writer, std::uint64_t checksum) {
+    out << s.capacity - 1 << ',' << s.fanout << ',' << operation << ',' << n << ',' << layer_count
+        << ',' << local << ',' << batch << ',' << repeat << ',' << w.metadata << ',' << w.payload
+        << ',' << w.reads << ',' << w.writes << ',' << w.bytes_written << ',' << ms << ',' << size
+        << ',' << max_writer << ',' << checksum << '\n';
+    out.flush();
+    require(out.good(), "report write failed");
+}
+
+void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out) {
+    Scratch scratch(path);
+    const auto size = [&] { return std::filesystem::file_size(scratch.dir / "mdbx.dat"); };
+    auto start = Clock::now();
+    Stage staged;
+    {
+        Env db(scratch.dir);
+        staged = stage(db, s);
+    }
+    const auto built = elapsed(start);
+    emit(out, s, "stage", s.capacity, layers, false, true, 0, staged.write, built,
+         size(), staged.longest_writer_ms, 0);
+    Env db(scratch.dir);
+    // Compare the same strict build certification under writer and reader;
+    // abort the first activation so the second sees identical rows.
+    Work in_writer;
+    start = Clock::now();
+    {
+        Tx tx(db, true);
+        const auto verified_stage = certify(tx, s, staged.root, in_writer);
+        in_writer.write(tx, active_key, verified_stage.approved);
+    }
+    auto duration = elapsed(start);
+    emit(out, s, "writer_rollback", s.capacity, layers, false, true, 0, in_writer, duration, size(), duration, 0);
+    Work phased;
+    start = Clock::now();
+    const auto witness = certify(Tx(db), s, staged.root, phased);
+    duration = elapsed(start);
+    emit(out, s, "certify", s.capacity, layers, false, true, 0, phased, duration, size(), 0, 0);
+    start = Clock::now();
+    Work published;
+    auto fence = activate(db, s, staged.root, witness, published);
+    duration = elapsed(start);
+    emit(out, s, "activate", s.capacity, layers, false, true, 0, published, duration, size(), duration, 0);
+
+    const Id n = s.capacity - 1;
+    for(Id count : {Id{128}, Id{5000}, n}) for(bool local : {false, true}) {
+        if(count == n && !local) continue;
+        const auto ids = sample(n, count, local);
+        if(s.fanout == s.capacity && count != n) {
+            std::ofstream trace(path / ("ids-" + std::to_string(count) + (local ? "-local" : "-spread")));
+            for(auto id : ids) trace << id << '\n';
+            trace.flush();
+            require(trace.good(), "trace write failed");
+        }
+        for(Id used : {1, 2}) {
+            std::uint64_t oracle = 0;
+            for(Id l = 0; l < used; ++l) for(auto i : ids) oracle += row(l, i, 1).back();
+            for(bool batch : {true, false}) {
+                // No 36-MB rehash per row: that arm has no inclusion proof.
+                if(!batch && (count == n || s.fanout == s.capacity)) continue;
+                for(Id r = 0; r <= (count == n ? 1u : 4u); ++r) {
+                    Work w;
+                    std::uint64_t sum = 0;
+                    start = Clock::now();
+                    query(Tx(db), s, staged.root, ids, used, batch, w,
+                          [&sum](Id, Id, View data) { sum += data.data[data.size - 1]; });
+                    duration = elapsed(start);
+                    require(oracle == sum, "readback mismatch");
+                    emit(out, s, "read", count, used, local, batch, r, w, duration, size(), 0, sum);
+                }
+            }
+        }
+    }
+
+    auto root = staged.root;
+    for(Id state : {1, 2, 0}) {
+        Work work;
+        start = Clock::now();
+        root = edit(db, s, root, n, state, work, fence);
+        duration = elapsed(start);
+        expect_state(Tx(db), s, root, n, state);
+        const auto visible = elapsed(start);
+        emit(out, s, state == 1 ? "insert" : state == 2 ? "replace" : "delete",
+             1, layers, false, true, 0, work, visible, size(), duration, 0);
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    if(argc == 2 && std::string(argv[1]) == "controls") {
+        controls();
+        return 0;
+    }
+    require(argc == 3 && (std::string(argv[1]) == "1m" || std::string(argv[1]) == "smoke"),
+            "usage: compact_generation_probe controls | {smoke|1m} NEW_OUTPUT_DIR");
+    const auto path = std::filesystem::path(argv[2]);
+    require(std::filesystem::create_directory(path), "output directory must be new");
+    std::ofstream out(path / "measurements.csv");
+    out << "population,fanout,op,n,layers,local,batch,repeat,metadata,payload,reads,writes,"
+           "write_bytes,ms,file_bytes,writer_ms,checksum\n";
+    const Id capacity = std::string(argv[1]) == "1m" ? maximum : 8193;
+    for(Id fan : {capacity, Id{8}, Id{32}, Id{128}, Id{512}}) {
+        std::cout << "fanout " << fan << std::endl;
+        bench(path, Shape{capacity, fan}, out);
+    }
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

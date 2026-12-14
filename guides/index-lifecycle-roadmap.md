@@ -35,6 +35,14 @@ for a request and never mix postings or vectors from different generations.
 - compaction and rebuild use bounded batches and resumable checkpoints, never
   one unbounded write transaction.
 
+For compact storage, separate immutable block identity from generation
+membership. The [directory experiment](experiments/compact-authenticated-pages.md)
+tests phased certification and path copying. An approved selector must
+cover the complete build and every committed delta; neither a count nor
+the current database transaction ID authenticates a population. This is
+a research choice, not a persisted format or a relaxation of the exact
+generation, canonical or artifact contracts.
+
 ## Required checks before implementation
 
 1. reopen after publish and after an interrupted build;
