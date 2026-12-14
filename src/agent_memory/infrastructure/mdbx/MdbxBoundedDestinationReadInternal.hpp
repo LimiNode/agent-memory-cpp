@@ -32,7 +32,20 @@ struct DestinationReadBudget final {
     }
 };
 
-/// Borrow only inside the supplied transaction. Size-check before owning decode.
+/// A point reader may only borrow bytes from its own active read snapshot.
+inline const MDBX_env* require_destination_snapshot(const mdbxc::Transaction& transaction,
+    const MdbxStorageContext& context) {
+    auto* handle = transaction.handle();
+    const auto* env = context.connection()->env_handle();
+    if(!handle || !env || mdbx_txn_env(handle) != env)
+        throw std::invalid_argument("destination read requires the local MDBX environment");
+    const auto flags = mdbx_txn_flags(handle);
+    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0)
+        throw std::invalid_argument("destination read requires an active read-only snapshot");
+    return env;
+}
+
+/// Borrow only inside a verified transaction. Size-check before owning decode.
 inline std::optional<std::string_view> bounded_destination_value(
     const mdbxc::Transaction& transaction, const std::string& table,
     std::string_view key, std::size_t max_value_bytes, DestinationReadBudget& remaining,

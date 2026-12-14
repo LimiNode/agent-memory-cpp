@@ -61,7 +61,8 @@ namespace agent_memory {
         ) const;
 
         /// Reads an exact projection revision without enumerating other revisions.
-        /// Refuses to decode a serialized record exceeding the supplied byte ceiling.
+        /// Requires an active read-only snapshot from this store's environment.
+        /// Checks the mapped record size before decoding into an owning projection.
         [[nodiscard]] std::optional<SearchProjection> find_revision_in_transaction(
             const ScopeId&, KnowledgeUnitId, ProjectionKind, std::uint64_t projection_revision,
             const mdbxc::Transaction&, std::size_t max_payload_bytes) const;

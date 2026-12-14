@@ -496,6 +496,7 @@ std::optional<KnowledgeUnitEnvelope> mdbx_detail::BoundedDestinationReadAccess::
     DestinationReadBudget& remaining) {
     if(id.empty()) return std::nullopt;
     const auto& impl = *store.m_impl;
+    require_destination_snapshot(txn, *impl.context);
     const auto find = [&](std::string_view suffix, std::string_view key, std::size_t cap) {
         const bool numeric = suffix == "ku_typed_v1" || suffix == "ku_typed_v1_used";
         return bounded_destination_value(txn, table_name(impl.prefix, suffix), key, cap, remaining,

@@ -633,6 +633,7 @@ DerivedPublicationReadResult mdbx_detail::BoundedDestinationReadAccess::publicat
     const mdbxc::Transaction& txn, DestinationReadBudget& remaining) {
     if(scope.empty() || id.empty() || scope.value().size() > kMaxScopeBytes || id.size() > kMaxPublicationIdBytes)
         throw std::invalid_argument("invalid bounded publication identity");
+    require_destination_snapshot(txn, *store.m_impl->context);
     const auto name = table_name(store.m_impl->table_prefix);
     const auto body = bounded_destination_value(txn, name, field_key(id, 'b'), 128U * 1024U, remaining);
     const auto manifest = bounded_destination_value(txn, name, field_key(id, 'm'), 128U * 1024U, remaining);

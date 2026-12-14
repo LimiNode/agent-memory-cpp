@@ -369,6 +369,7 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect_with_source_budge
     catch (const std::invalid_argument&) { return {}; }
     return {historical ? EpisodeReadStatus::Historical : EpisodeReadStatus::Current, std::move(hit)};
 } catch (const std::runtime_error&) { return {}; }
+catch (const std::invalid_argument&) { return {}; }
 
 ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const IConversationHistory& history,
     const ConversationStoreAccess& access, const std::vector<KnowledgeUnitId>& candidates, std::string_view query) const {

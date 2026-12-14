@@ -298,29 +298,25 @@ bool MdbxProjectionStore::delete_revision(
 std::optional<SearchProjection> MdbxProjectionStore::find_revision_in_transaction(
     const ScopeId& scope, KnowledgeUnitId unit, ProjectionKind kind, std::uint64_t revision,
     const mdbxc::Transaction& txn, std::size_t max_payload_bytes) const {
-    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0)
-        throw std::invalid_argument("invalid exact projection identity");
-    auto key = projection_prefix(scope, unit);
-    append_u64(key, static_cast<std::uint16_t>(kind));
-    append_u64(key, revision);
     mdbx_detail::DestinationReadBudget remaining{1, static_cast<std::size_t>(-1), max_payload_bytes};
-    const auto value = mdbx_detail::bounded_destination_value(txn, m_impl->name, key, max_payload_bytes, remaining);
-    if(!value) return std::nullopt;
-    if(value->size() > max_payload_bytes) throw std::runtime_error("projection exceeds exact read budget");
-    auto projection = deserialize(*value);
-    if(projection_key(projection) != key) throw std::runtime_error("search projection key and payload identity mismatch");
-    return projection;
+    return mdbx_detail::BoundedDestinationReadAccess::projection(*this, scope, unit, kind, revision,
+        txn, max_payload_bytes, remaining);
 }
 
 std::optional<SearchProjection> mdbx_detail::BoundedDestinationReadAccess::projection(
     const MdbxProjectionStore& store, const ScopeId& scope, KnowledgeUnitId unit,
     ProjectionKind kind, std::uint64_t revision, const mdbxc::Transaction& txn,
     std::size_t max_value_bytes, DestinationReadBudget& remaining) {
-    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0)
-        throw std::invalid_argument("invalid bounded projection identity");
+    const auto* env = require_destination_snapshot(txn, *store.m_impl->context);
+    const auto max_key_size = mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS);
+    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0 || max_key_size <= 0 ||
+        scope.value().size() > static_cast<std::size_t>(max_key_size))
+        throw std::invalid_argument("invalid exact projection identity");
     auto key = projection_prefix(scope, unit);
     append_u64(key, static_cast<std::uint16_t>(kind));
     append_u64(key, revision);
+    if(key.size() > static_cast<std::size_t>(max_key_size))
+        throw std::invalid_argument("projection key exceeds the environment limit");
     const auto value = bounded_destination_value(txn, store.m_impl->name, key, max_value_bytes, remaining);
     if(!value) return std::nullopt;
     auto result = deserialize(*value);
