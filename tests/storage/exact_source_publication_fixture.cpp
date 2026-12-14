@@ -3,6 +3,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 #include <agent_memory/domain/conversation_codec.hpp>
+#include <agent_memory/domain/Resource.hpp>
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.hpp>
 
@@ -137,6 +138,10 @@ public:
             require(store.read_direct(scope, request_.publication_id, wrong, request_.dependency_frontier).status ==
                 PublicationStatus::StoredMismatch, "reordered inputs matched");
         }
+        wrong = expected;
+        wrong.ordered_inputs.back().evidence_sha256[0] ^= 0x01;
+        require(store.read_direct(scope, request_.publication_id, wrong, request_.dependency_frontier).status ==
+            PublicationStatus::StoredMismatch, "different exact evidence bytes matched");
         auto conflicting = request_;
         ++conflicting.output_revision;
         bool conflict = false;
@@ -472,11 +477,64 @@ void runtime_episode() {
     require(observe_runtime(other, true, witness, false) == Evidence::Missing,
             "replacement namespace resolved a foreign historical source");
 }
+
+#if AGENT_MEMORY_HAS_MDBX
+// This fixture verifies shared persistence only. The source adapters, not the
+// v3 manifest store, are responsible for proving access and revision identity.
+void mixed_manifest_storage() {
+    am::ConversationImportOptions import_options;
+    import_options.store.allocation_namespace = conversation.allocation_namespace;
+    am::InMemoryConversationImportSink messages(import_options);
+    require(messages.create_conversation(access, conversation).status == am::ConversationWriteStatus::Applied,
+            "mixed fixture create conversation");
+    const auto message = messages.import_observation(access, observation("mixed"));
+    require(message.status == am::ConversationWriteStatus::Applied && message.ref,
+            "mixed fixture admit message");
+    const am::RecordStoreIdentity identity{
+        {"fixture", "journal", "mixed", "record-store", std::nullopt, am::ExternalObjectKey{"run"}},
+        {1}};
+    am::RecordStoreOptions options{scope};
+    options.identity = identity;
+    am::InMemoryDurableRecordStore runtime(options);
+    const am::RecordStreamId workflow{scope, "workflow"}, guard_only{scope, "authority"};
+    const am::RecordBatchId batch{scope, "mixed-batch"};
+    require(runtime.append_batch({batch, {{workflow, 1, {}}, {guard_only, 1, {}}},
+                {runtime_record(workflow, 1, 0x07)}}) == am::RecordMutationStatus::Committed,
+            "mixed fixture admit runtime batch");
+    const auto committed = runtime.lookup_commit(batch);
+    require(committed.status == am::RecordReadStatus::Found && committed.commit &&
+                committed.commit->expected_heads.size() == 2,
+            "mixed fixture needs verified original guards");
+    const am::RecordHistoricalFrontier anchor{identity, batch, committed.commit->publication_ordinal};
+    const auto exact_runtime = runtime_inputs(runtime, anchor);
+    const std::string source_document = "A stable build note";
+    am::ResourceRevision resource;
+    resource.resource_id = am::ResourceId{"build-note"};
+    resource.generation = 1;
+    resource.body_digest = am::ResourceBodyDigest{am::ResourceBodyDigestAlgorithm::Sha256,
+        am::sha256(source_document)};
+    am::ByteBuffer document_binding;
+    field(document_binding, scope.value());
+    field(document_binding, resource.resource_id.value());
+    field(document_binding, resource.generation);
+    const am::DerivedDirectInput exact_document{"fixture.resource-revision.sha256.v1",
+        std::move(document_binding), resource.body_digest->bytes};
+    const am::DerivedDirectEvidence evidence{"fixture.mixed-summary.v1",
+        {entry_input(messages.history(), *message.ref), exact_runtime.ordered_inputs.at(0), exact_document}};
+    PersistedEpisode mixed("mixed-three-inputs", source_document, 1, evidence);
+    require(!mixed.publish(Evidence::Denied) && mixed.publish(Evidence::Current) &&
+            mixed.publish(Evidence::Current), "mixed source refusal or exact replay failed");
+    mixed.verify_reopened();
+}
+#endif
 } // namespace
 
 int main() try {
     conversation_episode();
     runtime_episode();
+#if AGENT_MEMORY_HAS_MDBX
+    mixed_manifest_storage();
+#endif
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "exact source publication fixture: " << error.what() << '\n';
