@@ -276,6 +276,15 @@ is a HOLD; an unmeasured gate is not a pass. No retrospective selection of
 a passing subpopulation. These are engineering screens, not release
 approval or claims of independence from encoder pretraining.
 
+**Input-only amendment before any ranking**: 5 of 1406 ArguAna test
+documents referenced in test.tsv are absent. Confirmed in both the
+above BEIR revision and [MTEB mirror](https://huggingface.co/datasets/mteb/arguana/resolve/6c1bcf74b13dfd823aff056b79d4d93e702f19c7/corpus.jsonl)
+(SHA-256 c5cb4da0f464e93f19577bf4cfb18e9833c3725da12631eb53554628013b0aa9).
+Freeze all 1401 evaluable IDs and report 5 separately as incomplete
+qrels, not zero scores. The [input validator](../../tools/agent-memory-bench/r4_screen_inputs.py)
+enumerates exactly the five rejected IDs and rejects any drift. No
+full-set qualification. The original source server timed out.
+
 ## Next-wave gate
 
 Only after this ledger and the clean #410 replacement are merged should the
