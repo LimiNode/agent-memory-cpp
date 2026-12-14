@@ -2648,6 +2648,7 @@ install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
         PATTERN "SharedInt8ScoringInternal.hpp" EXCLUDE
+        PATTERN "PackedLsq32ScorerInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
