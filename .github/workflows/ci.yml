@@ -646,6 +646,12 @@ jobs:
           agent_memory_mdbx_lexical_quality_baseline_test
           agent_memory_mdbx_lexical_quality_freshness_conformance_test
           agent_memory_mdbx_lexical_quality_scope_conformance_test
+          agent_memory_selected_lexical_screen
+
+      - name: Check selected BM25 policies and negative controls
+        run: >
+          ctest --test-dir build-lexical-quality --build-config Release
+          --no-tests=error --verbose -R '^agent_memory_selected_lexical_controls$'
 
       - name: Run executable quality baseline and evaluator
         env:
