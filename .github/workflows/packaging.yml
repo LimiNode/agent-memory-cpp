@@ -183,7 +183,7 @@ jobs:
           & (Join-Path $consumerBuild 'agent_memory_mdbx_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'MDBX installed consumer failed' }
           ctest --test-dir $consumerBuild -R '^agent_memory_kb0_product_bm25_installed_consumer$' --no-tests=error --output-on-failure
-          if ($LASTEXITCODE -ne 0) { throw 'Product BM25 installed consumer failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Product BM25, Exact Dot or Hybrid installed consumer failed' }
 
           # A new process opens the same DB using only relocated public headers and libraries.
           $durableConsumer = Join-Path $consumerBuild 'agent_memory_conversation_durable_installed_consumer'
@@ -201,7 +201,7 @@ jobs:
             cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer agent_memory_kb0_product_bm25_installed_consumer --parallel
             if ($LASTEXITCODE -ne 0) { throw 'Relocated MDBX consumer build failed' }
             ctest --test-dir $relocatedBuild -R '^agent_memory_kb0_product_bm25_installed_consumer$' --no-tests=error --output-on-failure
-            if ($LASTEXITCODE -ne 0) { throw 'Relocated Product BM25 consumer failed' }
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated Product BM25, Exact Dot or Hybrid consumer failed' }
             & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
           } finally {

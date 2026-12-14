@@ -1,4 +1,5 @@
 #include <agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxPersistentLexicalIndex.hpp>
@@ -31,7 +32,18 @@ using namespace agent_memory;
 
 const ScopeId scope{"installed-bm25"};
 constexpr const char* prefix = "installed_bm25";
+constexpr const char* exact_name = "product_dot";
+constexpr const char* generation = "product-dot-1";
 const std::string markdown = "# Needle\n\nThe exact retained bytes survive reopen.\n";
+
+ExactIndexSpaceDescriptor exact_space() {
+    ExactIndexSpaceDescriptor result;
+    result.model_id = "fixture-fp32";
+    result.recipe_id = "fixture-dot";
+    result.dimensions = 2;
+    result.scope_id = scope;
+    return result;
+}
 
 class FixtureDirectory final {
 public:
@@ -81,7 +93,7 @@ MdbxPersistentLexicalIndexOptions lexical_options(
 
 MdbxKb0ProductTarget publish(const std::filesystem::path& database,
                             const std::filesystem::path& cas,
-                            StandardTokenizer& tokenizer) {
+                            StandardTokenizer& tokenizer, bool publish_dot) {
     auto context = MdbxStorageContext::open(database.string());
     auto ingest_options = options<RawMarkdownProductIngestionOptions>(context);
     ingest_options.raw_cas_root = cas;
@@ -113,6 +125,14 @@ MdbxKb0ProductTarget publish(const std::filesystem::path& database,
     MdbxPersistentLexicalIndex lexical{lexical_options(context)};
     lexical.upsert({scope, id, ProjectionKind::Original, revision.resource_id,
                     revision.generation, unit->revision, original.version, std::move(terms)});
+    if(publish_dot) {
+        MdbxExactIndexGenerationStore exact{context, exact_name, prefix};
+        const auto space = exact_space();
+        exact.begin(generation, space, 1);
+        exact.append(generation, {{id, unit->revision, {1.0F, 2.0F}}});
+        exact.complete(generation);
+        exact.activate(generation, space);
+    }
     return {id, original.version, revision, source.excerpt};
 }
 
@@ -125,7 +145,7 @@ int main(int argc, char** argv) try {
     const auto database = fixture.path / "memory.mdbx";
     const auto cas = fixture.path / "cas";
     StandardTokenizer tokenizer;
-    const auto target = publish(database, cas, tokenizer);
+    const auto target = publish(database, cas, tokenizer, !measure);
 
     // The writer's context and adapters have closed; no lexical row is
     // republished during the read.
@@ -176,7 +196,7 @@ int main(int argc, char** argv) try {
     const auto require_exact = [&target](const MdbxKb0ProductResponse& response) {
         if(response.status != MdbxKb0ProductStatus::Complete || response.hits.size() != 1 ||
            response.hits.front().unit != target.unit || response.hits.front().source_bytes != markdown) {
-            throw std::runtime_error("installed BM25 did not return the exact reopened Markdown bytes");
+            throw std::runtime_error("installed Product route did not return the exact reopened Markdown bytes");
         }
     };
     require_exact(facade.retrieve_product_bm25(query, sources, &grant));
@@ -196,9 +216,43 @@ int main(int argc, char** argv) try {
         return 0;
     }
 
-    std::cout << "installed KB0 product BM25: reopen, exact bytes and authority refusals PASS\n";
+    const MdbxExactIndexGenerationStore exact{context, exact_name, prefix};
+    const MdbxKb0ExactDotSources dot_sources{exact, units, projections, manifests, joins, catalog};
+    const MdbxKb0HybridSources hybrid_sources{lexical, exact, units, projections, manifests, joins, catalog};
+    auto dot = MdbxKb0TrustedLocalExactDotGrant{};
+    dot.authenticated_subject = grant.authenticated_subject;
+    dot.audience = grant.audience;
+    dot.table_prefix = prefix;
+    dot.index_name = exact_name;
+    dot.generation_id = generation;
+    dot.population = exact_space();
+    dot.approved_embedding = {1.0F, 0.0F};
+    dot.approved_limit = grant.approved_limit;
+    dot.valid_until = grant.valid_until;
+    dot.permits_ranking_population = true;
+    dot.permits_environment_influence = true;
+    dot.targets = grant.targets;
+
+    RetrievalQuery dot_query{"", Embedding{dot.approved_embedding}, 1, {}};
+    require_exact(facade.retrieve_product_exact_dot(dot_query, dot_sources, &dot));
+    auto hybrid_query = dot_query;
+    hybrid_query.text = query.text;
+    auto hybrid = MdbxKb0TrustedLocalHybridGrant{grant, dot, MdbxKb0HybridFusion::ReciprocalRank60};
+    require_exact(facade.retrieve_product_hybrid(hybrid_query, hybrid_sources, &hybrid));
+
+    const auto require_denied = [](const MdbxKb0ProductResponse& response) {
+        if(response.status != MdbxKb0ProductStatus::AuthorityUnavailable || !response.hits.empty()) {
+            throw std::runtime_error("installed Product route accepted a query or composition without its grant");
+        }
+    };
+    dot_query.embedding->values[0] = 2.0F;
+    require_denied(facade.retrieve_product_exact_dot(dot_query, dot_sources, &dot));
+    hybrid.approved_fusion = MdbxKb0HybridFusion::Unspecified;
+    require_denied(facade.retrieve_product_hybrid(hybrid_query, hybrid_sources, &hybrid));
+
+    std::cout << "installed KB0 Product BM25, Exact Dot and Hybrid: reopen, exact bytes and authority refusals PASS\n";
     return 0;
 } catch(const std::exception& error) {
-    std::cerr << "installed KB0 product BM25: " << error.what() << '\n';
+    std::cerr << "installed KB0 Product Search: " << error.what() << '\n';
     return 1;
 }
