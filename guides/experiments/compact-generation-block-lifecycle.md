@@ -42,3 +42,22 @@ source bindings, membership validation and the shared code row geometry
 must be checked by the next builder/reader slice before serving any hits.
 The profile digest does not prove that the typed source rows are current.
 Crash/process testing and actual composed DBI capacity remain separate gates.
+
+## Capacity and reclamation boundary
+
+This experiment does not add a DBI to the default or to the admitted
+shared-context profiles in [the DBI manifest](../dbi-manifest.yaml). Keys are
+bytewise ordered and 14 bytes (`family` and big-endian ordinals); the active
+selector uses a distinct key. The prototype coexists with existing DBIs only
+when the host provisions the additional slot. For example, adding one compact
+namespace to the expanded numeric profile changes the use from 89 to 90;
+its configured 105 slots would then leave 15, below the required reserve of
+16. The resulting 106-slot minimum applies to that hypothetical composition
+only, not to the library default and not as evidence of actual cohabitation.
+
+No reclamation is implemented. A production policy must distinguish abandoned
+staging from previously selected generations, fence writes and check the
+retention/reader requirements before deleting either. A newer active selector
+is not, on its own, permission to delete caller-retained snapshots or unique
+rebuild evidence. Profile admission needs a separate real DBI census and
+cross-process replacement/recovery test with the owning storage components.
