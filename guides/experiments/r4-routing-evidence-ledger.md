@@ -314,3 +314,28 @@ selection, representative prefix then ascending remaining ordinal,
 un-normalized FP32 K16 prefix mean and three per-seed streams. Evaluate
 on 8-bit addresses and retain a separate 16-bit layout builder smoke test.
 This is not the lost German training split or the missing layout.
+
+### Incremental screen, before mutation results
+
+Read the first 6,505 ArguAna documents as the immutable initial snapshot;
+ingest the remaining 2,169 rows in order. Interleave one replacement per
+four insertions and one tombstone per eight. For replacements use a
+deterministic normalized interpolation with the arriving document and
+update that unit's source identity. These operations are **synthetic**;
+there is no relevance assumption for changed text. Use fixed query
+positions 0..63, suppress self, and compare against a fresh exhaustive
+teacher for each live population. No tuning on this subset.
+
+Keep the separately trained prefix models, thresholds, codebooks and
+space frozen. Compare immediate flat delta, dirty-cell rebuild, bounded
+reservoir, IVF mean movement with unchanged assignments and a small
+split/merge/reassignment control. Flush after 256 events; a failed write
+must not reserve a visible ordinal or partially publish a replacement.
+Preserve the previous generation until a complete replacement is ready;
+separate base, newest revision and tombstone. Deleted representatives
+must neither contribute to mean-K16 nor enter FF32 scoring. A drift
+comparison at the end rebuilds routing from the full live population
+while preserving independently encoded document bytes. Distinguish cold
+flat lookup from the cut-over experiment. Measure model assignment, event
+commit, visibility, touched rows, maintenance, concurrency and recovery
+separately. This is a private lifecycle reference, not a new AM format.
