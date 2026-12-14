@@ -68,12 +68,15 @@ and this consumer. ADELIA must be a separate clean checkout at
 and its installed dependency prefixes; the fixture creates all writable files
 in isolated temporary directories.
 
-The pinned ADELIA repository is private. Local authenticated source access is
-not proof that Agent Memory's Actions token can read it. Hosted packaging
-reports D1 **NOT RUN** unless the owner configures the read-only
-`AGENT_MEMORY_ADELIA_READ_TOKEN` secret and enables repository variable
-`AGENT_MEMORY_ADELIA_D1_CI_ENABLED=true`. Normal MDBX packaging success does
-not qualify this consumer when that opt-in is absent.
+The pinned ADELIA repository is private. Agent Memory's public Packaging
+workflow neither checks out ADELIA nor accepts a token for it; it reports the
+cross-repository D1 consumer as **NOT RUN**. Normal MDBX packaging success
+does not qualify this consumer. Hosted qualification belongs in trusted,
+private ADELIA-owned CI using a reviewed, exact published Agent Memory SHA and
+a clean ADELIA pin. Do not execute unreviewed PR code with private sources or
+publish private source/build artifacts from that workflow. Record both actual
+source SHAs, installed-package provenance, and test results. Until that lane
+runs, record the local fixture separately from hosted D1.
 
 ```sh
 cmake -S tools/adelia-d1-record-adapter -B /path/to/build \

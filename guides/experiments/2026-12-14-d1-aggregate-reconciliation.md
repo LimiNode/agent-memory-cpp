@@ -57,10 +57,10 @@ relocated installed package and clean published ADELIA source
 process termination/reopen. This is the D1 storage facade, not an actual
 `BoundedWorkflowSession` restart or a session writer fence.
 
-The packaging workflow supports this same strict C++17 installed consumer
-against that pinned ADELIA checkout and a relocated Agent Memory prefix.
-Hosted results must be tied to the published candidate HEAD; local results
-are not hosted acceptance. Additional platform results and negative-control
+The standalone CMake consumer is reproducible with that pinned private ADELIA
+checkout and a physically relocated installed Agent Memory prefix. Hosted
+results must be tied to the actual published source pins; local results are
+not hosted acceptance. Additional platform results and negative-control
 outcomes are recorded with the candidate when completed.
 
 The tested implementation is `b9c4cc5ebd02a181c3515a1af22be386155e941a`
@@ -96,17 +96,26 @@ The default repository token cannot read a different private repository.
 Earlier use of "public ADELIA" for this pin was incorrect; no publicly
 reproducible or hosted D1 qualification is claimed.
 
-The cross-repository consumer is explicitly opt-in. The owner must supply
-`AGENT_MEMORY_ADELIA_READ_TOKEN`, limited to reading ADELIA, and set repository
-variable `AGENT_MEMORY_ADELIA_D1_CI_ENABLED=true`. Credentials are not persisted,
-and the local account token is not copied into CI. Without opt-in, the job
-summary reports **NOT RUN**; a green ordinary MDBX packaging job is not D1
-acceptance. When enabled, checkout/build/test errors fail the job. No token,
-repository permission, secret or opt-in variable was created by this change.
+Core CI and ordinary Packaging on `49de0b26` passed (runs
+[49165828401](https://github.com/LimiNode/agent-memory-cpp/actions/runs/49165828401)
+and [49165828424](https://github.com/LimiNode/agent-memory-cpp/actions/runs/49165828424));
+the cross-repository lane was **NOT RUN**. The previous optional private
+checkout is removed from public Packaging: leaving credentials unpersisted
+does not isolate the private checkout from code executed by a public PR job.
+Public Packaging reports **NOT RUN** without a private token, opt-in variable
+or checkout. This does not change ordinary package checks, C++ sources, or
+the standalone fixture. No repository settings or credentials were changed.
+
+A future hosted cross-project result must come from trusted private
+ADELIA-owned CI, building a reviewed exact published Agent Memory SHA and a
+clean reviewed ADELIA pin against installed and relocated package paths.
+Keep private sources, build artifacts and logs in the private boundary. The
+workflow is not configured by this change, and no new hosted D1 acceptance
+is claimed.
 
 AMDR0002 profile bytes, AMCE/AMXR, DBI count and defaults are unchanged.
 No migration, destructive GC, effect recovery or new ADELIA session seam is
 part of this change. ADELIA `cce89143` remains unpublished (API HTTP 422 when
 checked); its publication and logical-session writer ownership are separate
-integration requirements. ConversationEpisode destination budgets and host
-serialization also remain open, independently of this D1 correction.
+integration requirements. ConversationEpisode host serialization is a
+separate fixture; it does not qualify ADELIA session ownership.
