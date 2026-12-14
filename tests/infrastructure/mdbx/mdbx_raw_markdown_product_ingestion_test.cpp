@@ -59,6 +59,7 @@ void test_aggregate_source_budget(
                                           "# Second\n\nSource evidence two is longer.\n"};
     std::vector<KnowledgeUnitId> ids;
     ArtifactId tail_artifact;
+    ArtifactBindingId tail_binding;
     for(std::size_t i = 0; i < bodies.size(); ++i) {
         const auto suffix = std::to_string(i + 1);
         const auto published = ingestion.import(ObservedResource{
@@ -70,6 +71,7 @@ void test_aggregate_source_budget(
                "source budget fixture did not publish its Chunk");
         ids.push_back(published.resource->raw_units.front());
         tail_artifact = published.artifact->artifact.id;
+        tail_binding = published.artifact->binding.id;
     }
 
     const std::string prefix = "raw_catalog_test";
@@ -94,6 +96,8 @@ void test_aggregate_source_budget(
     MdbxArtifactCatalog other_catalog(other_catalog_options);
     mdbxc::KeyValueTable<std::string, std::string> raw_artifacts{
         context->connection(), prefix + "_artifact_artifacts"};
+    mdbxc::KeyValueTable<std::string, std::string> raw_receipts{
+        context->connection(), prefix + "_artifact_receipts"};
     const auto full = bodies[0].size() + bodies[1].size();
     const auto single = std::max(bodies[0].size(), bodies[1].size());
     const RawMarkdownSourceBudget generous{16384, 2, full + 1, full};
@@ -194,6 +198,28 @@ void test_aggregate_source_budget(
            "exact aggregate reservation did not verify both ranges");
     expect(RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*ready.plan)).bytes.empty(),
            "spent plan could reuse the same CAS reservation");
+
+    // Both bodies still exist. An unfinished or contradictory second receipt
+    // must stop preparation without handing out a partial CAS plan.
+    const auto receipt = raw_receipts.find(tail_binding.value()).value();
+    const auto check_receipt_refusal = [&](Status status) {
+        auto budget = generous;
+        read.begin();
+        const auto refused = prepare(budget);
+        read.commit();
+        expect(refused.status == status && !refused.plan &&
+                   budget.cas_opens == generous.cas_opens &&
+                   budget.verification_bytes == generous.verification_bytes &&
+                   budget.returned_bytes == generous.returned_bytes,
+               "unfinished or inconsistent receipt authorized a CAS plan");
+    };
+    expect(raw_receipts.erase(tail_binding.value()), "failed to remove the second source receipt");
+    check_receipt_refusal(Status::Unavailable);
+    auto receipt_time_drift = receipt;
+    receipt_time_drift.back() ^= 1; // Last byte of the little-endian binding timestamp.
+    raw_receipts.insert_or_assign(tail_binding.value(), receipt_time_drift);
+    check_receipt_refusal(Status::Corrupt);
+    raw_receipts.insert_or_assign(tail_binding.value(), receipt);
 
     // Change only the catalog's little-endian whole-object length. Digest,
     // requested range and physical CAS bytes are still correct.
