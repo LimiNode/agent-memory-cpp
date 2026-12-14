@@ -624,7 +624,7 @@ void controls() {
 // The parent supplies a fresh working directory per subprocess pair.
 // Only the cutting process creates or writes the fixture.
 constexpr const char* cut_dir = "mdbx-cut-fixture";
-constexpr Shape cut_shape{67, 8};
+constexpr Shape cut_shape{67, 8}, paired_shape{67, 8, 42, 17, 2, 2};
 // Only for the disposable, single-edit tree. This is not a GC policy.
 // Drop exactly the superseded path, then show that a shared sibling
 // cannot be dropped. Never resume the append-only edit protocol here.
@@ -672,31 +672,33 @@ void pinned_retirement() {
     refuses([&] { expect_state(broken, s, latest, 3, 1); }, "retired live sibling");
 }
 
-void cut(const std::string& phase) {
+void cut(const std::string& phase, const Shape& s) {
     require(std::filesystem::create_directory(cut_dir), "new fixture required");
     Env db(cut_dir);
     Work w;
-    const auto root = stage(db, cut_shape, phase == "stage").root;
-    const auto proof = certify(Tx(db), cut_shape, root, w);
-    auto fence = activate(db, cut_shape, root, proof, w,
+    const auto root = stage(db, s, phase == "stage").root;
+    const auto proof = certify(Tx(db), s, root, w);
+    auto fence = activate(db, s, root, proof, w,
                           phase == "pre-activate" ? Finish::CutBeforeCommit : Finish::Commit);
     if(phase == "post-activate") std::_Exit(72);
-    edit(db, cut_shape, root, 2, 2, w, fence, phase == "pre-edit" ? Finish::CutBeforeCommit : Finish::Commit);
+    edit(db, s, root, 2, 2, w, fence, phase == "pre-edit" ? Finish::CutBeforeCommit : Finish::Commit);
     if(phase == "post-edit") std::_Exit(72);
     throw std::runtime_error("unexpected cut");
 }
 
-void recover(const std::string& phase) {
-    const auto s = cut_shape;
+void recover(const std::string& phase, const Shape& s) {
     Env db(cut_dir, true);
     Tx tx(db);
     const auto count = stats(tx).ms_entries;
-    // 67 leaves + 9 + 2 + 1 pages per layer. One replacement adds
-    // four immutable records per layer; the selector is overwritten.
+    // Independent counts: 67 + 9 + 2 + 1 records per layer or
+    // 34 + 5 + 1 for pairs. An edit adds one path in each layer.
+    const auto per_layer = s.group == 1 ? 79u : 40u;
+    const auto edit_records = s.group == 1 ? 8u : 6u;
     const bool partial = phase == "partial", changed = phase == "changed";
     const bool active = changed || phase == "base";
     require(active || partial || phase == "sealed", "unexpected expectation");
-    require(count == (partial ? 79u : !active ? 158u : changed ? 167u : 159u), "wrong recovered count");
+    const auto expected = partial ? per_layer : 2 * per_layer + active + (changed ? edit_records : 0u);
+    require(count == expected, "wrong recovered count");
     if(!active) {
         const MDBX_val key{const_cast<std::uint8_t*>(active_key.data()), active_key.size()};
         MDBX_val value{};
@@ -865,10 +867,13 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
 } // namespace
 
 int main(int argc, char** argv) try {
-    if(argc == 3 && std::string(argv[1]) == "cut") cut(argv[2]);
-    if(argc == 3 && std::string(argv[1]) == "recover") {
-        recover(argv[2]);
-        return 0;
+    if(argc == 3) {
+        const std::string op = argv[1];
+        if(op == "cut" || op == "cut-paired") cut(argv[2], op == "cut" ? cut_shape : paired_shape);
+        if(op == "recover" || op == "recover-paired") {
+            recover(argv[2], op == "recover" ? cut_shape : paired_shape);
+            return 0;
+        }
     }
     if(argc == 2 && std::string(argv[1]) == "controls") {
         controls();
