@@ -607,3 +607,17 @@ guard-only membership after a same-stream append and R2 reopen. A bounded
 frontier refusal returns no pin; the shared v3 metadata reopens with all four
 bindings. Strict relocated MinGW C++17: 1/1 against the combined package.
 No new production API, schema, resolver, or cross-source access policy.
+
+The local joint D1 fixture now passes 2/2 against the relocated
+`c8d806fd`/`a9b700a5` package and the exact published private seam.
+The unchanged #779 adapter is exercised through the real optional session
+API. LocalFile/MDBX owner evidence matches after reopen, pre/post-commit
+restart and lost acknowledgement do not duplicate completed work, and
+the matched foreign guard-only control refuses with unchanged owner
+counts, heads and memberships. The cooperative Windows ownership fixture
+denies another writer on the same journal even with another requested
+session ID; a distinct prefix in the same environment can progress.
+Ownership releases after close, exception and process exit. This is local
+MinGW Release evidence, not protection against bypass writers, and not a
+run on the newly published Agent Memory restack. Private hosted D1 is
+still **NOT RUN**; #779 and the ADELIA seam remain Draft.
