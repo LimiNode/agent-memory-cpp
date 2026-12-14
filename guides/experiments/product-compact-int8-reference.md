@@ -145,3 +145,30 @@ trusted test inputs. A range proof requires an authenticated mapping of
 logical digest, length, chunk recipe and position to a directory root;
 a digest of a partial read cannot be substituted for an ArtifactId.
 Discovery IDs are not hydrated evidence. Neither probe changes Product.
+
+### Counterexample with real writers
+
+The follow-up DEPENDENCIES lines from the same five CTests compare the
+global transaction, eleven DBI modification stamps and the authenticated
+[resource frontier](../root-resource-frontier-conformance.md) for all
+previous inputs, against a fresh independent census. The stamps cover
+primary units, Original projections, manifests, resource-to-artifact
+joins, six catalog DBIs and Compact. They cost 4.0 / 4.2 / 4.1 µs median
+at N=3/16/48 (31 warmed samples including reader setup). The comparison
+is test-only and does not authorize even one returned byte.
+
+- 24 writes to a separate table: global ID changed each time, all eleven
+  stamps and previous root identities stayed equal. Strict T1 refused.
+- Three actual imports in **another scope** using these same DBIs: even
+  primary and projection stamps advanced. T1 refused; a fresh query
+  returned the same complete verified hit with the same grant.
+- Three actual additions to the requested scope: primary, projection
+  and manifest stamps advanced, Compact was unchanged and a fresh census
+  found N+1. Yet *every previously requested root* still authenticated
+  with an unchanged identity. Revalidating only selected hits fails to
+  notice this new potential leader. The query and its retry both refused.
+
+Table stamps are not scope-local and cannot attest authority, restoration,
+out-of-band CAS changes or completeness of a generation. Never infer a
+fast path from this diagnostic. The measurements supplement, not replace,
+the full-cost observations above.

@@ -1749,15 +1749,94 @@ int test_product_compact_process(int argc, char** argv) try {
                "a discovery reference is not itself verified evidence");
         t1.commit();
         mdbxc::KeyValueTable<std::string, std::string> unrelated{context->connection(), prefix + "_scale_other"};
+        // Differential diagnostic only. This table set is deliberately
+        // specific to the fixture and is not a Product authorization fence.
+        const std::array<std::string, 11> tables{{
+            prefix + "_knowledge_units", prefix + "_unit_projections",
+            prefix + "_resource_manifests", prefix + "_resource_artifact_bindings",
+            prefix + "_artifact_schema", prefix + "_artifact_artifacts",
+            prefix + "_artifact_bindings", prefix + "_artifact_revisions",
+            prefix + "_artifact_intents", prefix + "_artifact_receipts", dbi}};
+        const auto stamps = [&] {
+            auto tx = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            std::array<std::uint64_t, 11> result{};
+            for(std::size_t i = 0; i < tables.size(); ++i) {
+                MDBX_dbi handle{};
+                MDBX_stat stat{};
+                expect(mdbx_dbi_open(tx.handle(), tables[i].c_str(), MDBX_DB_ACCEDE, &handle) == MDBX_SUCCESS &&
+                       mdbx_dbi_stat(tx.handle(), handle, &stat, sizeof(stat)) == MDBX_SUCCESS,
+                       "unable to inspect dependency DBI");
+                result[i] = stat.ms_mod_txnid;
+            }
+            return std::make_pair(mdbx_txn_id(tx.handle()), result);
+        };
+        // Prove by actual import that re-opening even every originally
+        // selected root cannot detect a new out-of-set member.
+        const auto old_inputs = [&] {
+            std::vector<MdbxResourceFrontierInput> requested;
+            for(const auto& item : targets)
+                requested.push_back({item.unit, item.projection.unit_revision_at_build, item.resource});
+            MdbxResourceFrontierSnapshotReader reader(context, prefix);
+            const auto outcome = reader.read(scope, requested);
+            expect(outcome.snapshot && outcome.snapshot->authentic_for(context, prefix),
+                   "original inputs no longer available");
+            return sha256(outcome.snapshot->identity_token());
+        };
+        const auto original = old_inputs();
+        auto baseline = stamps();
+        std::vector<double> timings;
+        for(int i = 0; i < 32; ++i) {
+            const auto t = std::chrono::steady_clock::now();
+            const auto actual = stamps();
+            if(i) timings.push_back(clock_us(t));
+            expect(actual == baseline, "dependency sample changed without writer");
+        }
+        std::sort(timings.begin(), timings.end());
         for(unsigned i = 0; i < 8; ++i) {
             facade.set_candidate_hook_for_testing([&] { unrelated.insert_or_assign("unrelated", std::to_string(i)); });
             empty(Status::InconsistentSnapshot);
+            const auto next = stamps();
+            expect(next.first > baseline.first && next.second == baseline.second && original == old_inputs(),
+                   "independent write changed a watched table or original root");
+            baseline = next;
         }
         MdbxRawMarkdownProductIngestion ingestion(options(database, cas, context));
+        // A DBI-wide stamp is still coarser than this search scope.
+        // A real import elsewhere uses the same primary and projection DBIs.
+        facade.set_candidate_hook_for_testing([&] {
+            const auto elsewhere = ingestion.import(ObservedResource{
+                ScopeId{"compact-unrelated-scope"}, ResourceId{"separate-resource"},
+                "https://example.test/other.md", "# Other scope\n\nIndependent body.\n",
+                SourceTextOrigin::OriginalText, std::nullopt, 1});
+            expect(elsewhere.status == RawMarkdownProductImportStatus::Published,
+                   "failed independent-scope import");
+        });
+        empty(Status::InconsistentSnapshot);
+        facade.set_candidate_hook_for_testing({});
+        const auto other = stamps();
+        expect(other.first > baseline.first && other.second[0] != baseline.second[0] &&
+               other.second[1] != baseline.second[1] && other.second.back() == baseline.second.back() &&
+               original == old_inputs(), "shared DBIs did not track the other scope");
+        hit(0, Status::Complete);
+        baseline = other;
         facade.set_candidate_hook_for_testing([&] { (void)import(ingestion, count); });
         empty(Status::InconsistentSnapshot);
         facade.set_candidate_hook_for_testing({});
         empty(Status::InconsistentSnapshot); // New member not in the derived population.
+        const auto refreshed = stamps();
+        expect(refreshed.first > baseline.first && refreshed.second[0] != baseline.second[0] &&
+               refreshed.second[1] != baseline.second[1] && refreshed.second[2] != baseline.second[2] &&
+               refreshed.second.back() == baseline.second.back(),
+               "new canonical publication did not diverge from frozen compact index");
+        expect(original == old_inputs(), "old roots changed on unrelated resource import");
+        auto full = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto population = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk, full,
+            {limits.common.primary_rows, limits.common.primary_bytes});
+        expect(population.status == MdbxCanonicalCensusStatus::Complete &&
+               population.units.size() == count + 1, "current scope lost the unindexed addition");
+        full.commit();
+        std::cout << "DEPENDENCIES n=" << count << " stamp_us=" << timings[timings.size()/2]
+                  << " independent=8 shared_dbis=1 old_roots_equal=1 new_members=1\n";
         return 0;
     }
     if(mode == "compact-query-alt") {
