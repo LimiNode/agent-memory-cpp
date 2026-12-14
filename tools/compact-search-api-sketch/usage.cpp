@@ -25,7 +25,8 @@ struct PrototypeId { std::uint32_t value; };
 enum class Route { Postings, Flat, PrIvf, ModernR4 };
 enum class Scorer { Bm25, Dot, Cosine, Int8Cosine, Tq1, Tq1Pq8, Lsq32 };
 enum class Prefilter { IntervalAdcThq4 };
-enum class Layer { Fp32, Int8, Thq4, Tq1, Tq1Pq8, Lsq32 };
+enum class Codec { Fp32, Int8, Thq4, Tq1, Tq1Pq8, Lsq32 };
+enum class LayerId : std::uint32_t {};
 enum class Layout { Blocks, DocMajor, RowKv };
 enum class Fusion { None, Rrf60 };
 enum class Coverage { Exhaustive, Approximate, Incomplete, Unknown };
@@ -68,28 +69,34 @@ struct SearchRequest {
 };
 
 struct EncodedLayer {
-    Layer id;
+    LayerId id;
+    Codec codec;
     std::uint32_t codec_version;
     std::uint32_t row_bytes;
     am::BlobDigest codec_config;
     std::vector<am::BlobDigest> model_artifacts;
-    std::vector<Layer> dependencies;
+    std::vector<LayerId> dependencies;
 };
 
 struct LayerStorage {
-    Layer layer;
+    LayerId layer;
     Layout layout;
     std::uint32_t rows_per_value;
     std::uint32_t wire_version;
 };
 
+struct FilterStage {
+    Prefilter scorer;
+    LayerId layer;
+    std::size_t shortlist;
+};
+
 struct Arm {
     Route route;
     const Space* input_space;
-    std::optional<Prefilter> prefilter;
-    std::optional<Layer> final_layer;
+    std::optional<FilterStage> prefilter;
+    std::optional<LayerId> final_layer;
     Scorer final_scorer;
-    std::size_t shortlist;
 };
 
 struct ConfiguredProfile {
@@ -150,7 +157,7 @@ bool input_matches(const Arm& arm, const SearchRequest& request) {
 bool valid_layer_map(const ConfiguredProfile& profile) {
     if(profile.layers.size() != profile.storage.size()) return false;
     for(auto layer = profile.layers.begin(); layer != profile.layers.end(); ++layer) {
-        const auto seen = [&](Layer id) {
+        const auto seen = [&](LayerId id) {
             return std::any_of(profile.layers.begin(), layer, [id](const EncodedLayer& row) { return row.id == id; });
         };
         if(seen(layer->id) || !layer->row_bytes || !layer->codec_version ||
@@ -162,13 +169,26 @@ bool valid_layer_map(const ConfiguredProfile& profile) {
                       (layout.layout != Layout::RowKv || layout.rows_per_value == 1);
            }) != 1) return false;
     }
-    const auto contains = [&](Layer id) {
-        return std::any_of(profile.layers.begin(), profile.layers.end(),
-                           [id](const EncodedLayer& layer) { return layer.id == id; });
+    const auto codec_for = [&](LayerId id) -> std::optional<Codec> {
+        const auto found = std::find_if(profile.layers.begin(), profile.layers.end(),
+                                        [id](const EncodedLayer& layer) { return layer.id == id; });
+        return found == profile.layers.end() ? std::nullopt : std::optional<Codec>{found->codec};
     };
     const auto binds_arm = [&](const Arm& arm) {
-        if(arm.prefilter && (!contains(Layer::Thq4) || !arm.shortlist)) return false;
-        return !arm.final_layer || contains(*arm.final_layer);
+        if(arm.prefilter && (codec_for(arm.prefilter->layer) != Codec::Thq4 || !arm.prefilter->shortlist))
+            return false;
+        if(arm.final_scorer == Scorer::Bm25) return !arm.final_layer;
+        if(!arm.final_layer) return false;
+        const auto codec = codec_for(*arm.final_layer);
+        switch(arm.final_scorer) {
+        case Scorer::Dot:
+        case Scorer::Cosine: return codec == Codec::Fp32;
+        case Scorer::Int8Cosine: return codec == Codec::Int8;
+        case Scorer::Tq1: return codec == Codec::Tq1;
+        case Scorer::Tq1Pq8: return codec == Codec::Tq1Pq8;
+        case Scorer::Lsq32: return codec == Codec::Lsq32;
+        default: return false;
+        }
     };
     return static_cast<bool>(profile.second) == (profile.fusion != Fusion::None) &&
            binds_arm(profile.first) && (!profile.second || binds_arm(*profile.second));
@@ -226,31 +246,33 @@ int main() {
     const am::Embedding embedding{std::vector<float>(384)};
     const am::RetrievalQuery query{"search text", std::nullopt, 10, {}};
     const SearchRequest request{query, {{embedding, space}}};
-    const Arm bm25{Route::Postings, nullptr, std::nullopt, std::nullopt, Scorer::Bm25, 0};
-    const Arm dot{Route::Flat, &space, std::nullopt, Layer::Fp32, Scorer::Dot, 0};
-    const Arm cosine{Route::Flat, &space, std::nullopt, Layer::Fp32, Scorer::Cosine, 0};
-    const Arm ivf{Route::PrIvf, &space, Prefilter::IntervalAdcThq4, Layer::Tq1, Scorer::Tq1, 128};
-    const Arm r4{Route::ModernR4, &space, Prefilter::IntervalAdcThq4, Layer::Tq1Pq8, Scorer::Tq1Pq8, 128};
-    const Arm direct{Route::ModernR4, &space, std::nullopt, Layer::Int8, Scorer::Int8Cosine, 0};
-    const Arm lsq{Route::Flat, &space, std::nullopt, Layer::Lsq32, Scorer::Lsq32, 0};
-    const EncodedLayer thq{Layer::Thq4, 1, 96, fixture_digest(5), {fixture_digest(6)}, {}};
-    const EncodedLayer tq{Layer::Tq1, 1, 52, fixture_digest(7), {fixture_digest(8)}, {Layer::Thq4}};
-    const EncodedLayer pq{Layer::Tq1Pq8, 1, 64, fixture_digest(9),
-                         {fixture_digest(8), fixture_digest(10)}, {Layer::Thq4}};
-    const EncodedLayer compact_lsq{Layer::Lsq32, 1, 36, fixture_digest(11), {fixture_digest(12)}, {}};
-    const LayerStorage with_thq{Layer::Thq4, Layout::DocMajor, 64, 1};
+    constexpr LayerId fp32_id{1}, thq_id{2}, tq_id{3}, pq_id{4}, int8_id{5}, lsq_id{6};
+    const FilterStage filter{Prefilter::IntervalAdcThq4, thq_id, 128};
+    const Arm bm25{Route::Postings, nullptr, std::nullopt, std::nullopt, Scorer::Bm25};
+    const Arm dot{Route::Flat, &space, std::nullopt, fp32_id, Scorer::Dot};
+    const Arm cosine{Route::Flat, &space, std::nullopt, fp32_id, Scorer::Cosine};
+    const Arm ivf{Route::PrIvf, &space, filter, tq_id, Scorer::Tq1};
+    const Arm r4{Route::ModernR4, &space, filter, pq_id, Scorer::Tq1Pq8};
+    const Arm direct{Route::ModernR4, &space, std::nullopt, int8_id, Scorer::Int8Cosine};
+    const Arm lsq{Route::Flat, &space, std::nullopt, lsq_id, Scorer::Lsq32};
+    const EncodedLayer thq{thq_id, Codec::Thq4, 1, 96, fixture_digest(5), {fixture_digest(6)}, {}};
+    const EncodedLayer tq{tq_id, Codec::Tq1, 1, 52, fixture_digest(7), {fixture_digest(8)}, {thq_id}};
+    const EncodedLayer pq{pq_id, Codec::Tq1Pq8, 1, 64, fixture_digest(9),
+                         {fixture_digest(8), fixture_digest(10)}, {thq_id}};
+    const EncodedLayer compact_lsq{lsq_id, Codec::Lsq32, 1, 36, fixture_digest(11), {fixture_digest(12)}, {thq_id}};
+    const LayerStorage with_thq{thq_id, Layout::DocMajor, 64, 1};
     ConfiguredProfile profiles[] {
         {bm25, std::nullopt, Fusion::None, {}, {}},
-        {dot, std::nullopt, Fusion::None, {{Layer::Fp32, 1, 1536, fixture_digest(13), {}, {}}},
-         {{Layer::Fp32, Layout::Blocks, 64, 1}}},
-        {cosine, std::nullopt, Fusion::None, {{Layer::Fp32, 1, 1536, fixture_digest(13), {}, {}}},
-         {{Layer::Fp32, Layout::Blocks, 64, 1}}},
-        {ivf, std::nullopt, Fusion::None, {thq, tq}, {with_thq, {Layer::Tq1, Layout::RowKv, 1, 1}}},
-        {r4, std::nullopt, Fusion::None, {thq, pq}, {with_thq, {Layer::Tq1Pq8, Layout::RowKv, 1, 1}}},
-        {direct, std::nullopt, Fusion::None, {{Layer::Int8, 1, 392, fixture_digest(14), {}, {}}},
-         {{Layer::Int8, Layout::Blocks, 64, 1}}},
-        {lsq, std::nullopt, Fusion::None, {compact_lsq}, {{Layer::Lsq32, Layout::RowKv, 1, 1}}},
-        {bm25, r4, Fusion::Rrf60, {thq, pq}, {with_thq, {Layer::Tq1Pq8, Layout::RowKv, 1, 1}}},
+        {dot, std::nullopt, Fusion::None, {{fp32_id, Codec::Fp32, 1, 1536, fixture_digest(13), {}, {}}},
+         {{fp32_id, Layout::Blocks, 64, 1}}},
+        {cosine, std::nullopt, Fusion::None, {{fp32_id, Codec::Fp32, 1, 1536, fixture_digest(13), {}, {}}},
+         {{fp32_id, Layout::Blocks, 64, 1}}},
+        {ivf, std::nullopt, Fusion::None, {thq, tq}, {with_thq, {tq_id, Layout::RowKv, 1, 1}}},
+        {r4, std::nullopt, Fusion::None, {thq, pq}, {with_thq, {pq_id, Layout::RowKv, 1, 1}}},
+        {direct, std::nullopt, Fusion::None, {{int8_id, Codec::Int8, 1, 392, fixture_digest(14), {}, {}}},
+         {{int8_id, Layout::Blocks, 64, 1}}},
+        {lsq, std::nullopt, Fusion::None, {thq, compact_lsq}, {with_thq, {lsq_id, Layout::RowKv, 1, 1}}},
+        {bm25, r4, Fusion::Rrf60, {thq, pq}, {with_thq, {pq_id, Layout::RowKv, 1, 1}}},
     };
 
     for(std::size_t i = 0; i < std::size(profiles); ++i) {
@@ -276,11 +298,30 @@ int main() {
     std::swap(invalid_layers.layers[0], invalid_layers.layers[1]);
     if(valid_layer_map(invalid_layers)) return 7;
     invalid_layers = profiles[4];
-    invalid_layers.layers.front().dependencies.push_back(Layer::Thq4);
+    invalid_layers.layers.front().dependencies.push_back(thq_id);
     if(valid_layer_map(invalid_layers)) return 8;
     invalid_layers = profiles[4];
     invalid_layers.storage.back().rows_per_value = 32;
     if(valid_layer_map(invalid_layers)) return 9;
+    invalid_layers = profiles[4];
+    invalid_layers.first.final_layer = thq_id;
+    if(valid_layer_map(invalid_layers)) return 10;
+
+    // Two instances of the same codec, not two aliases for one model or one
+    // query input. The application-level request type does not change.
+    constexpr LayerId other_fp32_id{7};
+    auto other_dot = dot;
+    other_dot.input_space = &other_model;
+    other_dot.final_layer = other_fp32_id;
+    auto two_spaces = profiles[1];
+    two_spaces.second = other_dot;
+    two_spaces.fusion = Fusion::Rrf60;
+    two_spaces.layers.push_back({other_fp32_id, Codec::Fp32, 1, 1536, fixture_digest(15), {}, {}});
+    two_spaces.storage.push_back({other_fp32_id, Layout::Blocks, 64, 1});
+    const Generation split{"two-spaces", 1, two_spaces.identity, fixture_digest(61)};
+    if(check_shape(two_spaces, request, split, {split, {}}) != Failure::UnsupportedInput ||
+       check_shape(two_spaces, {query, {{embedding, space}, {embedding, other_model}}}, split, {split, {}}))
+        return 11;
 
     OperationBudget shared{};
     shared.remaining[CodeBytes] = 1000000;

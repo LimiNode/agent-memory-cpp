@@ -49,7 +49,9 @@ The compiled [fixture](../tools/compact-search-api-sketch/usage.cpp) uses one
 unchanged query with BM25, Exact Dot, Exact Cosine, PR-IVF/THQ/TQ1,
 Modern R4/THQ/TQ1+PQ8, Modern R4/INT8, compact flat LSQ32 and BM25+compact Hybrid.
 It checks malformed layer dependencies, changed generation/incarnation, and
-same-dimension inputs with different model or preprocessing digests. The
+same-dimension inputs with different model or preprocessing digests. A
+two-space Fusion control checks that two instances of one codec use distinct
+layer IDs and both require a qualified query input. The
 derived-source result shape is not a ConversationEpisode retrieval test or a
 replacement for that line's exact-source contract. Route evidence separates
 coverage, completion and score exactness. Rank comparisons
