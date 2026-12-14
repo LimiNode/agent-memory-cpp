@@ -7,6 +7,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.hpp>
 #ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
 #include <agent_memory/infrastructure/mdbx/MdbxKb0CompactReadInternal.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceFrontierSnapshot.hpp>
 #endif
 #include <agent_memory/infrastructure/mdbx/MdbxKb0RetrievalFacade.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitReadInternal.hpp>
@@ -1350,13 +1351,140 @@ void test_product_hybrid(
 }
 
 #ifdef AGENT_MEMORY_INTERNAL_PRODUCT_COMPACT
+// Test-only differential model. There is deliberately no Product fast path:
+// no current writer registry can attest completeness of every mutation.
+void test_coverage_contract(const std::shared_ptr<MdbxStorageContext>& context,
+                            const std::string& prefix,
+                            const mdbx_detail::CompactInt8Descriptor& profile,
+                            const std::vector<mdbx_detail::CompactCanonicalBinding>& canonical,
+                            const std::vector<mdbx_detail::CompactCanonicalBinding>& derived) {
+    using namespace mdbx_detail;
+    std::vector<MdbxResourceFrontierInput> inputs;
+    for(const auto& item : canonical)
+        inputs.push_back({item.unit, item.projection.unit_revision_at_build, item.source});
+    MdbxResourceFrontierSnapshotReader reader(context, prefix);
+    const auto roots = reader.read(profile.scope, inputs);
+    expect(roots.status == MdbxResourceFrontierSnapshotStatus::Available && roots.snapshot &&
+           roots.snapshot->authentic_for(context, prefix) && roots.snapshot->entries.size() == inputs.size(),
+           "authoritative input roots unavailable");
+    const auto root_identity = sha256(roots.snapshot->identity_token());
+
+    // A population commitment must not depend on physical posting order.
+    // Reuse the production typed binding encoder in this single-block probe.
+    const auto commit = [&](auto rows) -> std::optional<CompactDigest> {
+        if(rows.empty() || rows.size() > compact_int8_rows_per_block) return std::nullopt;
+        std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.unit < b.unit; });
+        for(std::size_t i = 1; i < rows.size(); ++i)
+            if(rows[i - 1].unit == rows[i].unit) return std::nullopt;
+        auto shape = profile;
+        shape.documents = static_cast<std::uint32_t>(rows.size());
+        const auto bytes = encode_compact_bindings(shape, 0, rows);
+        Sha256Accumulator digest;
+        digest.update("coverage.v1.original-chunk");
+        const auto descriptor = compact_int8_profile(shape);
+        digest.update({reinterpret_cast<const char*>(descriptor.data()), descriptor.size()});
+        digest.update({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+        return digest.finish();
+    };
+    const auto population = commit(canonical);
+    expect(population.has_value() && commit(derived) == population, "initial population mismatch");
+    struct Frontier {
+        std::uint64_t sequence;
+        CompactDigest roots;
+        std::optional<CompactDigest> population;
+        std::optional<CompactDigest> coverage;
+        bool published;
+    };
+    const Frontier t0{1, root_identity, population, commit(derived), true};
+    enum class Decision { Census, Refuse, Covered };
+    const auto compare = [&](const Frontier& t1, bool every_writer_participates) {
+        if(!every_writer_participates) return Decision::Census;
+        if(!t1.published || t1.sequence != t0.sequence || t1.roots != t0.roots ||
+           t1.population != t0.population || t1.coverage != t1.population) return Decision::Refuse;
+        return Decision::Covered;
+    };
+    expect(compare(t0, false) == Decision::Census, "unqualified writer coverage bypassed census");
+    auto changes = derived;
+    std::reverse(changes.begin(), changes.end());
+    auto t1 = t0;
+    t1.coverage = commit(changes);
+    expect(compare(t1, true) == Decision::Covered, "unrelated mutation changed scoped evidence");
+    changes.pop_back();
+    t1.coverage = commit(changes);
+    expect(compare(t1, true) == Decision::Refuse, "omitted canonical unit");
+    changes.push_back(changes.front());
+    t1.coverage = commit(changes);
+    expect(!t1.coverage && compare(t1, true) == Decision::Refuse, "duplicate replaced missing unit");
+    changes.back().unit = KnowledgeUnitId{UINT64_MAX - 1};
+    t1.coverage = commit(changes);
+    expect(t1.coverage && compare(t1, true) == Decision::Refuse, "same-count wrong population");
+    changes = canonical;
+    changes.push_back(changes.front());
+    changes.back().unit = KnowledgeUnitId{UINT64_MAX - 1};
+    t1 = t0;
+    t1.population = commit(changes);
+    expect(compare(t1, true) == Decision::Refuse, "unselected new potential leader");
+    changes = canonical;
+    changes.back().projection.projection_revision++;
+    t1.coverage = t1.population = commit(changes);
+    expect(compare(t1, true) == Decision::Refuse, "both witnesses advanced past T0");
+    t1 = t0;
+    t1.sequence += 2;
+    expect(compare(t1, true) == Decision::Refuse, "ABA sequence was ignored");
+    t1 = t0;
+    t1.roots.back() ^= 1;
+    expect(compare(t1, true) == Decision::Refuse, "root mutation was ignored");
+    t1 = t0;
+    t1.published = false;
+    expect(compare(t1, true) == Decision::Refuse, "partial publication was accepted");
+}
+
+// Proof-of-cost only. The caller owns a trusted publication of the logical
+// object digest and the ordered block digests. Never use as a CAS authority.
+void test_immutable_range(const std::filesystem::path& file, const std::string& trusted) {
+    constexpr std::size_t width = 8;
+    const auto identity = sha256(trusted);
+    std::vector<mdbx_detail::CompactDigest> leaves;
+    for(std::size_t i = 0; i < trusted.size(); i += width)
+        leaves.push_back(sha256(trusted.substr(i, width)));
+    auto verify = [&](const auto& expected, std::size_t offset, std::size_t length,
+                      std::size_t budget) -> std::optional<std::string> {
+        if(expected != identity || !length || offset > trusted.size() || length > trusted.size() - offset ||
+           std::filesystem::file_size(file) != trusted.size()) return std::nullopt;
+        const auto first = offset / width;
+        const auto end = (offset + length - 1) / width;
+        std::ifstream input(file, std::ios::binary);
+        input.seekg(static_cast<std::streamoff>(first * width));
+        std::string opened;
+        for(auto index = first; index <= end; ++index) {
+            const auto used = std::min(width, trusted.size() - index * width);
+            if(used > budget) return std::nullopt;
+            budget -= used;
+            std::string block(used, ' ');
+            if(!input.read(block.data(), static_cast<std::streamsize>(used)) || sha256(block) != leaves.at(index))
+                return std::nullopt;
+            opened += block;
+        }
+        return opened.substr(offset % width, length);
+    };
+    expect(verify(identity, 6, 4, 16) == trusted.substr(6, 4) &&
+           !verify(identity, 6, 4, 15) && !verify(identity, 6, SIZE_MAX, 16) &&
+           !verify(sha256("foreign"), 6, 4, 16), "range boundary failed");
+    std::swap(leaves[0], leaves[1]);
+    expect(!verify(identity, 6, 4, 16), "wrong range block accepted");
+}
+
 int test_product_compact_process(int argc, char** argv) try {
     using namespace mdbx_detail;
     using namespace index_detail;
     using Status = MdbxKb0ProductStatus;
     const std::string mode = argv[1];
-    const bool building = mode == "compact-build" || mode == "compact-build-alt";
-    expect((building && argc == 3) || ((mode == "compact-query" || mode == "compact-query-alt") && argc == 4),
+    const bool scale = mode.find("-scale-") != std::string::npos;
+    const auto count = scale ? static_cast<std::uint32_t>(std::stoul(mode.substr(mode.rfind('-') + 1))) : 3U;
+    expect(count >= 3 && count <= 64, "invalid audit population");
+    const bool building = mode == "compact-build" || mode == "compact-build-alt" ||
+                          mode.find("compact-build-scale-") == 0;
+    expect((building && argc == 3) || ((mode == "compact-query" || mode == "compact-query-alt" || scale) && argc == 4),
            "invalid Product Compact process fixture arguments");
     const auto root = std::filesystem::path{argv[2]};
     const auto database = root / "product.mdbx";
@@ -1365,10 +1493,12 @@ int test_product_compact_process(int argc, char** argv) try {
     const std::string prefix = "raw_catalog_test";
     const std::string dbi = "search_compact_experimental_raw_product";
     const ScopeId scope{"kb0-compact-scope"};
-    const std::array<std::string, 4> bodies{"# Leader\n\nPrivate route leader.\n",
+    std::vector<std::string> bodies{"# Leader\n\nPrivate route leader.\n",
         "# Nearby\n\nAllowed alternative in the first posting.\n",
         "# Later\n\nAllowed alternative in a later posting.\n",
         "# Omitted\n\nCurrent but not in the compact generation.\n"};
+    if(scale) for(std::size_t i = 3; i < count; ++i)
+        bodies.push_back("# Audit " + std::to_string(i) + "\n\nIndependent body.\n");
     const auto resource = [](std::size_t i) { return ResourceId{"compact:" + std::to_string(i)}; };
     const auto bytes_to_hex = [](const auto& bytes) {
         std::string output;
@@ -1386,7 +1516,6 @@ int test_product_compact_process(int argc, char** argv) try {
                result.resource->raw_units.size() == 1, "Compact fixture did not publish its Markdown Chunk");
         return result.resource->raw_units.front();
     };
-    constexpr std::size_t count = 3;
     CompactInt8Descriptor profile{scope, "fixture-compact-model", "fixture-compact-recipe", {}, count};
     MdbxCompactGeneration compact(context, dbi);
     MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
@@ -1403,9 +1532,9 @@ int test_product_compact_process(int argc, char** argv) try {
         for(std::size_t i = 0; i < count; ++i) {
             const auto admitted = target(units.find(import(ingestion, i)).value());
             bindings.push_back({admitted.unit, admitted.projection, admitted.resource});
-            const auto group = static_cast<std::uint16_t>(i == 2 ? 1 : 0);
+            const auto group = static_cast<std::uint16_t>(scale ? i / 16 : (i == 2 ? 1 : 0));
             auto& doc = documents.emplace_back(NonlearnedR4Document{admitted.unit, {}, {group, group, group}});
-            if(i == 1) {
+            if(i == 1 || (scale && i > 0 && !group)) {
                 doc.coordinates[0] = 0.6F;
                 doc.coordinates[1] = 0.8F;
             } else doc.coordinates[group] = 1.0F;
@@ -1437,10 +1566,11 @@ int test_product_compact_process(int argc, char** argv) try {
         profile.routing_identity[i] = static_cast<std::uint8_t>(std::stoul(hash.substr(2 * i, 2), nullptr, 16));
         generation.seal[i] = static_cast<std::uint8_t>(std::stoul(hash.substr(digest_chars + 2 * i, 2), nullptr, 16));
     }
-    std::array<MdbxKb0ProductTarget, count> targets;
+    std::vector<MdbxKb0ProductTarget> targets(count);
     auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    // Fixture inspection only: independently count even the first refused row.
     const auto census = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
-        read, {128, 64U * 1024U});
+        read, {256, 64U * 1024U});
     read.commit();
     expect(census.status == MdbxCanonicalCensusStatus::Complete && census.units.size() == count,
            "reader did not independently find the real canonical population");
@@ -1477,6 +1607,318 @@ int test_product_compact_process(int argc, char** argv) try {
         const auto result = run();
         expect(result.status == status && result.hits.empty(), "wrong empty Product Compact outcome");
     };
+    const auto clock_us = [](auto started) {
+        return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
+    };
+    if(scale) {
+        if(count >= 62) {
+            // This fresh import has an envelope and an ID reservation per
+            // chunk, plus three global records. Product charges all of them.
+            const auto rows = census.primary_rows_examined;
+            expect(rows == 2 * count + 3 && limits.common.primary_rows == 128,
+                   "revisit the fresh census boundary");
+            grant.targets = {targets.front()};
+            limits.routing = {1, 1, 15, 96, 1536, 1024, 16};
+            if(count == 62) {
+                hit(0, Status::Complete);
+                limits.common.primary_rows = rows;
+                hit(0, Status::Complete);
+                --limits.common.primary_rows;
+                empty(Status::BudgetExceeded);
+                limits.common.primary_rows = MdbxKb0ProductLimits{}.primary_rows;
+                MdbxRawMarkdownProductIngestion other(options(database, cas, context));
+                const auto added = other.import(ObservedResource{
+                    ScopeId{"other"}, ResourceId{"separate"},
+                    "https://example.test/other.md", "# Other scope\n\nIndependent body.\n",
+                    SourceTextOrigin::OriginalText, std::nullopt, 1});
+                expect(added.status == RawMarkdownProductImportStatus::Published,
+                       "failed cross-scope import at physical limit");
+            }
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            const auto inspect = [&](std::size_t bound) {
+                return units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+                    t0, {bound, limits.common.primary_bytes});
+            };
+            const auto actual = inspect(256);
+            const auto capped = inspect(limits.common.primary_rows);
+            t0.commit();
+            expect(actual.status == MdbxCanonicalCensusStatus::Complete && actual.units.size() == count &&
+                   actual.primary_rows_examined == 129 && capped.primary_rows_examined == 129 &&
+                   capped.status == MdbxCanonicalCensusStatus::BudgetExceeded && capped.units.empty(),
+                   "changed scoped population or partial physical census");
+            empty(Status::BudgetExceeded); // Fresh operation, not a T1 race.
+            std::cout << "PHYSICAL n=" << count << " initial=" << rows << " final=129 refused=1\n";
+            return 0;
+        }
+        // Keep K=1 and one identical route. Vary only the allowed, admitted
+        // width; the full primary census and all typed bindings stay mandatory.
+        CompactCanonicalPopulation expected;
+        for(const auto& item : targets) {
+            expect(expected.emplace(item.unit, CompactCanonicalBinding{
+                item.unit, item.projection, item.resource}).second, "duplicate canonical input");
+        }
+        {
+            auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            auto left = limits.persisted_bytes;
+            const auto opened = compact.open_active(t0, compact_int8_profile(profile), left);
+            expect(opened && opened->seal_digest() == generation.seal, "wrong generation for coverage");
+            const auto observed = read_compact_int8_population(*opened, t0, profile, expected, left);
+            t0.commit();
+            std::vector<CompactCanonicalBinding> canonical;
+            for(const auto& item : expected) canonical.push_back(item.second);
+            test_coverage_contract(context, prefix, profile, canonical, observed);
+        }
+        for(const auto allowed : {std::size_t{1}, std::min<std::size_t>(16, count)}) {
+            grant.targets.assign(targets.begin(), targets.begin() + allowed);
+            limits.routing = {1, 1, 15, 96, 1536, 1024, 16};
+            const auto checked = [&] {
+                const auto result = run();
+                expect(result.status == Status::Complete && result.hits.size() == 1 &&
+                       result.hits.front().unit == targets[0].unit &&
+                       result.hits.front().source_bytes == bodies[0], "unexpected strict scale outcome");
+            };
+            checked();
+            const auto required = [&](auto& capacity) {
+                const auto original = capacity;
+                std::size_t lo = 0, hi = original;
+                while(lo < hi) {
+                    const auto mid = lo + (hi - lo) / 2;
+                    capacity = mid;
+                    const auto result = run();
+                    if(result.status == Status::BudgetExceeded && result.hits.empty()) lo = mid + 1;
+                    else {
+                        expect(result.status == Status::Complete && result.hits.size() == 1, "invalid budget probe");
+                        hi = mid;
+                    }
+                }
+                capacity = hi;
+                checked();
+                if(hi) {
+                    capacity = hi - 1;
+                    empty(Status::BudgetExceeded);
+                }
+                capacity = original;
+                return hi;
+            };
+            const auto meta = required(limits.common.metadata_bytes);
+            const auto persisted = required(limits.persisted_bytes);
+            const auto opens = required(limits.common.cas_opens);
+            const auto verified = required(limits.common.verification_bytes);
+            const auto returned = required(limits.common.result_bytes);
+            expect(opens == allowed && verified == returned, "not all admitted sources were verified");
+            std::vector<double> all_us, census_us, binding_us, tail_us;
+            std::size_t binding_bytes = 0;
+            auto before_t1 = std::chrono::steady_clock::now();
+            facade.set_candidate_hook_for_testing([&] { before_t1 = std::chrono::steady_clock::now(); });
+            for(int i = 0; i <= 31; ++i) {
+                auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+                const auto t = std::chrono::steady_clock::now();
+                const auto population = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk, t0,
+                    {limits.common.primary_rows, limits.common.primary_bytes});
+                const auto primary = clock_us(t);
+                expect(population.units.size() == count && population.bytes_examined == census.bytes_examined,
+                       "canonical census drift");
+                auto left = limits.persisted_bytes;
+                const auto opened = compact.open_active(t0, compact_int8_profile(profile), left);
+                expect(opened && opened->seal_digest() == generation.seal, "unapproved scale generation");
+                const auto binding_start = std::chrono::steady_clock::now();
+                const auto before = left;
+                const auto map = read_compact_int8_population(*opened, t0, profile, expected, left);
+                const auto bindings = clock_us(binding_start);
+                binding_bytes = before - left;
+                expect(map.size() == count, "short admission");
+                t0.commit();
+                const auto start = std::chrono::steady_clock::now();
+                checked();
+                const auto total = clock_us(start);
+                if(i) {
+                    all_us.push_back(total);
+                    census_us.push_back(primary);
+                    binding_us.push_back(bindings);
+                    tail_us.push_back(clock_us(before_t1));
+                }
+            }
+            facade.set_candidate_hook_for_testing({});
+            const auto median = [](auto& v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+            std::cout << "STRICT n=" << count << " admitted=" << allowed << " primary=" << census.bytes_examined
+                      << " metadata=" << meta << " bindings=" << binding_bytes << " persisted=" << persisted
+                      << " opens=" << opens << " cas=" << verified << " result=" << returned
+                      << " census_us=" << median(census_us) << " bindings_us=" << median(binding_us)
+                      << " total_us=" << median(all_us) << " t1_tail_us=" << median(tail_us) << '\n';
+        }
+        const auto logical = bytes_to_hex(sha256(bodies.front()));
+        test_immutable_range(cas / "sha256" / logical.substr(0, 2) / (logical + ".raw"), bodies.front());
+        // Operator-only discovery experiment, NOT another result-release path.
+        // Given a fixed selected ID, re-read it from a new complete T0 and open
+        // just its source through the same bounded catalog and CAS implementation.
+        auto selective = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto snapshot = mdbx_txn_id(selective.handle());
+        const auto all = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk, selective,
+            {limits.common.primary_rows, limits.common.primary_bytes});
+        const auto& wanted = grant.targets.front();
+        const auto found = std::find_if(all.units.begin(), all.units.end(), [&](const auto& unit) {
+            return unit.id == wanted.unit;
+        });
+        expect(all.status == MdbxCanonicalCensusStatus::Complete && found != all.units.end() &&
+               found->sources.size() == 1, "discovery ID no longer available");
+        const auto current = ProjectionReadAccess::find_original(projections, scope, found->id, found->revision,
+            selective, 16384);
+        const auto manifest = ResourceManifestReadAccess::find_bounded(manifests, wanted.resource.resource_id,
+            selective, 16384, 16);
+        const auto& source = found->sources.front();
+        expect(current && current->version.unit_revision_at_build == found->revision &&
+               current->version.projection_revision == wanted.projection.projection_revision &&
+               current->version.derivation_generation == wanted.projection.derivation_generation &&
+               current->version.derivation_fingerprint == wanted.projection.derivation_fingerprint &&
+               source.resource_revision && source.resource_revision->resource_id == wanted.resource.resource_id &&
+               source.resource_revision->generation == wanted.resource.generation &&
+               source.resource_revision->body_digest.bytes == wanted.resource.body_digest.bytes &&
+               manifest && manifest->revision.generation == wanted.resource.generation &&
+               manifest->revision.body_digest && manifest->revision.body_digest->bytes == wanted.resource.body_digest.bytes,
+               "selected evidence lost its original version");
+        RawMarkdownSourceBudget single{16384, 1, bodies.front().size(), bodies.front().size()};
+        auto selected = RawMarkdownSourceReadAccess::prepare(scope, prefix,
+            {make_current_original_summary(*found, source, 0.0F)}, joins, catalog, selective, single);
+        expect(selected.status == RawMarkdownSourceStatus::Ready && selected.plan, "selected source unavailable");
+        selective.commit();
+        const auto verified = RawMarkdownSourceReadAccess::verify(catalog.raw_cas(), std::move(*selected.plan));
+        auto t1 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        expect(snapshot && mdbx_txn_id(t1.handle()) == snapshot &&
+               verified.status == RawMarkdownSourceStatus::Ready && verified.opened_objects == 1 &&
+               verified.bytes == std::vector<std::string>{bodies.front()},
+               "a discovery reference is not itself verified evidence");
+        t1.commit();
+        mdbxc::KeyValueTable<std::string, std::string> unrelated{context->connection(), prefix + "_scale_other"};
+        // Differential diagnostic only. This table set is deliberately
+        // specific to the fixture and is not a Product authorization fence.
+        const std::array<std::string, 11> tables{{
+            prefix + "_knowledge_units", prefix + "_unit_projections",
+            prefix + "_resource_manifests", prefix + "_resource_artifact_bindings",
+            prefix + "_artifact_schema", prefix + "_artifact_artifacts",
+            prefix + "_artifact_bindings", prefix + "_artifact_revisions",
+            prefix + "_artifact_intents", prefix + "_artifact_receipts", dbi}};
+        const auto stamps = [&] {
+            auto tx = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+            std::array<std::uint64_t, 11> result{};
+            for(std::size_t i = 0; i < tables.size(); ++i) {
+                MDBX_dbi handle{};
+                MDBX_stat stat{};
+                expect(mdbx_dbi_open(tx.handle(), tables[i].c_str(), MDBX_DB_ACCEDE, &handle) == MDBX_SUCCESS &&
+                       mdbx_dbi_stat(tx.handle(), handle, &stat, sizeof(stat)) == MDBX_SUCCESS,
+                       "unable to inspect dependency DBI");
+                result[i] = stat.ms_mod_txnid;
+            }
+            return std::make_pair(mdbx_txn_id(tx.handle()), result);
+        };
+        // Prove by actual import that re-opening even every originally
+        // selected root cannot detect a new out-of-set member.
+        const auto old_inputs = [&] {
+            std::vector<MdbxResourceFrontierInput> requested;
+            for(const auto& item : targets)
+                requested.push_back({item.unit, item.projection.unit_revision_at_build, item.resource});
+            MdbxResourceFrontierSnapshotReader reader(context, prefix);
+            const auto outcome = reader.read(scope, requested);
+            expect(outcome.snapshot && outcome.snapshot->authentic_for(context, prefix),
+                   "original inputs no longer available");
+            return sha256(outcome.snapshot->identity_token());
+        };
+        const auto original = old_inputs();
+        auto baseline = stamps();
+        std::vector<double> timings;
+        for(int i = 0; i < 32; ++i) {
+            const auto t = std::chrono::steady_clock::now();
+            const auto actual = stamps();
+            if(i) timings.push_back(clock_us(t));
+            expect(actual == baseline, "dependency sample changed without writer");
+        }
+        std::sort(timings.begin(), timings.end());
+        for(unsigned i = 0; i < 8; ++i) {
+            facade.set_candidate_hook_for_testing([&] { unrelated.insert_or_assign("unrelated", std::to_string(i)); });
+            empty(Status::InconsistentSnapshot);
+            const auto next = stamps();
+            expect(next.first > baseline.first && next.second == baseline.second && original == old_inputs(),
+                   "independent write changed a watched table or original root");
+            baseline = next;
+        }
+        MdbxRawMarkdownProductIngestion ingestion(options(database, cas, context));
+        // A DBI-wide stamp is still coarser than this search scope.
+        // A real import elsewhere uses the same primary and projection DBIs.
+        facade.set_candidate_hook_for_testing([&] {
+            const auto elsewhere = ingestion.import(ObservedResource{
+                ScopeId{"compact-unrelated-scope"}, ResourceId{"separate-resource"},
+                "https://example.test/other.md", "# Other scope\n\nIndependent body.\n",
+                SourceTextOrigin::OriginalText, std::nullopt, 1});
+            expect(elsewhere.status == RawMarkdownProductImportStatus::Published,
+                   "failed independent-scope import");
+        });
+        empty(Status::InconsistentSnapshot);
+        facade.set_candidate_hook_for_testing({});
+        const auto other = stamps();
+        expect(other.first > baseline.first && other.second[0] != baseline.second[0] &&
+               other.second[1] != baseline.second[1] && other.second.back() == baseline.second.back() &&
+               original == old_inputs(), "shared DBIs did not track the other scope");
+        hit(0, Status::Complete);
+        // Same input bytes at both endpoints do not prove an unbroken
+        // publication. Remove and restore a non-winning projection after CAS.
+        const auto victim = targets.back().unit;
+        const auto projection = projections.list(scope, victim, ProjectionKind::Original).at(0);
+        const auto remove = [&] {
+            expect(projections.delete_revision(scope, victim, ProjectionKind::Original,
+                                               projection.version.projection_revision),
+                   "projection gap was not created");
+        };
+        facade.set_candidate_hook_for_testing([&] {
+            remove();
+            projections.put(projection);
+        });
+        empty(Status::InconsistentSnapshot);
+        facade.set_candidate_hook_for_testing({});
+        const auto aba = stamps();
+        expect(aba.first > other.first && aba.second[1] != other.second[1] &&
+               aba.second[0] == other.second[0] && aba.second.back() == other.second.back() &&
+               original == old_inputs(), "projection ABA was not isolated");
+        hit(0, Status::Complete);
+        remove();
+        empty(Status::InconsistentSnapshot); // A missing projection below K is still a gap.
+        projections.put(projection);
+        hit(0, Status::Complete);
+        baseline = stamps();
+        facade.set_candidate_hook_for_testing([&] { (void)import(ingestion, count); });
+        empty(Status::InconsistentSnapshot);
+        facade.set_candidate_hook_for_testing({});
+        empty(Status::InconsistentSnapshot); // New member not in the derived population.
+        const auto refreshed = stamps();
+        expect(refreshed.first > baseline.first && refreshed.second[0] != baseline.second[0] &&
+               refreshed.second[1] != baseline.second[1] && refreshed.second[2] != baseline.second[2] &&
+               refreshed.second.back() == baseline.second.back(),
+               "new canonical publication did not diverge from frozen compact index");
+        expect(original == old_inputs(), "old roots changed on unrelated resource import");
+        auto full = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto population = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk, full,
+            {limits.common.primary_rows, limits.common.primary_bytes});
+        expect(population.status == MdbxCanonicalCensusStatus::Complete &&
+               population.units.size() == count + 1, "current scope lost the unindexed addition");
+        full.commit();
+        // Remove a different original primary to restore the previous
+        // cardinality, without modifying Compact. Test-fixture DB only.
+        expect(units.erase(victim), "missing primary in replacement control");
+        auto fresh_read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto replaced = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk, fresh_read,
+            {limits.common.primary_rows, limits.common.primary_bytes});
+        fresh_read.commit();
+        expect(replaced.status == MdbxCanonicalCensusStatus::Complete && replaced.units.size() == count &&
+               std::none_of(replaced.units.begin(), replaced.units.end(), [&](const auto& unit) {
+                   return unit.id == victim;
+               }) && std::any_of(replaced.units.begin(), replaced.units.end(), [&](const auto& unit) {
+                   return !expected.count(unit.id);
+               }) && stamps().second.back() == baseline.second.back(),
+               "replacement did not preserve count and frozen index");
+        grant.targets = {targets.front()};
+        empty(Status::InconsistentSnapshot);
+        std::cout << "DEPENDENCIES n=" << count << " stamp_us=" << timings[timings.size()/2]
+                  << " independent=8 shared_dbis=1 old_roots_equal=1 new_members=1 aba=1 gap=1 same_count_mismatch=1\n";
+        return 0;
+    }
     if(mode == "compact-query-alt") {
         auto t0 = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
         std::size_t remaining = 256U * 1024U;
