@@ -60,6 +60,12 @@ struct MdbxExactDotPopulationCapture final {
 };
 
 struct MdbxExactDotReadAccess final {
+    [[nodiscard]] static bool matches_namespace(
+        const MdbxExactIndexGenerationStore& store,
+        const MdbxStorageContext& context,
+        std::string_view table_prefix,
+        std::string_view index_name);
+
     // Caller owns the active same-thread, same-environment read transaction.
     // This reads the selected generation and its canonical bindings in T0.
     // No new transaction, authority callback, CAS read or result limit.
@@ -87,6 +93,8 @@ struct MdbxExactDotReadAccess final {
     // binding inputs compared/encoded here; they do not cover upstream reads.
     // This verifies equality to the supplied population; it does not prove
     // coverage of the intended universe, active manifests, authority, CAS or T1.
+    // A nonempty approved generation must equal the T0 selector before any
+    // retained row is read; a different selector raises Conflict.
     [[nodiscard]] static MdbxExactDotPopulationCapture capture_population(
         const MdbxExactIndexGenerationStore& store,
         const mdbxc::Transaction& transaction,
@@ -95,7 +103,8 @@ struct MdbxExactDotReadAccess final {
         const std::vector<float>& query,
         const std::map<KnowledgeUnitId, MdbxExactDotExpectedMember>& population,
         const std::set<KnowledgeUnitId>& eligible,
-        MdbxExactDotPopulationLimits limits);
+        MdbxExactDotPopulationLimits limits,
+        std::string_view approved_generation = {});
 };
 
 } // namespace agent_memory

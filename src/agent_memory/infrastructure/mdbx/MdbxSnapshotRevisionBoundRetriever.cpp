@@ -7,6 +7,7 @@
 #include "MdbxPersistentLexicalReadInternal.hpp"
 #include "MdbxProjectionReadInternal.hpp"
 #include "MdbxProjectionStore.hpp"
+#include "MdbxRawMarkdownSourceReadInternal.hpp"
 #include "MdbxResourceManifestReadInternal.hpp"
 #include "MdbxResourceManifestStorage.hpp"
 
@@ -17,6 +18,27 @@
 #include <utility>
 
 namespace agent_memory {
+
+RevisionBoundRetrievalResult mdbx_detail::make_current_original_summary(
+    const KnowledgeUnitEnvelope& unit, const SourceRefSummary& source, float score
+) {
+    const auto& revision = *source.resource_revision;
+    RevisionBoundRetrievalResult result;
+    result.knowledge_unit_id = unit.id;
+    result.scope_id = unit.scope_id;
+    result.projection_kind = ProjectionKind::Original;
+    result.unit_revision = unit.revision;
+    result.root_resource_id = revision.resource_id;
+    result.root_generation = revision.generation;
+    result.root_digest = revision.body_digest;
+    result.source = source;
+    result.score = score;
+    result.text = unit.primary_text;
+    result.freshness = RevisionBoundFreshness::Current;
+    result.materialization = RevisionBoundMaterialization::SummaryOnly;
+    return result;
+}
+
 namespace {
 
 bool same_digest(
@@ -47,26 +69,6 @@ RevisionBoundRetrievalResult stale(
     result.unit_revision = unit_revision;
     result.projection_kind = ProjectionKind::Original;
     result.freshness = RevisionBoundFreshness::Stale;
-    return result;
-}
-
-RevisionBoundRetrievalResult canonical_summary(
-    const KnowledgeUnitEnvelope& unit, const SourceRefSummary& source, float score
-) {
-    const auto& revision = *source.resource_revision;
-    RevisionBoundRetrievalResult result;
-    result.knowledge_unit_id = unit.id;
-    result.scope_id = unit.scope_id;
-    result.projection_kind = ProjectionKind::Original;
-    result.unit_revision = unit.revision;
-    result.root_resource_id = revision.resource_id;
-    result.root_generation = revision.generation;
-    result.root_digest = revision.body_digest;
-    result.source = source;
-    result.score = score;
-    result.text = unit.primary_text;
-    result.freshness = RevisionBoundFreshness::Current;
-    result.materialization = RevisionBoundMaterialization::SummaryOnly;
     return result;
 }
 
@@ -139,7 +141,7 @@ RevisionBoundRetrievalResult admit_in_transaction(
         return result;
     }
 
-    return canonical_summary(*unit, source, candidate.score);
+    return mdbx_detail::make_current_original_summary(*unit, source, candidate.score);
 }
 
 } // namespace
@@ -209,7 +211,7 @@ RevisionBoundRetrievalResult mdbx_detail::admit_persistent_lexical_candidate_in_
         if(!has_current_original_projection_with_readers(*unit, read_projection, read_manifest, options)) {
             return not_current();
         }
-        return canonical_summary(*unit, source, identity.score);
+        return make_current_original_summary(*unit, source, identity.score);
     } catch(const std::length_error& error) {
         throw ProjectionAwareLexicalRetrievalBudgetExceeded(error.what());
     }

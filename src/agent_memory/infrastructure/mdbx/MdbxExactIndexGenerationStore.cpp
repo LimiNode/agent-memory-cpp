@@ -411,9 +411,12 @@ public:
     }
 
     template<class Read> std::shared_ptr<ExactIndexGenerationData> load_selected(
-        const std::string& encoded_descriptor, const mdbxc::Transaction& txn, Read&& read) const {
+        const std::string& encoded_descriptor, const mdbxc::Transaction& txn, Read&& read,
+        std::string_view approved_generation = {}) const {
         const auto selected = read(key("", 'a'), max_generation_id_bytes);
         if(!selected) fail(Failure::NotFound, "no active exact generation");
+        if(!approved_generation.empty() && *selected != approved_generation)
+            fail(Failure::Conflict, "active exact generation does not match the approval");
         auto data = load(*selected, txn, false, true, read);
         if(encode_descriptor(data->descriptor) != encoded_descriptor)
             fail(Failure::Incompatible, "selected descriptor mismatch");
@@ -570,11 +573,22 @@ MdbxExactDotCapture MdbxExactDotReadAccess::capture(
     return {std::move(data->generation), std::move(data->frontier), data->rows.size(), read.charged(), std::move(hits)};
 }
 
+bool MdbxExactDotReadAccess::matches_namespace(
+    const MdbxExactIndexGenerationStore& store, const MdbxStorageContext& context,
+    std::string_view table_prefix, std::string_view index_name
+) {
+    const auto& impl = *store.m_impl;
+    const auto* env = context.connection()->env_handle();
+    return env && env == impl.context->connection()->env_handle() &&
+           table_prefix == impl.prefix && index_name == impl.index;
+}
+
 MdbxExactDotPopulationCapture MdbxExactDotReadAccess::capture_population(
     const MdbxExactIndexGenerationStore& store, const mdbxc::Transaction& txn,
     std::string_view table_prefix, const ExactIndexSpaceDescriptor& expected, const std::vector<float>& vector,
     const std::map<KnowledgeUnitId, MdbxExactDotExpectedMember>& population,
-    const std::set<KnowledgeUnitId>& eligible, MdbxExactDotPopulationLimits limits
+    const std::set<KnowledgeUnitId>& eligible, MdbxExactDotPopulationLimits limits,
+    std::string_view approved_generation
 ) {
     const auto& impl = *store.m_impl;
     const auto handle = require_dot_read(impl.context->connection()->env_handle(), txn, expected);
@@ -592,7 +606,7 @@ MdbxExactDotPopulationCapture MdbxExactDotReadAccess::capture_population(
         throw MdbxExactDotReadBudgetExceeded("exact dot population exceeds its scoring coordinate budget");
 
     BoundedGenerationRead read(handle, impl.table.dbi_name(), limits.generation_payload_bytes);
-    const auto data = impl.load_selected(encoded, txn, read);
+    const auto data = impl.load_selected(encoded, txn, read, approved_generation);
     if(data->rows.size() != population.size())
         fail(Failure::Incomplete, "retained generation does not cover the expected exact dot population");
     auto binding_bytes_left = limits.binding_input_bytes;
