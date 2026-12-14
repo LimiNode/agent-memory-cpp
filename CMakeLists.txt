@@ -2650,6 +2650,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxArtifactMetadataReadInternal.hpp" EXCLUDE
         PATTERN "MdbxRawMarkdownSourceReadInternal.hpp" EXCLUDE
         PATTERN "FileRawBlobStoreInternal.hpp" EXCLUDE
+        PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
