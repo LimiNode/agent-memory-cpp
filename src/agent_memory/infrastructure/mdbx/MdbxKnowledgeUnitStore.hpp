@@ -47,8 +47,10 @@ namespace agent_memory {
         std::vector<KnowledgeUnitEnvelope> units;
         /// In-range index rows inspected; includes the row proving truncation.
         std::size_t index_rows_examined = 0;
-        /// Charged index/envelope key and value bytes; excludes fixed metadata.
+        /// Charged key and value bytes. The index census excludes fixed metadata.
         std::size_t bytes_examined = 0;
+        /// Primary table rows inspected, including bookkeeping and the N+1 witness.
+        std::size_t primary_rows_examined = 0;
     };
 
     /// \brief Configuration for the durable M0 knowledge-unit store.
@@ -172,6 +174,16 @@ namespace agent_memory {
             KnowledgeUnitKind kind,
             const mdbxc::Transaction& transaction,
             MdbxCanonicalCensusLimits limits = {}
+        ) const;
+
+        /// Bounded reference census of primary envelopes, independent of by-kind membership.
+        /// All primary rows (including out-of-scope rows and bookkeeping) consume budget.
+        /// Complete describes only primary population, not current eligibility or search coverage.
+        [[nodiscard]] MdbxCanonicalCensus primary_census_in_transaction(
+            const ScopeId& scope_id,
+            KnowledgeUnitKind kind,
+            const mdbxc::Transaction& transaction,
+            MdbxCanonicalCensusLimits limits
         ) const;
 
         [[nodiscard]] std::optional<KnowledgeUnitId> find_by_content_key(
