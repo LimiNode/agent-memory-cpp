@@ -39,6 +39,14 @@ unit kind if that scoped fixture proves a semantic distinction unmet.
    any required candidate fails verification. Keep denied, stale and ordinary
    absence distinct internally without revealing unauthorized evidence.
 
+`IDurableRecordStore` enforces physical work limits per call but does not
+report a work debit in exact-read results. Therefore a first consumer cannot
+reset the full allowance on each call or infer physical work from the size of
+an owning record. Reserve bounded per-call allowances out of the operation
+budget, including frontier and receipt reads; do not refund unverifiable work
+or retry with a larger cap. Usage-reporting contracts can be evaluated later
+if conservative reservations prove too restrictive.
+
 Use the existing v3 binding envelope, typed owners and established pre-copy
 read checks. Do not wire #808 or ADELIA as a dependency for this experiment.
 Scope and source identity are not ACL or ownership credentials. Historical
@@ -87,3 +95,21 @@ archive SHA-256 is `2f456104a484f95b97ff98c8c1fe3961eb074fc634716e7caaa5b0b53102
 The original in-memory runtime profile and the existing derived-store reopen
 remain in use. No native R2 mixed admission or persisted document source is
 proved by this run.
+
+### Prospective R2 control
+
+On the local combined Episode/R2 cut `bc481486` (tree `b661fd0e`), a
+test-only follow-up replaces the mixed fixture's runtime source with
+fresh AMDR0002. It retains caller order for two runtime records and a
+third, guard-only stream. After a later append to the same workflow stream
+and a close/reopen of the journal, the historical anchor reproduces both
+original exact bindings. A zero-work frontier request refuses with no pin.
+The existing v3 store then persists and reopens the four ordered bindings
+(Conversation, two Runtime records, fixture-owned document).
+
+MinGW 15.2 Release, physically relocated strict C++17 package: 1/1,
+archive SHA-256 `d05b545c11ce258d20fef2382e58dea66269d26c596f6b44db7204d3f7e6bfd2`.
+The original R1 control is retained. The R2 test requires an explicit 4096
+byte MDBX page size; the low-level fixture supplies it through the pinned
+provider. This test proves neither production RuntimeEpisode lookup nor
+policy against a durable document source.

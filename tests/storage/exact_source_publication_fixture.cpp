@@ -6,6 +6,8 @@
 #include <agent_memory/domain/Resource.hpp>
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
+#include <mdbx_containers/common.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -87,6 +89,8 @@ struct EpisodeDatabase final {
         std::error_code ignored;
         std::filesystem::remove(directory / "episodes.mdbx", ignored);
         std::filesystem::remove(directory / "episodes.mdbx-lck", ignored);
+        std::filesystem::remove(directory / "journal.mdbx", ignored);
+        std::filesystem::remove(directory / "journal.mdbx-lck", ignored);
         std::filesystem::remove(directory, ignored);
     }
     am::MdbxDerivedPublicationStoreOptions options() const {
@@ -493,20 +497,64 @@ void mixed_manifest_storage() {
     const am::RecordStoreIdentity identity{
         {"fixture", "journal", "mixed", "record-store", std::nullopt, am::ExternalObjectKey{"run"}},
         {1}};
-    am::RecordStoreOptions options{scope};
+    namespace ex = am::experimental;
+    EpisodeDatabase journal;
+    mdbxc::Config config;
+    config.pathname = (journal.directory / "journal.mdbx").string();
+    config.page_size = 4096;
+    config.max_dbs = 19;
+    ex::MdbxDurableRecordOptions options;
+    options.table_prefix = "mixed_fixture";
     options.identity = identity;
-    am::InMemoryDurableRecordStore runtime(options);
-    const am::RecordStreamId workflow{scope, "workflow"}, guard_only{scope, "authority"};
+    options.limits.scope = scope;
+    const am::RecordStreamId workflow{scope, "workflow"}, attempt{scope, "attempt"},
+        guard_only{scope, "authority"};
     const am::RecordBatchId batch{scope, "mixed-batch"};
-    require(runtime.append_batch({batch, {{workflow, 1, {}}, {guard_only, 1, {}}},
-                {runtime_record(workflow, 1, 0x07)}}) == am::RecordMutationStatus::Committed,
-            "mixed fixture admit runtime batch");
-    const auto committed = runtime.lookup_commit(batch);
-    require(committed.status == am::RecordReadStatus::Found && committed.commit &&
-                committed.commit->expected_heads.size() == 2,
-            "mixed fixture needs verified original guards");
-    const am::RecordHistoricalFrontier anchor{identity, batch, committed.commit->publication_ordinal};
-    const auto exact_runtime = runtime_inputs(runtime, anchor);
+    const auto first = runtime_record(workflow, 1, 0x07);
+    am::RecordHistoricalFrontier anchor;
+    am::DerivedDirectEvidence exact_runtime;
+    {
+        options.context = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        ex::MdbxDurableRecordStore runtime(options, ex::RecordProfileOpenMode::CreateOnly);
+        require(runtime.append_batch({batch, {{workflow, 1, {}}, {attempt, 1, {}}, {guard_only, 1, {}}},
+                    {runtime_record(attempt, 1, 0x17), first}}) == am::RecordMutationStatus::Committed,
+                "mixed fixture admit runtime batch");
+        const auto committed = runtime.lookup_commit(batch);
+        require(committed.status == am::RecordReadStatus::Found && committed.commit &&
+                    committed.commit->expected_heads.size() == 3 &&
+                    committed.commit->expected_heads[2].stream == guard_only &&
+                    committed.commit->expected_heads[2].next_sequence == 1 &&
+                    !committed.commit->expected_heads[2].last_digest &&
+                    committed.commit->ordered_records == std::vector<am::RecordRef>{{attempt, 1}, first.ref},
+                "mixed fixture needs verified original guards and caller order");
+        anchor = {identity, batch, committed.commit->publication_ordinal};
+        exact_runtime = runtime_inputs(runtime, anchor);
+        require(runtime.append_batch({{scope, "later-workflow"}, {{workflow, 2, first.content_digest}},
+                    {runtime_record(workflow, 2, 0x27, first.content_digest)}}) == am::RecordMutationStatus::Committed,
+                "mixed fixture append a later workflow record");
+    }
+    options.context.reset();
+    {
+        options.context = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        ex::MdbxDurableRecordStore reopened(options, ex::RecordProfileOpenMode::ExistingOnly);
+        const auto after = runtime_inputs(reopened, anchor);
+        require(after.ordered_inputs.size() == 2 && exact_runtime.ordered_inputs.size() == 2,
+                "mixed fixture lost a runtime member");
+        for (std::size_t i = 0; i != 2; ++i) {
+            const auto& original = exact_runtime.ordered_inputs[i];
+            const auto& recovered = after.ordered_inputs[i];
+            require(original.source_profile == recovered.source_profile &&
+                        original.binding == recovered.binding &&
+                        original.evidence_sha256 == recovered.evidence_sha256,
+                    "reopen changed historical runtime bindings after append");
+        }
+        am::RecordReadLimits refused;
+        refused.max_work_items = 0;
+        const auto denied_pin = reopened.resolve_frontier(anchor, refused);
+        require(denied_pin.status == am::RecordReadStatus::BudgetExhausted && !denied_pin.frontier,
+                "runtime source returned historical evidence after budget refusal");
+    }
+    options.context.reset();
     const std::string source_document = "A stable build note";
     am::ResourceRevision resource;
     resource.resource_id = am::ResourceId{"build-note"};
@@ -520,7 +568,8 @@ void mixed_manifest_storage() {
     const am::DerivedDirectInput exact_document{"fixture.resource-revision.sha256.v1",
         std::move(document_binding), resource.body_digest->bytes};
     const am::DerivedDirectEvidence evidence{"fixture.mixed-summary.v1",
-        {entry_input(messages.history(), *message.ref), exact_runtime.ordered_inputs.at(0), exact_document}};
+        {entry_input(messages.history(), *message.ref), exact_runtime.ordered_inputs.at(0),
+            exact_runtime.ordered_inputs.at(1), exact_document}};
     PersistedEpisode mixed("mixed-three-inputs", source_document, 1, evidence);
     require(!mixed.publish(Evidence::Denied) && mixed.publish(Evidence::Current) &&
             mixed.publish(Evidence::Current), "mixed source refusal or exact replay failed");

@@ -146,6 +146,9 @@ set_tests_properties(agent_memory_durable_record_store_test PROPERTIES TIMEOUT 3
 
 add_executable(agent_memory_exact_source_publication_fixture storage/exact_source_publication_fixture.cpp)
 target_link_libraries(agent_memory_exact_source_publication_fixture PRIVATE agent_memory::agent_memory)
+if(TARGET mdbx_containers::mdbx_containers)
+    target_link_libraries(agent_memory_exact_source_publication_fixture PRIVATE mdbx_containers::mdbx_containers)
+endif()
 add_test(NAME agent_memory_exact_source_publication_fixture COMMAND agent_memory_exact_source_publication_fixture)
 set_tests_properties(agent_memory_exact_source_publication_fixture PROPERTIES TIMEOUT 30)
 
