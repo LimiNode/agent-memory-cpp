@@ -201,6 +201,102 @@ corruption behavior, not just compressed file size. The [#778 packaging control]
 tests installed/relocated MDBX+Zstd consumers; it does not qualify this layout or
 select Zstd. These rows and operational checks are proposed, not implemented.
 
+## Composition and incremental release gates (2026-12-14, review only)
+
+This refines the existing [bounded branches](knowledge-base-roadmap.md#71-retrievalplan-cross-stack),
+[execution](retrieval-execution-roadmap.md) and [space](federated-retrieval-roadmap.md)
+contracts. No second planner or general DAG is proposed. Coverage stays
+**Contract only** for Hybrid and **Roadmap only** for generic role-aware
+retrieval; codec-neutral representation remains contract/research. No
+promotion of existing experimental PRs follows from a sketch.
+
+1. **Intent.** SearchRequest owns RetrievalQuery and the bounded branch
+   subset of RetrievalPlan. A QueryVariant supplies text, transformer and a
+   weight, not a new grant. Retain the original; require unique IDs, earlier
+   parents and checked aggregate limits. M0/M1 still use the original only.
+   M2 can add rewrites, decomposition, HyDE and navigation-conditioned inputs;
+   correlation is not corroboration. The fixture models candidate limits;
+   full token/time/I/O checks remain required in real execution.
+2. **Lowering.** One configured arm binds a branch to a named index, input
+   space, route, optional filtering stage and internal scorer. Resolve that
+   collection against the independent physical manifests in the same T0.
+   A re-used index has exactly one generation. A different index can have a
+   different generation. Recheck all dependencies at T1, including unselected
+   leaders. Compare incarnation, generation, profile **and** manifest. A
+   replacement layout needs a new materialization even at equal logical width.
+3. **Inputs and execution.** A residual consumes exactly its declared earlier
+   THQ layer. Equal dimensions, row size or codec name do not establish the
+   space, producer, model artifacts, transform, ordinal recipe or thresholds.
+   A compatible base is stored once; deliberately duplicated hot routing
+   copies need a measured benefit and separate accounting. Prepared-query
+   reuse additionally requires the same branch, query bytes, metric and LUT
+   recipe. No embedding, projection fallback or physical layer is guessed.
+   The example checks equality against a separately retained input, not
+   cryptographic verification. Its one-use selection is local to the fixture;
+   only the trusted host can issue grants, bind descriptor bytes and police
+   replay. Never authorize from a fixture digest.
+4. **Budget and release.** Charge postings, unique visits, duplicate work,
+   score rows, bytes and evidence opens cumulatively. Check each simultaneous
+   live set of model, scratch and prepared-query memory against capacity,
+   including overlapping arms. The example uses serial stages; real concurrency
+   requires one reservation owner. A soft target is not an overshoot cap.
+   Candidate, THQ, optional *external* semantic rerank, hydration and final K
+   limits differ. Preserve exact ResourceRevisionRef and the complete typed
+   derived publication and its ordered inputs; navigation and external references
+   alone are not verified evidence. No borrowing past the synchronous read.
+   Keep the existing strict CAS/T1 path. Discovery can open evidence separately
+   only with an explicit future policy, never by calling unopened hits hydrated.
+
+The fixture adds original lexical+dense, rewrite dense, HyDE in another space,
+decomposition lexical and derived typed-reference arms in one operation. It
+rejects missing/wrong THQ dependencies, cycles, space/input substitutions,
+filter changes, mixed selectors, stale grants and overspend. Real backend,
+deadline, authority and performance proofs remain separate.
+
+### First incremental slice, not a new format
+
+Follow [index lifecycle](index-lifecycle-roadmap.md), [targeted replacement](resource-reindexing.md)
+and [optimization](optimization-roadmap.md). Separate encoder/space,
+codec/model, frozen topology, ordered membership revision and physical
+materialization. Cold start with a bounded exact flat base. Insert, replace
+or tombstone by publishing a small immutable delta with the canonical change.
+Search the pinned base plus every visible delta under one allowance; mask
+superseded ordinals **before** cutoffs, keep exact revision/source checks and
+fail incomplete if the overlay cannot be covered. Fresh rows use frozen
+parameters and a searchable flat delta until routed. Trigger maintenance
+before fan-in, visibility or read budgets fail. Compaction compares the
+frontier, incorporates later changes or retries, and preserves old readers.
+Never apply a new median or threshold interpretation to old memberships.
+A new routing publication can reuse centroid-independent document codes.
+Centroid-relative residuals require the identical bound centroid or recoding.
+
+First prototype a batched authenticated page directory, keeping the flat
+control and comparing page sizes, tree fanout and COW costs. Immutable
+block digests bind incarnation, family, layer, profile, schema, ordinal/range
+and bytes; membership in the exact ordered set is bound by the generation
+root. Seal closed immutable groups with bounded work, validate every expected
+range and count before publication, and switch only the validated root in a
+short fenced transaction. A reused subtree must remain reachable through
+the new root. Refuse missing, extra, malformed or swapped rows, not just
+count drift. Measure physical pages, bytes, writer hold, restart, old-reader
+and per-edit costs at dense, routed 5000 and sparse 128, clustered and
+uniform; never choose from asymptotics alone.
+
+### Promotion order and measurable stops
+
+| Priority | Candidate and dependencies | Minimum evidence before promotion |
+| --- | --- | --- |
+| P0 | Current-main #734; #755 → #770; coordinate #784 and #785 independently | Exact-head CI and Packaging including macOS, scoped review and actual post-base diff. Preserve every install exclusion; no aggregate preflight merge. |
+| P0 | Activation identity → generation directory → delta visibility | Qualify the dependency before changing its pin. Zero stale-reader accepts including renew without a writer. Zero wrong/missing/extra accepted at publication. No full digest scan per sparse query. Compare 1M, two layers, interrupted staging and write amplification with flat; no hidden full re-encode per edit. |
+| P0 | Authoritative publication and Product admission | Keep full census and strict CAS as fallback unless every import, mutation, lifecycle, projection and sync path advances the independent scope frontier. Demonstrate omitted leader, ABA, interrupted publication, relevant and unrelated commits. Report p50/95/99 for build, visibility and concurrent queries; host SLO approval still required. |
+| P1 | BM25 family over shared TF/DF and postings | Match exhaustive BM25, BM25+ and BM25L for repeats, ties, zero TF, length and parameter boundaries; BM25F needs field-aware SearchProjection statistics and role/schema review. DAAT/TAAT are execution controls. Do not reuse WAND upper bounds between formulas without proof. |
+| P1 | Native routing and shared packed scoring | Keep mean-K16 → FF32, K16-max, learned K8/K32/R0, RP-sign5 and IVF surrogate separately identified. Cross dedicated/shared/cached representatives with compact K1, FF and final scoring; direct and THQ64/128/256. Verify each model artifact, numerical order, all-in cost and independent qrels before selecting. 384 B direct INT8 is not the 392 B cosine profile. |
+| P1 | Typed relations, not mandatory graph storage | Reuse [structured retrieval](structured-data-retrieval-roadmap.md) and exact source evidence. Compare ordinary, role-aware and bounded joins with adjacency, PPR, spreading and beam over identical facts, authority and charged work. Require independent evidence for a new index; not a Compact release dependency. |
+
+These are work items, not additions to the default release. Only an
+explicit follow-up decision may change defaults, physical formats, migration
+policy or installed ABI.
+
 ## Compile the review fixture
 
 ```text
