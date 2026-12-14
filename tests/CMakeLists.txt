@@ -1198,6 +1198,11 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_executable(agent_memory_logical_ownership_test
         infrastructure/mdbx/logical_ownership_test.cpp)
     target_compile_features(agent_memory_logical_ownership_test PRIVATE cxx_std_17)
+    if(MSVC)
+        # This fixture links directly to the pinned table library, not the
+        # Agent Memory target that normally provides NOMINMAX to consumers.
+        target_compile_definitions(agent_memory_logical_ownership_test PRIVATE NOMINMAX)
+    endif()
     target_link_libraries(agent_memory_logical_ownership_test
         PRIVATE ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
     add_test(NAME agent_memory_logical_ownership_test

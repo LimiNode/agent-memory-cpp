@@ -44,8 +44,8 @@ Draft primitives are not yet part of either default. Distinguish:
 | Environment lifecycle, configured flags, durable/write modes | Reuse `Connection`, `Config` and `Transaction`. Existing read-only, configured DUPSORT cap, max DBIs, reader count and geometry options do not expose effective values. `MDBX_EXCLUSIVE` is whole-environment process admission; `MDBX_TXN_TRY` is nonblocking writer admission, neither fences a journal. No default change. |
 | `mdbx_txn_env`, `mdbx_txn_flags`, `mdbx_txn_id`; raw guard handles | Use #338 for current-thread connection membership, read/write mode, snapshot number and opaque activation ID. They are separate. A reused read handle can see the same snapshot number. Do not use the snapshot number as authority, replica identity or cache-lifetime token. |
 | `mdbx_env_get_flags`, `mdbx_env_get_maxdbs`, `mdbx_env_get_maxkeysize_ex`, `mdbx_env_info_ex`, `mdbx_dbi_stat` | #339 supplies effective geometry, flags, key/value limits, DBI ceiling, conservative catalog occupancy and explicit named-table count. Configured values and usable headroom remain distinct. |
-| `mdbx_dbi_open`, `mdbx_dbi_open_ex`, `mdbx_dbi_flags`, `mdbx_get_keycmp`, `mdbx_get_datacmp` | Reuse `BaseTable::dbi_name()`, `dbi_flags()`, `connection()` and internal validation. #339 adds noncreating inspection with strict flags/comparators on a caller guard. Coordinated strict creation of several DBIs inside one transaction still needs an additive upstream primitive; existing constructors can open an extra write transaction. Never probe with CREATE against an unknown empty table. |
-| `mdbx_get`, `mdbx_cursor_get`, `mdbx_cursor_open`, `mdbx_cursor_close` | Reuse typed find/range/bulk, serializers/`SerializeScratch`, cursor guards and comparator. #340 supplies physical point/range/prefix budgets, owning decode after admission and borrowed read-only views. Outstanding: transaction-bound, noncreating facade opens, tightly bounded *write-transaction* reads used by atomic guards, consumers needing multiple passes under one operation budget. Do not replace such reads with unbounded owning finds. |
+| `mdbx_dbi_open`, `mdbx_dbi_open_ex`, `mdbx_dbi_flags`, `mdbx_get_keycmp`, `mdbx_get_datacmp` | Reuse `BaseTable::dbi_name()`, `dbi_flags()`, `connection()` and internal validation. #339 inspects catalog statistics and exact flags without rebinding a named slot; no comparator-identity guarantee. Coordinated strict creation of several DBIs, nonmutating comparator verification and efficient transaction-bound existing DBI opens are gaps. Never probe with CREATE against an unknown empty table. |
+| `mdbx_get`, `mdbx_cursor_get`, `mdbx_cursor_open`, `mdbx_cursor_close` | Reuse typed find/range/bulk, serializers/`SerializeScratch`, cursor guards and comparator. #340 supplies physical point/range budgets, a comparator-neutral budgeted prefix scan, owning decode after admission and borrowed read-only views. Outstanding: fast prefix seek on a comparator-proven binding, tightly bounded *write-transaction* reads used by atomic guards, consumers needing multiple passes under one operation budget. Do not replace such reads with unbounded owning finds. |
 | `mdbx_put`, `mdbx_strerror`; raw types and flags | Reuse `KeyValueTable` insert/no-overwrite and upsert, erase, range, bulk append/reconcile, and typed errors. Preserve exact unframed bytes and key order using compatible serializers. Where existing DBI opening prevents atomic reuse, extend upstream; no alternate write path. `mdbx_txn_break` in R2 is a failure-fixture seam inside a production TU, not permission to extend it. |
 | Other table cardinalities | `KeyTable`: membership. `KeyMultiValueTable`: repeated pairs. `KeyOrderedMultiValueTable`: ordered occurrences. `ValueTable`: singleton. `SequenceTable`: sparse stable ids. `TableSequence`: table-local allocation. These are not interchangeable with physical comparators or domain identities. Preserve existing guard-aware overloads and their supported modes. |
 
@@ -54,15 +54,20 @@ Upstream Drafts: [#338](https://github.com/LimiNode/mdbx-containers/pull/338),
 [#340](https://github.com/LimiNode/mdbx-containers/pull/340).
 Both latter PRs depend only on #338. C++11/17 and sync ON/OFF tested
 locally; #339 and #340 also checked against Agent Memory's 0.14-series
-libmdbx. #340 includes native controls, latency, throughput, ownership
-and allocation counts. Benchmarks do not qualify downstream serving.
+libmdbx. Independent cross-version review reproduced destructive native
+comparator probing on #339's initial cut with 0.14; corrected #339
+`868e3cf6` reads the caller's catalog snapshot without acquiring or losing
+a DBI slot. #340 `6f0bdc1e` charges the stored key (including when different
+from the queried key), and counts nonmatches in the prefix traversal.
+The benchmark compares point/range latency, throughput and allocations,
+not prefix seek or downstream serving.
 
 ## Sync boundary
 
 | Path | Capture / supported boundary |
 | --- | --- |
 | Conversation Durable; R2 Record Store; Recovery Holds; Compact Generation | Four production native `mdbx_put` families across the pinned cuts. No direct `mdbx_del`, `mdbx_drop` or native bulk-write API was found in `src/`. Native writes miss table validation, logical change accumulation and `BaseTable::record_op`. Calling `Transaction::commit` alone cannot reconstruct those operations. |
-| Managed KV insert, upsert, erase, clear, append/reconcile | Pin routes successful mutations through table validation/capture, including per-row work in bulk operations; `KEYEXIST`/missing deletes do not record a new row. Pre-commit flush and rollback/discard share the physical transaction. This is not qualification of an Agent Memory multi-DBI publication as a replicated unit; fault, logical profile and capture allocation controls must also pass. |
+| Managed KV insert, upsert, erase, clear, append/reconcile | Pin routes successful mutations through table validation/capture, including per-row work in bulk operations; `KEYEXIST`/missing deletes do not record a new row. Pre-commit flush and rollback/discard share the physical transaction. Independent upstream tests found a separate fault gap: caller-retained transactions could commit after an allocation exception during event preparation, leaving the row without a changelog entry. Retained evidence is not qualification of an Agent Memory multi-DBI publication. |
 | Named DBI opening, metadata diagnostics and bounded readers | Read-only admission and noncreating inspection need no capture. Initial schema/profile publication writes are *not* diagnostics and require the write/capture contract if ever replicated. Legacy raw scope and snapshot validation cannot prove write coverage. |
 | Agent Memory MDBX | Currently sync OFF; fail closed at configure and compilation for sync ON. No schema/format/default/pin change. MDBX-disabled build remains available. Do not link objects built with different `MDBXC_SYNC_ENABLED` definitions or attach a sync-enabled Connection to a sync-OFF build. |
 | Replicas and ownership | Replicating a lease row does not create distributed exclusion. No sync transport should replay that metadata as authority for workflow execution. Require a separately designed epoch/authority and failure model first. |
@@ -108,7 +113,7 @@ protected publication scope separate from session resume policy.
 ## Adoption order
 
 1. Establish #338 activation/ownership before sharing any borrowed
-   snapshot. Land strict read-only existing-DBI inspection and bounded
+   snapshot. Land nonbinding catalog inspection and bounded
    table primitives independently; then qualify missing atomic opens and
    transaction-local reads upstream. No submodule movement in this audit.
 2. Replace Conversation Durable physical CRUD/range/guards first; qualify
