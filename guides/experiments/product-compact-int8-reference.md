@@ -65,3 +65,83 @@ canonical Chunk is a snapshot inconsistency, not an approximate miss.
 
 PR-IVF, THQ, installed-consumer/API promotion, large-corpus quality, and
 generation retention/capacity decisions remain separate work.
+
+## 2026-12-14: strict population and opening cost
+
+Follow-up to 2b0e80aa. Is the seal the only full-population cost? No.
+Research tests only, MinGW GCC 15.2 Release (-O2), MDBX on, containers
+b28ce3a, JSON off. Rebuild the ingestion test with research tests and run:
+
+```powershell
+ctest --test-dir .build/s-strict-frontier -j 1 -V -R "compact_strict_|product_compact_reopen|raw_markdown_product_ingestion"
+```
+
+See the STRICT lines in Testing/Temporary/LastTest.log. Separate build
+and reopen processes, actual importer, original projection, unchanged
+Product INT8 path, K=1. Each byte/opens threshold is the smallest
+successful capacity with a minus-one refusal. Primary is a subset of
+metadata; descriptor plus typed bindings are a subset of persisted.
+CAS is reserved and verified before K, not bytes ultimately exposed.
+
+| Units | Admitted | Primary | Metadata | Bindings | Persisted | Opens / CAS B | Census / binding / tail / Product us |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+|3|1|1381|4413|509|47326|1 / 32|62.5 / 11.3 / 19.0 / 1267|
+|3|3|1381|6505|509|47326|3 / 133|64.2 / 11.3 / 18.2 / 2309|
+|16|1|6607|18121|2023|69016|1 / 32|256.4 / 26.2 / 21.7 / 1852|
+|16|16|6607|33823|2023|69016|16 / 540|270.5 / 26.1 / 33.7 / 9160|
+|48|1|19471|51955|5767|122776|1 / 32|779.3 / 61.5 / 56.8 / 3321|
+|48|16|19471|67657|5767|122776|16 / 540|758.2 / 66.5 / 82.1 / 10754|
+
+Medians of 31 warmed repetitions of a single query, not independent
+queries. Census and binding decode/copy measured separately on another
+snapshot; do not sum them with total. Tail includes T1, grant expiry
+checks, final selection, object destruction and test checks after CAS.
+No model construction in this direct 384-byte INT8 profile. No cache,
+scaling or p99 claim. The 128-primary-row / 16-candidate envelope is
+unchanged. An unrelated commit forced a conservative refusal in 24/24
+controlled interleavings. A real import at the same seam also refused,
+then failed independent census on the next query.
+
+### What would justify a bounded check?
+
+Reuse the [coordinator protocol](2026-10-24-mdbx-publication-coordinator-protocol.md)
+and existing resource-frontier reader. The reader authenticates requested
+unit/manifest revisions, **not omitted units**. The test compares sorted,
+typed, SHA-256 commitments from independent primary evidence and decoded
+sealed bindings. Its single-block publication model rejects omission,
+duplicate, same-count substitution, unselected leader, relevant projection
+or root change, interruption and ABA. This is a differential contract
+model, not a durable writer or a composite Product snapshot.
+
+To qualify: initialize from audited primaries, bind scope, incarnation,
+schema, active lifecycle, exact source revision/digest, projection version,
+and independent population root. A coordinator commit must advance a
+non-reusable scoped sequence and journal old/new leaves or tombstones.
+Derive a separate coverage root over canonical order from actual membership,
+bind the physical generation/seal and covered sequence. Reject delta gaps,
+forks or failed proofs; run a strict census when writer coverage cannot be
+demonstrated. T0/T1 must compare that tuple plus manifest, binding, catalog
+and authority frontiers. An unrelated writer is ignorable only when every
+relevant change is fenced. Retention and out-of-band CAS integrity stay
+separate. No selective shortcut is enabled.
+
+| Writer surface audited on this base | Required participation before bypass |
+|---|---|
+| Raw Markdown import, retry, catalog interruption | Account for every phase; incomplete resource must not become searchable |
+| KnowledgeUnit upsert, erase, guarded and unguarded batches | Cover insert, lifecycle transitions, supersession, deletion and replay |
+| Original projection put / delete_revision | Bind revision, derivation and removal even if unit count is unchanged |
+| Manifest upsert, conditional/guarded upsert and erase | Cover replacement, ABA, digest and scope changes |
+| Catalog, artifact binding and CAS retention | Fence join and lifecycle; verify bytes independently |
+| Sync apply, restore, raw transaction, rebuild or migration | Prove participation or invalidate lineage and require bootstrap |
+
+No global enforcement across this list was found. All remain fallback
+cases. The existing strict verified profile opens every admitted source
+and refuses corruption even below K. A separate operator test starts from
+one fixed discovery ID, re-reads current evidence and opens only that CAS
+object via the actual catalog with its own T0/T1. A distinct range probe
+reads two 8-byte chunks to verify a four-byte span, rejecting swapped hashes,
+wrong logical identity, overflow or a 15-byte cap. Its ordered hashes are
+trusted test inputs. A range proof requires an authenticated mapping of
+logical digest, length, chunk recipe and position to a directory root;
+a digest of a partial read cannot be substituted for an ArtifactId.
+Discovery IDs are not hydrated evidence. Neither probe changes Product.
