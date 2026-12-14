@@ -423,7 +423,7 @@ unfinished superseded CI was cancelled after the new publication; historical
 logs/artifacts remain. CI/Packaging on `10f28371` subsequently passed
 (49179025066/49179025100).
 
-Latest `04f51c1f892a4a7545bd25cc47bbda9f570cefc7` (tree
+Compatibility/snapshot delta `04f51c1f892a4a7545bd25cc47bbda9f570cefc7` (tree
 `c3434b4b8106676d0cd6eb83e1288f57abed3adc`) makes the #761 direct-evidence
 manifest v3 explicitly additive and opt-in. The same DBI retains older
 v1/v2 publication bytes: four separate old/new/old/new processes validated
@@ -436,6 +436,12 @@ local writable transaction are refused. Three platform lanes pass 6/6 and
 relocated C++17 consumers 3/3 again; independent scoped review found no
 blocker. New hosted gates are separate. Narrow shared reader coordination
 is recorded on #808; do not make BM25 a wholesale dependency of #785.
+The actual-main refresh `105ed995409ff806baede666a422cd03ef903b7c` (tree
+`73442c569eb73f0564a594ec01556b764cc97584`) combines both private-header
+exclusion lists from #783/R1 and #785 without a reader change. MinGW Release
+8/8 (six Episode-related tests plus AMCE and R1), four-process v3 repeat and
+3/3 relocated consumers passed again. New CI/Packaging 49258382328/49258382290
+are pending; neither the old cut nor its hosted runs is relabeled.
 
 The audited main pins `libmdbx` `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f`,
 `mdbx-containers` `b28ce3a969ccde427e699cbb3ece74d35acc08c5` and Zstd
@@ -450,12 +456,12 @@ qualify a fresh cross-project checkout.
 | --- | --- | --- |
 | Integrated Conversation API, R1, Binary CAS | **INTEGRATED** | Preserve scoped fixes and existing profiles. No automatic release decision. |
 | General Raw Catalog writer/recovery | **INTEGRATED for #776 scope** | Separate Recovery Holds cohabitation and the #784 CAS read correction are not included. |
-| Bounded experimental R2 / Verified Recovery | **TESTED in #799; ready for owner integration decision** | Local and hosted exact-head qualification passed. Prospective promotion is documented; no migration or default activation. D1 completion is not an R2 integration prerequisite. |
+| Bounded experimental R2 / Verified Recovery | **TESTED in #799; promotion staged** | Prior exact-head CI/Packaging and scoped independent review passed. After #801, retarget with the actual qualified tree and require fresh hosted checks before presenting for owner decision. No migration or default activation. D1 is not an R2 integration prerequisite. |
 | D1 storage facade | **TESTED in #779; not integrated** | The `49de0b26` consumer and core CI/Packaging passed (MSVC 125/125). `52da814c` removes the public CI private-source route; hosted D1 remains NOT RUN until a trusted private consumer-owned run. This is not full session recovery. |
 | ADELIA session | **HOLD** | The exact session seam is still unpublished (HTTP 422). Publish the ADELIA-owned seam, then qualify actual session restart with the current D1 facade and logical-session writer ownership. A recovery cut is not a lease; do not hold a global MDBX transaction across LLM waits. |
 | Recovery Holds / cohabitation | **TESTED in #800 selected profile; not integrated** | After R2, carry only `597729a7`, `93e2b7a7`, `44baf2b0`; Catalog #776 is already in main. Static open finding: finalization proves minimum length plus digest, not exact length if jointly underreported by metadata. Add a distinguishing test before claiming exact physical length and reuse the supported bounded verifier. No expanded-profile prerequisite, destructive GC or writer-ownership claim. |
 | Persisted exact-source episodes | **TESTED in candidate scope** | No substitution of current source for historical identity; qualify durable source resolution and derived publication independently. |
-| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | Latest `04f51c1f` adds v3/legacy coexistence evidence and the native snapshot guard; `10f28371` CI/Packaging passed separately. Three local 6/6 lanes, relocated consumers 3/3 and independent scoped review pass. New-head hosted checks and separate acceptance of experimental v3 remain. Actual ADELIA ownership, RuntimeEpisode, mixed inputs and candidate discovery stay open. |
+| Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | `04f51c1f` adds v3 coexistence and native snapshot checks. Current `105ed995` on actual main passes local MinGW 8/8, relocated consumers 3/3 and repeats the old/new storage control. New hosted checks and separate acceptance of experimental v3 remain. Actual ADELIA ownership, RuntimeEpisode, mixed inputs and candidate discovery stay open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
 
 ## Required corrective order
@@ -531,5 +537,16 @@ This is a static proof gap pending real LocalFile and D1 session tests.
 The current CAS research checkpoints are #755 `4976f42e` and #770
 `f593b316` (already includes that #755). Existing #784 `b95f32f3` remains
 on the historical `6d4faf43` dependency cut, not the current research heads.
-Keep #798 as historical evidence and recompose #784 only after dependency
-coordination; #776 process/fault and recovery behavior must be retained.
+The current local-only composition with anticipated #801 tree is
+`75382c0c131841ef176f15cb7c69281fb51bb81b` (cut `7e10e22a`), differing
+from the composition on `ef99257a` only by the #801 workspaces guide. MinGW
+Release 6/6 covers Catalog, Catalog processes, CAS, Raw Markdown and both
+hydration tests. Independent review confirmed one shared verified range
+core and unchanged native reservation/recovery. Keep #798 as historical
+evidence; publish a #784 refresh only after dependency coordination.
+
+The local-only #779/R2 promotion preflight `46754e68`, tree
+`9f0c09a2129417f49356002704c0b670f034f148`, passes MinGW R1/R2 2/2 and
+relocated standalone D1 C++17 consumer 1/1 with private ADELIA `30a27a22`.
+This is not hosted D1 or a session seam qualification; the standalone
+preflight has no dependency on that unpublished ADELIA commit.
