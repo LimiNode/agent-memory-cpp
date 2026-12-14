@@ -145,3 +145,33 @@ Only the route and builder compilation units need the strict FP flags. The
 default configuration omits both units; the research-enabled install still
 excludes their internal headers. The next consumer must supply the typed
 canonical revisions and a scoped MDBX publication plan before durable use.
+
+## Stage posting reads behind the native route
+
+The staged control starts from [#809](https://github.com/LimiNode/agent-memory-cpp/pull/809)
+`9bcc4cfd024e291167aaad58713e62ed2d8f2948`. It separates the K1/K16 route
+parameters from the postings. The address descriptor keeps the declared
+posting count but not the ordinals. The existing builder and in-memory input
+shapes remain unchanged; the in-memory route validates its full partition,
+splits out its owned postings and runs the same staged path.
+
+Rank the three address streams first, without calling the posting reader.
+During fusion, admit the next winning list against the remaining posting
+budget before requesting it by numeric seed and address. The reader lends
+an exact-length ordinal list, which can reuse scratch after traversal.
+Unopened postings are not requested, even if they ranked above other lists
+within a stream. A missing, wrong-length or invalid list is an error, not
+exhaustion. The router validates admitted list lengths and visited ordinals;
+its declared counts do not prove that the external lists cover the declared
+population. The storage caller must provide a same-generation reader and
+establish that full partition separately at activation.
+
+The focused route control matches the memory path for all result fields and
+checks a hand-enumerated sequence of `seed/address` calls. It includes a
+completely duplicate posting, a changed winner on a second query, whole-list
+overshoot, streams exhausted, and no next call on target or one-short posting
+budget. The fixture refuses incomplete declared counts, wrong-length,
+missing, duplicate and out-of-domain ordinals. The 5,184-row builder control
+still checks the 5,000-unique target and shared INT8 ranking. This is a staged
+read mechanism test, not MDBX I/O, learned routing, corpus completeness, or
+query latency evidence.
