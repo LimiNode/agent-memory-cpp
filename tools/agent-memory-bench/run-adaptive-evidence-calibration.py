@@ -88,9 +88,15 @@ def main():
     gold_bytes = (ROOT / "adaptive-evidence-calibration-oracle.json").read_bytes()
     fixture, oracle = json.loads(frozen), json.loads(gold_bytes)
     index, index_bytes = load_sources(fixture)
+    task_ids = [t["id"] for t in fixture["tasks"]]
+    require(len(set(task_ids)) == len(task_ids) and set(task_ids) == oracle.keys(), "task/oracle IDs disagree")
+    eval_bytes = 0
     for task in oracle.values():
+        require(bool(task["proof"]), "empty oracle proof")
         for path, spans in task["proof"].items():
-            pinned = " ".join(git("cat-file", "blob", index[path][0]).decode("utf8").split())
+            raw = git("cat-file", "blob", index[path][0])
+            eval_bytes += len(raw)
+            pinned = " ".join(raw.decode("utf8").split())
             require(proof_spans(pinned, spans), f"invalid oracle quote order at {path}")
     rows = []
     for task in fixture["tasks"]:
@@ -104,7 +110,7 @@ def main():
     print(json.dumps({"scope": "REAL_SOURCE_CALIBRATION_ONLY", "commit": fixture["commit"],
                       "fixture_sha256": hashlib.sha256(frozen).hexdigest(),
                       "oracle_sha256": hashlib.sha256(gold_bytes).hexdigest(),
-                      "index_source_bytes": index_bytes, "rows": rows,
+                      "index_source_bytes": index_bytes, "oracle_preflight_bytes": eval_bytes, "rows": rows,
                       "answer_correctness": "NOT_RUN_NO_ANSWER_MODEL"}, sort_keys=True))
 
 

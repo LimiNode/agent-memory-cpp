@@ -39,7 +39,10 @@
   "C04": {
     "expected": null,
     "proof": {
-      "guides/context-building.md": ["the separate host-owned effective-context artifact"]
+      "guides/context-building.md": [
+        "It does not claim to fingerprint the final provider payload.",
+        "the separate host-owned effective-context artifact"
+      ]
     }
   }
 }

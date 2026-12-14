@@ -87,7 +87,7 @@ or adjacent primitives. This fixture does not promote a gate to implemented.
 
 | Line | Status on main | Evidence and missing step |
 | --- | --- | --- |
-| G0 graph-conditioned retrieval, G1 graph role, AR0 adaptive recall | PROTOCOL_ONLY | [Knowledge activation](../knowledge-activation-roadmap.md) defines the comparisons; bounded navigation is not graph-conditioned search or adaptive progress. |
+| G0 graph-conditioned retrieval, G1 hub-aware expansion, AR0 adaptive recall | PROTOCOL_ONLY | [Knowledge activation](../knowledge-activation-roadmap.md) defines the comparisons; bounded navigation is not graph-conditioned search or adaptive progress. |
 | EG0 event grounding and HN-0 hierarchical navigation | PROTOCOL_ONLY | [EG0 gate](../evaluation-roadmap.md#event-centric-grounding-gate-eg0), [hierarchical navigation](../hierarchical-navigation-roadmap.md); bounded `CanonicalNavigation` is implemented, not an event retriever or map-conditioned HN-0 result. |
 | MVA-0A/B/C, decision-relevant retention, feedback F0 | PROTOCOL_ONLY | [Evaluation](../evaluation-roadmap.md), [compaction](../compaction-roadmap.md) and [F0](2026-10-07-memory-feedback-stability-protocol.md) define tests. Physical retention or a feedback counter alone is not measured marginal value. |
 | Task Closure and positional robustness | PROTOCOL_ONLY | This note and the [positional gate](../evaluation-roadmap.md#context-pack-positional-robustness-gate) require downstream task and model checks. |
@@ -141,7 +141,10 @@ decoded bytes and a 240-byte pack per task. The source namespace is a finite
 fixture; budget refused never releases a partial pack as an answer. “Bounded
 plan” does not assert an exhaustive result or enough evidence. Work below is
 instrumented operation counts and decoded fixture payload, not wall time,
-disk I/O, token measurements, price or TCO.
+disk I/O, token measurements, price or TCO. Discovery uses prebuilt references
+and terms; 442 bytes of fact payload hashed in offline index preparation are
+not attributed to query opening. Once work is refused the operation cannot
+continue, and no correctness outcome is credited to the extractor.
 
 | Arm | Verified closure | Correct Unknown | Missed / false / refused | Search calls / open checks / decoded bytes |
 | --- | ---: | ---: | --- | --- |
@@ -168,6 +171,8 @@ space for the missing facet and preserves the exact command, version and
 negation. Reversing the same selected blocks preserves the deterministic
 extractor's facts; this is an order-only control, **not** a model position
 measurement. Do not copy fixture tie/order/budget rules into defaults.
+If both sides of a conflict were opened, a thin pack omitting one side cannot
+convert that known conflict into closure; the fixture refuses that inference.
 
 ### Bridge comparison B
 
@@ -201,7 +206,8 @@ this is not evidence that the actual provider payload was recovered.
 Use the same whole-source overlap ranker and limits (two discoveries per
 branch, three searches, four distinct opens and 96 KiB opened bytes per
 task). Validate Git blob identities and lengths; the 84,185-byte source
-index input and oracle preflight are separate from online opens. No answer
+index input and 66,564-byte evaluation-only oracle preflight are separate
+from online opens. No answer
 model ran; this validated the retrieval of sufficient oracle **quotes**,
 not the accuracy of generated answers or stale behavior of live storage.
 
@@ -216,6 +222,16 @@ more opens/bytes overall, including on the missing-payload task. This
 four-task, single-project, hand-authored slate is calibration; no lift or
 generalization is established. Use different document/task families for
 holdout. Never tune on its outcomes and call them independent holdout data.
+
+Verification receipt: Windows x64, CPython 3.11.9, same output with
+`PYTHONHASHSEED=1` and `73`. SHA-256 values below are over the UTF-8 stdout
+with line endings normalized to LF and no final newline.
+
+| Runner | Output SHA-256 |
+| --- | --- |
+| Mechanism A/C/D | `1d23155aa51175ed52364bff83d75c3b2c8553d4d62c486ba3023883d8799dd1` |
+| Mechanism B | `4b7bacfefe3f12b15801680e5cd3e1a16a22ff8d796e3e4c8fb61cb092f14f38` |
+| Real-source calibration | `cc8eec03ebb63bc8b3385cf8f4e2fc37cd4016eefcce0ae036e570c868f961de` |
 
 ### Pilot gates and development handoff
 
