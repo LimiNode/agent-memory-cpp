@@ -25,7 +25,8 @@ or is the loss caused by route ordering and budget allocation?
 about `.9961`; the three-seed K1→FF32-max frontier (historically called K1→K16;
 see the recovery below) reaches approximately `.993` at `A=8192` and `.9974`
 at `A=16384` under the 5k whole-posting budget.  The
-best two-seed arm is about `.9901` at `A=16384`.  These are quality frontiers,
+best two-seed arm is `.991447` (seeds 2026082701 and 2026082703) at
+`A=16384`.  These are quality frontiers,
 not latency Pareto points.
 
 *Interpretation.* The topology is not the limiting factor at the target
