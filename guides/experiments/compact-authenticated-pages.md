@@ -234,3 +234,27 @@ The revised executable repeated both sizes. All 826 measurement rows
 per size matched v5 outside time and file-length fields; initial
 selectors and traces matched byte for byte. The preceding v5 table is
 from the original timed executable, not an average of both runs.
+
+## Packing sensitivity: protocol before the live run
+
+Fanout and payload rows per leaf are separate choices. An analytical
+pass on the *existing* 1M traces suggested that 2 rows might reduce
+staging without materially increasing the sum of proof and payload
+bytes. This is a follow-up on known traces, not a held-out workload.
+
+Fix fanouts 4 and 8, group sizes 1 (control), 2, 4, 8 and 64 (the
+existing Product row-block size). Use both populations, both layers,
+the same traces and edit sequence as v5. No padding in the last leaf.
+Check all initial roots independently, the ungrouped 8-way root against
+v5, and the post-edit population. Charge every fetched payload byte
+including siblings. A batch reads a touched group once per layer;
+individual proofs pay again for every member. A change copies the leaf
+and authenticated path per layer. Record stage file length, logical KV,
+point updates, spread/local read bytes, get counts and scan times.
+
+For a **sparse-first experiment**, compare to 8/1: require at most 5%
+more total bytes and gets on *both* spread traces and at most 10% more
+interior overwrite bytes (two layers, 1M); require a smaller staged
+file and fewer bytes on each local trace. Choose the smallest staged
+file among passing alternatives. These filters select a candidate for
+further work, not a stable layout or a production latency threshold.
