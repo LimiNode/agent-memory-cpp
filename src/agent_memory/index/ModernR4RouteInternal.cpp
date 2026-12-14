@@ -14,10 +14,7 @@
 namespace agent_memory::index_detail {
 namespace {
 
-constexpr std::size_t kLanes = 32;
 constexpr std::size_t kMaxDimension = 384;
-constexpr std::size_t kMaxReferenceAddresses = 1024;
-constexpr std::size_t kMaxRepresentativesPerAddress = 16;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 void require(bool valid, const char* message) {
@@ -45,9 +42,9 @@ void validate(const R4ReferenceInput& input) {
         const auto& seed = input.seeds[s];
         const auto count = seed.addresses.size();
         require(seed.seed == kModernR4SeedOrder[s] && !seed.supplied_model_id.empty() &&
-                seed.supplied_model_id.size() <= 128 && count > 0 && count <= kMaxReferenceAddresses,
+                seed.supplied_model_id.size() <= 128 && count > 0 && count <= kMaxR4ReferenceAddresses,
                 "invalid Modern R4 seed, model identity or address count");
-        const auto padded = ((count + kLanes - 1) / kLanes) * kLanes;
+        const auto padded = ((count + kR4CoarseLanes - 1) / kR4CoarseLanes) * kR4CoarseLanes;
         require(seed.k1_dimension_scales.size() == dimensions &&
                 std::all_of(seed.k1_dimension_scales.begin(), seed.k1_dimension_scales.end(), positive_finite) &&
                 seed.k1_aosoa32.size() == padded * dimensions && seed.k16_records.size() % record_bytes == 0,
@@ -59,7 +56,7 @@ void validate(const R4ReferenceInput& input) {
             require(address.numeric_address <= std::numeric_limits<std::uint16_t>::max() &&
                     (i == 0 || seed.addresses[i - 1].numeric_address < address.numeric_address) &&
                     address.first_representative == representative_offset && address.representative_count > 0 &&
-                    address.representative_count <= kMaxRepresentativesPerAddress &&
+                    address.representative_count <= kMaxR4RepresentativesPerAddress &&
                     address.representative_count <= address.documents.size() &&
                     address.documents.size() <= input.document_count,
                     "malformed Modern R4 address, posting or representative extent");
@@ -96,10 +93,10 @@ std::vector<RankedAddress> select_coarse(
     // Padding lanes do not enter the address order.
     std::vector<RankedAddress> scores(seed.addresses.size());
     for(std::size_t i = 0; i < scores.size(); ++i) scores[i].index = i;
-    for(std::size_t first = 0; first < scores.size(); first += kLanes) {
-        const auto valid = std::min(kLanes, scores.size() - first);
+    for(std::size_t first = 0; first < scores.size(); first += kR4CoarseLanes) {
+        const auto valid = std::min(kR4CoarseLanes, scores.size() - first);
         for(std::size_t d = 0; d < query.size(); ++d) {
-            const auto base = first * query.size() + d * kLanes;
+            const auto base = first * query.size() + d * kR4CoarseLanes;
             const auto multiplier = seed.k1_dimension_scales[d] * query[d];
             for(std::size_t lane = 0; lane < valid; ++lane) {
                 const int code = seed.k1_aosoa32[base + lane];

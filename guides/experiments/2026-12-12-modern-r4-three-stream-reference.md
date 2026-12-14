@@ -107,7 +107,7 @@ route) each passed the three focused CTests below, with MDBX and JSON disabled.
 All byte counts are logical work, not physical I/O or timed evidence. This
 control builds and queries one in-memory generation, not a persisted seal,
 canonical snapshot, trained R0 path, historical sidecar replay or quality
-claim. Its builder stays in the test target until there is another consumer.
+claim. The builder in this original 4D control was local to the test target.
 
 ```powershell
 $build = '.build/r4-built-int8-control'
@@ -115,3 +115,33 @@ cmake -S . -B $build -DAGENT_MEMORY_ENABLE_MDBX=OFF -DAGENT_MEMORY_ENABLE_JSON=O
 cmake --build $build --config Release --target agent_memory_r4_built_int8_control agent_memory_r4_three_stream_reference_test agent_memory_shared_int8_scoring_test
 ctest --test-dir $build -C Release -V -R '^agent_memory_(r4_built_int8_control|r4_three_stream_reference_test|shared_int8_scoring_test)$'
 ```
+
+## 384D internal builder for the typed storage experiment
+
+The follow-up to [#807](https://github.com/LimiNode/agent-memory-cpp/pull/807)
+`92b2f2844e51dd6d20ab11a21d6fc69f971dfc2d` moves the builder into the
+research-enabled static library. The earlier 4D test body is replaced rather
+than retaining a second implementation. The input is a population of finite
+384D unit vectors, nonzero unique numeric unit IDs and three sets of supplied
+address assignments. It builds K1 address means and K16 prefixes of actual
+posting members in input order. The latter is not learned R0 or a replay of
+the historical representative selection. The builder output holds the route
+sidecars, IDs in input ordinal order and one contiguous signed 384-byte INT8
+row per document. It retains neither document FP32 coordinates nor the
+quantization scales of nonrepresentative rows. K1/K16 still carry their
+small scale sidecars. No persisted profile or canonical admission is implied.
+
+The revised 5,184-row fixture uses coordinates 0, 127, 255 and 383, including
+negative signed codes in a separate two-row literal byte oracle. That oracle
+also checks unsorted IDs, one above 32 bits, exact 384-byte stride, address
+ordering, AoSoA32 padding and the K16 code bias. The 5,000-unique query retains
+the earlier 10,206 visits, 5,022 unique rows and 22 overshoot, and scores
+1,928,448 logical document-code bytes. These counts do not measure I/O,
+hardware work or retrieval quality. The 384D test uses the same CMake and
+CTest targets above; historical evidence at the pinned 4D HEAD is unchanged.
+
+Windows x64 GNU 15.2 and MSVC 19.44 Release passed all three target CTests.
+Only the route and builder compilation units need the strict FP flags. The
+default configuration omits both units; the research-enabled install still
+excludes their internal headers. The next consumer must supply the typed
+canonical revisions and a scoped MDBX publication plan before durable use.
