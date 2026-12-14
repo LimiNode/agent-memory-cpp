@@ -53,6 +53,17 @@ struct MdbxKb0ExactDotSources final {
     const MdbxArtifactCatalog& catalog;
 };
 
+/// \brief One pre-opened lexical and one exact index in the shared T0 namespace.
+struct MdbxKb0HybridSources final {
+    const MdbxPersistentLexicalIndex& lexical;
+    const MdbxExactIndexGenerationStore& exact;
+    const MdbxKnowledgeUnitStore& units;
+    const MdbxProjectionStore& projections;
+    const MdbxResourceManifestStorage& manifests;
+    const MdbxResourceArtifactBindingStore& joins;
+    const MdbxArtifactCatalog& catalog;
+};
+
 /// \brief One exact source range and its public unit identity authorized for delivery.
 struct MdbxKb0ProductTarget final {
     KnowledgeUnitId unit;
@@ -98,6 +109,21 @@ struct MdbxKb0TrustedLocalExactDotGrant final {
     bool permits_ranking_population = false;
     bool permits_environment_influence = false;
     std::vector<MdbxKb0ProductTarget> targets;
+};
+
+enum class MdbxKb0HybridFusion : std::uint8_t {
+    Unspecified,
+    ReciprocalRank60
+};
+
+/// \brief Host approval of the two rankers as one request and one disclosure.
+/// \note Both grants must approve the same subject, audience and exact target
+/// set. Individually valid grants without explicit fusion approval are not
+/// sufficient. Both decisions must remain immutable through T1.
+struct MdbxKb0TrustedLocalHybridGrant final {
+    MdbxKb0TrustedLocalGrant lexical;
+    MdbxKb0TrustedLocalExactDotGrant exact;
+    MdbxKb0HybridFusion approved_fusion = MdbxKb0HybridFusion::Unspecified;
 };
 
 /// \brief Literal reference-route caps; a caller may lower but not raise them.
@@ -147,11 +173,11 @@ struct MdbxKb0ProductResponse final {
     std::vector<MdbxKb0ProductHit> hits;
 };
 
-/// \brief Composes KB-0 snapshot reads and the explicit Product BM25 reference.
+/// \brief Composes KB-0 snapshot reads and explicit bounded Product retrieval.
 ///
 /// The legacy entry points retain bounded lexical candidate production and
-/// `SummaryOnly` materialization. The distinct Product BM25 entry point verifies
-/// source bytes before release; it adds no DBI, fallback or default activation.
+/// `SummaryOnly` materialization. The opt-in Product routes verify source
+/// bytes before release, with no new DBI, fallback or default activation.
 class MdbxKb0RetrievalFacade final {
 public:
     MdbxKb0RetrievalFacade(
@@ -192,9 +218,22 @@ public:
         const MdbxKb0TrustedLocalExactDotGrant* grant,
         const MdbxKb0ExactDotLimits& limits = {}) const;
 
+    /// \brief Explicit opt-in BM25 + Exact Dot with reciprocal rank fusion.
+    /// \note Both complete windows must describe the same current canonical
+    /// population and share the same eligibility set and metadata budget.
+    /// RRF uses equal weights, ranks starting at 1, k=60, and numeric unit-ID
+    /// ties. Missing rank contributes zero. No fallback or implicit dispatch.
+    /// Both lexical and exact work caps in limits apply, and common.query_bytes
+    /// bounds the combined raw text and FP32 input. No scores are disclosed.
+    [[nodiscard]] MdbxKb0ProductResponse retrieve_product_hybrid(
+        const RetrievalQuery& query,
+        const MdbxKb0HybridSources& sources,
+        const MdbxKb0TrustedLocalHybridGrant* grant,
+        const MdbxKb0ExactDotLimits& limits = {}) const;
+
     void set_read_hook_for_testing(std::function<void()> hook);
     /// \brief Sets an interleaving hook before final admission; for Product
-    /// BM25 it runs outside MDBX after byte verification and before T1.
+    /// routes it runs outside MDBX after byte verification and before T1.
     void set_candidate_hook_for_testing(std::function<void()> hook);
 
 private:

@@ -47,6 +47,13 @@ bool bounded(const MdbxKb0ProductLimits& limits, bool lexical) noexcept {
            limits.result_bytes <= ceiling.result_bytes;
 }
 
+bool bounded_dot(const MdbxKb0ExactDotLimits& limits) noexcept {
+    constexpr MdbxKb0ExactDotLimits ceiling{};
+    return limits.generation_payload_bytes <= ceiling.generation_payload_bytes &&
+           limits.binding_input_bytes <= ceiling.binding_input_bytes &&
+           limits.score_coordinates <= ceiling.score_coordinates;
+}
+
 bool unexpired(std::chrono::steady_clock::time_point deadline) noexcept {
     return std::chrono::steady_clock::now() < deadline;
 }
@@ -60,17 +67,56 @@ bool approves_operation(const Grant& grant, const std::string& prefix, std::size
            grant.approved_limit == limit && grant.targets.size() <= kMaxAuthorityTargets;
 }
 
-bool matches_target(const MdbxKb0ProductTarget& target, const SourceRefSummary& source,
-                    const ProjectionVersionRef& version) noexcept {
-    if(!source.resource_revision) return false;
-    const auto& revision = *source.resource_revision;
+bool matches_binding(const MdbxKb0ProductTarget& target, const ProjectionVersionRef& version,
+                     const ResourceRevisionRef& revision, const TextRange& range) noexcept {
     return mdbx_detail::same_projection_version(target.projection, version) &&
            target.resource.resource_id == revision.resource_id &&
            target.resource.generation == revision.generation &&
            target.resource.body_digest.algorithm == revision.body_digest.algorithm &&
            target.resource.body_digest.bytes == revision.body_digest.bytes &&
-           target.range.offset == source.excerpt.offset &&
-           target.range.length == source.excerpt.length;
+           target.range.offset == range.offset && target.range.length == range.length;
+}
+
+bool matches_target(const MdbxKb0ProductTarget& target, const SourceRefSummary& source,
+                    const ProjectionVersionRef& version) noexcept {
+    return source.resource_revision && matches_binding(target, version, *source.resource_revision, source.excerpt);
+}
+
+bool same_target(const MdbxKb0ProductTarget& a, const MdbxKb0ProductTarget& b) noexcept {
+    return a.unit == b.unit && matches_binding(a, b.projection, b.resource, b.range);
+}
+
+bool approves_bm25(const MdbxKb0TrustedLocalGrant& grant,
+                   const std::string& prefix, const ScopeId& scope,
+                   const RetrievalQuery& query, const LexicalIndexDescriptor& descriptor) noexcept {
+    return approves_operation(grant, prefix, query.limit) && grant.population == descriptor.ref &&
+           grant.population.scope_id == scope && grant.approved_query == query.text;
+}
+
+bool supports_bm25(const LexicalIndexDescriptor& descriptor) noexcept {
+    return descriptor.ref.projection_kind == ProjectionKind::Original &&
+           descriptor.projection_schema_id == "original" && descriptor.projection_schema_version == 1 &&
+           descriptor.tokenizer_fingerprint == "standard-v1" && descriptor.normalization_fingerprint == "lowercase-v1";
+}
+
+bool approves_dot(const MdbxKb0TrustedLocalExactDotGrant& grant,
+                  const std::string& prefix, const ScopeId& scope, const RetrievalQuery& query) noexcept {
+    const auto& embedding = query.embedding->values;
+    return approves_operation(grant, prefix, query.limit) && !grant.index_name.empty() &&
+           grant.index_name.size() <= 128 && !grant.generation_id.empty() && grant.generation_id.size() <= 128 &&
+           grant.population.scope_id == scope && grant.approved_embedding.size() == embedding.size() &&
+           std::memcmp(grant.approved_embedding.data(), embedding.data(), embedding.size() * sizeof(float)) == 0;
+}
+
+bool supports_dot(const ExactIndexSpaceDescriptor& space, std::size_t dimensions) noexcept {
+    return space.schema_version == 1 && space.scalar_bits == 32 && space.metric == "dot" &&
+           space.normalization == "none" && space.codec == "fp32-le-v1" &&
+           space.projection_kind == ProjectionKind::Original && space.dimensions == dimensions &&
+           !space.model_id.empty() && space.model_id.size() <= 256 && !space.recipe_id.empty() && space.recipe_id.size() <= 256;
+}
+
+bool finite_embedding(const Embedding& embedding) noexcept {
+    return std::all_of(embedding.values.begin(), embedding.values.end(), [](float value) { return std::isfinite(value); });
 }
 
 ProductStatus source_status(mdbx_detail::RawMarkdownSourceStatus status) noexcept {
@@ -133,10 +179,48 @@ struct DotRequest final {
     const MdbxKb0ExactDotLimits& limits;
 };
 
+struct HybridRequest final {
+    Bm25Request bm25;
+    DotRequest dot;
+};
+
+// Every Dot member is eligible; BM25 can contribute fewer (or zero) ranks.
+// Compare the exact fractions, avoiding floating-point tie drift. The two
+// windows each have at most 16 ranks, so the cross products fit uint64_t.
+std::optional<std::vector<KnowledgeUnitId>> fuse_reciprocal_ranks(
+    const std::vector<KnowledgeUnitId>& lexical,
+    const std::vector<MdbxExactDotPopulationHit>& dot
+) {
+    constexpr std::uint64_t rank_offset = 60;
+    struct Fraction final { std::uint64_t numerator; std::uint64_t denominator; };
+    std::map<KnowledgeUnitId, Fraction> scores;
+    std::vector<KnowledgeUnitId> order;
+    order.reserve(dot.size());
+    for(std::size_t i = 0; i < dot.size(); ++i) {
+        if(!scores.emplace(dot[i].unit, Fraction{1, rank_offset + i + 1}).second) return std::nullopt;
+        order.push_back(dot[i].unit);
+    }
+    for(std::size_t i = 0; i < lexical.size(); ++i) {
+        const auto row = scores.find(lexical[i]);
+        if(row == scores.end() || row->second.numerator != 1) return std::nullopt;
+        const auto lexical_denominator = rank_offset + i + 1;
+        const auto dot_denominator = row->second.denominator;
+        row->second = {lexical_denominator + dot_denominator, lexical_denominator * dot_denominator};
+    }
+    std::sort(order.begin(), order.end(), [&](KnowledgeUnitId a, KnowledgeUnitId b) {
+        const auto& left = scores.at(a);
+        const auto& right = scores.at(b);
+        const auto x = left.numerator * right.denominator;
+        const auto y = right.numerator * left.denominator;
+        return x != y ? x > y : a < b;
+    });
+    return order;
+}
+
 MdbxKb0ProductResponse read_current_product(
     const RetrievalQuery& query,
     const ProductReadContext& sources,
-    const std::variant<Bm25Request, DotRequest>& ranker,
+    const std::variant<Bm25Request, DotRequest, HybridRequest>& ranker,
     const std::vector<MdbxKb0ProductTarget>& targets,
     std::chrono::steady_clock::time_point deadline,
     const MdbxKb0ProductLimits& limits
@@ -151,8 +235,9 @@ MdbxKb0ProductResponse read_current_product(
     const auto& manifests = sources.manifests;
     const auto& joins = sources.joins;
     const auto& catalog = sources.catalog;
-    const auto* bm25 = std::get_if<Bm25Request>(&ranker);
-    const auto* dot = std::get_if<DotRequest>(&ranker);
+    const auto* hybrid = std::get_if<HybridRequest>(&ranker);
+    const auto* bm25 = hybrid ? &hybrid->bm25 : std::get_if<Bm25Request>(&ranker);
+    const auto* dot = hybrid ? &hybrid->dot : std::get_if<DotRequest>(&ranker);
     try {
         if((bm25 && !PersistentLexicalReadAccess::matches_namespace(bm25->lexical, context, prefix)) ||
            (dot && !MdbxExactDotReadAccess::matches_namespace(dot->exact, context, prefix, dot->grant.index_name)) ||
@@ -172,6 +257,17 @@ MdbxKb0ProductResponse read_current_product(
                !is_valid_projection_version(target.projection) || target.range.length == 0 ||
                !allowed.emplace(target.unit, &target).second) {
                 return {ProductStatus::AuthorityUnavailable, {}};
+            }
+        }
+        if(hybrid) {
+            // Same complete typed allowlist, independent of host ordering.
+            // The common population below then needs to check it only once.
+            std::set<KnowledgeUnitId> compared;
+            if(dot->grant.targets.size() != allowed.size()) return {ProductStatus::AuthorityUnavailable, {}};
+            for(const auto& target : dot->grant.targets) {
+                const auto row = allowed.find(target.unit);
+                if(row == allowed.end() || !same_target(*row->second, target) || !compared.insert(target.unit).second)
+                    return {ProductStatus::AuthorityUnavailable, {}};
             }
         }
         StandardTokenizer tokenizer;
@@ -264,7 +360,8 @@ MdbxKb0ProductResponse read_current_product(
                 publication.emplace(unit.id, FlatLexicalUnitInput{scope, unit.id, ProjectionKind::Original,
                     source.resource_id, source.resource_revision->generation, unit.revision,
                     std::move(version), std::move(tokens)});
-            } else {
+            }
+            if(dot) {
                 // The independent current Original proof above used this same point value.
                 const auto point = originals.emplace(unit.id, std::move(*original)).first;
                 exact_population.emplace(unit.id, MdbxExactDotExpectedMember{unit, point->second});
@@ -273,6 +370,10 @@ MdbxKb0ProductResponse read_current_product(
         if(eligible.size() != allowed.size()) return {ProductStatus::AuthorityUnavailable, {}};
 
         std::vector<RevisionBoundRetrievalResult> admitted;
+        std::vector<KnowledgeUnitId> lexical_order;
+        // Every authorized canonical member is a Dot candidate, including
+        // negative and zero scores, and the complete union must fit.
+        if(dot && eligible.size() > limits.candidates) return {ProductStatus::BudgetExceeded, {}};
         if(bm25) {
             PersistentLexicalCandidateOptions rank;
             rank.scoring = PersistentLexicalScoring::Bm25;
@@ -288,7 +389,8 @@ MdbxKb0ProductResponse read_current_product(
             case PersistentLexicalCandidateCompleteness::UnsupportedQuery: return {ProductStatus::UnsupportedQuery, {}};
             case PersistentLexicalCandidateCompleteness::InconsistentSnapshot: return {ProductStatus::InconsistentSnapshot, {}};
             }
-            admitted.reserve(ranked.candidates.size());
+            if(hybrid) lexical_order.reserve(ranked.candidates.size());
+            else admitted.reserve(ranked.candidates.size());
             for(const auto& candidate : ranked.candidates) {
                 auto hit = admit_persistent_lexical_candidate_in_transaction(candidate, scope, context,
                     prefix, units, projections, manifests, t0, options, admission_limits);
@@ -298,23 +400,29 @@ MdbxKb0ProductResponse read_current_product(
                    !matches_target(*authority->second, *hit.source, candidate.projection_version)) {
                     return {ProductStatus::InconsistentSnapshot, {}};
                 }
-                admitted.push_back(std::move(hit));
+                if(hybrid) lexical_order.push_back(hit.knowledge_unit_id);
+                else admitted.push_back(std::move(hit));
             }
-        } else {
-            // Every authorized canonical member is a dot candidate, including
-            // negative and zero scores. The complete window must fit before scoring.
-            if(eligible.size() > limits.candidates) return {ProductStatus::BudgetExceeded, {}};
+        }
+        if(dot) {
             const auto ranked = MdbxExactDotReadAccess::capture_population(dot->exact, t0, prefix,
                 dot->grant.population, query.embedding->values, exact_population, eligible,
                 {dot->limits.generation_payload_bytes, dot->limits.binding_input_bytes, dot->limits.score_coordinates},
                 dot->grant.generation_id);
             if(ranked.hits.size() != eligible.size()) return {ProductStatus::InconsistentSnapshot, {}};
             admitted.reserve(ranked.hits.size());
-            for(const auto& hit : ranked.hits) {
-                const auto& unit = exact_population.at(hit.unit).unit;
-                // Dot ranking was already applied in double. The raw source
-                // plan needs the verified binding, not a narrowed score.
+            const auto stage_source = [&](KnowledgeUnitId id) {
+                const auto& unit = exact_population.at(id).unit;
+                // Ranking was already applied. The source plan needs the
+                // verified binding, not a rank or a narrowed score.
                 admitted.push_back(make_current_original_summary(unit, unit.sources.front(), 0.0F));
+            };
+            if(hybrid) {
+                const auto order = fuse_reciprocal_ranks(lexical_order, ranked.hits);
+                if(!order) return {ProductStatus::InconsistentSnapshot, {}};
+                for(const auto id : *order) stage_source(id);
+            } else {
+                for(const auto& hit : ranked.hits) stage_source(hit.unit);
             }
         }
 
@@ -382,12 +490,9 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
         return {ProductStatus::BudgetExceeded, {}};
     const auto& prefix = m_retriever.m_table_prefix;
     const auto& descriptor = sources.lexical.descriptor();
-    if(!grant || !approves_operation(*grant, prefix, query.limit) || grant->population != descriptor.ref ||
-       grant->population.scope_id != m_scope_id || grant->approved_query != query.text)
+    if(!grant || !approves_bm25(*grant, prefix, m_scope_id, query, descriptor))
         return {ProductStatus::AuthorityUnavailable, {}};
-    if(descriptor.ref.projection_kind != ProjectionKind::Original ||
-       descriptor.projection_schema_id != "original" || descriptor.projection_schema_version != 1 ||
-       descriptor.tokenizer_fingerprint != "standard-v1" || descriptor.normalization_fingerprint != "lowercase-v1")
+    if(!supports_bm25(descriptor))
         return {ProductStatus::Unavailable, {}};
     return read_current_product(query,
         {*m_retriever.m_context, prefix, m_scope_id, m_options, sources.units, sources.projections,
@@ -403,30 +508,53 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_exact_dot(
 ) const {
     if(!query.text.empty() || !query.has_embedding() || !query.metadata_filters.empty() || query.limit == 0)
         return {ProductStatus::UnsupportedQuery, {}};
-    const auto& embedding = query.embedding->values;
-    const MdbxKb0ExactDotLimits ceilings;
-    if(!bounded(limits.common, false) || embedding.size() > limits.common.query_bytes / sizeof(float) ||
-       query.limit > limits.common.candidates || limits.generation_payload_bytes > ceilings.generation_payload_bytes ||
-       limits.binding_input_bytes > ceilings.binding_input_bytes || limits.score_coordinates > ceilings.score_coordinates)
+    const auto& embedding = *query.embedding;
+    if(!bounded(limits.common, false) || !bounded_dot(limits) ||
+       embedding.dimension() > limits.common.query_bytes / sizeof(float) || query.limit > limits.common.candidates)
         return {ProductStatus::BudgetExceeded, {}};
-    if(!std::all_of(embedding.begin(), embedding.end(), [](float value) { return std::isfinite(value); }))
+    if(!finite_embedding(embedding))
         return {ProductStatus::UnsupportedQuery, {}};
     const auto& prefix = m_retriever.m_table_prefix;
-    if(!grant || !approves_operation(*grant, prefix, query.limit) || grant->index_name.empty() ||
-       grant->index_name.size() > 128 || grant->generation_id.empty() || grant->generation_id.size() > 128 ||
-       grant->population.scope_id != m_scope_id || grant->approved_embedding.size() != embedding.size() ||
-       std::memcmp(grant->approved_embedding.data(), embedding.data(), embedding.size() * sizeof(float)) != 0)
+    if(!grant || !approves_dot(*grant, prefix, m_scope_id, query))
         return {ProductStatus::AuthorityUnavailable, {}};
-    const auto& space = grant->population;
-    if(space.schema_version != 1 || space.scalar_bits != 32 || space.metric != "dot" ||
-       space.normalization != "none" || space.codec != "fp32-le-v1" ||
-       space.projection_kind != ProjectionKind::Original || space.dimensions != embedding.size() ||
-       space.model_id.empty() || space.model_id.size() > 256 || space.recipe_id.empty() || space.recipe_id.size() > 256)
+    if(!supports_dot(grant->population, embedding.dimension()))
         return {ProductStatus::UnsupportedQuery, {}};
     return read_current_product(query,
         {*m_retriever.m_context, prefix, m_scope_id, m_options, sources.units, sources.projections,
          sources.manifests, sources.joins, sources.catalog, m_retriever.m_candidate_hook_for_testing},
         DotRequest{sources.exact, *grant, limits}, grant->targets, grant->valid_until, limits.common);
+}
+
+MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_hybrid(
+    const RetrievalQuery& query,
+    const MdbxKb0HybridSources& sources,
+    const MdbxKb0TrustedLocalHybridGrant* grant,
+    const MdbxKb0ExactDotLimits& limits
+) const {
+    if(!query.has_text() || !query.has_embedding() || !query.metadata_filters.empty() || query.limit == 0)
+        return {ProductStatus::UnsupportedQuery, {}};
+    const auto& embedding = *query.embedding;
+    const auto& common = limits.common;
+    if(!bounded(common, true) || !bounded_dot(limits) || query.limit > common.candidates ||
+       query.text.size() > common.query_bytes ||
+       embedding.dimension() > (common.query_bytes - query.text.size()) / sizeof(float))
+        return {ProductStatus::BudgetExceeded, {}};
+    if(!finite_embedding(embedding)) return {ProductStatus::UnsupportedQuery, {}};
+    const auto& prefix = m_retriever.m_table_prefix;
+    const auto& descriptor = sources.lexical.descriptor();
+    if(!grant || grant->approved_fusion != MdbxKb0HybridFusion::ReciprocalRank60 ||
+       !approves_bm25(grant->lexical, prefix, m_scope_id, query, descriptor) ||
+       !approves_dot(grant->exact, prefix, m_scope_id, query) ||
+       grant->lexical.authenticated_subject != grant->exact.authenticated_subject ||
+       grant->lexical.audience != grant->exact.audience)
+        return {ProductStatus::AuthorityUnavailable, {}};
+    if(!supports_bm25(descriptor)) return {ProductStatus::Unavailable, {}};
+    if(!supports_dot(grant->exact.population, embedding.dimension())) return {ProductStatus::UnsupportedQuery, {}};
+    return read_current_product(query,
+        {*m_retriever.m_context, prefix, m_scope_id, m_options, sources.units, sources.projections,
+         sources.manifests, sources.joins, sources.catalog, m_retriever.m_candidate_hook_for_testing},
+        HybridRequest{{sources.lexical}, {sources.exact, grant->exact, limits}}, grant->lexical.targets,
+        std::min(grant->lexical.valid_until, grant->exact.valid_until), common);
 }
 
 void MdbxKb0RetrievalFacade::set_read_hook_for_testing(std::function<void()> hook) {

@@ -1016,6 +1016,298 @@ void test_product_exact_dot(
                    "Exact Dot reported Complete despite an omitted active Chunk");
 }
 
+void test_product_hybrid(
+    MdbxRawMarkdownProductIngestion& ingestion,
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const std::filesystem::path& cas
+) {
+    using Status = MdbxKb0ProductStatus;
+    const ScopeId scope{"kb0-hybrid-scope"};
+    const std::string prefix = "raw_catalog_test";
+    const std::string index_name = "kb0-hybrid-exact";
+    const std::string generation = "hybrid-dot-v1";
+    const RetrievalQuery query{"needle", Embedding{{1.0F, 0.0F}}, 1, {}};
+    const std::array<std::string, 5> bodies{
+        "# Fixture\n\nneedle needle needle needle.\n",
+        "# Fixture\n\nneedle needle needle other.\n",
+        "# Fixture\n\nneedle other other other.\n",
+        "# Fixture\n\nneedle needle other other.\n",
+        "# Fixture\n\nother other other other.\n"
+    };
+    // Equal token lengths isolate BM25 TF. The same canonical Chunks have
+    // Dot scores A=2, B=4, C=5, D=3, E=1 for the frozen query.
+    const std::array<float, 5> scores{2, 4, 5, 3, 1};
+    auto lexical_options = preflight_store_options<MdbxPersistentLexicalIndexOptions>(context);
+    std::array<std::uint8_t, 16> epoch{};
+    epoch[0] = 83;
+    lexical_options.descriptor = {{scope, ProjectionKind::Original, LexicalStatisticsEpoch{epoch}},
+        "original", 1, "standard-v1", "lowercase-v1", {1}};
+    ExactIndexSpaceDescriptor space;
+    space.model_id = "fixture-hybrid-model";
+    space.recipe_id = "fixture-hybrid-recipe";
+    space.dimensions = 2;
+    space.scope_id = scope;
+
+    MdbxPersistentLexicalIndex lexical(lexical_options);
+    MdbxExactIndexGenerationStore exact(context, index_name, prefix);
+    MdbxKnowledgeUnitStore units(preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context));
+    MdbxProjectionStore projections(preflight_store_options<MdbxProjectionStoreOptions>(context));
+    MdbxResourceManifestStorage manifests(
+        preflight_store_options<MdbxResourceManifestStorageOptions>(context));
+    MdbxResourceArtifactBindingStore joins(
+        preflight_store_options<MdbxResourceArtifactBindingStoreOptions>(context));
+    auto catalog_options = preflight_store_options<MdbxArtifactCatalogOptions>(context);
+    catalog_options.raw_cas_root = cas;
+    MdbxArtifactCatalog catalog(catalog_options);
+    const MdbxKb0HybridSources sources{lexical, exact, units, projections, manifests, joins, catalog};
+    const MdbxKb0ProductSources lexical_sources{lexical, units, projections, manifests, joins, catalog};
+    const MdbxKb0ExactDotSources exact_sources{exact, units, projections, manifests, joins, catalog};
+    StandardTokenizer tokenizer;
+    ProjectionAwareLexicalRetrieverOptions admission;
+    admission.expected_manifest_schema_id =
+        "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
+    MdbxKb0RetrievalFacade facade(context, scope, tokenizer, admission, prefix);
+    const auto deadline = std::chrono::steady_clock::time_point::max();
+    MdbxKb0TrustedLocalHybridGrant grant{
+        {"authenticated-reader", "local-consumer", prefix, lexical_options.descriptor.ref,
+         query.text, query.limit, deadline, true, true, {}},
+        {"authenticated-reader", "local-consumer", prefix, index_name, generation, space,
+         query.embedding->values, query.limit, deadline, true, true, {}},
+        MdbxKb0HybridFusion::ReciprocalRank60
+    };
+    std::array<FlatLexicalUnitInput, bodies.size()> lexical_rows;
+    std::vector<ExactIndexVectorInput> exact_rows(bodies.size());
+    grant.lexical.targets.resize(bodies.size());
+    // Import C before A so numeric tie-breaking cannot be reduced to the
+    // first appearance of the tied pair in the lexical ranking.
+    for(const std::size_t i : {2, 0, 1, 3, 4}) {
+        const auto suffix = std::to_string(i + 1U);
+        const auto imported = ingestion.import(ObservedResource{
+            scope, ResourceId{"kb0-hybrid:" + suffix}, "https://example.test/hybrid-" + suffix + ".md",
+            bodies[i], SourceTextOrigin::OriginalText, std::nullopt, 1
+        });
+        expect(imported.status == RawMarkdownProductImportStatus::Published && imported.resource &&
+                   imported.resource->raw_units.size() == 1,
+               "Hybrid fixture did not publish its real Markdown Chunk");
+        const auto id = imported.resource->raw_units.front();
+        const auto unit = units.find(id).value();
+        const auto projection = projections.list(scope, id, ProjectionKind::Original).at(0);
+        const auto& source = unit.sources.at(0);
+        const auto& revision = source.resource_revision.value();
+        std::vector<std::string> tokens;
+        for(const auto& token : tokenizer.tokenize(projection.body).tokens) tokens.push_back(token.text);
+        lexical_rows[i] = {scope, id, ProjectionKind::Original, revision.resource_id,
+            revision.generation, unit.revision, projection.version, std::move(tokens)};
+        lexical.upsert(lexical_rows[i]);
+        exact_rows[i] = {id, unit.revision, {scores[i], 0.0F}};
+        grant.lexical.targets[i] = {id, projection.version, revision, source.excerpt};
+    }
+    grant.exact.targets = grant.lexical.targets;
+    std::reverse(grant.exact.targets.begin(), grant.exact.targets.end());
+    const auto activate = [&](const std::string& id, const std::vector<ExactIndexVectorInput>& rows) {
+        exact.begin(id, space, rows.size());
+        exact.append(id, rows);
+        exact.complete(id);
+        exact.activate(id, space);
+    };
+    activate(generation, exact_rows);
+
+    const auto run = [&](const MdbxKb0TrustedLocalHybridGrant* evidence,
+                         const MdbxKb0ExactDotLimits& limits = {}) {
+        return facade.retrieve_product_hybrid(query, sources, evidence, limits);
+    };
+    const auto expect_hits = [&](const MdbxKb0ProductResponse& response,
+                                 const std::vector<std::size_t>& ordered) {
+        expect(response.status == Status::Complete && response.hits.size() == ordered.size(),
+               "Hybrid fixture did not produce the expected complete ordered window");
+        for(std::size_t i = 0; i < ordered.size(); ++i) {
+            expect(response.hits[i].unit == grant.lexical.targets[ordered[i]].unit &&
+                       response.hits[i].source_bytes == bodies[ordered[i]],
+                   "Hybrid order or verified source bytes differed from the control");
+        }
+    };
+    const auto expect_refusal = [](const MdbxKb0ProductResponse& response, Status status,
+                                    const char* message) {
+        expect(response.status == status && response.hits.empty(), message);
+    };
+
+    auto all_query = query;
+    all_query.limit = bodies.size();
+    auto all = grant;
+    all.lexical.approved_limit = all.exact.approved_limit = all_query.limit;
+    auto lexical_query = all_query;
+    lexical_query.embedding.reset();
+    auto exact_query = all_query;
+    exact_query.text.clear();
+    expect_hits(facade.retrieve_product_bm25(lexical_query, lexical_sources, &all.lexical), {0, 1, 3, 2});
+    expect_hits(facade.retrieve_product_exact_dot(exact_query, exact_sources, &all.exact), {2, 1, 3, 0, 4});
+    expect_refusal(facade.retrieve_product_bm25(all_query, lexical_sources, &all.lexical),
+                   Status::UnsupportedQuery, "standalone BM25 implicitly dispatched a Hybrid query");
+    expect_refusal(facade.retrieve_product_exact_dot(all_query, exact_sources, &all.exact),
+                   Status::UnsupportedQuery, "standalone Exact Dot implicitly dispatched a Hybrid query");
+    expect_refusal(facade.retrieve_product_hybrid(lexical_query, sources, &all),
+                   Status::UnsupportedQuery, "Hybrid implicitly fell back when the embedding was absent");
+    expect_refusal(facade.retrieve_product_hybrid(exact_query, sources, &all),
+                   Status::UnsupportedQuery, "Hybrid implicitly fell back when the text was absent");
+
+    // With k=60, B has 2/62, A and C both have 1/61 + 1/64,
+    // D has 2/63, and E (no lexical rank) has 1/65. Cross-multiplying
+    // gives B > A=C > D > E; neither route's first result may win.
+    static_assert(2 * 61 * 64 > (61 + 64) * 62 &&
+                  (61 + 64) * 63 > 2 * 61 * 64 && 2 * 65 > 63,
+                  "incorrect closed-form RRF fixture order");
+    const std::size_t tie_first = grant.lexical.targets[0].unit < grant.lexical.targets[2].unit ? 0 : 2;
+    const std::size_t tie_last = tie_first == 0 ? 2 : 0;
+    expect(tie_first == 2, "fixture did not invert lexical appearance and numeric tie order");
+    expect_hits(run(&grant), {1});
+    MdbxKb0ExactDotLimits tight;
+    tight.common.candidates = bodies.size();
+    tight.common.cas_opens = bodies.size();
+    tight.common.query_bytes = query.text.size() + query.embedding->values.size() * sizeof(float);
+    tight.common.verification_bytes = 0;
+    for(const auto& body : bodies) tight.common.verification_bytes += body.size();
+    tight.common.result_bytes = tight.common.verification_bytes;
+    expect_hits(facade.retrieve_product_hybrid(all_query, sources, &all, tight),
+                {1, tie_first, tie_last, 3, 4});
+
+    // Measure the exact metadata threshold from the individual stores, not by
+    // probing the facade. That would miss a whole stage escaping the counter.
+    {
+        using namespace mdbx_detail;
+        constexpr auto ceiling = MdbxKb0ProductLimits{};
+        constexpr std::size_t per_value = 64U * 1024U;
+        auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        const auto census = units.primary_census_in_transaction(scope, KnowledgeUnitKind::Chunk,
+            read, {ceiling.primary_rows, ceiling.primary_bytes});
+        expect(census.status == MdbxCanonicalCensusStatus::Complete && census.units.size() == bodies.size(),
+               "Hybrid metadata control did not census its canonical population");
+        RawMarkdownSourceBudget budget{ceiling.metadata_bytes - census.bytes_examined,
+            tight.common.cas_opens, tight.common.verification_bytes, tight.common.result_bytes};
+        const auto charge_original_and_manifest = [&](const MdbxKb0ProductTarget& target) {
+            const auto original = ProjectionReadAccess::find_original(projections, scope, target.unit,
+                target.projection.projection_revision, read, per_value, &budget.metadata_bytes);
+            const auto manifest = ResourceManifestReadAccess::find_bounded(manifests,
+                target.resource.resource_id, read, per_value, 32, &budget.metadata_bytes);
+            expect(original && manifest, "Hybrid metadata control lost an active Original or manifest");
+        };
+        for(const auto& target : grant.lexical.targets) charge_original_and_manifest(target);
+        // The independent standalone result above proves precisely A through D
+        // are lexical matches. Exact reuses the already admitted T0 originals.
+        for(std::size_t i = 0; i + 1U < bodies.size(); ++i) {
+            const auto& target = grant.lexical.targets[i];
+            expect(KnowledgeUnitReadAccess::find_bounded(units, target.unit, read,
+                       per_value, &budget.metadata_bytes).has_value(), "Hybrid metadata control lost a BM25 unit");
+            charge_original_and_manifest(target);
+        }
+        std::vector<RevisionBoundRetrievalResult> union_sources;
+        for(const auto& unit : census.units)
+            union_sources.push_back(make_current_original_summary(unit, unit.sources.front(), 0.0F));
+        const auto prepared = RawMarkdownSourceReadAccess::prepare(scope, prefix, union_sources,
+            joins, catalog, read, budget);
+        expect(prepared.status == RawMarkdownSourceStatus::Ready && prepared.plan,
+               "Hybrid metadata control could not prepare the union once");
+        tight.common.metadata_bytes = ceiling.metadata_bytes - budget.metadata_bytes;
+        read.commit();
+    }
+    expect_hits(facade.retrieve_product_hybrid(all_query, sources, &all, tight),
+                {1, tie_first, tie_last, 3, 4});
+    auto limited = tight;
+    --limited.common.metadata_bytes;
+    expect_refusal(run(&grant, limited), Status::BudgetExceeded,
+                   "Hybrid reset or skipped a stage of the cumulative metadata envelope");
+    limited = tight;
+    --limited.common.cas_opens;
+    expect_refusal(run(&grant, limited), Status::BudgetExceeded,
+                   "a short shared CAS envelope allowed partial Hybrid release before final K");
+    limited = tight;
+    --limited.common.query_bytes;
+    expect_refusal(run(&grant, limited), Status::BudgetExceeded,
+                   "Hybrid checked the query components separately instead of their combined cap");
+    limited = tight;
+    --limited.common.candidates;
+    expect_refusal(run(&grant, limited), Status::BudgetExceeded,
+                   "a partial candidate window received Complete");
+    limited = tight;
+    limited.generation_payload_bytes = 1;
+    expect_refusal(run(&grant, limited), Status::BudgetExceeded,
+                   "Exact budget exhaustion fell back to lexical retrieval");
+    limited = tight;
+    limited.common.lexical_bytes = 1;
+    expect_refusal(run(&grant, limited), Status::BudgetExceeded,
+                   "lexical budget exhaustion fell back to Exact Dot");
+
+    expect_refusal(run(nullptr), Status::AuthorityUnavailable,
+                   "Hybrid did not require a separate host grant");
+    auto denied_leader = grant;
+    const auto deny_b = [&](auto& targets) {
+        targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto& entry) {
+            return entry.unit == grant.lexical.targets[1].unit;
+        }), targets.end());
+    };
+    deny_b(denied_leader.lexical.targets);
+    deny_b(denied_leader.exact.targets);
+    expect_hits(run(&denied_leader), {tie_first});
+    auto wrong = grant;
+    deny_b(wrong.exact.targets);
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "different source grants were unioned or intersected by Hybrid");
+    wrong = grant;
+    ++wrong.exact.targets.front().range.offset;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "matching ID sets substituted for exact matching source authorities");
+    wrong = grant;
+    wrong.exact.authenticated_subject = "different-reader";
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "Hybrid combined grants from different subjects");
+    wrong = grant;
+    wrong.exact.audience = "different-consumer";
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "Hybrid combined grants for different audiences");
+    wrong = grant;
+    wrong.approved_fusion = MdbxKb0HybridFusion::Unspecified;
+    expect_refusal(run(&wrong), Status::AuthorityUnavailable,
+                   "two independent ranker grants substituted for explicit fusion approval");
+
+    auto miss_query = all_query;
+    miss_query.text = "nonexistentfixtureword";
+    auto lexical_miss = all;
+    lexical_miss.lexical.approved_query = miss_query.text;
+    expect_hits(facade.retrieve_product_hybrid(miss_query, sources, &lexical_miss), {2, 1, 3, 0, 4});
+
+    // E has no lexical rank. Its row is still part of BOTH complete
+    // populations, and neither individually healthy arm can mask the gap.
+    expect(lexical.erase(lexical_rows.back().unit_id), "could not open a lexical publication gap");
+    expect_hits(facade.retrieve_product_exact_dot(exact_query, exact_sources, &all.exact), {2, 1, 3, 0, 4});
+    expect_refusal(run(&grant), Status::InconsistentSnapshot,
+                   "Hybrid accepted an incomplete lexical publication");
+    lexical.upsert(lexical_rows.back());
+    exact_rows.pop_back();
+    const std::string incomplete_generation = "hybrid-dot-incomplete";
+    activate(incomplete_generation, exact_rows);
+    auto omitted = grant;
+    omitted.exact.generation_id = incomplete_generation;
+    expect(exact.pin(space).size() == exact_rows.size(), "Exact Dot omission fixture was not internally valid");
+    expect_hits(facade.retrieve_product_bm25(lexical_query, lexical_sources, &all.lexical), {0, 1, 3, 2});
+    expect_refusal(run(&omitted), Status::InconsistentSnapshot,
+                   "Hybrid accepted a complete generation missing a canonical Chunk");
+    exact.activate(generation, space);
+    expect_hits(run(&grant), {1});
+
+    mdbxc::KeyValueTable<std::string, std::string> unrelated{
+        context->connection(), prefix + "_product_unrelated"};
+    bool committed = false;
+    facade.set_candidate_hook_for_testing([&] {
+        unrelated.insert_or_assign("hybrid-unrelated-write", "committed");
+        committed = true;
+    });
+    expect_refusal(run(&grant), Status::InconsistentSnapshot,
+                   "Hybrid released verified bytes across an MDBX commit after common T0");
+    facade.set_candidate_hook_for_testing({});
+    expect(committed && unrelated.find("hybrid-unrelated-write").value_or("") == "committed",
+           "Hybrid T1 test writer did not commit");
+    expect_hits(run(&grant), {1});
+}
+
 } // namespace
 
 int main() {
@@ -1085,6 +1377,7 @@ int main() {
         test_aggregate_source_budget(ingestion, context, cas);
         test_product_bm25(ingestion, context, cas);
         test_product_exact_dot(ingestion, context, cas);
+        test_product_hybrid(ingestion, context, cas);
 
         const auto replay = ingestion.import(ObservedResource{
             scope, resource, "https://example.test/product.md", body_v1,
