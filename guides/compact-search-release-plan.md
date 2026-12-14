@@ -86,7 +86,7 @@ not a new matrix-scale ANN bake-off.
 
 | Historical control | Current boundary | Next disposition |
 | --- | --- | --- |
-| [K1/K16-max, three streams, A=8192/16384](experiments/2026-09-15-r4-k1-seed-pareto.md): historical FP32 teacher survival about 0.9928/0.9974 | [#813](https://github.com/LimiNode/agent-memory-cpp/pull/813) proves experimental reopen with a different RP-sign5 population and route. Learned K8/K32/R0 is a separate historical line. | **Recover** exact topology/model/materializations and freeze the original stream. If unavailable, **qualify** a faithful builder with new generation identity; do not relabel an RP-sign5 fixture. |
+| [K1, three streams, A=8192/16384](experiments/2026-09-15-r4-k1-seed-pareto.md): historical FP32 teacher survival about 0.9928/0.9974 | [#813](https://github.com/LimiNode/agent-memory-cpp/pull/813) proves experimental reopen with a different RP-sign5 population and route. The historical seed sweep replays the earlier native order: K1 averages a prefix of 16, but refinement uses the available FF32 (up to 32 actual-document farthest-first representatives), not a 16-row cap. Learned K8/K32/R0 and the explicit K16-max control are separate lines. | **Recover** exact topology/model/materializations and freeze the original stream. Qualify FF32 replay and K16-max separately. If unavailable, **qualify** a faithful builder with new generation identity; do not relabel an RP-sign5 fixture. |
 | [THQ North Star](thq-north-star.md) and [FastScan v3](experiments/2026-09-21-thq-fastscan-v3.md) | [#815](https://github.com/LimiNode/agent-memory-cpp/pull/815) is a persistent INT8 comparison, not a determination that shortlists 16/32/64 or block32 are optimal. | **Port** routed doc-major byte-LUT and compare at the historical ~5000 → THQ128 → final10 control. Keep dense SIMD a separate access mode. Report routed work, verified bytes and pages, not only scores. |
 | [TQ1+PQ8 closure](experiments/2026-09-26-packed-tq1-pq8-serving-closure.md), [LSQ](experiments/2026-09-23-native-compressed-lsq-result.md), [PLSQ](experiments/2026-10-02-native-plsq-packed-cascade.md), [RSLM1](experiments/2026-10-02-native-rslm1-packed-cascade.md) | Native research kernels are not installed library scorers. Historical side bytes are not standalone footprint: TQ1+PQ8 uses a 64-byte final-only row and a 96-byte THQ base at D=384, before models and bindings. | **Port** rather than reimplement; require independent score/order parity, malformed input refusals, bounded query state, source/license review, and read-path integration with qualified layers. |
 | [305-to-152 query lineage](experiments/2026-09-24-canonical-query-lineage.receipt.json) | The receipt proves row identity, not selection independence. Neither all 305 queries nor their 153-row complement can be called untouched holdout. #815's two-query overlap is not judged quality. | **Qualify** on an independently sourced/audited evaluation split. Record digests of training population, tuning and evaluation IDs, qrels, scoring policy and candidate budgets before opening held-out outcomes. If that is unavailable, report only reproduction or tuning evidence. |
@@ -98,6 +98,13 @@ are reproduction controls, not native search timing. Choose using qrels
 nDCG@10 with paired per-query deltas and confidence intervals; record p05,
 minimum and worst-query loss alongside recall and teacher overlap. An
 agreed margin and an audited split are prerequisites to a release claim.
+
+On the representative-count distinction, the pinned
+[#407 runner](https://github.com/LimiNode/agent-memory-cpp/blob/880398e59ba636d7e8ded9c74b647779938a9739/tools/agent-memory-bench/run-r4-k1-aosoa-cascade.py#L133-L147)
+passes the stored address counts to the native refiner, and the
+[materializer](https://github.com/LimiNode/agent-memory-cpp/blob/880398e59ba636d7e8ded9c74b647779938a9739/tools/agent-memory-bench/materialize-neuroute-r4-representative-codec.py#L89-L97)
+caps the farthest-first store at 32. The representative count is not the
+floating-point width or the size of the mean used by K1.
 
 Release evidence is cumulative, not inferred from a green fixture:
 historical research → native kernel → library implementation → persistence
