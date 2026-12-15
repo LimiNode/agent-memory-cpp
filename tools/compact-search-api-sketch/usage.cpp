@@ -1,6 +1,7 @@
 #include <agent_memory/domain/Artifact.hpp>
 #include <agent_memory/domain/ByteView.hpp>
 #include <agent_memory/domain/ExternalObjectRef.hpp>
+#include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/retrieval/RevisionBoundRetrieval.hpp>
 #include <agent_memory/storage/IDerivedPublicationStore.hpp>
 
@@ -520,7 +521,7 @@ struct InputRow {
     am::SearchProjection projection;
     std::map<LayerId, am::Embedding> vectors;
 };
-struct Grant { am::ProjectionVersionRef version; bool allowed; };
+struct Grant { am::ProjectionVersionRef version; am::ContentHash content; bool allowed; };
 struct Population {
     std::uint64_t frontier;
     std::vector<Generation> indexes;
@@ -568,8 +569,27 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         // This fixture has no resolver for historical or mixed-source grants.
         // Check the owner row as well as the projection discriminator.
         if(row.unit.kind != am::KnowledgeUnitKind::Chunk || row.unit.derived_from ||
+           row.unit.sources.size() != 1 || !row.unit.sources.front().resource_revision ||
+           row.unit.sources.front().text_origin != am::SourceTextOrigin::OriginalText ||
+           row.unit.content_hash_recipe_version != 2 ||
            projection.kind != am::ProjectionKind::Original) return Failure::UnsupportedProfile;
-        if(!seen.insert(id).second || !am::is_valid_search_projection(projection) ||
+        // Logical variable-length identity material, once per checked row.
+        // Scoring a body below is a separate visit.
+        const auto& source = row.unit.sources.front();
+        WorkVector binding{};
+        for(const auto bytes : {row.unit.scope_id.value().size(), row.unit.primary_text.size(),
+                                source.resource_id.value().size(), source.preview.size(),
+                                projection.version.derivation_fingerprint.size()}) {
+            if(bytes > budget.remaining[MetadataBytes] - binding[MetadataBytes])
+                return Failure::BudgetExceeded;
+            binding[MetadataBytes] += bytes;
+        }
+        if(!budget.charge(binding, 0, 0)) return Failure::BudgetExceeded;
+        if(!seen.insert(id).second || !am::is_valid_knowledge_unit_envelope(row.unit) ||
+           row.unit.content_hash != grant->second.content ||
+           row.unit.content_hash != am::compute_chunk_content_hash(
+               row.unit.scope_id, row.unit.primary_text, row.unit.sources, 2) ||
+           !am::is_valid_search_projection(projection) ||
            projection.body.empty() || projection.scope_id.value() != live.scope ||
            row.unit.scope_id != projection.scope_id || row.unit.primary_text != projection.body ||
            row.unit.lifecycle_state != am::KnowledgeUnitLifecycleState::Active ||
@@ -621,7 +641,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         std::map<am::ChunkId, Unit> identity;
         for(auto id : ids) identity.emplace(am::ChunkId(std::to_string(id)), id);
         // Keep all arm scores until the numeric tie break, including at the boundary.
-        if(lexical && !ids.empty()) {
+        if(lexical) {
             am::ExactLexicalIndex index;
             am::LexicalSearchQuery query{{}, ids.size(), {}, arm.bm25};
             for(auto& token : tokenizer.tokenize(branch.text).tokens) query.terms.push_back(token.text);
@@ -637,7 +657,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
                 index.upsert({item.first, revision, std::move(tokens.tokens), {}});
             }
             for(const auto& hit : index.search(query)) local.emplace(identity.at(hit.chunk_id), hit.score);
-        } else if(dense && !ids.empty()) {
+        } else {
             const auto& space = *arm.input_space;
             const auto metric = arm.final_scorer == Scorer::Dot ?
                 am::SimilarityMetric::DotProduct : am::SimilarityMetric::Cosine;
@@ -974,6 +994,20 @@ int main() {
     for(auto& arm : slice.arms) arm.candidates = 2;
     slice.rerank_window = 2;
     const auto selected = resolve(slice);
+    const auto bind_source = [](am::KnowledgeUnitEnvelope& unit) {
+        am::SourceRefSummary source;
+        source.resource_id = am::ResourceId("article:" + std::to_string(unit.id.value()));
+        am::ResourceBodyDigest body;
+        body.bytes = am::sha256(unit.primary_text);
+        source.resource_revision = am::ResourceRevisionRef{source.resource_id, 1, body};
+        source.uri = "https://example.test/" + std::to_string(unit.id.value());
+        source.preview = unit.primary_text;
+        source.excerpt = am::TextRange{0, unit.primary_text.size()};
+        source.quote_hash = am::compute_quote_hash(source.preview);
+        unit.sources = {source};
+        unit.content_hash_recipe_version = 2;
+        unit.content_hash = am::compute_chunk_content_hash(unit.scope_id, unit.primary_text, unit.sources, 2);
+    };
     const auto row = [&](unsigned id, std::string text, float x, std::vector<float> z) {
         am::SearchProjection projection;
         projection.scope_id = am::ScopeId("scope");
@@ -985,6 +1019,7 @@ int main() {
         unit.scope_id = projection.scope_id;
         unit.revision = projection.version.unit_revision_at_build;
         unit.primary_text = projection.body;
+        bind_source(unit);
         return InputRow{unit, projection, {{fp, {{x, 0}}}, {fp_b, {std::move(z)}}}};
     };
     Population population{15, selected.indexes,
@@ -992,7 +1027,8 @@ int main() {
          row(2, "search search", 1, {1,0,0}), row(1, "search search search", 99, {1,1,1})}, {}};
     for(const auto& item : population.rows) {
         const auto& p = item.projection;
-        population.grants.emplace(p.unit_id.value(), Grant{p.version, p.unit_id.value() != 1});
+        population.grants.emplace(p.unit_id.value(),
+            Grant{p.version, item.unit.content_hash, p.unit_id.value() != 1});
     }
     const auto run = [&](const ResolvedRetrievalPlan& live, std::size_t rows) {
         SelectionEvidence proof(selected);
@@ -1005,6 +1041,22 @@ int main() {
     if(discovery.order != std::vector<Unit>{3, 2} || discovery.coverage != Coverage::Approximate ||
        discovery.ranks != Ranks{{2,3}, {3,2}, {3,2}}) return 39;
     if(std::get<Failure>(run(selected, 7)) != Failure::BudgetExceeded) return 40;
+    // The local reader validates each owner binding, including denied rows.
+    // Four "scope", four "article:N", four "original" and both text
+    // and preview of the 5, 12, 13 and 20 byte bodies: 188 logical bytes.
+    for(std::size_t bytes : {187, 188}) {
+        SelectionEvidence once(selected);
+        OperationBudget limit{{}, 65536};
+        limit.remaining.fill(65536);
+        limit.remaining[MetadataBytes] = bytes;
+        const auto attempt = discover(request, selected, once, population, limit);
+        if(bytes == 187) {
+            const auto* refused = std::get_if<Failure>(&attempt);
+            if(!refused || *refused != Failure::BudgetExceeded ||
+               limit.remaining[ScoredRows] != 65536) return 72;
+        } else if(!std::holds_alternative<Discovery>(attempt) ||
+                  limit.remaining[MetadataBytes] != 0) return 73;
+    }
     auto stale = population;
     ++population.rows.front().projection.version.projection_revision;
     if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 41;
@@ -1101,10 +1153,37 @@ int main() {
     for(auto& item : population.rows) {
         item.unit.primary_text = "other";
         item.projection.body = item.unit.primary_text;
+        bind_source(item.unit);
+        population.grants.at(item.unit.id.value()).content = item.unit.content_hash;
     }
     SelectionEvidence no_hits(rerank);
     budget.remaining[ScoredRows] = 6;
     const auto none = std::get<Discovery>(discover(request, rerank, no_hits, population, budget));
     if(none.coverage != Coverage::Approximate || !none.order.empty()) return 60;
+    // Neither an empty candidate window nor a matching unit revision can
+    // authorize a different scoring operation or an extra source.
+    auto incompatible = narrowed;
+    incompatible.arms.back().final_scorer = Scorer::Dot;
+    const auto refuses = [&](const ConfiguredProfile& p, Failure expected) {
+        const auto live = resolve(p);
+        SelectionEvidence one(live);
+        budget.remaining.fill(65536);
+        const auto attempt = discover(request, live, one, population, budget);
+        const auto* failure = std::get_if<Failure>(&attempt);
+        return failure && *failure == expected;
+    };
+    auto& owner = population.rows[1].unit;
+    owner.sources.front().text_origin = am::SourceTextOrigin::DerivedExtraction;
+    if(!refuses(narrowed, Failure::UnsupportedProfile)) return 70;
+    bind_source(owner);
+    ++owner.sources.front().resource_revision->generation;
+    if(!refuses(narrowed, Failure::InconsistentSnapshot)) return 71;
+    owner.content_hash = am::compute_chunk_content_hash(owner.scope_id, owner.primary_text, owner.sources, 2);
+    if(!refuses(narrowed, Failure::InconsistentSnapshot)) return 69;
+    bind_source(owner);
+    if(!refuses(incompatible, Failure::UnsupportedProfile)) return 68;
+    population.rows[1].unit.sources.push_back(population.rows[0].unit.sources.front());
+    if(!am::is_valid_knowledge_unit_envelope(population.rows[1].unit)) return 66;
+    if(!refuses(narrowed, Failure::UnsupportedProfile)) return 67;
     std::cout << "C++17 profile controls + BM25 / Dot RRF -> constrained Cosine, 2 spaces, 8 scored rows\n";
 }

@@ -486,7 +486,7 @@ statistics only on admitted bodies. The decimal chunk key is local to
 these legacy exact controls: map all scores back to numeric IDs before
 truncation. Do not equate this with the persistent Product BM25 corpus.
 Refuse metadata filters and unimplemented arms. Only candidate/scored-row,
-logical vector/text and ID-buffer counters are exercised, not allocator
+logical vector/text, identity and ID-buffer counters are exercised, not allocator
 capacity or deadlines. Discovery returns a ranked window, never verified
 hits; final K still belongs after evidence opening.
 
@@ -525,6 +525,23 @@ The first negative test returned exit 51 before the guard. Both Release
 compilers now pass. Never infer access to every historical input from a
 role match, a current Chunk grant or a search score. This is a conservative
 compatibility check, **not** an episode reader or an authority implementation.
+
+Only revision-bound Original text is accepted: one M0 source, a valid
+envelope and a matching recipe-v2 content hash both on the row and
+the host grant. This covers the resource generation even if the caller
+keeps the unit revision and rehashes the replacement. Previously the
+extra source and replaced generation were admitted (exits 67 and 69).
+These checks do **not** read CAS or verify the source independently.
+
+The variable-length identity material (scope, primary, resource ID,
+preview, projection fingerprint) consumes the operation's metadata
+allowance once per row, denied rows included. The fixture uses 188
+logical bytes. Using 187 previously reached scoring (exit 72); now it
+refuses before scoring. The subsequent lexical pass charges the body
+again. Neither number is an allocation bound. Empty-stage validation
+also matters: when neither lexical branch contributes a row, a Dot
+reranker on the Cosine space must still refuse. A valid empty shortlist
+retains approximate coverage over a non-empty admitted population.
 
 Separate storage composition (not code on this branch): combine the
 #843 / #844 controls at `af9ab0dd` / `7b1310e6` with
