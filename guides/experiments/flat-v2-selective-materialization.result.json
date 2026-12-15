@@ -1,0 +1,30 @@
+{
+  "protocol": "flat_v2_selected_v1",
+  "implementation_commit": "43aeadde9eecd8d231b163e5a23fc370cdc39a6f",
+  "measured_source_commit": "198ebc38b1aaafc8a03949856163d3f8242026cb",
+  "retained_fixture_source": "f1bca7752ee634d09a552c4fbf4c43c13a0ab6c5",
+  "archive": {
+    "location_kind": "local_research_volume",
+    "path": "C:/tmp/am-search-lexical-selective-results-v2",
+    "receipt_sha256": "d7a82350cf2e0c6a7925a22cd5a2e760a5c480b9901e0e73cc9a565a86038c82",
+    "binary_sha256": "d6fa8f2ecd04f73e72d03d79539cc324b7a6f3443df9098237fa7f1e7b54d3b6",
+    "verified_manifest_entries": 27,
+    "manifest_bytes_excluding_receipt": 1484200
+  },
+  "controls": {
+    "ctest": "2/2 PASS: persistent lexical candidate adapter and index",
+    "sizes": [128, 512, 2048],
+    "query_shapes": 6,
+    "oracle_pairs": 18,
+    "repetitions_per_query_and_arm": 32,
+    "timing_samples": 1152,
+    "footprint_processes": 6,
+    "allocations": "not measured"
+  },
+  "limits": [
+    "Warm fixed-vocabulary synthetic corpus, one machine, repeated samples.",
+    "Same whole-value bytes/rows in both arms; not physical selective I/O.",
+    "Process high-water marks include MDBX mappings; not allocator attribution.",
+    "No product authorization, canonical admission, hydration or concurrency qualification."
+  ]
+}

@@ -1,4 +1,5 @@
 #include "FlatLexicalIndex.hpp"
+#include "FlatLexicalReplayInternal.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -17,8 +18,9 @@ bool same_projection_version(
         && lhs.derivation_fingerprint == rhs.derivation_fingerprint;
 }
 
+template<typename Existing>
 bool same_identity(
-    const agent_memory::FlatLexicalUnitStats& lhs,
+    const Existing& lhs,
     const agent_memory::FlatLexicalUnitInput& rhs
 ) noexcept {
     return lhs.resource_generation == rhs.resource_generation
@@ -26,8 +28,9 @@ bool same_identity(
         && same_projection_version(lhs.projection_version, rhs.projection_version);
 }
 
+template<typename Existing>
 bool is_newer_identity(
-    const agent_memory::FlatLexicalUnitStats& lhs,
+    const Existing& lhs,
     const agent_memory::FlatLexicalUnitInput& rhs
 ) noexcept {
     if(rhs.unit_revision < lhs.unit_revision
@@ -49,6 +52,28 @@ bool is_newer_identity(
     // numeric freshness fields are unchanged, a different fingerprint is a
     // same-revision conflict rather than a newer contribution.
     return numeric_advance;
+}
+
+template<typename Existing>
+bool identical_or_validate_replacement(
+    const Existing& existing,
+    const std::vector<std::string>& existing_tokens,
+    const agent_memory::FlatLexicalUnitInput& input,
+    bool has_expected_state
+) {
+    if(same_identity(existing, input)) {
+        if(existing_tokens == input.normalized_tokens && existing.resource_id == input.resource_id) {
+            return true;
+        }
+        throw std::runtime_error("conflicting flat lexical content for the same revision");
+    }
+    if(!is_newer_identity(existing, input)) {
+        throw std::runtime_error("stale flat lexical unit revision");
+    }
+    if(!has_expected_state) {
+        throw std::runtime_error("flat lexical replacement requires an expected current state");
+    }
+    return false;
 }
 
 bool matches_expected(
@@ -94,6 +119,13 @@ bool is_valid_partition_posting(
 } // namespace
 
 namespace agent_memory {
+
+void flat_lexical_detail::require_replay_noop(
+    const FlatLexicalUnitInput& first,
+    const FlatLexicalUnitInput& repeated
+) {
+    (void)identical_or_validate_replacement(first, first.normalized_tokens, repeated, false);
+}
 
 bool is_valid_flat_lexical_unit_input(
     const FlatLexicalUnitInput& input
@@ -493,21 +525,8 @@ void FlatLexicalIndex::upsert(
             throw std::runtime_error("flat lexical replacement lost its expected current state");
         }
 
-        if(same_identity(existing->second.stats, input)) {
-            if(existing->second.normalized_tokens == input.normalized_tokens
-                && existing->second.stats.resource_id == input.resource_id) {
-                return;
-            }
-            throw std::runtime_error("conflicting flat lexical content for the same revision");
-        }
-        if(!is_newer_identity(existing->second.stats, input)) {
-            throw std::runtime_error("stale flat lexical unit revision");
-        }
-        if(!expected_current.has_value()) {
-            throw std::runtime_error(
-                "flat lexical replacement requires an expected current state"
-            );
-        }
+        if(identical_or_validate_replacement(existing->second.stats,
+                existing->second.normalized_tokens, input, expected_current.has_value())) return;
     } else if(expected_current.has_value()) {
         throw std::runtime_error("expected flat lexical unit is not present");
     }
