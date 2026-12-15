@@ -169,11 +169,6 @@ if(AGENT_MEMORY_ENABLE_WARNINGS)
 endif()
 
 if(AGENT_MEMORY_ENABLE_MDBX)
-    if(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION)
-        target_sources(agent_memory PRIVATE
-            src/agent_memory/infrastructure/mdbx/MdbxPopulationInternal.cpp)
-        target_compile_definitions(agent_memory PRIVATE AGENT_MEMORY_HAS_MDBX_POPULATION=1)
-    endif()
     target_sources(agent_memory
         PRIVATE
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
@@ -212,6 +207,11 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitNumericKeyPilot.cpp
             src/agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitTypedStore.cpp
     )
+    if(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION)
+        target_sources(agent_memory PRIVATE
+            src/agent_memory/infrastructure/mdbx/MdbxPopulationInternal.cpp)
+        target_compile_definitions(agent_memory PRIVATE AGENT_MEMORY_HAS_MDBX_POPULATION=1)
+    endif()
 
     agent_memory_provide_mdbx_containers(AGENT_MEMORY_MDBX_CONTAINERS_TARGET)
     add_library(agent_memory_mdbx_dependency INTERFACE IMPORTED GLOBAL)
