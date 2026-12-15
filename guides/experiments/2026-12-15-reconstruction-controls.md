@@ -69,3 +69,26 @@ For the retrospective **bounded** correction control: rerank at most
 score gaps (including 10/11) is <= 0.001. Charge 1,536 bytes per read
 when retained; evaluate a separate FP16 refinement at 768 bytes.
 Neither is a bound on error below rank 20. Do not rewrite the gates.
+
+## Extended lifecycle control
+
+Start at the **recovered** final #830 ArguAna journal heads. Replay a
+further 128 flushes of 256 events (a replacement on half the steps,
+one new UID and one deletion per four events). Never restore a used
+UID. Document-only, deterministic RNG 20261215. First and last quarters
+draw replacement direction from the full document pool; middle half
+from one fixed topic neighborhood selected using only the first document.
+Blend independent real corpus directions for each new physical vector;
+these edits have no semantic relevance labels. Preserve initial label
+bytes. Infer only new versions at fixed geometry using frozen thresholds.
+
+At checkpoints compare masked immutable base + fully scored visible
+delta with bounded dirty-list repair, frozen IVF and FP32 top ten over
+exactly the same live revisions. Measure overlap, costs, maximum cell
+load, touched memberships, assignment skew (total variation from the
+recovered histogram) and compaction effects separately. Audit every
+flush, not only observed quality checkpoints. At the end build new
+topologies separately and reject prior memberships. No automatic splits,
+activation or release thresholds. Investigate (do not promote) a review
+trigger: maximum relative to initial maximum >2, total variation >0.20
+or mean teacher overlap drop >0.05. Drift is diagnostic, not revocation.
