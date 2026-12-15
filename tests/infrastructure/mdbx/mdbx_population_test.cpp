@@ -1,5 +1,8 @@
 #include <agent_memory/infrastructure/mdbx/MdbxPopulationInternal.hpp>
 #include <agent_memory/domain/Sha256.hpp>
+#ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
+#include <agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp>
+#endif
 #include <agent_memory/infrastructure/mdbx/MdbxResourceImporter.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxRawMarkdownProductIngestion.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
@@ -398,17 +401,88 @@ void reservation_conflict() {
     require(rebuild(10).indexed == 2, "fresh rebuild");
 }
 
-void pinned_overlay() {
-    Scratch disk;
+std::shared_ptr<MdbxStorageContext> fixed_mapping(const std::string& path) {
     // On Windows a mapping resize needs all local readers to drain.
     // Exercise snapshot isolation within a pre-sized environment.
     mdbxc::Config config;
-    config.pathname = disk.path();
+    config.pathname = path;
     config.relative_to_exe = false;
     config.no_subdir = true;
     config.max_dbs = kDefaultMdbxMaxDbs;
     config.size_now = config.size_lower = 16 * 1024 * 1024;
-    auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
+    return MdbxStorageContext::attach(mdbxc::Connection::create(config));
+}
+
+template<class F>
+void while_pinned(mdbxc::Transaction& pinned, F publish) {
+    std::exception_ptr failure;
+    std::promise<void> done;
+    auto finished = done.get_future();
+    std::thread writer([&] {
+        try {
+            publish();
+        } catch(...) { failure = std::current_exception(); }
+        done.set_value();
+    });
+    if(finished.wait_for(std::chrono::seconds(90)) != std::future_status::ready) {
+        pinned.commit();
+        writer.join();
+        throw std::runtime_error("writer stalled while snapshot pinned");
+    }
+    writer.join();
+    if(failure) std::rethrow_exception(failure);
+}
+
+#ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
+void independent_publication() {
+    Scratch disk;
+    const auto ctx = fixed_mapping(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    namespace dir = agent_memory::compact_directory;
+    dir::Directory directory(ctx, "trial", {sha256("codes"), sha256("db"), 1, 2,
+        {{sha256("recipe"), 4, 2}}});
+    const auto old = units.create_or_get_unit(request(a, 1));
+    dir::Work work;
+    const auto stage = directory.stage([](auto, auto) { return "row1"; }, work);
+    const auto seal = directory.activate(directory.certify(stage, [](auto, auto) { return "row1"; }, work));
+    auto bootstrap = [&](Seq incarnation) {
+        bool sent = false;
+        pop.bootstrap(incarnation, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(std::exchange(sent, true)) return std::nullopt;
+            return old;
+        });
+    };
+    bootstrap(1);
+    auto pinned = ctx->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget budget({});
+    const auto t0 = pop.current(a, 1, pinned, budget);
+    dir::Seal updated;
+    while_pinned(pinned, [&] {
+        // Canonical bootstrap crossed the directory's publication fence.
+        refuse([&] { (void)directory.replace(seal, 0, {"row2"}, work); });
+        updated = directory.replace(directory.revalidate(seal, work), 0, {"row2"}, work);
+    });
+    require(directory.read(pinned, seal, 0, {0}, budget, work) == "row1" &&
+            pop.member(t0, a, old.id, pinned, budget).has_value(), "mixed old snapshot");
+    refuse([&] { (void)directory.read(pinned, updated, 0, {0}, budget, work); });
+    pinned.commit();
+    auto next = ctx->connection()->transaction(Mode::READ_ONLY);
+    require(directory.read(next, updated, 0, {0}, budget, work) == "row2", "lost new code");
+    refuse([&] { (void)directory.read(next, seal, 0, {0}, budget, work); });
+    refuse([&] { (void)pop.current(a, 1, next, budget); });
+    refuse([&] { (void)pop.member(t0, a, old.id, next, budget); });
+    next.commit();
+    bootstrap(2);
+    auto recovered = ctx->connection()->transaction(Mode::READ_ONLY);
+    require(pop.current(a, 2, recovered, budget).count == 1, "failed to recover after writer gap");
+    refuse([&] { (void)pop.member(t0, a, old.id, recovered, budget); });
+}
+#endif
+
+void pinned_overlay() {
+    Scratch disk;
+    auto ctx = fixed_mapping(disk.path());
     MdbxKnowledgeUnitStore units(options(ctx));
     Population pop(ctx, "trial");
     const auto old = units.create_or_get_unit(request(a, 1));
@@ -420,28 +494,15 @@ void pinned_overlay() {
     auto pinned = ctx->connection()->transaction(Mode::READ_ONLY);
     mdbxc::ReadBudget budget({});
     const auto t0 = pop.current(a, 1, pinned, budget);
-    std::exception_ptr failure;
-    std::promise<void> done;
-    auto finished = done.get_future();
-    std::thread writer([&] {
-        try {
-            auto two = request(a, 2);
-            auto three = request(a, 3);
-            auto updated = units.create_or_get_units({two, three});
-            require(updated.size() == 2, "batch");
-            require(units.erase(old.id), "remove");
-            require(pop.advance(a, 1, 3) == 3, "missing contiguous suffix");
-            require(pop.compact(a, 1, 3) == 3, "base fold");
-        } catch(...) { failure = std::current_exception(); }
-        done.set_value();
+    while_pinned(pinned, [&] {
+        auto two = request(a, 2);
+        auto three = request(a, 3);
+        auto updated = units.create_or_get_units({two, three});
+        require(updated.size() == 2, "batch");
+        require(units.erase(old.id), "remove");
+        require(pop.advance(a, 1, 3) == 3, "missing contiguous suffix");
+        require(pop.compact(a, 1, 3) == 3, "base fold");
     });
-    if(finished.wait_for(std::chrono::seconds(90)) != std::future_status::ready) {
-        pinned.commit();
-        writer.join();
-        throw std::runtime_error("writer stalled while snapshot pinned");
-    }
-    writer.join();
-    if(failure) std::rethrow_exception(failure);
     require(pop.member(t0, a, old.id, pinned, budget).has_value(), "pinned base was rewritten");
     require(!pop.member(t0, a, KnowledgeUnitId{2}, pinned, budget), "future batch visible at T0");
     pinned.commit();
@@ -607,6 +668,9 @@ int main(int argc, char** argv) try {
     controls();
     reservation_conflict();
     pinned_overlay();
+#ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
+    independent_publication();
+#endif
     writer_matrix();
     batch_predecessor();
     selective_open();

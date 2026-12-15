@@ -155,3 +155,24 @@ for several GiB. Two scopes (80/20), 257 alternating fresh readers with
 a deterministic point proof, then 64 revision edits and 64 single-event
 catch-ups followed by one compaction. Timings are microseconds and file
 sizes are extents, not a byte charge for the selected rows.
+
+### Combined negative control
+
+With the private directory of [#844](https://github.com/LimiNode/agent-memory-cpp/pull/844)
+at `7b1310e6967f9c3b4b8d5f576108392acb6c2b30` also present, enable
+`AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY` as well. The same population
+test compiles `independent_publication` (look for
+`AGENT_MEMORY_TEST_COMPACT_DIRECTORY=1` on its compile line). It runs
+without the other local integration branches. Use the same #348+#350
+tree throughout. No new dependency on the directory in a standalone build.
+
+In one environment the initial population audit crosses the directory
+writer fence. A direct replacement then refuses. Revalidate the directory,
+replace a code and require an older reader to see only the old pair.
+A new reader can authenticate the new code but must reject the old
+population witness and any stale member token. A fresh audit with a
+different incarnation restores the population **only**, not proof of
+the semantic relationship to a particular code. Both the intervening
+publication and the subsequent audit have a cost. This
+conservative refusal is an availability limitation, not an atomic joint
+publisher or a scalable Product activation.

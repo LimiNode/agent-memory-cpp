@@ -888,6 +888,12 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             infrastructure/mdbx/mdbx_population_test.cpp)
         target_link_libraries(agent_memory_mdbx_population_test
             PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        # Run the cross-owner refusal only when both private readers are built.
+        if(AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY AND
+           EXISTS "${PROJECT_SOURCE_DIR}/src/agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp")
+            target_compile_definitions(agent_memory_mdbx_population_test
+                PRIVATE AGENT_MEMORY_TEST_COMPACT_DIRECTORY=1)
+        endif()
         add_test(NAME agent_memory_mdbx_population_test
             COMMAND agent_memory_mdbx_population_test)
         set_tests_properties(agent_memory_mdbx_population_test PROPERTIES TIMEOUT 420)
