@@ -824,6 +824,8 @@ void public_checksummed_profile_refusal() {
     put_raw(fixture, kTables[0], cd::encode_profile_key(), damaged);
     fixture.reopen();
     const auto corrupt = snapshot(fixture);
+    // The raw corruption oracle has opened unqualified native DBIs.
+    fixture.reopen();
     rejects_profile([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, options); },
         am::ConversationDurableProfileFailure::Corrupt, "recognized corrupted profile was not classified");
     expect(snapshot(fixture) == corrupt, "corrupt metadata refusal changed rows or DBIs");

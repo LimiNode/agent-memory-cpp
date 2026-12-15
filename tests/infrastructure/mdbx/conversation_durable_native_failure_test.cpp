@@ -219,6 +219,10 @@ void map_full_rolls_back_and_retries_after_explicit_growth() {
     }
     fixture.reopen();
     expect(fixture.snapshot() == before, "Map-full rollback changed after fresh environment reopen");
+    // Independent raw snapshot readers do not establish managed comparator provenance.
+    unsupported([&] { cd::MdbxConversationDurable store(fixture.options()); },
+        "Accepted an unverified externally opened table");
+    fixture.reopen();
     {
         cd::MdbxConversationDurable store(fixture.options());
         backend_failure([&] { (void)store.import_observation(access(), candidate); }, MDBX_MAP_FULL,
@@ -227,6 +231,7 @@ void map_full_rolls_back_and_retries_after_explicit_growth() {
     // Only the host changes geometry, while no store/transaction is alive.
     fixture.context.reset(); fixture.map_bytes = kNormalMapBytes; fixture.open();
     expect(fixture.snapshot() == before, "Explicit map growth rewrote journal bytes");
+    fixture.reopen();
     cd::MdbxConversationDurable store(fixture.options()); baseline_survives(store, original);
     const auto applied = store.import_observation(access(), candidate);
     expect(applied.status == am::ConversationWriteStatus::Applied && applied.ref &&
@@ -313,6 +318,7 @@ void readers_full_is_a_transaction_start_failure() {
     }
     fixture.reopen();
     expect(fixture.snapshot() == before, "Reader-slot refusal changed fresh reopen state");
+    fixture.reopen();
     cd::MdbxConversationDurable store(fixture.options()); baseline_survives(store, original);
     const auto next = store.import_observation(access(), observation("after_readers_full"));
     expect(next.status == am::ConversationWriteStatus::Applied && next.ref && next.ref->entry.value() == 2 &&
@@ -354,6 +360,8 @@ void dbi_exhaustion_and_reserved_capacity_refusal_are_distinct() {
     expect(fixture.snapshot() == before, "Native DBI exhaustion left tentative tables");
     fixture.reopen();
     expect(fixture.snapshot() == before, "Aborted DBIs appeared after fresh reopen");
+    fixture.reopen();
+    { cd::MdbxConversationDurable store(fixture.options()); baseline_survives(store, original); }
     {
         auto txn = fixture.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
         for(unsigned index = 0; index < maximum - 3; ++index) {
@@ -370,18 +378,26 @@ void dbi_exhaustion_and_reserved_capacity_refusal_are_distinct() {
         "Public open did not classify an insufficient DBI reserve");
     {
         auto initializing = fixture.options(true, maximum); initializing.table_prefix = "another";
-        // A missing table also needs a DBI handle during open, before the
-        // adapter can inspect composition/reserves. This is a native failure,
-        // unlike validation of the already-open existing profile above.
-        backend_failure([&] { cd::MdbxConversationDurable store(initializing); }, MDBX_DBS_FULL,
-            "Missing profile open concealed native DBI-handle exhaustion");
+        // A catalog miss no longer opens a handle. Refuse the declared peak
+        // before any creation; exercise actual handle exhaustion separately.
+        unsupported([&] { cd::MdbxConversationDurable store(initializing); },
+            "Missing profile failed to check the reserve");
         auto another = fixture.public_options(maximum); another.table_prefix = "another";
-        backend_failure([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, another); },
-            MDBX_DBS_FULL, "Public create mislabeled native DBI-handle exhaustion");
+        public_capacity_refusal([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, another); },
+            "Public create ignored missing-table capacity");
     }
     expect(fixture.snapshot() == full, "Capacity validation changed journal/host tables");
+    // The existing journal needs three real handles. Verify propagation on
+    // the managed open as well as native exhaustion in the control above.
+    fixture.context.reset(); fixture.max_dbs = 2; fixture.open();
+    const auto too_few_handles = fixture.public_options(maximum - 3);
+    backend_failure([&] { (void)am::open_mdbx_conversation_import_sink(fixture.context, too_few_handles); },
+        MDBX_DBS_FULL, "Public existing open hid an actual provider failure");
+    backend_failure([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context, too_few_handles); },
+        MDBX_DBS_FULL, "Public create hid an actual provider failure");
     fixture.context.reset(); fixture.max_dbs = 64; fixture.open();
     expect(fixture.snapshot() == full, "Explicit capacity increase rewrote tables");
+    fixture.reopen();
     cd::MdbxConversationDurable store(fixture.options(false, maximum - 3)); baseline_survives(store, original);
     const auto next = store.import_observation(access(), observation("after_dbis_full"));
     expect(next.status == am::ConversationWriteStatus::Applied && next.ref && next.ref->entry.value() == 2 &&
@@ -416,6 +432,7 @@ void actual_flags_geometry_and_profile_fail_closed() {
     }
     fixture.reopen();
     expect(fixture.snapshot() == before, "Validation refusal changed fresh reopen state");
+    fixture.reopen();
     auto mismatch = fixture.options(); mismatch.descriptor.bucket_rows += 1;
     unsupported([&] { cd::MdbxConversationDurable store(mismatch); }, "Immutable descriptor mismatch accepted");
     mismatch = fixture.options(); mismatch.quotas.entries += 1;

@@ -5,6 +5,9 @@
 #include <agent_memory/domain/Sha256.hpp>
 
 #if AGENT_MEMORY_HAS_MDBX
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+#include <agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp>
+#endif
 
 #include <mdbx_containers/KeyValueTable.hpp>
 
@@ -291,6 +294,37 @@ PublicationRows publication_rows(const std::shared_ptr<agent_memory::MdbxStorage
     return {read_field(context, id, 'b'), read_field(context, id, 'm'), read_field(context, id, 'a')};
 }
 
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+void check_bounded_read(const std::shared_ptr<agent_memory::MdbxStorageContext>& context,
+                        const agent_memory::MdbxDerivedPublicationStore& store,
+                        const agent_memory::DerivedPublicationRequest& request) {
+    using namespace agent_memory;
+    using namespace agent_memory::mdbx_detail;
+    std::size_t output = 0;
+    for(const auto& row : publication_rows(context, request.publication_id))
+        output += row.value().size();
+    const auto bytes = output + 3U * body_key(request.publication_id).size();
+    auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto read = [&](DestinationReadBudget& remaining) {
+        return BoundedDestinationReadAccess::publication(
+            store, request.scope_id, request.publication_id, txn, remaining);
+    };
+    DestinationReadBudget exact{3, bytes, output};
+    const auto found = read(exact);
+    expect(found.status == DerivedPublicationReadStatus::StoredMatch && found.publication &&
+               found.publication->request.body == request.body &&
+               exact.records == 0 && exact.bytes == 0 && exact.output == 0,
+           "exact shared read charge did not match three physical rows");
+    for(auto limited : {exact, DestinationReadBudget{2, bytes, output},
+                        DestinationReadBudget{3, bytes - 1, output},
+                        DestinationReadBudget{3, bytes, output - 1}}) {
+        const auto refused = read(limited);
+        expect(refused.status == DerivedPublicationReadStatus::Unavailable && !refused.publication,
+               "short aggregate budget returned a partial publication or false absence");
+    }
+}
+#endif
+
 bool version_is(const std::optional<std::string>& row, std::string_view expected) {
     return row && row->rfind(std::to_string(expected.size()) + ":" + std::string{expected}, 0) == 0;
 }
@@ -466,6 +500,9 @@ int main(int argc, char** argv) {
                                            kDefaultMdbxMaxDbs, context});
         store.publish(request);
         store.publish(request); // exact replay is idempotent.
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+        check_bounded_read(context, store, request);
+#endif
 
         const auto active = store.read(
             request.scope_id, request.publication_id, request.inputs, request.dependency_frontier);
@@ -605,6 +642,23 @@ int main(int argc, char** argv) {
                           malformed_request.inputs, malformed_request.dependency_frontier).status ==
                    DerivedPublicationReadStatus::Unavailable,
                "malformed manifest was accepted");
+
+        auto exaggerated = fixture_request();
+        exaggerated.publication_id = "impossible-input-count";
+        store.publish(exaggerated);
+        auto manifest = read_value(field_key(exaggerated.publication_id, 'm'));
+        const auto start = manifest.find(exaggerated.dependency_frontier);
+        expect(start != std::string::npos, "missing frontier in manifest fixture");
+        const auto offset = start + exaggerated.dependency_frontier.size() + 32U;
+        // A valid marker and legal count cannot excuse a truncated input list.
+        for(int i = 0; i != 8; ++i)
+            manifest.at(offset + i) = static_cast<char>(std::uint64_t{1000000} >> (56 - 8 * i));
+        write_field(context, exaggerated.publication_id, 'm', manifest);
+        write_field(context, exaggerated.publication_id, 'a', marker_for(manifest, exaggerated.body));
+        const auto refused = store.read(exaggerated.scope_id, exaggerated.publication_id,
+                                        exaggerated.inputs, exaggerated.dependency_frontier);
+        expect(refused.status == DerivedPublicationReadStatus::Unavailable && !refused.publication,
+               "short manifest with an impossible count returned a publication");
 
         MdbxResourceManifestStorage manifests({"", "agent_memory", false,
                                                kDefaultMdbxMaxDbs, context});

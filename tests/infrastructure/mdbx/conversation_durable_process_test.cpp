@@ -447,7 +447,7 @@ bool strict_public_create(const std::shared_ptr<am::MdbxStorageContext>& context
 int public_factory_main(int argc, char** argv) {
     expect(argc == 4, "Invalid public factory arguments");
     const std::string mode = argv[3];
-    const auto context = open_context(std::filesystem::u8path(argv[2]));
+    auto context = open_context(std::filesystem::u8path(argv[2]));
     const auto profile = public_options(context);
     if(mode == "race") {
         barrier();
@@ -468,6 +468,9 @@ int public_factory_main(int argc, char** argv) {
         const auto persisted = cd::decode_profile_value(view(find_row(before, 0, cd::encode_profile_key()).value));
         expect(persisted.generation == 0 && persisted.conversation_count == 0 &&
             persisted.entry_count == 0 && persisted.mapping_count == 0, "Bootstrap produced unrelated records");
+        // The raw oracle owns no comparator qualification on this Connection.
+        context.reset();
+        context = open_context(std::filesystem::u8path(argv[2]));
         auto reopened = am::open_mdbx_conversation_import_sink(context, profile);
         expect(static_cast<bool>(reopened), "Public open did not reconcile the committed profile");
         expect(!strict_public_create(context, profile), "Public create retry silently opened the existing profile");
