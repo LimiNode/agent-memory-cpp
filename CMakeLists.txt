@@ -183,6 +183,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxCanonicalContentRouter.cpp
             src/agent_memory/infrastructure/mdbx/MdbxProjectionStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxConversationEpisodeMemory.cpp
             src/agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.cpp
             src/agent_memory/infrastructure/mdbx/MdbxRecoveryArtifactHolds.cpp
             src/agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.cpp
@@ -2644,6 +2645,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
+        PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE
         PATTERN "MdbxArtifactMetadataReadInternal.hpp" EXCLUDE
         PATTERN "MdbxRawMarkdownSourceReadInternal.hpp" EXCLUDE
         PATTERN "FileRawBlobStoreInternal.hpp" EXCLUDE

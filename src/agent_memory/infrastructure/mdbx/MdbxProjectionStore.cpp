@@ -1,4 +1,5 @@
 #include "MdbxProjectionStore.hpp"
+#include "MdbxBoundedDestinationReadInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -119,13 +120,15 @@ SearchProjection deserialize(std::string_view payload) {
     projection.body = read_string(payload, position);
     projection.code = read_string(payload, position);
     const auto tag_count = read_u64(payload, position);
-    if(tag_count > 1'000'000) throw std::runtime_error("projection tag list is too large");
+    if(tag_count > 1'000'000 || tag_count > (payload.size() - position) / 2U)
+        throw std::runtime_error("projection tag list is too large");
     projection.tags.reserve(static_cast<std::size_t>(tag_count));
     for(std::uint64_t i = 0; i < tag_count; ++i) {
         projection.tags.push_back(read_string(payload, position));
     }
     const auto symbol_count = read_u64(payload, position);
-    if(symbol_count > 1'000'000) throw std::runtime_error("projection symbol list is too large");
+    if(symbol_count > 1'000'000 || symbol_count > (payload.size() - position) / 2U)
+        throw std::runtime_error("projection symbol list is too large");
     projection.symbols.reserve(static_cast<std::size_t>(symbol_count));
     for(std::uint64_t i = 0; i < symbol_count; ++i) {
         projection.symbols.push_back(read_string(payload, position));
@@ -190,9 +193,11 @@ public:
                                         options.relative_to_exe,
                                         options.max_dbs
                                     )),
-          projections(context->connection(), table_name(options.table_prefix)) {}
+          name(table_name(options.table_prefix)),
+          projections(context->connection(), name) {}
 
     std::shared_ptr<MdbxStorageContext> context;
+    std::string name;
     mutable mdbxc::KeyValueTable<std::string, std::string> projections;
 };
 
@@ -288,6 +293,35 @@ bool MdbxProjectionStore::delete_revision(
     const bool removed = m_impl->projections.erase(key, txn);
     txn.commit();
     return removed;
+}
+
+std::optional<SearchProjection> MdbxProjectionStore::find_revision_in_transaction(
+    const ScopeId& scope, KnowledgeUnitId unit, ProjectionKind kind, std::uint64_t revision,
+    const mdbxc::Transaction& txn, std::size_t max_payload_bytes) const {
+    mdbx_detail::DestinationReadBudget remaining{1, static_cast<std::size_t>(-1), max_payload_bytes};
+    return mdbx_detail::BoundedDestinationReadAccess::projection(*this, scope, unit, kind, revision,
+        txn, max_payload_bytes, remaining);
+}
+
+std::optional<SearchProjection> mdbx_detail::BoundedDestinationReadAccess::projection(
+    const MdbxProjectionStore& store, const ScopeId& scope, KnowledgeUnitId unit,
+    ProjectionKind kind, std::uint64_t revision, const mdbxc::Transaction& txn,
+    std::size_t max_value_bytes, DestinationReadBudget& remaining) {
+    const auto* env = require_destination_snapshot(txn, *store.m_impl->context);
+    const auto max_key_size = mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS);
+    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0 || max_key_size <= 0 ||
+        scope.value().size() > static_cast<std::size_t>(max_key_size))
+        throw std::invalid_argument("invalid exact projection identity");
+    auto key = projection_prefix(scope, unit);
+    append_u64(key, static_cast<std::uint16_t>(kind));
+    append_u64(key, revision);
+    if(key.size() > static_cast<std::size_t>(max_key_size))
+        throw std::invalid_argument("projection key exceeds the environment limit");
+    const auto value = bounded_destination_value(txn, store.m_impl->name, key, max_value_bytes, remaining);
+    if(!value) return std::nullopt;
+    auto result = deserialize(*value);
+    if(projection_key(result) != key) throw std::runtime_error("projection key and payload identity mismatch");
+    return result;
 }
 
 } // namespace agent_memory
