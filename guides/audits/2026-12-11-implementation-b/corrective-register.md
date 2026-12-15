@@ -1,6 +1,6 @@
 # Independent Audit B — corrective register
 
-Status: **review register, current as of 2026-12-14**. The source audit is
+Status: **review register, current as of 2026-12-15**. The source audit is
 the immutable evidence at `ab55a79d39c3c92d1b4709c93db06b50cd25d553`,
 against main `f2045ba62a22bf5edb85a2e023d72f954190eae1` (tree
 `4ac50afa5fc95b525e5849ad21b1d7a713bc5f63`). This file does not alter the
@@ -9,7 +9,26 @@ The original promotion base was `5febb349b4c412f9331796794e2090c7ce89ce89`
 (tree `932933368a41f58d9a7abd33d2c7dd1c7c15d27b`); the older receipts below
 remain tied to the audit base and original candidate trees.
 
-## 2026-12-14 integration and ownership checkpoint
+## 2026-12-15 — Actual integrations and corrective queue
+
+This section supersedes earlier queue labels; the dated receipts below
+remain historical evidence on their own cuts. No release activation.
+
+| Scope | Exact cut and evidence | Disposition |
+| --- | --- | --- |
+| #799 R2; CODE-202/205 | HEAD `7b6521c4`, merge `e184b736bd86d9edfbfb006a7686995e8350bfee`, tree `211d92fb6b5d89a63b2b26efe996ee9a8603cef9`. CI 49358944715, Packaging 49358944618 attempt 3 (8/8); post-main 49526397459 and 49526397374 passed | **INTEGRATED**, opt-in, no migration |
+| #785 ConversationEpisode | HEAD `291da0bf`, merge `3a24d614cf53eeaacb8bce79210e02bdc2cbf91c`, tree `b661fd0e1e7ac1f35bea61bcc579284b8c40c17b`. CI 49526512508 (32 successful), Packaging 49526512676 (8/8), checkout `7b36e59a`; actual parents are #799 merge and refreshed HEAD | **INTEGRATED**; mandatory-row refusal is tracked in #832 |
+| #779 D1; CODE-203 | `01d705e9` / tree `a9b700a5` on actual #799. CI 49526520767 and Packaging 49526520433 passed. Exact joint session with the published private seam: relocated Windows 2/2 and Linux WSL 2/2 | Draft. Private hosted D1 **NOT RUN**; no public access to private sources |
+| #755 → #770 → #784; CODE-102 | Search-owner coordination requested on the post-#785 base. Packaging 49359468956 attempt 3 passed 8/8 for #784 `11860e6a` only | Drafts; preserve both internal reader exclusions and qualify the updated composition. #798 evidence only |
+| #828 → #834 | #828 `dae8a06f` requires #770, scoped #758/#760 and R2, not #784. #834 `027dae9f`: 24/40 table cohabitation, exact retained revisions and cold recovery; focused Windows MinGW/MSVC and Linux WSL 2/2 each | Drafts. Do not merge the preflight or #800 wholesale; no GC |
+| #831 substrate | `8de3c9e2` on actual #785. Inventory of production sites exactly matches main. Ratchet/ownership checks passed, unsupported sync ON rejected at configure and compilation | Draft. **Release blocked** by 322 native references across 8 files. Upstream candidates do not change the pin |
+| #832 RuntimeEpisode | `0b434484` on actual #785. Missing typed primary or exact projection was skipped as stale; now unavailable. Five precommit exits/throws, lost ack and replay. MinGW 10/10, MSVC 6/6, relocated 4/4, six Conversation table hashes and nine v1/v2/v3 hashes unchanged | Corrective Draft, not production mixed admission or workflow authority |
+
+CODE-001 remains open across the unintegrated cuts. #691 remains **OPEN /
+ROOT_CAUSE_UNKNOWN**; a green rerun does not supply a native dump or stack.
+Only the two authorized integrations above were performed in this window.
+
+## Historical 2026-12-14 integration and ownership checkpoint
 
 Actual `main`: `174c321f64baeaa157579db54a9a8bf2bf2cb144` after #801,
 tree `55bd6e13205eb176f01af2ee94307209eeb0df96`, parents `5f868beb` and
@@ -76,7 +95,7 @@ All sections below retain their original evidence and checkpoint context.
 | CODE-101 — Raw Catalog prefix enumeration | **INTEGRATED** | [#776](https://github.com/LimiNode/agent-memory-cpp/pull/776) replaces the range bound without changing key bytes. The original Audit B probe loses the 255-byte row on the baseline and passes on the corrected candidate, including reopen and ambiguous binding refusal. |
 | CODE-103 — physical key geometry after intent | **INTEGRATED** | #776 refuses before intent/CAS publication and reopens cleanly. The original probe hits `MDBX_BAD_VALSIZE` on ingest and reopen on the baseline (144-byte key, 102-byte native limit). The legacy impossible intent is diagnosed and retained; no repair is performed. |
 | CODE-104 — competing Catalog reservation | **INTEGRATED** | #765 (`bd24cfb6`) is characterization. #776 documents non-reentry and the native writer held at `BeforeIntent`; the baseline fails the process witness, and the correction passes reserved/published/recovery stages in both orders. #800 covers cohabitation only in its selected 18/34 DBI profile. |
-| CODE-202 — R1/R2 logical accounting | **R1 INTEGRATED; R2 TESTED, not integrated** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) adds shared accounting. [#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) applies it to fresh-only `AMDR0002` and uses verified borrowed payload length in recovery. R1/R2 passed 2/2 on MinGW and MSVC on `cc86d19a`, with the 310/311/318/319 and 950-byte controls. Historical `AMDR0001` remains intact. |
+| CODE-202 — R1/R2 logical accounting | **R1 and R2 INTEGRATED** | [#777](https://github.com/LimiNode/agent-memory-cpp/pull/777) adds shared accounting. [#799](https://github.com/LimiNode/agent-memory-cpp/pull/799) applies it to fresh-only `AMDR0002` and uses verified borrowed payload length in recovery. R1/R2 passed 2/2 on MinGW and MSVC on `cc86d19a`, with the 310/311/318/319 and 950-byte controls. Historical `AMDR0001` remains intact. |
 | CODE-301 — retired lexical term | **INTEGRATED** | [#735](https://github.com/LimiNode/agent-memory-cpp/pull/735) merged as `5f868beba8dcfcced86146e4b04d7dcfc42e71b0` from `bf29fb7b`, tree `ad85e5760da4ef47af8bfd0f65d1afec15285e58`. Its PR CI/Packaging 49255834577/49255834553 passed; the retired-term/corrupt-statistics regression also passed on the recomputed R2, Episode and Catalog compositions. |
 
 ## P2/P3 findings with actionable status
@@ -95,7 +114,7 @@ All sections below retain their original evidence and checkpoint context.
 | CODE-201 — R1 concurrency evidence | **INTEGRATED** | #778 retains the pending-writer witness, watchdog and pre/post frontier checks of `99d4d245`. The production lock path is unchanged. Historical MinGW Release passed five runs; the deferred-launch negative control failed as expected. |
 | CODE-203 — D1 reconciliation budget | **TESTED in #779; not integrated** | `49de0b26` and independent rejecting controls remain historical evidence. `52da814c` removed private checkout/token from public CI without adapter changes; its ordinary hosted CI/Packaging 49255263326/49255263283 passed. Recomputed local candidate `c8d806fd`/`a9b700a5`: R1/R2 2/2, relocated C++17 consumer 1/1 at the existing ADELIA base and separately 1/1 with the published private seam candidate. Hosted D1 **NOT RUN**; facade restart is not real session ownership. |
 | CODE-204 — Current repeated work | **DEFERRED_WITH_REASON** | Conversation Current remains a separate HOLD with unchanged serving gates. Do not restart the broad Current matrix without a concrete consumer and measured bottleneck. |
-| CODE-205 — R2 verification-only scans | **TESTED in #799; not integrated** | Historical [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results; its GNU 2/2 and 536 KiB to 0 individual-allocation control remain tied to that cut, not speed/RSS. The new standalone R2 tree `211d92fb` preserves this code and passes the refreshed local controls. Do not separately merge #780. |
+| CODE-205 — R2 verification-only scans | **INTEGRATED in #799** | Historical [#780](https://github.com/LimiNode/agent-memory-cpp/pull/780) `240dc200` keeps payload views transaction-local and copies only accepted results; its GNU 2/2 and 536 KiB to 0 individual-allocation control remain tied to that cut, not speed/RSS. The new standalone R2 tree `211d92fb` preserves this code and passes the refreshed local controls. Do not separately merge #780. |
 | CODE-302/303/304/305/306/307 — search/numerical research | **DEFERRED_WITH_REASON / owned by search line** | Existing researcher PRs #767–#773 own these experiments. Do not duplicate implementation in Runtime/Core corrective branches. Integrate only through their exact contracts and independent qualification. |
 
 ## Independent CODE-105 allocation control
@@ -509,7 +528,7 @@ qualify a fresh cross-project checkout.
 | Searchable derived memory / compact search | **TESTED in #785 Conversation slice** | `105ed995` hosted checks passed; the proposed current-main refresh and subsequent R2 composition retain compatibility, local before-copy controls and relocated checks. Exact hosted runs and the conditional experimental merge are still required. RuntimeEpisode, mixed-source production retrieval and candidate discovery remain open. |
 | Zstd-enabled installed package | **TESTED with MDBX OFF and ON on #778 `8b74e558`, Ubuntu** | Review exported dependencies and qualify any additional platform a release advertises. |
 
-## Required corrective order
+## Historical corrective order (see current queue above)
 
 1. Promote the narrow corrective slices in the rehearsed order after the
    owner reviews the exact tree and checks; keep CODE-106 in #776.
@@ -594,7 +613,7 @@ The local-only #779/R2 promotion preflight `46754e68`, tree
 relocated standalone D1 C++17 consumer 1/1 with private ADELIA `30a27a22`.
 This historical preflight is not hosted D1 or a session seam qualification.
 
-## Current checkpoint after CODE-301
+## Historical checkpoint after CODE-301
 
 `main` advanced from the #783 merge to #735 `5f868beb` with only the retired
 lexical adapter source/test delta. #783 post-main 49255032322/49255032452
