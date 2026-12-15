@@ -173,6 +173,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         PRIVATE
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageContext.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationImportSink.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageIdentityMapping.cpp
@@ -2637,6 +2638,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
+        PATTERN "DurableRecordRecoveryInternal.hpp" EXCLUDE
         PATTERN "ConversationDurableCodecInternal.hpp" EXCLUDE
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
