@@ -25,6 +25,7 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/lexical/Bm25PreparedInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -1160,6 +1161,14 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             ../tools/lexical-research/selected_lexical_screen.cpp)
         target_link_libraries(agent_memory_selected_lexical_screen
             PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        # Isolate the global new/delete probe from every shipped target
+        # and from the uninstrumented wall-clock control.
+        add_executable(agent_memory_selected_cost EXCLUDE_FROM_ALL
+            ../tools/lexical-research/selected_lexical_screen.cpp
+            ../tools/lexical-research/selected_cost.cpp)
+        target_compile_definitions(agent_memory_selected_cost PRIVATE AGENT_MEMORY_SELECTED_COST=1)
+        target_link_libraries(agent_memory_selected_cost
+            PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
         add_test(NAME agent_memory_selected_lexical_controls
             COMMAND ${Python3_EXECUTABLE} -B
                 ${PROJECT_SOURCE_DIR}/tools/lexical-research/test_selected_lexical_screen.py
@@ -1297,6 +1306,17 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_raw_markdown_product_ingestion_test
         COMMAND agent_memory_mdbx_raw_markdown_product_ingestion_test
     )
+    if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+        add_executable(agent_memory_product_walker_check
+            infrastructure/mdbx/mdbx_raw_markdown_product_ingestion_test.cpp)
+        target_compile_definitions(agent_memory_product_walker_check PRIVATE AGENT_MEMORY_WALKER_CHECK=1)
+        target_link_libraries(agent_memory_product_walker_check PRIVATE
+            agent_memory::agent_memory mdbx_containers::mdbx_containers)
+        foreach(walker IN ITEMS taat daat linear heap dense plus plus_log_n bm25l compare)
+            add_test(NAME agent_memory_product_walk_${walker}
+                COMMAND agent_memory_product_walker_check ${walker})
+        endforeach()
+    endif()
 
     add_executable(agent_memory_mdbx_projection_store_test
         infrastructure/mdbx/mdbx_projection_store_test.cpp

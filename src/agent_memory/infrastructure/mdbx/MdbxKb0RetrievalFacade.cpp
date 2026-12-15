@@ -101,6 +101,16 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
     const MdbxKb0TrustedLocalGrant* grant,
     const MdbxKb0ProductLimits& limits
 ) const {
+    return execute_bm25(query, sources, grant, limits, nullptr);
+}
+
+MdbxKb0ProductResponse MdbxKb0RetrievalFacade::execute_bm25(
+    const RetrievalQuery& query,
+    const MdbxKb0ProductSources& sources,
+    const MdbxKb0TrustedLocalGrant* grant,
+    const MdbxKb0ProductLimits& limits,
+    mdbx_detail::ProductBm25Execution* execution
+) const {
     using namespace mdbx_detail;
     if(!query.metadata_filters.empty() || query.embedding || !query.has_text() || query.limit == 0)
         return {ProductStatus::UnsupportedQuery, {}};
@@ -243,7 +253,7 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::retrieve_product_bm25(
         rank.max_postings_per_term = MdbxKb0ProductLimits{}.visited_postings;
         const auto ranked = score_authorized_selected_reference_terms(lexical, t0, publication,
             limits.lexical_bytes, terms, rank, eligible,
-            {limits.query_bytes, limits.visited_postings, limits.constructed_postings});
+            {limits.query_bytes, limits.visited_postings, limits.constructed_postings}, execution);
         switch(ranked.completeness) {
         case PersistentLexicalCandidateCompleteness::Complete: break;
         case PersistentLexicalCandidateCompleteness::Truncated: return {ProductStatus::BudgetExceeded, {}};

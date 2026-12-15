@@ -832,29 +832,56 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
 
     // The title is the first alpha of exactly one tied document. Re-use
     // the flat TF/DF population for every formula, including both roles.
-    TitleFieldSplit fields;
+    ProjectionFieldSplit fields;
     fields.descriptor = view->frontier.index_descriptor.ref;
     fields.sequence = view->frontier.publication_sequence;
     const KnowledgeUnitId title_id{401};
     for(const auto& item : publication) {
         const auto& u = item.second;
-        TitleFieldSplit::Unit row{u.resource_id, u.resource_generation, u.projection_version, 0, {}};
+        ProjectionFieldSplit::Unit row{u.resource_id, u.resource_generation, u.projection_version, {}};
         if(item.first == title_id) {
-            row.length = 1;
-            row.frequencies.emplace(*view->find_token_id("alpha"), 1);
-            ++fields.total_title_tokens;
+            row.parts.push_back({ProjectionFieldSplit::Title, 1, {{*view->find_token_id("alpha"), 1}}});
+            ++fields.totals[ProjectionFieldSplit::Title];
         }
         fields.units.emplace(item.first, std::move(row));
     }
-    const SelectedBm25Policy title_body{SelectedBm25::TitleBody, 0, &fields};
+    const SelectedBm25Policy title_body{SelectedBm25::Fields, 0, &fields};
     for(auto policy : {SelectedBm25Policy{}, SelectedBm25Policy{SelectedBm25::Plus, 1},
-                       SelectedBm25Policy{SelectedBm25::L, 0.5}, title_body}) {
+                       SelectedBm25Policy{SelectedBm25::L, 0.5}, title_body,
+                       SelectedBm25Policy{SelectedBm25::PlusLogN, 1}}) {
         const auto daat = score_authorized_selected_daat(*view, query, {}, eligible, limits, policy);
         const auto taat = score_authorized_selected_taat(*view, query, {}, eligible, limits, policy);
         require_same_window(taat, daat.response);
+        if(!policy.fields) {
+            const PersistentLexicalCandidateOptions rank{
+                scored, 7, query.size(), PersistentLexicalScoring::Bm25, {}};
+            for(auto walk : {SelectedWalk::Linear, SelectedWalk::Heap, SelectedWalk::Dense,
+                             SelectedWalk::ReferenceDaat, SelectedWalk::ReferenceTaat}) {
+                ProductBm25Execution execution{walk, policy};
+                const auto actual = score_authorized_selected_reference_terms(
+                    index, read, publication, payload_cap, query, rank, eligible,
+                    {256, visited, 18}, &execution);
+                require_same_window(taat, actual);
+                require(execution.visits == visited, "selected policy lost repeated or denied visits");
+            }
+        }
+        for(auto walk : {SelectedWalk::Linear, SelectedWalk::Heap, SelectedWalk::Dense}) {
+            const auto checked = score_prepared_selected(*view, query, {}, eligible, limits, policy, walk);
+            require_same_window(taat, checked.response);
+            require(checked.response.examined_postings == visited && checked.scored_units == scored &&
+                    checked.distinct_terms == 4 && checked.physical_postings == 18 &&
+                    checked.response.candidates.capacity() <= scored, "prepared work or capacity");
+            for(const auto& cap : {SelectedDaatScoringLimits{query.size(), 7, visited - 1, scored, scored},
+                                    SelectedDaatScoringLimits{query.size(), 7, visited, scored - 1, scored},
+                                    SelectedDaatScoringLimits{query.size(), 7, visited, scored, scored - 1}}) {
+                const auto refused = score_prepared_selected(*view, query, {}, eligible, cap, policy, walk);
+                require(refused.response.completeness == Completeness::Truncated &&
+                        refused.response.candidates.empty(), "prepared walker bypassed a work limit");
+            }
+        }
         require(taat.candidates.size() == scored && taat.examined_postings == visited,
                 "BM25 variant changed positive support or work");
-        if(policy.formula != SelectedBm25::TitleBody) {
+        if(policy.formula != SelectedBm25::Fields) {
             require(taat.candidates[0].identity.knowledge_unit_id == KnowledgeUnitId{7} &&
                         taat.candidates[1].identity.knowledge_unit_id == title_id,
                     "variant changed tie order");
@@ -881,6 +908,104 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
         compare(title_id, 2.0 / (1.0 - b + b * 9.0) + 1.0 / (1.0 - b + b * 27.0 / 32.0));
         compare(KnowledgeUnitId{7}, 2.0 / (1.0 - b + b * 36.0 / 32.0));
     }
+    // The role is an explicit partition of the same four-token input; an
+    // extra tag is not permission to insert an extra posting. The optional
+    // structured recipe identifies exactly the given tag occurrence.
+    using Split = ProjectionFieldSplit;
+    const auto alpha = view->find_token_id("alpha").value();
+    const Bm25Options role_params{1.2F, .75F};
+    const auto value_for = [&](const SelectedBm25Policy& policy) {
+        const auto granted = score_authorized_selected_daat(*view, alpha_terms, role_params, eligible, limits, policy);
+        require_same_window(score_authorized_selected_taat(*view, alpha_terms, role_params, eligible, limits, policy),
+                            granted.response);
+        for(auto walk : {SelectedWalk::Linear, SelectedWalk::Heap, SelectedWalk::Dense})
+            require_same_window(granted.response,
+                score_prepared_selected(*view, alpha_terms, role_params, eligible, limits, policy, walk).response);
+        for(const auto& hit : granted.response.candidates)
+            if(hit.identity.knowledge_unit_id == title_id) return hit.identity.score;
+        throw std::runtime_error("valid role missing");
+    };
+    for(auto role : {Split::Title, Split::Heading, Split::Code, Split::Symbol,
+                     Split::Tag, Split::Structured, Split::Body}) {
+        auto qualified = fields;
+        auto& row = qualified.units.at(title_id);
+        qualified.totals.fill(0);
+        row.parts.clear();
+        SearchProjection source;
+        source.unit_id = title_id;
+        source.scope_id = scope;
+        source.version = row.version;
+        source.body = "alpha beta gamma";
+        if(role == Split::Title) source.title = "alpha";
+        if(role == Split::Heading) source.heading = "alpha";
+        if(role == Split::Code) source.code = "alpha";
+        if(role == Split::Symbol) source.symbols = {"alpha"};
+        if(role == Split::Tag || role == Split::Structured) source.tags = {"alpha"};
+        if(role == Split::Body) source.body += " alpha";
+        if(role == Split::Structured) qualified.structured_recipe = "test.author-tag@1";
+        require(is_valid_search_projection(source) && source.scope_id == qualified.descriptor.scope_id &&
+                source.kind == qualified.descriptor.projection_kind, "projection identity");
+        std::vector<std::string> tokens;
+        const auto add = [&](Split::Role r, const std::string& text) {
+            Split::Part part{r, 0, {}};
+            for(const auto& item : tokenizer.tokenize(text).tokens) {
+                ++part.length;
+                ++part.frequencies[view->find_token_id(item.text).value()];
+                tokens.push_back(item.text);
+            }
+            if(r != Split::Body && part.length) {
+                qualified.totals[r] += part.length;
+                row.parts.push_back(std::move(part));
+            }
+        };
+        add(Split::Title, source.title);
+        add(Split::Heading, source.heading);
+        add(Split::Code, source.code);
+        for(const auto& s : source.symbols) add(Split::Symbol, s);
+        for(const auto& s : source.tags)
+            add(qualified.structured_recipe.empty() ? Split::Tag : Split::Structured, s);
+        add(Split::Body, source.body);
+        std::sort(tokens.begin(), tokens.end());
+        require(tokens == tie, "field split changed indexed TF");
+        const SelectedBm25Policy bound{SelectedBm25::Fields, 0, &qualified, qualified.structured_recipe};
+        const double weight[] = {2, 1.5, 1.25, 1.75, 1.125, 1.375, 1};
+        const double f = role == Split::Body
+            ? 2 / (.25 + .75 * 36 / 33.)
+            : weight[role] / 7. + 1 / (.25 + .75 * 27 / 32.);
+        const auto expected = std::log1p(2.5 / 7.5) * 2.2 * f / (1.2 + f);
+        require(std::abs(value_for(bound) - expected) < 1e-6, "role score differs");
+        const auto reject = [&](SelectedBm25Policy policy) {
+            const auto response = score_prepared_selected(*view, query, role_params, eligible,
+                                                          limits, policy, SelectedWalk::Linear).response;
+            require(response.completeness == Completeness::InconsistentSnapshot &&
+                    response.candidates.empty(), "invalid role evidence admitted");
+        };
+        if(role == Split::Structured)
+            reject({SelectedBm25::Fields, 0, &qualified, "test.recipient-tag@1"});
+        ++qualified.units.at(denied).version.projection_revision;
+        reject(bound);
+        --qualified.units.at(denied).version.projection_revision;
+        auto diverted = qualified.units.extract(denied);
+        diverted.key() = KnowledgeUnitId{777};
+        qualified.units.insert(std::move(diverted));
+        reject(bound); // Same count and aggregate TF, different retained revision.
+        auto restored = qualified.units.extract(KnowledgeUnitId{777});
+        restored.key() = denied;
+        qualified.units.insert(std::move(restored));
+        if(role != Split::Body) {
+            ++qualified.totals[role];
+            row.parts.push_back({role, 1, {{alpha, 1}}});
+            reject(bound);
+            row.parts.pop_back();
+            ++row.parts.front().length;
+            ++row.parts.front().frequencies[alpha];
+            ++qualified.totals[role];
+            ++row.parts.front().length;
+            ++row.parts.front().frequencies[alpha];
+            reject(bound); // Local length is three; global TF is only two.
+        }
+    }
+
     auto& title = fields.units.at(title_id);
     const auto bad_split = [&] {
         const auto actual = score_authorized_selected_daat(*view, query, {}, eligible, limits, title_body);
@@ -894,7 +1019,7 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
                         SelectedBm25Policy{SelectedBm25::Plus, std::numeric_limits<double>::infinity()},
                         SelectedBm25Policy{SelectedBm25::Classic, 1},
                         SelectedBm25Policy{SelectedBm25::Plus, 1, &fields},
-                        SelectedBm25Policy{SelectedBm25::TitleBody, 0, nullptr}}) {
+                        SelectedBm25Policy{SelectedBm25::Fields, 0, nullptr}}) {
         for(bool daat : {false, true}) {
             bool rejected = false;
             try {
@@ -920,33 +1045,33 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
     require(doc.response.completeness == Completeness::InconsistentSnapshot &&
                 term.completeness == Completeness::InconsistentSnapshot &&
                 term.candidates.empty() && doc.response.candidates.empty(), "overflow returned hits");
-    fields.total_title_tokens = 0;
+    fields.totals[ProjectionFieldSplit::Title] = 0;
     bad_split();
-    fields.total_title_tokens = 2;
+    fields.totals[ProjectionFieldSplit::Title] = 2;
     bad_split();
     fields.sequence = LexicalPublicationSequence{fields.sequence.value()+1};
-    fields.total_title_tokens = 1;
+    fields.totals[ProjectionFieldSplit::Title] = 1;
     bad_split();
     fields.sequence = view->frontier.publication_sequence;
     fields.descriptor.scope_id = ScopeId{"other"};
     bad_split();
     fields.descriptor = view->frontier.index_descriptor.ref;
-    title.frequencies.begin()->second = 0;
+    title.parts.at(0).frequencies.begin()->second = 0;
     bad_split();
-    title.frequencies.begin()->second = 1;
-    title.frequencies.emplace(*view->find_token_id("beta"), 1);
+    title.parts.at(0).frequencies.begin()->second = 1;
+    title.parts.at(0).frequencies.emplace(*view->find_token_id("beta"), 1);
     bad_split(); // Each count fits separately, but not their sum.
-    title.frequencies.erase(*view->find_token_id("beta"));
-    title.frequencies.clear();
+    title.parts.at(0).frequencies.erase(*view->find_token_id("beta"));
+    title.parts.at(0).frequencies.clear();
     bad_split(); // Removing all title TF must not silently shift TF into body.
-    title.frequencies.emplace(*view->find_token_id("alpha"), 1);
+    title.parts.at(0).frequencies.emplace(*view->find_token_id("alpha"), 1);
     ++title.version.projection_revision;
     bad_split();
     --title.version.projection_revision;
     ++title.resource_generation;
     bad_split();
     --title.resource_generation;
-    title.frequencies.begin()->second = 3;
+    title.parts.at(0).frequencies.begin()->second = 3;
     bad_split();
     fields.units.erase(title_id);
     bad_split();
@@ -1015,7 +1140,6 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
     check_refusal(score_authorized_selected_daat(*view, query, {}, eligible,
         {query.size() - 1, 7, visited, scored, scored}), Completeness::UnsupportedQuery);
 
-    const auto alpha = view->find_token_id("alpha").value();
     const auto check_mutation = [&](auto mutate, const auto& permitted) {
         auto broken = *view;
         mutate(broken);
@@ -1024,6 +1148,11 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
         const auto taat = score_authorized_selected_taat(broken, query, {}, permitted, limits);
         require(taat.completeness == Completeness::InconsistentSnapshot && taat.candidates.empty(),
                 "TAAT accepted invalid selected postings");
+        for(auto walk : {SelectedWalk::Linear, SelectedWalk::Heap, SelectedWalk::Dense}) {
+            const auto bad = score_prepared_selected(broken, query, {}, permitted, limits, {}, walk);
+            require(bad.response.completeness == Completeness::InconsistentSnapshot &&
+                    bad.response.candidates.empty(), "invalid prepared posting accepted");
+        }
         return failure;
     };
     const std::set<KnowledgeUnitId> nobody;

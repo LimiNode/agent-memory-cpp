@@ -1,4 +1,5 @@
 #include "Lexical.hpp"
+#include "Bm25PreparedInternal.hpp"
 
 #include <cmath>
 #include <stdexcept>
@@ -70,25 +71,9 @@ namespace agent_memory {
             return 0.0F;
         }
 
-        const auto count = static_cast<float>(document_count);
-        const auto frequency = static_cast<float>(document_frequency);
-        const auto idf = std::log(
-            1.0F + ((count - frequency + 0.5F) / (frequency + 0.5F))
-        );
-        const auto tf = static_cast<float>(term_frequency);
-        const auto average_length = static_cast<float>(total_token_count) / count;
-        const auto length_ratio = static_cast<float>(document_length) / average_length;
-        const auto numerator = tf * (options.k1 + 1.0F);
-        const auto denominator = tf +
-            options.k1 * (1.0F - options.b + options.b * length_ratio);
-        if(!std::isfinite(numerator) || !std::isfinite(denominator)) {
-            throw std::overflow_error("BM25 term arithmetic overflow");
-        }
-        const auto score = idf * (numerator / denominator);
-        if(!std::isfinite(score)) {
-            throw std::overflow_error("BM25 term score overflow");
-        }
-        return score;
+        return lexical_detail::bm25_contribution(term_frequency,
+            lexical_detail::bm25_coefficient(document_count, total_token_count, document_length, options),
+            lexical_detail::bm25_idf(document_count, document_frequency), options);
     }
 
     bool is_valid(const LexicalPosting& posting) noexcept {

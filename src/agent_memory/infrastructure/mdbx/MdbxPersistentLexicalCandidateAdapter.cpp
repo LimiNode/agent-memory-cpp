@@ -4,11 +4,14 @@
 
 #include "MdbxPersistentLexicalReadInternal.hpp"
 
+#include <agent_memory/lexical/Bm25PreparedInternal.hpp>
+
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <limits>
+#include <map>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace agent_memory {
@@ -134,9 +137,11 @@ bool valid_posting(const FlatLexicalPosting& posting, TokenId token) {
 
 void validate_policy(SelectedBm25Policy policy) {
     const auto kind = policy.formula;
-    const bool scalar_delta = kind == SelectedBm25::Plus || kind == SelectedBm25::L;
-    if((!scalar_delta && kind != SelectedBm25::Classic && kind != SelectedBm25::TitleBody) ||
-       (kind == SelectedBm25::TitleBody) != (policy.fields != nullptr) ||
+    const bool scalar_delta = kind == SelectedBm25::Plus || kind == SelectedBm25::PlusLogN ||
+                              kind == SelectedBm25::L;
+    if((!scalar_delta && kind != SelectedBm25::Classic && kind != SelectedBm25::Fields) ||
+       (kind == SelectedBm25::Fields) != (policy.fields != nullptr) ||
+       (!policy.fields && !policy.structured_recipe.empty()) ||
        !std::isfinite(policy.delta) || policy.delta < 0 ||
        (!scalar_delta && policy.delta != 0)) {
         throw std::invalid_argument("invalid selected BM25 policy");
@@ -145,29 +150,63 @@ void validate_policy(SelectedBm25Policy policy) {
 
 bool consistent_fields(
     const mdbx_detail::SelectedPersistentLexicalView& view,
-    const mdbx_detail::TitleFieldSplit& fields
+    const mdbx_detail::ProjectionFieldSplit& fields,
+    std::string_view expected_recipe
 ) {
+    using Split = mdbx_detail::ProjectionFieldSplit;
     const auto& ref = view.frontier.index_descriptor.ref;
     if(ref.projection_kind != ProjectionKind::Original || !(fields.descriptor == ref) ||
        fields.sequence.value() != view.frontier.publication_sequence.value() ||
        fields.units.size() != view.collection.unit_count ||
-       fields.total_title_tokens > view.collection.total_token_count) return false;
+       fields.structured_recipe != expected_recipe ||
+       (fields.totals[Split::Structured] == 0) != expected_recipe.empty()) return false;
 
-    // Fields cover the population, while the selected view may only retain
-    // matching units. Charge this pass once per traversal, not once per TF.
-    auto remaining = fields.total_title_tokens;
+    auto remaining = fields.totals;
+    auto body = view.collection.total_token_count;
+    for(const auto total : remaining) {
+        if(total > body) return false;
+        body -= total;
+    }
+    // A selected view can omit nonmatching units. Validate even denied
+    // retained revisions; never consult a role without its own binding.
+    auto retained = view.units.begin();
     for(const auto& entry : fields.units) {
         const auto& row = entry.second;
-        if(row.length > remaining) return false;
-        remaining -= row.length;
-        auto left = row.length;
-        for(const auto& tf : row.frequencies) {
-            if(tf.first.empty() || !tf.second || tf.second > left) return false;
-            left -= tf.second;
+        if(entry.first.empty() || row.parts.size() > Split::Body || !is_valid_projection_version(row.version) ||
+           row.resource_id.empty() || !row.resource_generation) return false;
+        // Both maps are ordered. A missing retained ID is invalid even
+        // if the replacement has the same length and never gets scored.
+        if(retained != view.units.end() && retained->first < entry.first) return false;
+        const auto* u = retained != view.units.end() && retained->first == entry.first
+            ? &retained->second : nullptr;
+        if(u) ++retained;
+        if(u && (row.resource_id != u->resource_id || row.resource_generation != u->resource_generation ||
+                 !same_projection_version(row.version, u->projection_version))) return false;
+        unsigned mask = 0;
+        std::uint64_t used = 0;
+        for(const auto& part : row.parts) {
+            const auto r = part.role;
+            if(r >= Split::Body || (mask & (1U << r)) || !part.length ||
+               part.length > remaining[r]) return false;
+            mask |= 1U << r;
+            used += part.length;
+            remaining[r] -= part.length;
+            auto left = part.length;
+            for(const auto& tf : part.frequencies) {
+                if(tf.first.empty() || !tf.second || tf.second > left) return false;
+                left -= tf.second;
+            }
+            if(left) return false;
         }
-        if(left) return false;
+        if(u && used > u->token_count) return false;
     }
-    return remaining == 0;
+    return retained == view.units.end() && remaining == decltype(remaining){};
+}
+
+double variant_idf(SelectedBm25 formula, std::uint64_t n, std::uint64_t df) {
+    return formula == SelectedBm25::PlusLogN
+        ? std::log((static_cast<double>(n) + 1.0) / static_cast<double>(df))
+        : std::log1p((static_cast<double>(n - df) + 0.5) / (static_cast<double>(df) + 0.5));
 }
 
 float selected_score(
@@ -176,7 +215,8 @@ float selected_score(
     std::uint64_t length,
     const FlatLexicalCollectionStats& collection,
     const Bm25Options& options,
-    SelectedBm25Policy policy
+    SelectedBm25Policy policy,
+    std::optional<double> prepared_idf = {}
 ) {
     const auto tf = posting.term_frequency;
     const auto n = collection.unit_count;
@@ -188,7 +228,7 @@ float selected_score(
         throw std::invalid_argument("inconsistent selected statistics");
     }
     const double count = static_cast<double>(n);
-    const double idf = std::log1p((static_cast<double>(n - df) + 0.5) / (static_cast<double>(df) + 0.5));
+    const double idf = prepared_idf ? *prepared_idf : variant_idf(policy.formula, n, df);
     const double k1 = options.k1;
     const double b = options.b;
     const auto normalize = [=](std::uint64_t freq, std::uint64_t size, std::uint64_t sum) {
@@ -205,24 +245,36 @@ float selected_score(
             throw std::invalid_argument("missing field statistics");
         }
         const auto& row = found->second;
-        if(row.length > length || row.resource_id != posting.resource_id ||
+        if(row.resource_id != posting.resource_id ||
            row.resource_generation != posting.resource_generation ||
            !same_projection_version(row.version, posting.projection_version)) {
             throw std::invalid_argument("field projection does not match posting");
         }
-        const auto title = row.frequencies.find(posting.token_id);
-        const auto title_tf = title == row.frequencies.end() ? 0U : title->second;
-        if(title_tf > tf)
-            throw std::invalid_argument("invalid explicit field TF");
-        // Weight title twice, body once. Apply saturation only after summing.
-        frequency = 2.0 * normalize(title_tf, row.length, fields.total_title_tokens) +
-            normalize(tf - title_tf, length - row.length, total - fields.total_title_tokens);
+        using Split = mdbx_detail::ProjectionFieldSplit;
+        // Private field-v1 fixture: title, heading, code, symbol, tag, role.
+        constexpr std::array<double, Split::Body> gain{2., 1.5, 1.25, 1.75, 1.125, 1.375};
+        auto body_tf = tf;
+        auto body_size = length;
+        auto body_sum = total;
+        for(auto sum : fields.totals) body_sum -= sum;
+        frequency = 0;
+        for(const auto& part : row.parts) {
+            const auto term = part.frequencies.find(posting.token_id);
+            const auto value = term == part.frequencies.end() ? 0U : term->second;
+            if(part.length > body_size || value > body_tf)
+                throw std::invalid_argument("overlapping role TF or length");
+            frequency += gain[part.role] * normalize(value, part.length, fields.totals[part.role]);
+            body_size -= part.length;
+            body_tf -= value;
+        }
+        frequency += normalize(body_tf, body_size, body_sum);
     } else {
         frequency = normalize(tf, length, total);
         if(policy.formula == SelectedBm25::L) frequency += policy.delta;
     }
     const double factor = (k1 + 1.0) * frequency / (k1 + frequency);
-    const double value = idf * (factor + (policy.formula == SelectedBm25::Plus ? policy.delta : 0));
+    const bool plus = policy.formula == SelectedBm25::Plus || policy.formula == SelectedBm25::PlusLogN;
+    const double value = idf * (factor + (plus ? policy.delta : 0));
     if(!std::isfinite(value) || value > std::numeric_limits<float>::max()) {
         throw std::invalid_argument("invalid selected contribution");
     }
@@ -512,7 +564,8 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_refere
     const std::vector<Token>& terms,
     const PersistentLexicalCandidateOptions& options,
     const std::set<KnowledgeUnitId>& eligible_ids,
-    ReferenceLexicalScoringLimits limits
+    ReferenceLexicalScoringLimits limits,
+    ProductBm25Execution* execution
 ) {
     validate_options(options);
     PersistentLexicalCandidateResponse response;
@@ -522,6 +575,24 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_refere
     if(!view) {
         response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
         response.diagnostic = "persistent lexical publication does not match the reference population";
+        return response;
+    }
+    if(execution) {
+        if(options.scoring != PersistentLexicalScoring::Bm25)
+            throw std::invalid_argument("selected execution requires BM25");
+        const SelectedDaatScoringLimits envelope{options.max_query_terms, options.max_postings_per_term,
+            limits.max_posting_visits, options.max_candidates, options.max_candidates};
+        const auto policy = execution->policy;
+        if(execution->walk == SelectedWalk::ReferenceTaat)
+            response = score_authorized_selected_taat(*view, terms, options.bm25,
+                                                       eligible_ids, envelope, policy);
+        else if(execution->walk == SelectedWalk::ReferenceDaat)
+            response = score_authorized_selected_daat(*view, terms, options.bm25,
+                                                       eligible_ids, envelope, policy).response;
+        else
+            response = score_prepared_selected(*view, terms, options.bm25, eligible_ids,
+                                               envelope, policy, execution->walk).response;
+        execution->visits = response.examined_postings;
         return response;
     }
     response = score_terms(*view, view->frontier, terms, options,
@@ -547,11 +618,11 @@ PersistentLexicalCandidateResponse mdbx_detail::score_authorized_selected_taat(
         refusal.completeness = Completeness::UnsupportedQuery;
         return refusal;
     }
-    if(policy.fields && !consistent_fields(view, *policy.fields)) {
+    if(policy.fields && !consistent_fields(view, *policy.fields, policy.structured_recipe)) {
         PersistentLexicalCandidateResponse refusal;
         refusal.frontier = view.frontier;
         refusal.completeness = Completeness::InconsistentSnapshot;
-        refusal.diagnostic = "inconsistent BM25F title statistics";
+        refusal.diagnostic = "inconsistent BM25F field statistics";
         return refusal;
     }
     const PersistentLexicalCandidateOptions selected{
@@ -594,8 +665,8 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_da
     if(terms.empty() || terms.size() > limits.max_query_terms) {
         return refuse(Completeness::UnsupportedQuery, "persistent DAAT query term count is out of bounds");
     }
-    if(policy.fields && !consistent_fields(view, *policy.fields))
-        return refuse(Completeness::InconsistentSnapshot, "inconsistent BM25F title statistics");
+    if(policy.fields && !consistent_fields(view, *policy.fields, policy.structured_recipe))
+        return refuse(Completeness::InconsistentSnapshot, "inconsistent BM25F field statistics");
     const auto collection = view.collection_stats();
     if(collection.total_token_count < collection.unit_count ||
        (collection.unit_count == 0 && collection.total_token_count != 0)) {
@@ -689,6 +760,217 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_authorized_selected_da
     std::sort(response.candidates.begin(), response.candidates.end(), [](const auto& lhs, const auto& rhs) {
         return lhs.identity.score != rhs.identity.score ? lhs.identity.score > rhs.identity.score
             : lhs.identity.knowledge_unit_id < rhs.identity.knowledge_unit_id;
+    });
+    return result;
+}
+
+mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_prepared_selected(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy,
+    SelectedWalk walk
+) {
+    using Completeness = PersistentLexicalCandidateCompleteness;
+    using Unit = SelectedPersistentLexicalView::Unit;
+    validate_policy(policy);
+    if(!is_valid(options) || (walk != SelectedWalk::Linear && walk != SelectedWalk::Heap &&
+                             walk != SelectedWalk::Dense))
+        throw std::invalid_argument("invalid selected traversal");
+    SelectedDaatScoringResult result;
+    auto& out = result.response;
+    out.frontier = view.frontier;
+    auto refuse = [&](Completeness reason, const char* message) {
+        out.completeness = reason;
+        out.candidates.clear();
+        out.diagnostic = message;
+        return std::move(result);
+    };
+    if(terms.empty() || terms.size() > limits.max_query_terms)
+        return refuse(Completeness::UnsupportedQuery, "prepared query out of bounds");
+    const auto& collection = view.collection;
+    const auto n = collection.unit_count;
+    const auto total = collection.total_token_count;
+    if(total < n || (!n && total) || (policy.fields && !consistent_fields(view, *policy.fields, policy.structured_recipe)))
+        return refuse(Completeness::InconsistentSnapshot, "inconsistent prepared statistics");
+
+    struct Cursor {
+        TokenId token;
+        const std::vector<FlatLexicalPosting>* list;
+        double idf;
+        std::size_t visits = 0, pos = 0;
+        float contribution = 0;
+        bool matched = false;
+        const FlatLexicalPosting& head() const { return list->at(pos); }
+    };
+    std::vector<Cursor> cursors;
+    std::vector<std::size_t> occurrences;
+    std::map<TokenId, std::size_t> slots;
+    auto remaining = limits.max_posting_visits;
+    std::size_t physical = 0;
+    const bool classic = policy.formula == SelectedBm25::Classic;
+    for(const auto& term : terms) {
+        const auto token = view.find_token_id(term.text);
+        if(!token) continue;
+        auto found = slots.find(*token);
+        if(found == slots.end()) {
+            const auto* entry = checked_term(view, *token);
+            if(!entry) return refuse(Completeness::InconsistentSnapshot, "invalid term");
+            if(!entry->statistics) continue;
+            const auto df = entry->postings.size();
+            if(df > limits.max_postings_per_term || df > remaining)
+                return refuse(Completeness::Truncated, "posting budget");
+            found = slots.emplace(*token, cursors.size()).first;
+            cursors.push_back({*token, &entry->postings, classic ? lexical_detail::bm25_idf(n, df)
+                                                               : variant_idf(policy.formula, n, df)});
+            physical += df;
+        }
+        auto& cursor = cursors[found->second];
+        if(cursor.list->size() > remaining) return refuse(Completeness::Truncated, "visit budget");
+        remaining -= cursor.list->size();
+        ++cursor.visits;
+        occurrences.push_back(found->second);
+    }
+    result.distinct_terms = cursors.size();
+    result.scratch_bytes = cursors.capacity()*sizeof(Cursor) + occurrences.capacity()*sizeof(std::size_t);
+    if(cursors.empty()) return result;
+    if(walk == SelectedWalk::Dense && physical > 4'000'000)
+        return refuse(Completeness::Truncated, "dense scratch limit");
+    out.candidates.reserve(std::min({eligible_ids.size(), limits.max_scored_units,
+                                     limits.max_retained_candidates, physical}));
+
+    struct State {
+        KnowledgeUnitId id;
+        const Unit* unit;
+        float coefficient;
+        float score = 0;
+    };
+    const auto bind = [&](KnowledgeUnitId id) -> State {
+        if(!eligible_ids.count(id)) return {id, nullptr, 0};
+        const auto* u = view.find_unit_stats(id);
+        if(!u) throw std::invalid_argument("missing selected unit");
+        return {id, u, classic ? lexical_detail::bm25_coefficient(n, total, u->token_count, options) : 0};
+    };
+    const auto consume = [&](Cursor& c, const State& s) {
+        const auto& p = c.head();
+        ++c.pos;
+        ++result.physical_postings;
+        out.examined_postings += c.visits;
+        if(!valid_posting(p, c.token) || (c.pos < c.list->size() && !(p.unit_id < c.head().unit_id)))
+            throw std::invalid_argument("invalid selected posting");
+        if(!s.unit) return 0.0F;
+        const auto& u = *s.unit;
+        if(u.resource_id != p.resource_id || u.resource_generation != p.resource_generation ||
+           u.unit_revision != p.projection_version.unit_revision_at_build ||
+           !same_projection_version(u.projection_version, p.projection_version) ||
+           p.term_frequency > u.token_count || u.token_count > total)
+            throw std::invalid_argument("inconsistent prepared posting");
+        return classic ? lexical_detail::bm25_contribution(p.term_frequency, s.coefficient,
+                                                          static_cast<float>(c.idf), options)
+                       : selected_score(p, c.list->size(), u.token_count, collection, options, policy, c.idf);
+    };
+    const auto emit = [&](const State& s) {
+        if(!s.unit) return true;
+        if(!std::isfinite(s.score)) throw std::overflow_error("score overflow");
+        if(result.scored_units == limits.max_scored_units) return false;
+        ++result.scored_units;
+        if(s.score <= 0) return true;
+        if(out.candidates.size() == limits.max_retained_candidates) return false;
+        const auto& ref = view.frontier.index_descriptor.ref;
+        const auto& u = *s.unit;
+        out.candidates.push_back({{s.id, u.unit_revision, ref.projection_kind, s.score},
+            ref.scope_id, u.resource_id, u.resource_generation, u.projection_version});
+        result.retained_peak = out.candidates.size();
+        return true;
+    };
+    try {
+        if(walk == SelectedWalk::Dense) {
+            // Compress sparse 64-bit IDs, never size an array by max ID.
+            struct Contribution { std::size_t row; float value; };
+            std::vector<State> states;
+            std::size_t allowed = 0;
+            std::unordered_map<std::uint64_t, std::size_t> index;
+            std::vector<std::vector<Contribution>> lists(cursors.size());
+            result.scratch_bytes += lists.capacity()*sizeof(std::vector<Contribution>);
+            for(std::size_t i = 0; i != cursors.size(); ++i) {
+                auto& c = cursors[i];
+                auto& list = lists[i];
+                for(; c.pos != c.list->size();) {
+                    const auto id = c.head().unit_id;
+                    const auto slot = index.try_emplace(id.value(), states.size());
+                    if(slot.second) {
+                        auto state = bind(id);
+                        if(state.unit && allowed++ == limits.max_scored_units)
+                            return refuse(Completeness::Truncated, "dense score budget");
+                        states.push_back(state);
+                    }
+                    const auto ord = slot.first->second;
+                    const auto value = consume(c, states[ord]);
+                    if(states[ord].unit) list.push_back({ord, value});
+                }
+                result.scratch_bytes += list.capacity()*sizeof(Contribution);
+            }
+            result.scratch_bytes += states.capacity()*sizeof(State);
+            for(auto i : occurrences)
+                for(const auto& part : lists[i]) states[part.row].score += part.value;
+            for(const auto& state : states)
+                if(!emit(state)) return refuse(Completeness::Truncated, "dense window budget");
+        } else {
+            const auto later = [&](std::size_t a, std::size_t b) {
+                return cursors[b].head().unit_id < cursors[a].head().unit_id;
+            };
+            std::vector<std::size_t> heap;
+            const bool ordered = walk == SelectedWalk::Heap;
+            if(ordered) {
+                for(std::size_t i = 0; i != cursors.size(); ++i) heap.push_back(i);
+                std::make_heap(heap.begin(), heap.end(), later);
+                result.scratch_bytes += heap.capacity()*sizeof(std::size_t);
+            }
+            for(;;) {
+                std::optional<KnowledgeUnitId> next;
+                if(ordered) {
+                    if(heap.empty()) break;
+                    next = cursors[heap.front()].head().unit_id;
+                } else {
+                    for(const auto& c : cursors)
+                        if(c.pos < c.list->size() && (!next || c.head().unit_id < *next)) next = c.head().unit_id;
+                    if(!next) break;
+                }
+                auto state = bind(*next);
+                if(state.unit && result.scored_units == limits.max_scored_units)
+                    return refuse(Completeness::Truncated, "prepared score budget");
+                const auto take = [&](Cursor& c) {
+                    c.matched = true;
+                    c.contribution = consume(c, state);
+                };
+                if(ordered) {
+                    while(!heap.empty() && cursors[heap.front()].head().unit_id == *next) {
+                        std::pop_heap(heap.begin(), heap.end(), later);
+                        auto& c = cursors[heap.back()];
+                        take(c);
+                        if(c.pos == c.list->size()) heap.pop_back();
+                        else std::push_heap(heap.begin(), heap.end(), later);
+                    }
+                } else {
+                    for(auto& c : cursors)
+                        if(c.pos < c.list->size() && c.head().unit_id == *next) take(c);
+                }
+                for(auto i : occurrences)
+                    if(cursors[i].matched) state.score += cursors[i].contribution;
+                for(auto& c : cursors) c.matched = false;
+                if(!emit(state)) return refuse(Completeness::Truncated, "prepared window budget");
+            }
+        }
+    } catch(const std::invalid_argument&) {
+        return refuse(Completeness::InconsistentSnapshot, "invalid selected input");
+    } catch(const std::overflow_error&) {
+        return refuse(Completeness::InconsistentSnapshot, "prepared arithmetic overflow");
+    }
+    std::sort(out.candidates.begin(), out.candidates.end(), [](const auto& a, const auto& b) {
+        return a.identity.score != b.identity.score ? a.identity.score > b.identity.score
+            : a.identity.knowledge_unit_id < b.identity.knowledge_unit_id;
     });
     return result;
 }

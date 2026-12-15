@@ -1,12 +1,14 @@
 """Exercise native TAAT/DAAT and reject corrupted rows without SciPy or external corpora."""
 import hashlib
 import json
+import math
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
 
-from compare_selected_lexical import compare_run, golden, manually_judged, ranks, require
+from compare_selected_lexical import compare_run, golden, manually_judged, ranks, require, send
 from check_selected_walker_order import order
 
 
@@ -44,6 +46,32 @@ def test_native(work, binary):
             rejected(lambda: golden(work, binary, verify=True), reason)
 
 
+def test_prepared(work, binary):
+    # Independent constant-length control: DF(alpha)=2 of 3; one
+    # authorized hit; repeated tokens must not discount charged work.
+    docs = [("1", "", "alpha"), ("2", "", "alpha"), ("3", "", "beta")]
+    data = docs, [("dup", "alpha alpha"), ("none", "gamma")], None, [{0}, set()]
+    send(work, "repeat", data, binary, 1.2, 0.5)
+    out = work / "prepared.rows"
+    words = work / "prepared.words"
+    subprocess.run([binary, work / "repeat.input", out, words, "1.2", "0.5", "--prepared"], check=True)
+    require(words.read_bytes() == (work / "repeat.words").read_bytes(), "token drift")
+    prior = ranks(work / "repeat.rows", 3, 2)
+    seen = set()
+    for line in out.read_text().splitlines():
+        fields = line.split()
+        i, k = map(int, fields[:2])
+        require((i, k) not in seen and 0 <= i < 2 and 0 <= k < 5, "invalid prepared key")
+        seen.add((i, k))
+        expected = [2, 1, 4, 2, 1] if i == 0 else [1, 0, 0, 0, 0]
+        require(list(map(int, fields[2:7])) == expected and len(fields) == 20-i, "prepared counts")
+        if i == 0:
+            hit, score = fields[19].split(":")
+            target = prior[0][k][1][0] if k < 4 else 4 * math.log(2)
+            require(hit == "2" and abs(float(score)-target) < 2e-6, "prepared eligible score")
+    require(len(seen) == 10, "missing prepared rows")
+
+
 def test_rows():
     good = "0 0 1 1 2 3 1:2 2:2"
     other = ["0 " + str(i) + " 1 1 0 0" for i in range(1, 4)]
@@ -68,6 +96,7 @@ def test_rows():
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         test_native(Path(temp), Path(sys.argv[1]).resolve())
+        test_prepared(Path(temp), Path(sys.argv[1]).resolve())
     test_rows()
     original = {"scope": "internal", "binary": "old", "reader": "parser", "runner": "a" * 64,
                 "controls": 44, "collections": {"tech": {"n": 8}}, "manual": {"hits": 1}}
@@ -90,4 +119,4 @@ if __name__ == "__main__":
                            (b', "x": 1}', "receipt fields"), (b', "verified_against": null}', "receipt fields")):
         with patch.object(Path, "read_bytes", return_value=data[:-1] + suffix):
             rejected(lambda: compare_run(original.copy(), path), reason)
-    print("44 oracle comparisons, 4 manual policies and 24 negative controls passed")
+    print("44 oracle comparisons, 10 prepared controls, 4 manual policies and 24 negative controls passed")

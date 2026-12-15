@@ -23,6 +23,8 @@
 
 namespace agent_memory {
 
+namespace mdbx_detail { struct ProductBm25Execution; }
+
 class MdbxArtifactCatalog;
 class MdbxKnowledgeUnitStore;
 class MdbxPersistentLexicalIndex;
@@ -148,6 +150,14 @@ public:
     void set_candidate_hook_for_testing(std::function<void()> hook);
 
 private:
+    friend struct mdbx_detail::ProductBm25Execution;
+    [[nodiscard]] MdbxKb0ProductResponse execute_bm25(
+        const RetrievalQuery& query,
+        const MdbxKb0ProductSources& sources,
+        const MdbxKb0TrustedLocalGrant* grant,
+        const MdbxKb0ProductLimits& limits,
+        mdbx_detail::ProductBm25Execution* execution) const;
+
     MdbxSnapshotRevisionBoundRetriever m_retriever;
     ProjectionAwareLexicalRetrieverOptions m_options;
     ScopeId m_scope_id;

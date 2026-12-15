@@ -25,6 +25,7 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -461,18 +462,48 @@ void check_operation_read(
     by_kind.insert_or_assign(membership.first, membership.second);
 }
 
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+mdbx_detail::ProductBm25Execution execution_for(const std::string& mode) {
+    using namespace mdbx_detail;
+    ProductBm25Execution execution;
+    if(mode == "taat") execution.walk = SelectedWalk::ReferenceTaat;
+    else if(mode == "daat") execution.walk = SelectedWalk::ReferenceDaat;
+    else if(mode == "heap") execution.walk = SelectedWalk::Heap;
+    else if(mode == "dense") execution.walk = SelectedWalk::Dense;
+    else if(mode == "plus") execution.policy = {SelectedBm25::Plus, 1};
+    else if(mode == "plus_log_n") execution.policy = {SelectedBm25::PlusLogN, 1};
+    else if(mode == "bm25l") execution.policy = {SelectedBm25::L, .5};
+    else if(mode != "linear") throw std::invalid_argument("unknown walker");
+    return execution;
+}
+#endif
+
 void test_product_bm25(
     MdbxRawMarkdownProductIngestion& ingestion,
     const std::shared_ptr<MdbxStorageContext>& context,
-    const std::filesystem::path& cas
+    const std::filesystem::path& cas,
+    const std::string& mode = {}
 ) {
     using Status = MdbxKb0ProductStatus;
     const ScopeId scope{"kb0-product-scope"};
     const RetrievalQuery query{"needles", std::nullopt, 1, {}};
-    const std::array<std::string, 2> bodies{
+    std::vector<std::string> bodies{
         "# Needles\n\nNeedles needles needles needles.\n",
         "# Evidence\n\nNeedles with verified bytes.\n"
     };
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    if(mode == "compare") {
+        bodies.clear();
+        for(int i = 0; i != 18; ++i) {
+            std::string body = "# Document " + std::to_string(i) + "\n\nMemory index query.";
+            for(int j = 0; j < i % 7; ++j) body += " Query.";
+            if(i%3 == 0) body += " Memory index.";
+            bodies.push_back(body + "\n");
+        }
+    }
+#else
+    (void)mode;
+#endif
     auto index_options = preflight_store_options<MdbxPersistentLexicalIndexOptions>(context);
     std::array<std::uint8_t, 16> epoch{};
     epoch[0] = 82;
@@ -525,9 +556,96 @@ void test_product_bm25(
         grant.targets.push_back({id, projection.version, revision, source.excerpt});
     }
 
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    if(mode == "compare") {
+        using namespace mdbx_detail;
+        std::map<KnowledgeUnitId, FlatLexicalUnitInput> published;
+        std::map<KnowledgeUnitId, std::string> content;
+        std::set<KnowledgeUnitId> all;
+        for(std::size_t i = 0; i < publication.size(); ++i) {
+            const auto id = publication[i].unit_id;
+            published.emplace(id, publication[i]);
+            content.emplace(id, bodies[i]);
+            all.insert(id);
+        }
+        auto tx = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        auto full = PersistentLexicalReadAccess::capture_matching_publication(
+            lexical, tx, published, 256U * 1024U);
+        expect(full.has_value(), "full index replay failed");
+        tx.commit();
+        PersistentLexicalCandidateOptions rank;
+        rank.scoring = PersistentLexicalScoring::Bm25;
+        rank.max_candidates = all.size();
+        const std::array<std::string, 6> methods{"stock", "taat", "daat", "linear", "heap", "dense"};
+        for(auto terms : {3, 30}) {
+            RetrievalQuery request{"", std::nullopt, 1, {}};
+            for(int i = 0; i < terms/3; ++i) request.text += "memory index query ";
+            grant.approved_query = request.text;
+            const auto oracle = score_authorized_reference_lexical_window(
+                *full, request, tokenizer, rank, all, {4096, 8192});
+            expect(oracle.completeness == PersistentLexicalCandidateCompleteness::Complete &&
+                   oracle.candidates.size() == all.size(), "incomplete full replay");
+            const auto winner = [&](std::size_t i) {
+                return oracle.candidates.at(i).identity.knowledge_unit_id;
+            };
+            auto restricted = grant;
+            auto& targets = restricted.targets;
+            targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto& t) {
+                return t.unit == winner(0) || t.unit == winner(1);
+            }), targets.end());
+            expect(targets.size() == 16, "wrong admission set");
+            // Prime all six modes, then rotate order to balance position.
+            for(std::size_t k : {1U, 10U}) {
+                request.limit = restricted.approved_limit = grant.approved_limit = k;
+                for(std::size_t repeat = 0; repeat <= 24; ++repeat) {
+                    for(std::size_t arm = 0; arm < methods.size(); ++arm) {
+                        const auto& method = methods[(repeat + arm) % methods.size()];
+                        const bool stock = method == "stock";
+                        auto execution = stock ? ProductBm25Execution{} : execution_for(method);
+                        const auto invoke = [&](const auto* evidence) {
+                            return stock ? facade.retrieve_product_bm25(request, sources, evidence)
+                                         : execution.run(facade, request, sources, evidence);
+                        };
+                        if(!repeat) {
+                            const auto overflow = invoke(&grant);
+                            expect(stock || execution.visits, "overflow rejected before candidate scoring");
+                            expect(overflow.status == Status::BudgetExceeded && overflow.hits.empty(),
+                                   "early K passed 18 admitted results through a limit of 16");
+                        }
+                        const auto start = std::chrono::steady_clock::now();
+                        auto result = invoke(&restricted);
+                        const auto elapsed = std::chrono::steady_clock::now() - start;
+                        expect(stock || execution.visits == terms * all.size(), "wrong visit charge");
+                        expect(result.status == Status::Complete && result.hits.size() == k,
+                               "incomplete post-admission response");
+                        for(std::size_t i = 0; i != k; ++i)
+                            expect(result.hits[i].unit == winner(i + 2) &&
+                                   result.hits[i].source_bytes == content.at(winner(i + 2)),
+                                   "result order or content drift");
+                        if(repeat)
+                            std::cout << terms << ',' << k << ',' << repeat << ',' << method
+                                      << ',' << std::chrono::duration<double, std::micro>(elapsed).count()
+                                      << '\n';
+                    }
+                }
+            }
+        }
+        return;
+    }
+    auto execution = execution_for(mode);
+#endif
+    const auto execute = [&](const RetrievalQuery& request, const MdbxKb0ProductSources& owners,
+                             const MdbxKb0TrustedLocalGrant* evidence,
+                         const MdbxKb0ProductLimits& limits = {}) {
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+        return execution.run(facade, request, owners, evidence, limits);
+#else
+        return facade.retrieve_product_bm25(request, owners, evidence, limits);
+#endif
+    };
     const auto run = [&](const MdbxKb0TrustedLocalGrant* evidence,
                          const MdbxKb0ProductLimits& limits = {}) {
-        return facade.retrieve_product_bm25(query, sources, evidence, limits);
+        return execute(query, sources, evidence, limits);
     };
     const auto expect_hit = [&](const MdbxKb0ProductResponse& response, std::size_t i) {
         expect(response.status == Status::Complete && response.hits.size() == 1 &&
@@ -617,12 +735,25 @@ void test_product_bm25(
 
     // Both rows are in the ranking population; only the second is eligible
     // in the bounded run. An unrestricted top-1 before eligibility loses it.
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    auto fields = execution;
+    fields.policy.formula = mdbx_detail::SelectedBm25::Fields;
+    expect_refusal(fields.run(facade, query, sources, &grant), Status::Unavailable,
+                   "unauthenticated role census escaped");
+    expect(!fields.visits, "unauthenticated roles reached scorer");
+#endif
     expect_hit(run(&grant), 0);
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    expect(execution.visits == 2, "full grant bypassed scorer");
+#endif
     auto allowed_only = grant;
     allowed_only.targets.erase(allowed_only.targets.begin());
     MdbxKb0ProductLimits one_candidate;
     one_candidate.candidates = 1;
     expect_hit(run(&allowed_only, one_candidate), 1);
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    expect(execution.visits == 2, "filtered query did not charge denied posting");
+#endif
     {
         // A second native writer already owns the environment's write lock.
         // The entire authorized request must finish before that lock is released.
@@ -665,28 +796,28 @@ void test_product_bm25(
                    "authority detached from the approved query was accepted");
     auto unsupported = query;
     unsupported.metadata_filters.push_back({"topic", "evidence"});
-    expect_refusal(facade.retrieve_product_bm25(unsupported, sources, &allowed_only),
+    expect_refusal(execute(unsupported, sources, &allowed_only),
         Status::UnsupportedQuery, "unsupported filters were not rejected before ranking");
 
     auto no_match = query;
     no_match.text = "notsupplied";
     auto no_match_grant = allowed_only;
     no_match_grant.approved_query = no_match.text;
-    expect_refusal(facade.retrieve_product_bm25(no_match, sources, &no_match_grant),
+    expect_refusal(execute(no_match, sources, &no_match_grant),
         Status::Complete, "an independently covered genuine miss did not complete");
     auto foreign_index_options = index_options;
     foreign_index_options.table_prefix = "foreign_lexical_product";
     MdbxPersistentLexicalIndex foreign_lexical(foreign_index_options);
     const MdbxKb0ProductSources foreign_index{foreign_lexical, units, projections, manifests, joins, catalog};
-    expect_refusal(facade.retrieve_product_bm25(query, foreign_index, &allowed_only),
+    expect_refusal(execute(query, foreign_index, &allowed_only),
         Status::Unavailable, "a same-environment foreign lexical namespace was accepted");
     auto foreign_unit_options = preflight_store_options<MdbxKnowledgeUnitStoreOptions>(context);
     foreign_unit_options.table_prefix = foreign_index_options.table_prefix;
     MdbxKnowledgeUnitStore foreign_units(foreign_unit_options);
     const MdbxKb0ProductSources foreign_canonical{lexical, foreign_units, projections, manifests, joins, catalog};
-    expect_refusal(facade.retrieve_product_bm25(query, foreign_canonical, &allowed_only),
+    expect_refusal(execute(query, foreign_canonical, &allowed_only),
         Status::Unavailable, "a same-environment foreign canonical namespace was accepted");
-    expect_refusal(facade.retrieve_product_bm25(query, foreign_canonical, &no_environment),
+    expect_refusal(execute(query, foreign_canonical, &no_environment),
         Status::AuthorityUnavailable, "source validation preceded environment consent");
 
     auto short_verification = one_candidate;
@@ -712,7 +843,7 @@ void test_product_bm25(
     const auto complete_metadata = through_admission + source_bytes;
     expect(complete_metadata <= metadata_ceiling, "cumulative metadata fixture exceeds route ceiling");
     const auto miss = [&](std::size_t cap) {
-        return facade.retrieve_product_bm25(no_match, sources, &no_match_grant, at_metadata_cap(cap));
+        return execute(no_match, sources, &no_match_grant, at_metadata_cap(cap));
     };
     expect_refusal(miss(census_bytes - 1U), Status::BudgetExceeded,
                    "census exceeded aggregate metadata before a no-match");
@@ -746,6 +877,13 @@ void test_product_bm25(
     short_visits.visited_postings = 3;
     expect_refusal(facade.retrieve_product_bm25(repeated, sources, &repeated_grant, short_visits),
         Status::BudgetExceeded, "repeated terms did not debit actual posting visits");
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    expect_refusal(execution.run(facade, repeated, sources, &repeated_grant, short_visits),
+                   Status::BudgetExceeded, "compressed traversal undercharged repeated terms");
+    short_visits.visited_postings = 4;
+    expect_hit(execution.run(facade, repeated, sources, &repeated_grant, short_visits), 1);
+    expect(execution.visits == 4, "compressed traversal lost a logical visit");
+#endif
 
     // Even an unselected denied row is part of the approved BM25 population.
     expect(lexical.erase(grant.targets.front().unit), "KB0 fixture did not create its publication gap");
@@ -793,13 +931,32 @@ void test_product_bm25(
 
 } // namespace
 
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+int main(int argc, char** argv) {
+    if(argc != 2) return 2;
+    const std::string mode(argv[1]);
+#else
 int main() {
+    const std::string mode;
+#endif
     const auto database = unique_path("agent_memory_raw_markdown_product_");
     const auto cas = database.parent_path() / (database.stem().string() + "_cas");
     std::error_code error;
     std::filesystem::remove(database, error);
     std::filesystem::remove_all(cas, error);
 
+#if defined(AGENT_MEMORY_WALKER_CHECK)
+    if(mode == "compare") {
+        {
+            auto ctx = MdbxStorageContext::open(database.string());
+            MdbxRawMarkdownProductIngestion ingestion(options(database, cas, ctx));
+            test_product_bm25(ingestion, ctx, cas, mode);
+        }
+        std::filesystem::remove_all(cas, error);
+        std::filesystem::remove(database, error);
+        return 0;
+    }
+#endif
     const ScopeId scope{"raw-markdown-scope"};
     const ResourceId resource{"resource:raw-markdown"};
     const std::string body_v1 =
@@ -858,7 +1015,7 @@ int main() {
                "published import omitted provenance identities");
         check_operation_read(context, cas, scope, first.resource->raw_units.at(0), body_v1);
         test_aggregate_source_budget(ingestion, context, cas);
-        test_product_bm25(ingestion, context, cas);
+        test_product_bm25(ingestion, context, cas, mode);
 
         const auto replay = ingestion.import(ObservedResource{
             scope, resource, "https://example.test/product.md", body_v1,

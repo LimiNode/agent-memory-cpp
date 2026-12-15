@@ -2644,6 +2644,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxPointReadBudgetInternal.hpp" EXCLUDE
         PATTERN "MdbxPersistentLexicalReadInternal.hpp" EXCLUDE
         PATTERN "FlatLexicalReplayInternal.hpp" EXCLUDE
+        PATTERN "Bm25PreparedInternal.hpp" EXCLUDE
         PATTERN "MdbxProjectionReadInternal.hpp" EXCLUDE
         PATTERN "MdbxResourceManifestReadInternal.hpp" EXCLUDE
         PATTERN "MdbxArtifactMetadataReadInternal.hpp" EXCLUDE

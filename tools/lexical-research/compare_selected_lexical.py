@@ -108,7 +108,7 @@ def golden(work, binary, verify=False):
     return tested
 
 
-def model(words, n, k1=1.2):
+def model(words, n, k1=1.2, arms=NAMES):
     # Independent exhaustive matrix over the native normalized token stream.
     # No adapter, eligibility state or posting iterator is reused here.
     import numpy as np
@@ -139,11 +139,14 @@ def model(words, n, k1=1.2):
 
     base = norm(combined)
     weights = []
-    for arm in NAMES:
+    for arm in arms:
         f = (norm(title) * 2 + norm(body)).tocsr() if arm == "bm25f" else base.tocsr(copy=True)
         if arm == "bm25l":
             f.data += .5
-        f.data = ((k1 + 1) * f.data / (k1 + f.data) + (arm == "bm25_plus")) * idf[f.indices]
+        factor = (np.log((n + 1) / df[f.indices]) if arm == "bm25_plus_log_n"
+                  else idf[f.indices])
+        f.data = ((k1 + 1) * f.data / (k1 + f.data) +
+                  (arm in ("bm25_plus", "bm25_plus_log_n"))) * factor
         weights.append(f.T.tocsr())
     return matrix(words[2*n:]), weights, df
 
