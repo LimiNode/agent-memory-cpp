@@ -72,11 +72,25 @@ def check_provider_install(source: Path, prefix: Path) -> str:
 
 
 def check_package_selection(build: Path, name: str, prefix: Path) -> None:
-    key = f"{name}_DIR:PATH="
-    dirs = [line[len(key):] for line in (build / "CMakeCache.txt").read_text().splitlines()
-            if line.startswith(key)]
-    if len(dirs) != 1 or prefix.resolve() not in Path(dirs[0]).resolve().parents:
-        raise RuntimeError(f"consumer did not select its own installed {name} package")
+    # mdbx-containers tries MDBX first, then mdbx. A case-insensitive
+    # filesystem can resolve mdbxConfig.cmake on that first attempt.
+    names = ("MDBX", "mdbx") if name == "mdbx" else (name,)
+    lines = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+    selected = None
+    error = f"consumer did not select its own installed {name} package"
+    for package in names:
+        key = f"{package}_DIR:PATH="
+        values = [line[len(key):] for line in lines if line.startswith(key)]
+        if not values or values == [f"{package}_DIR-NOTFOUND"]:
+            continue
+        if len(values) != 1 or not Path(values[0]).is_absolute():
+            raise RuntimeError(error)
+        directory = Path(values[0]).resolve()
+        if selected is not None and selected != directory:
+            raise RuntimeError(error)
+        selected = directory
+    if selected is None or prefix.resolve() not in selected.parents:
+        raise RuntimeError(error)
 
 
 def audit_dependency_transition(

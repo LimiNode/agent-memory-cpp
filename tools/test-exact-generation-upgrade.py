@@ -64,6 +64,35 @@ class InstalledPairTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "own installed"):
                     UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
 
+    def test_provider_config_search_accepts_either_cmake_spelling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "installed"
+            cache = root / "CMakeCache.txt"
+            directory = (prefix / "lib/cmake/mdbx").as_posix()
+            lower = f"mdbx_DIR:PATH={directory}\n"
+            upper = f"MDBX_DIR:PATH={directory}\n"
+            for value in (upper, lower, upper + lower, "MDBX_DIR:PATH=MDBX_DIR-NOTFOUND\n" + lower):
+                with self.subTest(cache=value):
+                    cache.write_text(value)
+                    UPGRADE.check_package_selection(root, "mdbx", prefix)
+
+    def test_provider_config_search_rejects_mixed_and_missing_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "installed"
+            cache = root / "CMakeCache.txt"
+            lower = f"mdbx_DIR:PATH={prefix}/lib/cmake/mdbx\n"
+            foreign = f"MDBX_DIR:PATH={prefix}-new/lib/cmake/mdbx\n"
+            for value in ("", "MDBX_DIR:PATH=MDBX_DIR-NOTFOUND\n", "MDBX_DIR:PATH=relative\n",
+                          lower + "MDBX_DIR:PATH=\n", foreign,
+                          lower + foreign, foreign + lower, lower + lower,
+                          lower + f"MDBX_DIR:PATH={prefix}/alternate\n"):
+                with self.subTest(cache=value):
+                    cache.write_text(value)
+                    with self.assertRaisesRegex(RuntimeError, "own installed"):
+                        UPGRADE.check_package_selection(root, "mdbx", prefix)
+
 
 class DependencyAuditTest(unittest.TestCase):
     OLD_TREE = "b949d6822582edc1f445837442b91aabf5093ac6"

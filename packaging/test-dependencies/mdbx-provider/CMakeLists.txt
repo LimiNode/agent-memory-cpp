@@ -11,7 +11,9 @@ set(MDBX_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(MDBX_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 set(MDBX_BUILD_CXX ON CACHE BOOL "" FORCE)
 add_subdirectory("${_AGENT_MEMORY_MDBX_SOURCE_DIR}" mdbx-build EXCLUDE_FROM_ALL)
-set_property(TARGET mdbx-static PROPERTY PUBLIC_HEADER "")
+# Expose the requested archive in the parent Visual Studio solution without
+# importing the upstream project's install rules or unrelated targets.
+set_target_properties(mdbx-static PROPERTIES PUBLIC_HEADER "" EXCLUDE_FROM_ALL OFF)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
