@@ -120,8 +120,15 @@ struct LayerStorage {
     Layout layout;
     std::uint32_t rows_per_value, wire_version;
 };
+// Only the specific addressing controls in the paired routing study.
+// Changing address representation never silently changes the final layer.
+enum class Coarse { Fp32Dot, ThqInterval, Tq1Pq8RawDot };
+enum class Fine { SharedInt8Dot, SharedFp16Dot, SharedFp32Dot };
 struct RoutingScores {
-    am::BlobDigest coarse, fine; // independent representation + scorer + fitted parameters
+    am::BlobDigest topology, coarse_parameters;
+    Coarse coarse;
+    std::optional<Fine> fine; // R4 only: maximum over up to 32 document rows
+    std::optional<am::BlobDigest> fine_parameters;
 };
 struct FilterStage {
     Prefilter scorer;
@@ -161,11 +168,13 @@ struct Generation {
     std::uint64_t number;
     am::BlobDigest profile, manifest, ordinal_map;
     std::vector<LayerId> installed;
+    std::optional<am::BlobDigest> topology = {};
 };
 bool same_generation(const Generation& a, const Generation& b) {
     return a.index == b.index && a.incarnation == b.incarnation && a.number == b.number &&
            same_digest(a.profile, b.profile) && same_digest(a.manifest, b.manifest) &&
-           same_digest(a.ordinal_map, b.ordinal_map) && a.installed == b.installed;
+           same_digest(a.ordinal_map, b.ordinal_map) && a.installed == b.installed &&
+           bool(a.topology) == bool(b.topology) && (!a.topology || same_digest(*a.topology, *b.topology));
 }
 
 // A stage declares its simultaneous live set, including LUTs retained from
@@ -270,9 +279,24 @@ bool valid_layer_map(const ConfiguredProfile& p) {
         const bool ann = arm.route == Route::PrIvf || arm.route == Route::ModernR4;
         if(arm.index.empty() || !arm.candidates || !present(arm.parameters) ||
            ann != bool(arm.routing) ||
-           (arm.routing && (!present(arm.routing->coarse) || !present(arm.routing->fine))) ||
            (arm.final_scorer == Scorer::Bm25) != bool(arm.bm25) ||
            (arm.bm25 && !am::is_valid(*arm.bm25))) return false;
+        if(arm.routing) {
+            const auto& r = *arm.routing;
+            if(!arm.input_space || !present(r.topology) || !present(r.coarse_parameters) ||
+               (arm.route == Route::ModernR4) != r.fine.has_value() ||
+               bool(r.fine) != bool(r.fine_parameters) ||
+               (r.fine && !present(*r.fine_parameters)) ||
+               (r.coarse != Coarse::Fp32Dot && (arm.route != Route::ModernR4 ||
+                                                arm.input_space->model.dimension != 384))) return false;
+        }
+        for(const auto& other : p.arms) {
+            if(&other == &arm) break;
+            if(other.index != arm.index) continue;
+            if(other.route != arm.route || bool(other.input_space) != bool(arm.input_space) ||
+               (other.input_space && !same_space(*other.input_space, *arm.input_space)) ||
+               (ann && !same_digest(other.routing->topology, arm.routing->topology))) return false;
+        }
         if(arm.route == Route::Postings || arm.route == Route::TypedReferences) {
             const auto scorer = arm.final_scorer;
             const bool lexical = scorer == Scorer::Bm25 || scorer == Scorer::Bm25Plus ||
@@ -321,8 +345,12 @@ bool same_profile(const ConfiguredProfile& a, const ConfiguredProfile& b) {
                bool(x.bm25) == bool(y.bm25) &&
                (!x.bm25 || (x.bm25->k1 == y.bm25->k1 && x.bm25->b == y.bm25->b)) &&
                bool(x.routing) == bool(y.routing) &&
-               (!x.routing || (same_digest(x.routing->coarse, y.routing->coarse) &&
-                                same_digest(x.routing->fine, y.routing->fine))) &&
+               (!x.routing || (same_digest(x.routing->topology, y.routing->topology) &&
+                   x.routing->coarse == y.routing->coarse && x.routing->fine == y.routing->fine &&
+                   same_digest(x.routing->coarse_parameters, y.routing->coarse_parameters) &&
+                   bool(x.routing->fine_parameters) == bool(y.routing->fine_parameters) &&
+                   (!x.routing->fine_parameters ||
+                    same_digest(*x.routing->fine_parameters, *y.routing->fine_parameters)))) &&
                bool(x.field_schema) == bool(y.field_schema) &&
                (!x.field_schema || same_digest(*x.field_schema, *y.field_schema)) &&
                bool(x.input_space) == bool(y.input_space) &&
@@ -449,7 +477,10 @@ std::optional<Failure> check_shape(const ConfiguredProfile& p, const SearchReque
                 return Failure::InconsistentSnapshot;
         }
         if(gen.incarnation.empty() || !gen.number || !present(gen.profile) || !present(gen.manifest) ||
-           std::none_of(p.arms.begin(), p.arms.end(), [&](const Arm& arm) { return arm.index == gen.index; }))
+            std::none_of(p.arms.begin(), p.arms.end(), [&](const Arm& arm) {
+                return arm.index == gen.index && bool(gen.topology) == bool(arm.routing) &&
+                       (!gen.topology || same_digest(*gen.topology, arm.routing->topology));
+            }))
             return Failure::InconsistentSnapshot;
     }
     if(owners.size() != p.build.layers.size()) return Failure::InconsistentSnapshot;
@@ -562,10 +593,10 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         Order ids;
         if(downstream) {
             ids = ranked(fused);
-            if(ids.size() > p.rerank_window) {
-                ids.resize(p.rerank_window);
-                result.coverage = Coverage::Approximate;
-            }
+            if(ids.size() > p.rerank_window) ids.resize(p.rerank_window);
+            // Exhausting an upstream positive-only lexical list does
+            // not imply full coverage for a different downstream scorer.
+            if(ids.size() != allowed.size()) result.coverage = Coverage::Approximate;
         } else {
             for(const auto& item : allowed) ids.push_back(item.first);
         }
@@ -703,8 +734,12 @@ int main() {
         for(auto& arm : arms) {
             arm.parameters = fixture_digest(static_cast<std::uint8_t>(100 + int(arm.final_scorer)));
             if(arm.final_scorer == Scorer::Bm25) arm.bm25 = am::Bm25Options{};
-            if(arm.route == Route::ModernR4 || arm.route == Route::PrIvf)
-                arm.routing = RoutingScores{fixture_digest(47), fixture_digest(48)};
+            if(arm.route == Route::ModernR4)
+                arm.routing = RoutingScores{fixture_digest(46), fixture_digest(47),
+                    Coarse::ThqInterval, Fine::SharedInt8Dot, fixture_digest(48)};
+            if(arm.route == Route::PrIvf)
+                arm.routing = RoutingScores{fixture_digest(49), fixture_digest(50),
+                    Coarse::Fp32Dot, {}, {}};
             if(arm.prefilter) arm.candidates = arm.prefilter->shortlist;
         }
         ConfiguredProfile p{std::move(arms), fusion, {std::move(layers), {}}, 64, 32};
@@ -725,6 +760,7 @@ int main() {
                 const auto ids = needed(p, arm.index);
                 plan.indexes.push_back({arm.index, arm.index + "-incarnation", n, d(20 + n), d(50 + n),
                                         d(82), {ids.begin(), ids.end()}});
+                if(arm.routing) plan.indexes.back().topology = arm.routing->topology;
             }
         }
         return plan;
@@ -766,6 +802,33 @@ int main() {
         if(valid_layer_map(p)) return 38;
     }
     const auto compact = profile({r4, flat}, {shared, residual, additive});
+    // Sharing a final representation does not entitle IVF to search
+    // an R4 generation, or let two models address the same dense index.
+    auto other_route = r4;
+    other_route.route = Route::PrIvf;
+    if(valid_layer_map(profile({r4, other_route}, {shared, residual}))) return 61;
+    auto other_space = dot;
+    other_space.input_space = b;
+    other_space.final_layer = fp_b;
+    if(valid_layer_map(profile({dot, other_space},
+            {plain, {fp_b, Codec::Fp32, b, 1536, d(12), {}, {}}}))) return 62;
+    auto alternative = compact;
+    auto& route = *alternative.arms.front().routing;
+    route.coarse = Coarse::Tq1Pq8RawDot;
+    route.coarse_parameters = d(210);
+    route.fine = Fine::SharedFp16Dot;
+    route.fine_parameters = d(211);
+    const auto alternate = resolve(alternative);
+    SelectionEvidence fresh_route(alternate), stale_route(resolve(compact));
+    if(check_shape(alternative, request, alternate, fresh_route) ||
+       check_shape(alternative, request, alternate, stale_route) != Failure::InconsistentSnapshot) return 63;
+    auto mismatch = alternate;
+    mismatch.indexes.front().topology = d(187);
+    SelectionEvidence foreign_route(mismatch);
+    if(check_shape(alternative, request, mismatch, foreign_route) != Failure::InconsistentSnapshot)
+        return 64;
+    route.fine_parameters.reset();
+    if(valid_layer_map(alternative)) return 65;
     for(std::size_t i : {1, 2}) {
         auto wrong = compact;
         wrong.build.layers[i].base.reset();
@@ -1012,5 +1075,36 @@ int main() {
     auto missing_original = slice;
     missing_original.arms[0].branch = missing_original.arms[1].branch = "r";
     if(!rejected(missing_original, Failure::UnsupportedProfile)) return 48;
+    // Both branches admit the same positive match. No list is truncated,
+    // yet the non-matching global Cosine winner never reaches stage two.
+    population = stale;
+    request.plan.branches.back().text = "search";
+    request.external_embeddings.pop_back();
+    auto narrowed = slice;
+    narrowed.arms[1] = narrowed.arms[0];
+    narrowed.arms[1].branch = "r";
+    narrowed.build.layers.erase(narrowed.build.layers.begin());
+    narrowed.build.storage.erase(narrowed.build.storage.begin());
+    const auto rerank = resolve(narrowed);
+    population.indexes = rerank.indexes;
+    SelectionEvidence proof(rerank);
+    OperationBudget budget{{}, 65536};
+    budget.remaining.fill(65536);
+    budget.remaining[ScoredRows] = 8;
+    const auto reduced = std::get<Discovery>(discover(request, rerank, proof, population, budget));
+    if(reduced.coverage != Coverage::Approximate || reduced.order != Order{3, 2} ||
+       budget.remaining[ScoredRows] != 0) return 58;
+    SelectionEvidence overdrawn(rerank);
+    budget.remaining[ScoredRows] = 7;
+    if(std::get<Failure>(discover(request, rerank, overdrawn, population, budget)) !=
+       Failure::BudgetExceeded || budget.remaining[ScoredRows] != 1) return 59;
+    for(auto& item : population.rows) {
+        item.unit.primary_text = "other";
+        item.projection.body = item.unit.primary_text;
+    }
+    SelectionEvidence no_hits(rerank);
+    budget.remaining[ScoredRows] = 6;
+    const auto none = std::get<Discovery>(discover(request, rerank, no_hits, population, budget));
+    if(none.coverage != Coverage::Approximate || !none.order.empty()) return 60;
     std::cout << "C++17 profile controls + BM25 / Dot RRF -> constrained Cosine, 2 spaces, 8 scored rows\n";
 }

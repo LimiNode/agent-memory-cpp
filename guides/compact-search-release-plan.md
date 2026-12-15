@@ -498,6 +498,23 @@ rows cannot fund the former 3+3+2 work. Both MinGW and MSVC Release pass.
 Model parameters, grant values, source revisions and ordinals here are
 fixture inputs, not cryptographic or persistent proofs.
 
+The second control runs two lexical branches with identical positive
+sets before Cosine. Neither is truncated, but neither visits ID 4 at
+the Cosine stage. The previous fixture incorrectly reported exhaustive
+coverage (regression exit 58). Now require **all admitted IDs** to
+reach the downstream scorer before claiming that coverage, even when
+the upstream union is empty. The shared budget still charges both
+visits to the same candidate; attempting 3+3+2 with 7 leaves 1 unspent.
+
+In the shape checks a named index has one route, embedding space and
+topology identity in the selected generation. A different permitted
+R4 address recipe (TQ1+PQ8 raw dot and shared FP16 FF32 instead of THQ
+and INT8) needs a new selection, even with the same final layer.
+Reject mixing PR-IVF and R4 on one generation (regression exit 61),
+an absent fine-stage parameter identity or two models under the same
+index name. PR-IVF has no FF32 stage. These are binding checks, not
+execution of ANN by this sample.
+
 ### Episode and mixed-source boundary
 
 The window additionally pairs the Original projection with an active
