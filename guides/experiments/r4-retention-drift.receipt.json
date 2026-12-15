@@ -1,0 +1,1928 @@
+{
+  "schema": "r4-retention-drift/1",
+  "claim": "Retrospective only; not a Product or power-loss test.",
+  "sha256": {
+    "retention-1.json": "45415b70c1fd275c54127017270a2a8548aab915a4858d5a90936598d74f4161",
+    "reindex-1/prepare.json": "02e038aa2b6c0e56780414d4e42881b336b3072246a5ff78eb1defab0c2b50ad",
+    "reindex-1/build.json": "5811be233c730ba6fa7c8a0c87ad9f0cf0c4fdb96719f1545cf17399d1a24b40",
+    "reindex-1/evaluate.json": "14e8eec0446b2b5171264c56e7e95fe1f62cecda63657930fb89031f2a196d53",
+    "long-2/results.json": "84724dcdcc3c23c0c0f9a4969e744ee2415d485ba068bf9d6524b7676cd3e156",
+    "long-2/extension.npz": "25cb56de211864859813ee73aefb6574108a115c301a3de477b790d12984945a"
+  },
+  "reindex": {
+    "seed": 2026082701,
+    "k": 256,
+    "probes": 16,
+    "runner": "c9f077ad254844e8f1ce7e555f8b97491462f29fd1eca5a1135486665b3e30e0",
+    "previous": "5811be233c730ba6fa7c8a0c87ad9f0cf0c4fdb96719f1545cf17399d1a24b40",
+    "cran": {
+      "fp": {
+        "rows": 2150400,
+        "models": 0,
+        "decode_s": 0.0026534004136919975,
+        "build_s": 0.28548499941825867,
+        "index": 399840,
+        "assignments": "43d1b08b4b15ed0c5d253f969e301f63734ab93f5236a7f64ba8d1c9cea83aad",
+        "layout": "b6b86fdb17004b7ebe12c29fc32a1e22f9cdff09a703131f46adc914122acffe",
+        "visits": {
+          "mean": 155.09777777777776,
+          "median": 155,
+          "p95": 184,
+          "p99": 188,
+          "worst": 193
+        },
+        "loss": {
+          "mean": 0.1391111111111111,
+          "median": 0.09999999999999998,
+          "p95": 0.4,
+          "p99": 0.6,
+          "worst": 0.6
+        }
+      },
+      "fp16": {
+        "rows": 1075200,
+        "models": 0,
+        "decode_s": 0.013177999295294285,
+        "build_s": 0.3179914001375437,
+        "index": 399840,
+        "assignments": "5b9a191493fdaf89c6fbe2e59e07db2633f2ad9b7ad2636bb475e4868b58113e",
+        "layout": "6e8e2213313a7bb70437cbc6b8c667d778c3c1d01ab11facfd99ea5413ec2a23",
+        "visits": {
+          "mean": 155.32888888888888,
+          "median": 155,
+          "p95": 184,
+          "p99": 190.27999999999997,
+          "worst": 194
+        },
+        "loss": {
+          "mean": 0.14,
+          "median": 0.09999999999999998,
+          "p95": 0.4,
+          "p99": 0.6,
+          "worst": 0.6
+        },
+        "ari": 0.9962675285132501,
+        "equal": 1398,
+        "candidate_jaccard": {
+          "mean": 0.9904074794872089,
+          "median": 1,
+          "p95": 1,
+          "p99": 1,
+          "worst": 1
+        }
+      },
+      "int8": {
+        "rows": 543200,
+        "models": 0,
+        "decode_s": 0.01918249949812889,
+        "build_s": 0.3944390006363392,
+        "index": 399840,
+        "assignments": "42c9736aa1dcc5818e8ae7ee773ab8e54e6f0c8abe7c67333d4cee12cb32872d",
+        "layout": "9e5ae2823a16c35430d6e7d5b506cbc0a1660794490dda23dbb9c56928731c3d",
+        "visits": {
+          "mean": 156.02666666666667,
+          "median": 156,
+          "p95": 182.39999999999995,
+          "p99": 192.76,
+          "worst": 197
+        },
+        "loss": {
+          "mean": 0.1413333333333333,
+          "median": 0.09999999999999998,
+          "p95": 0.4799999999999983,
+          "p99": 0.5759999999999991,
+          "worst": 0.7
+        },
+        "ari": 0.9657886832417866,
+        "equal": 1379,
+        "candidate_jaccard": {
+          "mean": 0.9055882031453105,
+          "median": 0.9044585987261147,
+          "p95": 0.9930938697318008,
+          "p99": 0.9986885245901639,
+          "worst": 1
+        }
+      },
+      "centroid": {
+        "rows": 134400,
+        "models": 6144,
+        "decode_s": 0.04378539975732565,
+        "build_s": 0.35922269988805056,
+        "index": 399840,
+        "assignments": "b8e441d96f34db5f8139b8d7be113ff12206af2bb8a4e52fd729945eba2bb996",
+        "layout": "a362bfea7136a4becb730be2d04a8e3dbd247daef62ef7cb477b21b6b66ef24f",
+        "visits": {
+          "mean": 172.79111111111112,
+          "median": 171,
+          "p95": 209.79999999999998,
+          "p99": 231.51999999999998,
+          "worst": 238
+        },
+        "loss": {
+          "mean": 0.15688888888888888,
+          "median": 0.09999999999999998,
+          "p95": 0.5,
+          "p99": 0.5759999999999991,
+          "worst": 0.6
+        },
+        "ari": 0.5153908010606273,
+        "equal": 1023,
+        "candidate_jaccard": {
+          "mean": 0.4342169740315272,
+          "median": 0.42792792792792794,
+          "p95": 0.6125261755187512,
+          "p99": 0.7682254033174276,
+          "worst": 0.8292682926829268
+        }
+      },
+      "pq": {
+        "rows": 224000,
+        "models": 399360,
+        "decode_s": 0.08032859954982996,
+        "build_s": 0.2978616002947092,
+        "index": 399840,
+        "assignments": "1ab01c1636fa5fc0846439c50ea32f9ce1bfb941ffff92e1e5a6d8b74a2aab34",
+        "layout": "3f7443fc576ade829a610e85dbb27e7cb4025eae16d22146a37b218470a3f792",
+        "visits": {
+          "mean": 166.88444444444445,
+          "median": 166,
+          "p95": 199,
+          "p99": 209.51999999999998,
+          "worst": 212
+        },
+        "loss": {
+          "mean": 0.14444444444444443,
+          "median": 0.09999999999999998,
+          "p95": 0.4,
+          "p99": 0.6,
+          "worst": 0.8
+        },
+        "ari": 0.6699718250833048,
+        "equal": 1152,
+        "candidate_jaccard": {
+          "mean": 0.5429897276633555,
+          "median": 0.5299145299145299,
+          "p95": 0.7241876403166725,
+          "p99": 0.8380691791430044,
+          "worst": 0.9333333333333333
+        }
+      },
+      "lsq32": {
+        "rows": 184800,
+        "models": 12589056,
+        "decode_s": 0.1103948000818491,
+        "build_s": 0.26330289989709854,
+        "index": 399840,
+        "assignments": "fb84a5a2b590aebf13ae31620ff76cf074a0dfdab13aeb7f4ca9f15873e1f4f9",
+        "layout": "bb6c2f441185948f83cbacaee9f8d0b57e89fad0bf892f65b03498eed1a840d1",
+        "visits": {
+          "mean": 168.67111111111112,
+          "median": 169,
+          "p95": 197.79999999999998,
+          "p99": 212.55999999999995,
+          "worst": 225
+        },
+        "loss": {
+          "mean": 0.1502222222222222,
+          "median": 0.09999999999999998,
+          "p95": 0.4,
+          "p99": 0.5759999999999991,
+          "worst": 0.7
+        },
+        "ari": 0.6224904030768134,
+        "equal": 1099,
+        "candidate_jaccard": {
+          "mean": 0.5027892167408564,
+          "median": 0.48704663212435234,
+          "p95": 0.721726822363765,
+          "p99": 0.8036059285091541,
+          "worst": 0.9078947368421053
+        }
+      }
+    },
+    "arg": {
+      "fp": {
+        "rows": 13323264,
+        "models": 0,
+        "decode_s": 0.010689199902117252,
+        "build_s": 0.5441420003771782,
+        "index": 428936,
+        "assignments": "734a88193f5101aa777473679d7109ed3adad3290989612e584107d93f5c2a4b",
+        "layout": "811eb60080722ac4d1e8f8a48183adeb6c7844fb4ffc758e375660f2653bc8ca",
+        "visits": {
+          "mean": 852.2462526766595,
+          "median": 854,
+          "p95": 1003,
+          "p99": 1054,
+          "worst": 1104
+        },
+        "loss": {
+          "mean": 0.06659528907922913,
+          "median": 0,
+          "p95": 0.30000000000000004,
+          "p99": 0.5,
+          "worst": 0.7
+        }
+      },
+      "fp16": {
+        "rows": 6661632,
+        "models": 0,
+        "decode_s": 0.0736160995438695,
+        "build_s": 0.6149743003770709,
+        "index": 428936,
+        "assignments": "4a1b74f4daf82e0f5d5ad3f20bac19fac7c25ec583993519838f2b1f21c2fa90",
+        "layout": "4cc4c4dfac94a6853f9b337825790c731ce1f8d009cb5770db885193e3afe9b1",
+        "visits": {
+          "mean": 853.361170592434,
+          "median": 857,
+          "p95": 998,
+          "p99": 1048,
+          "worst": 1096
+        },
+        "loss": {
+          "mean": 0.06616702355460384,
+          "median": 0,
+          "p95": 0.30000000000000004,
+          "p99": 0.5,
+          "worst": 0.7
+        },
+        "ari": 0.9866204603186017,
+        "equal": 8627,
+        "candidate_jaccard": {
+          "mean": 0.9549862192965699,
+          "median": 0.9838187702265372,
+          "p95": 0.9945295404814004,
+          "p99": 0.9978260869565218,
+          "worst": 1
+        }
+      },
+      "int8": {
+        "rows": 3365512,
+        "models": 0,
+        "decode_s": 0.06878259964287281,
+        "build_s": 0.679483100771904,
+        "index": 428936,
+        "assignments": "cbf22d9243e4561ca626e305fd7386ee0eb322526fcfa630be9bd285bf2cf927",
+        "layout": "7259ccc717310e00d531149d95fcc47a6d781d788d5f62b7434f405525a8f81a",
+        "visits": {
+          "mean": 852.8358315488937,
+          "median": 856,
+          "p95": 999,
+          "p99": 1050,
+          "worst": 1103
+        },
+        "loss": {
+          "mean": 0.06638115631691649,
+          "median": 0,
+          "p95": 0.30000000000000004,
+          "p99": 0.5,
+          "worst": 0.6
+        },
+        "ari": 0.9176907274904481,
+        "equal": 8304,
+        "candidate_jaccard": {
+          "mean": 0.8262708841392143,
+          "median": 0.8277972027972028,
+          "p95": 0.9378238341968912,
+          "p99": 0.9565772669220945,
+          "worst": 0.9684684684684685
+        }
+      },
+      "centroid": {
+        "rows": 832704,
+        "models": 6144,
+        "decode_s": 0.12748469971120358,
+        "build_s": 0.6101569999009371,
+        "index": 428936,
+        "assignments": "4f0a60c8d6f833ff850e99f8c705c3b6257868c4cb79fad834e16b58083f0714",
+        "layout": "011dfed171fca7232ad0235840b6beb857d2db1e80871673a686a08d1fa0c1d8",
+        "visits": {
+          "mean": 824.2798001427552,
+          "median": 830,
+          "p95": 990,
+          "p99": 1040,
+          "worst": 1113
+        },
+        "loss": {
+          "mean": 0.07366167023554603,
+          "median": 0,
+          "p95": 0.30000000000000004,
+          "p99": 0.5,
+          "worst": 0.8
+        },
+        "ari": 0.5688446309983127,
+        "equal": 5954,
+        "candidate_jaccard": {
+          "mean": 0.4559581626206138,
+          "median": 0.4570943075615973,
+          "p95": 0.5814167433302668,
+          "p99": 0.6293007769145395,
+          "worst": 0.6967808930425753
+        }
+      },
+      "pq": {
+        "rows": 1387840,
+        "models": 399360,
+        "decode_s": 0.2697868999093771,
+        "build_s": 0.5677668992429972,
+        "index": 428936,
+        "assignments": "27c0691468d60d9d16569740556889267510def06a5c885ad03ba79e11f75037",
+        "layout": "86fa391d96400c7b1a7c3a15b280ac15e2baa14259f6860f9861978732d3aa31",
+        "visits": {
+          "mean": 823.1841541755889,
+          "median": 829,
+          "p95": 946,
+          "p99": 985,
+          "worst": 1035
+        },
+        "loss": {
+          "mean": 0.06716630977872948,
+          "median": 0,
+          "p95": 0.30000000000000004,
+          "p99": 0.5,
+          "worst": 0.6
+        },
+        "ari": 0.7155696494139079,
+        "equal": 7068,
+        "candidate_jaccard": {
+          "mean": 0.5973166738075167,
+          "median": 0.5977859778597786,
+          "p95": 0.7349282296650718,
+          "p99": 0.7871772039180766,
+          "worst": 0.8451380552220888
+        }
+      },
+      "lsq32": {
+        "rows": 1144968,
+        "models": 12589056,
+        "decode_s": 0.5945073002949357,
+        "build_s": 0.5895440997555852,
+        "index": 428936,
+        "assignments": "d42fd73a3584922b47ab15510ccd74ae5df391cbf7719c9abcf08902f1c4a674",
+        "layout": "1cfaa1a106bfb1d943ff703a6a6759ede35f1ef12743bb6623f43685bd373d05",
+        "visits": {
+          "mean": 823.4361170592434,
+          "median": 827,
+          "p95": 959,
+          "p99": 1009,
+          "worst": 1046
+        },
+        "loss": {
+          "mean": 0.07059243397573162,
+          "median": 0,
+          "p95": 0.30000000000000004,
+          "p99": 0.5,
+          "worst": 0.7
+        },
+        "ari": 0.654829611554709,
+        "equal": 6581,
+        "candidate_jaccard": {
+          "mean": 0.5265364913553655,
+          "median": 0.5259259259259259,
+          "p95": 0.6628919860627178,
+          "p99": 0.7136563876651982,
+          "worst": 0.8137996219281664
+        }
+      }
+    }
+  },
+  "retention": {
+    "threads": 10,
+    "torch": "2.8.0+cpu",
+    "transformers": "4.57.3",
+    "load_s": 38.503361800685525,
+    "runner": "f2c3a501a43c2ce15b843361e35faa121610f22f2ce72f26b939a9744c25dd8b",
+    "model": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "cran": {
+      "regeneration": {
+        "batch": {
+          "times_s": {
+            "mean": 1.30909182515461,
+            "median": 1.1433379501104355,
+            "p95": 2.3413565602153534,
+            "p99": 2.54626123227179,
+            "worst": 2.5974874002858996
+          },
+          "rows": 128,
+          "total_s": 10.47273460123688,
+          "average_s_per_row": 0.08181823907216312,
+          "identical": 128,
+          "l2_error": {
+            "mean": 0,
+            "median": 0,
+            "p95": 0,
+            "p99": 0,
+            "worst": 0
+          }
+        },
+        "single": {
+          "times_s": {
+            "mean": 0.16757052737375489,
+            "median": 0.14955780003219843,
+            "p95": 0.3230267548467963,
+            "p99": 0.37056192016229034,
+            "worst": 1.0084737995639443
+          },
+          "rows": 128,
+          "total_s": 21.449027503840625,
+          "average_s_per_row": 0.16757052737375489,
+          "identical": 17,
+          "l2_error": {
+            "mean": 2.197914426312122e-7,
+            "median": 2.4077296968470266e-7,
+            "p95": 2.942658902764149e-7,
+            "p99": 5.411194278937242e-7,
+            "worst": 6.235688402900234e-7
+          }
+        },
+        "token_counts": [
+          977,
+          2175,
+          2903,
+          3498,
+          4274,
+          4956,
+          6236,
+          8192
+        ]
+      },
+      "lazy": {
+        "fp16": {
+          "0": {
+            "calls": 222,
+            "misses": 4440,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 222,
+            "misses": 3596,
+            "hits": 844,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 222,
+            "misses": 2664,
+            "hits": 1776,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 222,
+            "misses": 1146,
+            "hits": 3294,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 222,
+            "misses": 1128,
+            "hits": 3312,
+            "coldest": 20,
+            "resident_peak": 1732608
+          }
+        },
+        "int8": {
+          "0": {
+            "calls": 222,
+            "misses": 4440,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 222,
+            "misses": 3598,
+            "hits": 842,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 222,
+            "misses": 2669,
+            "hits": 1771,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 222,
+            "misses": 1145,
+            "hits": 3295,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 222,
+            "misses": 1129,
+            "hits": 3311,
+            "coldest": 20,
+            "resident_peak": 1734144
+          }
+        },
+        "pq": {
+          "0": {
+            "calls": 224,
+            "misses": 4480,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 224,
+            "misses": 3619,
+            "hits": 861,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 224,
+            "misses": 2667,
+            "hits": 1813,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 224,
+            "misses": 1155,
+            "hits": 3325,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 224,
+            "misses": 1135,
+            "hits": 3345,
+            "coldest": 20,
+            "resident_peak": 1743360
+          }
+        },
+        "lsq32": {
+          "0": {
+            "calls": 224,
+            "misses": 4480,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 224,
+            "misses": 3610,
+            "hits": 870,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 224,
+            "misses": 2647,
+            "hits": 1833,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 224,
+            "misses": 1151,
+            "hits": 3329,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 224,
+            "misses": 1133,
+            "hits": 3347,
+            "coldest": 20,
+            "resident_peak": 1740288
+          }
+        }
+      },
+      "N": 1400
+    },
+    "arg": {
+      "regeneration": {
+        "batch": {
+          "times_s": {
+            "mean": 1.2679636125685647,
+            "median": 1.0975862499326468,
+            "p95": 2.303173094987869,
+            "p99": 2.487475898861885,
+            "worst": 2.533551599830389
+          },
+          "rows": 128,
+          "total_s": 10.143708900548518,
+          "average_s_per_row": 0.0792477257855353,
+          "identical": 128,
+          "l2_error": {
+            "mean": 0,
+            "median": 0,
+            "p95": 0,
+            "p99": 0,
+            "worst": 0
+          }
+        },
+        "single": {
+          "times_s": {
+            "mean": 0.22441096633701818,
+            "median": 0.1801980002783239,
+            "p95": 0.42520462512038626,
+            "p99": 0.6481208721175797,
+            "worst": 1.2839445006102324
+          },
+          "rows": 128,
+          "total_s": 28.724603691138327,
+          "average_s_per_row": 0.22441096633701818,
+          "identical": 16,
+          "l2_error": {
+            "mean": 2.449371070867566e-7,
+            "median": 2.739105987541912e-7,
+            "p95": 3.2551755424774865e-7,
+            "p99": 3.746671779972576e-7,
+            "worst": 4.029973427363377e-7
+          }
+        },
+        "token_counts": [
+          511,
+          1933,
+          2542,
+          3028,
+          3427,
+          4383,
+          5449,
+          8192
+        ]
+      },
+      "lazy": {
+        "fp16": {
+          "0": {
+            "calls": 1381,
+            "misses": 27620,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 1381,
+            "misses": 14121,
+            "hits": 13499,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 1381,
+            "misses": 11700,
+            "hits": 15920,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 1381,
+            "misses": 9039,
+            "hits": 18581,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 1381,
+            "misses": 5444,
+            "hits": 22176,
+            "coldest": 20,
+            "resident_peak": 6291456
+          }
+        },
+        "int8": {
+          "0": {
+            "calls": 1380,
+            "misses": 27600,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 1380,
+            "misses": 14133,
+            "hits": 13467,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 1380,
+            "misses": 11716,
+            "hits": 15884,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 1380,
+            "misses": 9043,
+            "hits": 18557,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 1380,
+            "misses": 5454,
+            "hits": 22146,
+            "coldest": 20,
+            "resident_peak": 6291456
+          }
+        },
+        "pq": {
+          "0": {
+            "calls": 1386,
+            "misses": 27720,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 1386,
+            "misses": 14348,
+            "hits": 13372,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 1386,
+            "misses": 11958,
+            "hits": 15762,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 1386,
+            "misses": 9200,
+            "hits": 18520,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 1386,
+            "misses": 5516,
+            "hits": 22204,
+            "coldest": 20,
+            "resident_peak": 6291456
+          }
+        },
+        "lsq32": {
+          "0": {
+            "calls": 1389,
+            "misses": 27780,
+            "hits": 0,
+            "coldest": 20,
+            "resident_peak": 0
+          },
+          "64": {
+            "calls": 1389,
+            "misses": 14422,
+            "hits": 13358,
+            "coldest": 20,
+            "resident_peak": 98304
+          },
+          "256": {
+            "calls": 1389,
+            "misses": 12032,
+            "hits": 15748,
+            "coldest": 20,
+            "resident_peak": 393216
+          },
+          "1024": {
+            "calls": 1389,
+            "misses": 9297,
+            "hits": 18483,
+            "coldest": 20,
+            "resident_peak": 1572864
+          },
+          "4096": {
+            "calls": 1389,
+            "misses": 5604,
+            "hits": 22176,
+            "coldest": 20,
+            "resident_peak": 6291456
+          }
+        }
+      },
+      "N": 8674
+    }
+  },
+  "drift": {
+    "binary": "589bda27ca7ddd8a6e62d74a8a25dc93cf9a16a26ff16561e2e54e5d6991398f",
+    "checkpoint": "4d036fa4026c083007155ea0fb92123d89d7ceb81b1a378a209f6b97a19fb245",
+    "infer_us": 355232,
+    "initial": {
+      "ivf": {
+        "mean_candidates": 644.156,
+        "peak_base_visits": 828,
+        "teacher10": 0.585937,
+        "worst_teacher10": 0.1
+      },
+      "r4": {
+        "mean_candidates": 531.453,
+        "peak_base_visits": 636,
+        "teacher10": 0.8375,
+        "worst_teacher10": 0.5
+      }
+    },
+    "journal": "25cb56de211864859813ee73aefb6574108a115c301a3de477b790d12984945a",
+    "native": "80b1d546297e58ca6a051452c73b3db08d6e691f4dbb8317c46b5d58591b254d",
+    "pages": [
+      {
+        "batch": 1,
+        "fold": {
+          "cells": 563,
+          "read_previous": 20043,
+          "rows": 20043,
+          "us": 403588.6
+        },
+        "investigate": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "load_ratio": [
+          1.014792899408284,
+          0.9888888888888889,
+          1.0232558139534884,
+          0.9904761904761905
+        ],
+        "max_cell": [
+          343,
+          89,
+          88,
+          104
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 645.828,
+            "peak_base_visits": 829,
+            "teacher10": 0.592187,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 822.609,
+            "peak_base_visits": 813,
+            "teacher10": 0.621875,
+            "worst_teacher10": 0.2
+          },
+          "r4": {
+            "mean_candidates": 531,
+            "peak_base_visits": 627,
+            "teacher10": 0.846875,
+            "worst_teacher10": 0.4
+          },
+          "r4_delta": {
+            "mean_candidates": 721.984,
+            "peak_base_visits": 618,
+            "teacher10": 0.865625,
+            "worst_teacher10": 0.5
+          }
+        },
+        "refusals": {},
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.006426276329882185,
+          0.012376532190884209,
+          0.013447578245864572,
+          0.01285255265976437
+        ]
+      },
+      {
+        "batch": 16,
+        "fold": {
+          "cells": 562,
+          "read_previous": 20091,
+          "rows": 20091,
+          "us": 444802.799
+        },
+        "investigate": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "load_ratio": [
+          1.1153846153846154,
+          1.1888888888888889,
+          1.0813953488372092,
+          0.9809523809523809
+        ],
+        "max_cell": [
+          377,
+          107,
+          93,
+          103
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 654.609,
+            "peak_base_visits": 871,
+            "teacher10": 0.646875,
+            "worst_teacher10": 0.1
+          },
+          "ivf_delta": {
+            "mean_candidates": 835.406,
+            "peak_base_visits": 852,
+            "teacher10": 0.660937,
+            "worst_teacher10": 0.1
+          },
+          "r4": {
+            "mean_candidates": 532.891,
+            "peak_base_visits": 669,
+            "teacher10": 0.85625,
+            "worst_teacher10": 0.5
+          },
+          "r4_delta": {
+            "mean_candidates": 723.922,
+            "peak_base_visits": 658,
+            "teacher10": 0.86875,
+            "worst_teacher10": 0.5
+          }
+        },
+        "refusals": {},
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.027371176960609308,
+          0.07068903962870403,
+          0.05640842556229918,
+          0.06283470189218136
+        ]
+      },
+      {
+        "batch": 32,
+        "fold": {
+          "cells": 534,
+          "read_previous": 19575,
+          "rows": 19575,
+          "us": 438294
+        },
+        "investigate": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "load_ratio": [
+          1.0739644970414202,
+          1.2666666666666666,
+          1.255813953488372,
+          0.8666666666666667
+        ],
+        "max_cell": [
+          363,
+          114,
+          108,
+          91
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 658.922,
+            "peak_base_visits": 862,
+            "teacher10": 0.651562,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 841.859,
+            "peak_base_visits": 838,
+            "teacher10": 0.6625,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 529.062,
+            "peak_base_visits": 647,
+            "teacher10": 0.807812,
+            "worst_teacher10": 0.4
+          },
+          "r4_delta": {
+            "mean_candidates": 723.141,
+            "peak_base_visits": 633,
+            "teacher10": 0.81875,
+            "worst_teacher10": 0.4
+          }
+        },
+        "refusals": {},
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.033916458407711535,
+          0.10258241104367488,
+          0.08377960252290849,
+          0.09282399143163156
+        ]
+      },
+      {
+        "batch": 33,
+        "fold": {
+          "cells": 502,
+          "read_previous": 18262,
+          "rows": 18262,
+          "us": 396396.2
+        },
+        "investigate": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "load_ratio": [
+          1.044378698224852,
+          1.2333333333333334,
+          1.244186046511628,
+          0.8476190476190476
+        ],
+        "max_cell": [
+          353,
+          111,
+          107,
+          89
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 653.75,
+            "peak_base_visits": 845,
+            "teacher10": 0.639062,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 848.5,
+            "peak_base_visits": 841,
+            "teacher10": 0.654687,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 531.328,
+            "peak_base_visits": 641,
+            "teacher10": 0.820312,
+            "worst_teacher10": 0.5
+          },
+          "r4_delta": {
+            "mean_candidates": 720.172,
+            "peak_base_visits": 648,
+            "teacher10": 0.83125,
+            "worst_teacher10": 0.4
+          }
+        },
+        "refusals": {},
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.03831964774485303,
+          0.10436748780197548,
+          0.08711174580506961,
+          0.0923479709627514
+        ]
+      },
+      {
+        "batch": 48,
+        "fold": {
+          "cells": 455,
+          "read_previous": 18534,
+          "rows": 18534,
+          "us": 347381.2
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          1.952662721893491,
+          2.522222222222222,
+          2.4069767441860463,
+          2.638095238095238
+        ],
+        "max_cell": [
+          660,
+          227,
+          207,
+          277
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 638.703,
+            "peak_base_visits": 992,
+            "teacher10": 0.645313,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 821.109,
+            "peak_base_visits": 947,
+            "teacher10": 0.65625,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 529.734,
+            "peak_base_visits": 649,
+            "teacher10": 0.876562,
+            "worst_teacher10": 0.6
+          },
+          "r4_delta": {
+            "mean_candidates": 719.656,
+            "peak_base_visits": 617,
+            "teacher10": 0.885937,
+            "worst_teacher10": 0.6
+          }
+        },
+        "refusals": {},
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.22420564084255623,
+          0.22480066642865643,
+          0.21432821611329286,
+          0.1973104843508271
+        ]
+      },
+      {
+        "batch": 64,
+        "fold": {
+          "cells": 425,
+          "read_previous": 19487,
+          "rows": 19487,
+          "us": 342351.9
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          2.8106508875739644,
+          3.9555555555555557,
+          4,
+          3.980952380952381
+        ],
+        "max_cell": [
+          950,
+          356,
+          344,
+          418
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 548.906,
+            "peak_base_visits": 950,
+            "teacher10": 0.571875,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 716.578,
+            "peak_base_visits": 904,
+            "teacher10": 0.575,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 535.688,
+            "peak_base_visits": 642,
+            "teacher10": 0.895312,
+            "worst_teacher10": 0.7
+          },
+          "r4_delta": {
+            "mean_candidates": 722.344,
+            "peak_base_visits": 626,
+            "teacher10": 0.910937,
+            "worst_teacher10": 0.7
+          }
+        },
+        "refusals": {
+          "ivf": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ],
+          "ivf_delta": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ]
+        },
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.3787932881113888,
+          0.3549922646673807,
+          0.349994049744139,
+          0.3094133047721052
+        ]
+      },
+      {
+        "batch": 80,
+        "fold": {
+          "cells": 386,
+          "read_previous": 20106,
+          "rows": 20106,
+          "us": 325440.2
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          3.5059171597633134,
+          5.211111111111111,
+          4.732558139534884,
+          4.933333333333334
+        ],
+        "max_cell": [
+          1185,
+          469,
+          407,
+          518
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 527.562,
+            "peak_base_visits": 964,
+            "teacher10": 0.557812,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 684.203,
+            "peak_base_visits": 947,
+            "teacher10": 0.560937,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 540.25,
+            "peak_base_visits": 703,
+            "teacher10": 0.88125,
+            "worst_teacher10": 0.5
+          },
+          "r4_delta": {
+            "mean_candidates": 739.344,
+            "peak_base_visits": 778,
+            "teacher10": 0.859375,
+            "worst_teacher10": 0.2
+          }
+        },
+        "refusals": {
+          "ivf": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              48,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ],
+          "ivf_delta": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              33,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              48,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ]
+        },
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.4903010829465667,
+          0.44424610258241104,
+          0.4415089848863501,
+          0.3947399738188742
+        ]
+      },
+      {
+        "batch": 96,
+        "fold": {
+          "cells": 347,
+          "read_previous": 20499,
+          "rows": 20499,
+          "us": 316769.4
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          4.014792899408284,
+          5.9222222222222225,
+          5.209302325581396,
+          5.828571428571428
+        ],
+        "max_cell": [
+          1357,
+          533,
+          448,
+          612
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 505.703,
+            "peak_base_visits": 978,
+            "teacher10": 0.504687,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 689.609,
+            "peak_base_visits": 1016,
+            "teacher10": 0.525,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 554.078,
+            "peak_base_visits": 838,
+            "teacher10": 0.860937,
+            "worst_teacher10": 0.4
+          },
+          "r4_delta": {
+            "mean_candidates": 747.844,
+            "peak_base_visits": 848,
+            "teacher10": 0.876562,
+            "worst_teacher10": 0.4
+          }
+        },
+        "refusals": {
+          "ivf": [
+            [
+              0,
+              "base or overlay budget"
+            ],
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              33,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              48,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ],
+          "ivf_delta": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              33,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              48,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ]
+        },
+        "review_quality": {
+          "ivf": true,
+          "r4": false
+        },
+        "total_variation": [
+          0.5586100202308699,
+          0.5069617993573724,
+          0.4988694513864096,
+          0.45436153754611447
+        ]
+      },
+      {
+        "batch": 97,
+        "fold": {
+          "cells": 512,
+          "read_previous": 22028,
+          "rows": 22028,
+          "us": 367610.2
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          3.92603550295858,
+          5.711111111111111,
+          5.127906976744186,
+          5.704761904761905
+        ],
+        "max_cell": [
+          1327,
+          514,
+          441,
+          599
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 502.078,
+            "peak_base_visits": 985,
+            "teacher10": 0.520312,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 679.453,
+            "peak_base_visits": 1023,
+            "teacher10": 0.54375,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 547.297,
+            "peak_base_visits": 741,
+            "teacher10": 0.870312,
+            "worst_teacher10": 0.4
+          },
+          "r4_delta": {
+            "mean_candidates": 734.281,
+            "peak_base_visits": 723,
+            "teacher10": 0.8875,
+            "worst_teacher10": 0.4
+          }
+        },
+        "refusals": {
+          "ivf": [
+            [
+              0,
+              "base or overlay budget"
+            ],
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              33,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              48,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ],
+          "ivf_delta": [
+            [
+              16,
+              "base or overlay budget"
+            ],
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              33,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              48,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ]
+        },
+        "review_quality": {
+          "ivf": true,
+          "r4": false
+        },
+        "total_variation": [
+          0.5461144829227657,
+          0.4979174104486493,
+          0.48803998571938595,
+          0.44448411281685113
+        ]
+      },
+      {
+        "batch": 112,
+        "fold": {
+          "cells": 544,
+          "read_previous": 21363,
+          "rows": 21363,
+          "us": 382749.3
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          2.9437869822485205,
+          4.277777777777778,
+          3.7790697674418605,
+          4.228571428571429
+        ],
+        "max_cell": [
+          995,
+          385,
+          325,
+          444
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 547.922,
+            "peak_base_visits": 995,
+            "teacher10": 0.585937,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 721.812,
+            "peak_base_visits": 992,
+            "teacher10": 0.601562,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 545.609,
+            "peak_base_visits": 815,
+            "teacher10": 0.884375,
+            "worst_teacher10": 0.5
+          },
+          "r4_delta": {
+            "mean_candidates": 729.453,
+            "peak_base_visits": 678,
+            "teacher10": 0.885937,
+            "worst_teacher10": 0.5
+          }
+        },
+        "refusals": {
+          "ivf": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ],
+          "ivf_delta": [
+            [
+              26,
+              "base or overlay budget"
+            ],
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              47,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ],
+            [
+              53,
+              "base or overlay budget"
+            ]
+          ]
+        },
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "total_variation": [
+          0.39307390217779364,
+          0.37081994525764606,
+          0.350113054861359,
+          0.32393192907295015
+        ]
+      },
+      {
+        "batch": 128,
+        "fold": {
+          "cells": 558,
+          "read_previous": 21016,
+          "rows": 21016,
+          "us": 413635.6
+        },
+        "investigate": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "load_ratio": [
+          2.1804733727810652,
+          3.022222222222222,
+          2.7790697674418605,
+          3.057142857142857
+        ],
+        "max_cell": [
+          737,
+          272,
+          239,
+          321
+        ],
+        "quality": {
+          "ivf": {
+            "mean_candidates": 601.297,
+            "peak_base_visits": 931,
+            "teacher10": 0.66875,
+            "worst_teacher10": 0
+          },
+          "ivf_delta": {
+            "mean_candidates": 777.234,
+            "peak_base_visits": 925,
+            "teacher10": 0.682812,
+            "worst_teacher10": 0
+          },
+          "ivf_fresh": {
+            "mean_candidates": 597.625,
+            "peak_base_visits": 755,
+            "teacher10": 0.609375,
+            "worst_teacher10": 0
+          },
+          "r4": {
+            "mean_candidates": 534.609,
+            "peak_base_visits": 631,
+            "teacher10": 0.867187,
+            "worst_teacher10": 0.5
+          },
+          "r4_delta": {
+            "mean_candidates": 728.828,
+            "peak_base_visits": 737,
+            "teacher10": 0.885937,
+            "worst_teacher10": 0.5
+          },
+          "r4_fresh": {
+            "mean_candidates": 526.219,
+            "peak_base_visits": 643,
+            "teacher10": 0.898437,
+            "worst_teacher10": 0.4
+          }
+        },
+        "refusals": {
+          "ivf": [
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ]
+          ],
+          "ivf_delta": [
+            [
+              31,
+              "base or overlay budget"
+            ],
+            [
+              43,
+              "base or overlay budget"
+            ],
+            [
+              51,
+              "base or overlay budget"
+            ]
+          ]
+        },
+        "review_quality": {
+          "ivf": false,
+          "r4": false
+        },
+        "rollover": {
+          "ff": {
+            "cells": 768,
+            "read_previous": 0,
+            "rows": 25209,
+            "us": 583145.5
+          },
+          "hash": "a9ac92dd1884d5656bbca3ada3bb41ddebe0cb780b00d1fe7ec476a126304ebb",
+          "moved": [
+            8349,
+            4346,
+            4004,
+            3334
+          ],
+          "new_ivf_us": 275090.3,
+          "new_median_us": 141456.4,
+          "refused": 4
+        },
+        "total_variation": [
+          0.27632988218493393,
+          0.28454123527311675,
+          0.2543139354992265,
+          0.2458645721766036
+        ]
+      }
+    ],
+    "runner": "d3b63852ce086f694689e01d39d8891f5982b42b988f4d3ba47d8903263fac99",
+    "setup": {
+      "cells": 768,
+      "read_previous": 0,
+      "rows": 25209,
+      "us": 531057.9
+    },
+    "flushes": 128,
+    "all_row_check": [
+      "128",
+      "24576",
+      "a9ac92dd1884d5656bbca3ada3bb41ddebe0cb780b00d1fe7ec476a126304ebb",
+      "5c2085069dd5bcd2e2311240e4e878023d2c5e21fe7b029359ec766fa4efcd8f"
+    ]
+  }
+}

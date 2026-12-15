@@ -209,7 +209,7 @@ def route(q, prepared, uids, vectors, scores, skip, delta, neural):
     return ids, visits
 
 
-def compare(vectors, uids, live, queries, skipped, profiles):
+def compare(vectors, uids, live, queries, skipped, profiles, *, refusals=None):
     out = {name: [] for name in profiles}
     exact = queries.astype(np.float64) @ vectors[live].astype(np.float64).T
     for i, (q, skip) in enumerate(zip(queries, skipped, strict=True)):
@@ -219,7 +219,16 @@ def compare(vectors, uids, live, queries, skipped, profiles):
             scores[live[uids[live] == uid]] = -np.inf
         teacher = set(live[leading(scores[live], uids[live], 10)])
         for name, (streams, delta, neural) in profiles.items():
-            ids, visits = route(q.astype(np.float64), streams, uids, vectors, scores, skip, delta, neural)
+            try:
+                ids, visits = route(q.astype(np.float64), streams, uids, vectors, scores, skip, delta, neural)
+            except ValueError as exc:
+                # The original control remains strict. In stress mode keep
+                # every refused request in the denominator with zero hits.
+                if refusals is None or str(exc) not in ("base posting budget", "base or overlay budget"):
+                    raise
+                refusals.setdefault(name, []).append((i, str(exc)))
+                out[name].append((0., 0, 0))
+                continue
             top = set(ids[leading(scores[ids], uids[ids], 10)])
             require(teacher.intersection(ids) == teacher.intersection(top), "ranking discrepancy")
             out[name].append((len(teacher & top)/10, len(ids), visits))
