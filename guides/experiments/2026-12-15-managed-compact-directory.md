@@ -119,3 +119,120 @@ requires all 275 executions per layout and equal ordered final IDs per
 query and arm across layouts and modes. This component benchmark does
 not charge route construction, initial code training, access, source
 hydration, or production workload scheduling.
+
+## Six 1M builds, two independently checked final scorers
+
+**The warm 5000 → 128 target held in all six runs.** It did not hold
+without a verified directory cache. The [group summaries](managed-compact-directory.receipt.csv)
+include actual value bytes, the full mapped charge, setup, both layer
+reads (including verification), elapsed time, logical probes, hits and
+resident directory payload. Bytes are not physical disk traffic.
+Single host, Intel Xeon E5-2696 v3, Windows, MinGW 15.2 Release.
+D was a shared HDD. The runs were not interleaved or adjusted for
+other load. Do not rank codecs by these timings.
+
+Median elapsed ms. Points and batch are uncached at 128; prime is
+the first *sequence* with cache, not sixteen empty caches. Columns
+64 through direct are warm; dense is uncached. The OS page cache is
+uncontrolled. Nearest-rank p95 equals the maximum for 16 requests
+(three for dense); these are observations, not tail guarantees.
+
+| Layout | Points | Batch | Prime | 64 | 128 | 256 | Direct | Dense |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| paired | 207.97 | 84.24 | 55.44 | 36.55 | 38.38 | 39.75 | 60.08 | 5508.40 |
+| split | 149.46 | 63.39 | 44.35 | 29.02 | 30.61 | 31.24 | 51.66 | 2453.05 |
+| packed | 200.15 | 88.66 | 56.25 | 37.84 | 37.54 | 41.03 | 74.82 | 3274.93 |
+| tq1-paired | 143.64 | 58.40 | 36.89 | 24.48 | 24.77 | 26.59 | 45.25 | 3709.74 |
+| tq1-split | 135.30 | 53.75 | 33.54 | 22.34 | 23.06 | 23.75 | 49.08 | 2568.29 |
+| tq1-packed | 135.19 | 54.68 | 33.69 | 22.80 | 23.29 | 24.22 | 50.24 | 2636.14 |
+
+Each staged write used at most 524,288 bytes. Certification + activation
+includes the latter; activation replaces the selector, not the staged
+rows. The publication transaction is small, **not** a latency bound.
+File sizes are allocated extents, not a row-byte estimate.
+
+| Layout | Batches | Stage s | Cert + activate ms | Activate ms | MiB | Warm 128 p95 ms | Warm 128 max mapped B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| paired | 445 | 7841.68 | 9145.35 | 2513.2 | 464 | 42.7655 | 1229652 |
+| split | 373 | 4103.81 | 4134.35 | 671.12 | 320 | 39.4891 | 1255044 |
+| packed | 373 | 3945.47 | 5981.46 | 2012.01 | 320 | 48.8445 | 1255428 |
+| tq1-paired | 499 | 3094.52 | 3981.99 | 513.451 | 464 | 27.1944 | 1236764 |
+| tq1-split | 427 | 2957.29 | 3168.78 | 664.174 | 352 | 25.9824 | 1282544 |
+| tq1-packed | 427 | 3914.92 | 2835.05 | 232.07 | 352 | 24.9609 | 1283428 |
+
+The split geometry reduced the cache payload from 30,263,544 to
+20,238,408 bytes (packed 20,247,336), excluding map and allocator
+overhead. At 128, the split TQ1+PQ8 median charge fell from 4,596,986
+to 1,275,864 B by reusing verified internal pages. The 96 × 5000
+common bytes and 64 × 128 final bytes are only 488,192 B. Verification
+and leaf amplification remain material: 21.25 of 23.06 median ms in
+the two read calls (separate medians). Merely grouping the **final**
+layer more densely saves resident directory space; warm requests can
+read more bytes. Packing by the 32 training queries did not reliably
+reduce lookup work. No basis here to adopt a common geometry for
+canonical bindings, posting lists or routing, or to skip integrity checks.
+
+### Independent replay and inputs
+
+The LSQ32 rows are historical, including all 1M norms. The TQ1+PQ8
+variant uses a **new** 64-byte side stream with frozen old codebooks.
+[Re-encode with #830](https://github.com/LimiNode/agent-memory-cpp/blob/7223f73c/tools/agent-memory-bench/r4_match_full_rows.py)
+using the admitted FP32 documents and the separate #827 encoder.
+Confront all 1,000,000 common rows with their archived bytes and 135,946
+distinct side rows with the separate shortlist encode. Not an assertion
+of byte identity with an old full-corpus side stream. Materialization
+took 268.75 s here, outside the query timer. Side SHA-256:
+`bb614ddc9db3ff6a84c001a7faa139bbb9f3e9638a02f56619a3d939142bf391`.
+
+For the second build of the consumer, add
+`-DAGENT_MEMORY_QUALIFY_TQ1` and substitute #819 `7120b5ff`
+for both #823 paths. Supply one extra argument after layout:
+`<side-output>/side64.bin`. Give each database its own fresh path.
+Run the checker as above also with `--tq1` and corresponding CSVs.
+For both, use Python 3.11+, NumPy and threadpoolctl. Here BENCH points
+to `tools/agent-memory-bench` at #829 `8fc7ee67`; CASCADE means
+`tools/compact-cascade-qualification`. Substitute actual directories.
+
+```text
+python CASCADE/test_receipts.py
+python CASCADE/inverse.py ARTIFACTS BENCH --paired paired.csv --split split.csv --packed packed.csv
+python CASCADE/inverse.py ARTIFACTS BENCH --side SIDE/side64.bin --paired tq-paired.csv --split tq-split.csv --packed tq-packed.csv
+```
+
+The [inverse](../../tools/compact-cascade-qualification/inverse.py) decodes
+the signed or additive residuals and checks the actual ordered top ten.
+It also recomputes 8-way paths bottom-up from physical slots, including
+partial last nodes and the execution order of cache insertions. The
+budget charges values + 52 bytes per block read + 124 per selector
+pin, including the 5,128 pins for point reads. A self-consistent
+but physically impossible ledger fails this check. All **825/825**
+measurements per codec matched. Six automated test cases include
+reordering, bogus reuse and a consistently wrong answer.
+Concatenated 67 × 10 little-endian uint32 ordinals per codec in
+sorted (query, depth, dense) order, SHA-256:
+
+- LSQ32: `99c715360715dd7c63d9794494e860f3a96ea6517c42519cb66aaae38f7ffeb4`.
+- TQ1+PQ8: `aea00c71220aac7b2b37110b56949676e38d3f8a09efc6c8ce6227b8d8450220`.
+
+### Measurement cut
+
+The directory is from `7b1310e6`, the consumer sources are recorded
+in `91d88d64`, with #348 and the previous SYSTEM libmdbx **0.14.2**.
+Do not attribute the timings to the newer provider on main. The two
+local directory archives had different container hashes; comparison of
+all 136 object files found no differences. Run inputs and outputs
+below are SHA-256 pins for the recorded evidence, not expected hashes
+for a rebuild (time columns will change).
+
+| File | SHA-256 |
+| --- | --- |
+| Provider archive | `e9d38389cc2d5aefb65f75d007f74edca5daac96e1b52665f2c8f8cc5d471920` |
+| Provider header | `b652936f05a1a68ee0878f042fa00a2d76a15e5e98c2695b7d4caf8ee7ccab7d` |
+| LSQ32 consumer | `a46155691261533a01eda307606d6fe24ccab5ab75ee92f08918e981c047a59e` |
+| TQ1+PQ8 consumer | `ee1ea4845cd1543260fe00631d13a1b1da8e577d34dad22450794b0a6b62cc92` |
+| paired CSV | `9c6ac968cbb5755c5d58e4f3b32b7fce3d008fecf43283628049294e475035cb` |
+| split CSV | `2595de7548d9ceaaeb78e9c3e1825c1acf4b021c7a92ce9c41c896824c21106e` |
+| packed CSV | `4ade12e5233a5e2c3e52cfc0cfc29557fa5cfdf81f526d87a049274b6b31d062` |
+| tq1-paired CSV | `3fdbed30fa4090d6e7b84b05959c31e4f5a99d8b3fb84c486e06c14cfaa8fafd` |
+| tq1-split CSV | `b7ab3de0a2a6d3e9051c9d227b3af164bb831e227efceba985873c17d751aca2` |
+| tq1-packed CSV | `4c05249cc870a087a799fdccdce37f50324bee1aa6833e595d6f25ab12e40413` |
