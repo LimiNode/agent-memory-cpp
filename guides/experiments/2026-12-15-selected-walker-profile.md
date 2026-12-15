@@ -17,3 +17,196 @@ entire responses against the independent TAAT/DAAT and the existing
 reference before measuring savings. A final top-K comparison may only
 truncate **after** admission. Prohibit threshold pruning until it has
 scorer-, corpus-epoch- and field-specific conservative numeric bounds.
+
+## Findings: do not switch defaults
+
+Private component, not a new public policy selector. `retrieve_product_bm25`
+keeps the existing scorer. `ProductBm25Execution` takes the same route
+in the real static library, with a call-local policy selected by the
+trusted host. Neither the request nor a process-global setting selects
+the scorer. Both paths use the same T0 census, grant, posting
+construction and admission budgets, source verification and T1 checks.
+No separate persisted lists. In particular a query K of 1 **does not**
+turn 18 eligible candidates into a complete result when the budget is 16.
+
+### Where time went
+
+MinGW 15.2 Release, shared Windows machine. Fixed pre-change
+`14d24a805b2c808a55f4dc93d67b37a49b8788cf`. Values below in **ms**,
+medians over 32 queries each. ArguAna long and first-three-word controls
+have median 196 / 3 terms, 518,661 / 8,612 logical postings. The metadata
+and postings were already selected in memory, no storage or CAS time.
+
+| Classic | Matched wall | IDF | Lookup | Walk | Eligibility | Revisions | Math | Candidates | Sort |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Long TAAT | 422.88 | 26.32 | 55.45 | 109.44 | 46.06 | 57.40 | 13.72 | 160.60 | 3.39 |
+| Long DAAT | 87.08 | 27.50 | 1.63 | 29.02 | 1.35 | 15.82 | 12.84 | 3.36 | 2.52 |
+| Short TAAT | 12.01 | .43 | .99 | 2.21 | .79 | 1.15 | .23 | 4.07 | 2.98 |
+| Short DAAT | 6.55 | .44 | .77 | .35 | .60 | 1.28 | .23 | 1.42 | 2.26 |
+
+Separate instrumented process. Successive source markers delimit work,
+including control flow up to the next marker; e.g. TAAT construction
+includes accumulator lookup/insertion. Subtract the empty marker floor
+(62.66–63.51 ns/call), clamp negative estimates at zero. Do not sum
+medians or infer pure function costs: markers change optimization, and
+control returns/continues can shift category boundaries. The eight tiny
+technical requests have just five median visits (2.35 µs DAAT total),
+not suitable for ranking individual categories. BM25F title/body DAAT
+has a 1.08 / 1.11 ms field validation pass for long / short. Its math
+also includes per-match field lookup and separate length normalization:
+45.61 / 1.92 ms, not just a once-per-query check. Full validation
+remains necessary for unauthenticated experimental fields.
+
+### Implementation and allocation costs
+
+Prepare IDF once per distinct active token. Evaluate Classic length
+normalization once per eligible unit using the same FP32 grouping as
+the public term function. Collapse repeated physical cursor visits,
+not charged logical work or the ordered sequence of FP32 additions.
+Reject overspend before multiplying DF by occurrences. An inactive
+dictionary ID and an unknown word do not add visits. Preserve numeric
+ties and the entire positive window, including revision and resource
+identity. Dense compresses sparse uint64 IDs, has a four-million-physical-
+posting ceiling and is an explicit study, not an automatic fallback.
+
+Allocation probe: thread-local counters over ordinary new/new[] on the
+32 frozen long samples, outside the wall-clock executable. Median calls /
+cumulative requested bytes, not peak resident memory:
+
+| Walk | Calls | Bytes | Median result capacity |
+| --- | ---: | ---: | ---: |
+| DAAT reference | 16 | 4,985,288 | 16,384 |
+| Linear with node map, prior control | 142.5 | 1,340,600 | 8,673 |
+| Linear sorted slots | 4 | 1,332,408 | 8,673 |
+| Heap sorted slots | 5 | 1,333,448 | 8,673 |
+| Dense sorted slots | 9,909.5 | 10,487,984 | 8,673 |
+
+Sorted slots avoid a map node per token. On three-word probes they use
+4 calls / 1,303,008 B vs 15 / 2,490,288 B but **increase** median retained
+capacity (8,571 vs 8,192). For eight tiny probes 4 / 940 B vs 3 / 540 B.
+No retained cross-request scratch. Vector scratch estimates reported by
+the screen are not allocator accounting; exclude e.g. hash-table nodes.
+The node-map control is at `52b770c0` (same ranker and initial traversal
+as the first timing screen); output receipts are separate experiments.
+
+Late K sensitivity only: remove the leader and every seventh in score
+order, restore numeric input order, compare full sort vs partial sort
+on **indices** with original tie breaks, three alternating repetitions
+each. At median 7,433 admitted long hits, full / partial µs:
+K1 976/46, K10 970/51, K100 987/107. Short K10 787/28. This is not
+measured Product latency, authorization, a WAND bound, or permission to
+truncate the original window earlier.
+
+### Product control
+
+Independent full flat replay, 18 real Markdown imports. Granting all
+18 must refuse, rejecting the leading two must return the correct
+verified bytes at K=1 and 10. Run 3 distinct terms or 10 repetitions of
+those terms; debit 54 or 540 visits. Rotate six Classic implementations,
+discard one warmup, 24 observations per cell. µs, median; the two runs
+contain 576 timed calls each.
+
+| Release | Terms / K | Stock | TAAT | DAAT | Linear | Heap | Dense |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GNU | 3 / 1 | 10067 | 9511 | 10272 | 10472 | 9822 | 9849 |
+| GNU | 3 / 10 | 10168 | 11079 | 10869 | 9697 | 10988 | 11757 |
+| GNU | 30 / 1 | 11006 | 10478 | 12152 | 10799 | 10665 | 10975 |
+| GNU | 30 / 10 | 9387 | 9475 | 9069 | 9143 | 9162 | 9155 |
+| MSVC | 3 / 1 | 12658 | 11543 | 11631 | 12016 | 12076 | 12734 |
+| MSVC | 3 / 10 | 9217 | 9187 | 9390 | 9465 | 9338 | 9761 |
+| MSVC | 30 / 1 | 9019 | 8569 | 8658 | 8409 | 8646 | 8325 |
+| MSVC | 30 / 10 | 8967 | 9064 | 8609 | 8837 | 8744 | 9175 |
+
+The full path has no consistent timing winner. These calls include
+opening and checking source bytes, not ingestion or index building.
+Separate two-document tests cover every flat policy, a denied leader,
+missing publication, refusal at each budget, a genuine miss, a foreign
+namespace, an active writer and host-grant errors. The visits counter
+stays private, including on failure. Both Release builds passed 12/12
+focused CTests. Do not extrapolate to unbounded collections.
+
+### Formula scope
+
+Classic keeps the existing operation sequence. Plus adds delta after
+saturation **on matches only**, with positive Lucene IDF; PlusLogN
+uses ln((N+1)/df) instead. L adds delta to normalized TF before
+saturation. BM25F sums weighted, separately normalized roles before
+saturation (union DF); title/heading/code/symbol/tag/structured/body
+gains 2/1.5/1.25/1.75/1.125/1.375/1. Body is the residual. Each explicit
+role needs its own length and per-token TF. Match Original descriptor,
+publication sequence, resource generation, projection revision and the
+named structured extraction recipe. Role tests use actual SearchProjection
+fields and compare a manual calculation, not just two equivalent walkers.
+The full-corpus screen has title/body only. Structural checks cannot
+certify who assigned the roles or recover them from flat TF. Reject F
+on the private Product path until an independently certified, versioned
+field partition is available. These weights are not a persisted schema.
+
+### Full paired screen
+
+See [measurements and digests](selected-walker-profile.receipt.json).
+At `4f1f5f62`, MinGW Release, the four private walkers agreed on the
+entire positive support and scores, not just the first K. The four
+pre-existing formulas also agree with the prior recorded count, visits,
+top 100 IDs and scores. The reference sparse matrix uses the native
+tokens but its own FP64 formula. No top-ten difference in 5 × (8 + 225 +
+1,401) = **8,170** query/policy rows. Peak score discrepancy over the
+retained hits, normalized by max(1, native score), below 2.49e-6.
+That does not establish exact order at deeper ranks. Seven of the
+eight technical queries have judgments; the eighth checks empty output.
+
+Medians, ms. For each ArguAna request the reference, sorted linear,
+heap and dense columns use identical inputs. Timings overlap other
+qualification workloads and do not provide a stable latency estimate.
+Compare methods **within** this screen, not to the pre-change profile.
+
+| ArguAna | Reference | Linear | Heap | Dense | nDCG@10 A / Cranfield |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | 95.98 | 48.60 | 66.02 | 48.29 | .45847 / .40474 |
+| Plus | 91.87 | 53.24 | 71.34 | 59.41 | .41123 / .37864 |
+| PlusLogN | 94.54 | 53.67 | 71.84 | 59.41 | .41136 / .37810 |
+| L | 92.79 | 53.87 | 71.84 | 59.35 | .41995 / .38389 |
+| F | 131.12 | 70.97 | 91.04 | 133.10 | .45195 / .41735 |
+
+Median 178 terms / 114 distinct active; 484,118 charged / 169,964
+physical visits. Classic p95 206.59 vs 90.82 ms for linear, but dense
+takes ~4.35 MB median vector scratch vs ~13 KB linear. On the 19 natural
+Cranfield queries with at most eight terms, Classic 2.54 / 2.21 / 1.88 /
+2.80 ms with identical median 1,775 physical and logical visits. The
+three-word ArguAna Classic probe gives 13.48 / 11.45 / 11.96 / 16.28 ms;
+the eight technical requests take 4.30 / 4.35 / 4.05 / 6.35 **µs**.
+Do not infer a production dispatch rule from these cohorts.
+
+### Reproduce
+
+Use the [original inputs](2026-11-06-lexical-quality-baseline.md) and
+its matching collection reader. First reproduce DIR in a clean checkout
+of `14d24a80` (OLD = that MinGW Release build). T is the **absolute**
+path to this revision's `tools/lexical-research`. In the old checkout,
+with the same SYSTEM dependencies, run:
+
+```text
+python -B T/profile_selected_baseline.py --build OLD --input DIR --output PROBE --containers CONTAINERS --mdbx MDBX_PREFIX
+```
+
+With MDBX, tests and research tests enabled in this checkout, build
+`agent_memory_selected_lexical_screen` (EXE), `agent_memory_selected_cost`
+(COST) and `agent_memory_product_walker_check` (GNU/MSVC). Use fresh
+WORK, PROBE and suffix. The collector adds allocation files to PROBE.
+
+```text
+python -B T/check_prepared_walks.py --baseline DIR --work WORK --reader READER --source SOURCE --allocations PROBE --suffix alloc5 --samples --run EXE --cost COST --facade GNU --facade MSVC tech cran arg
+```
+
+For offline replay replace the executables and their flags by
+`--product WORK/facade-0.csv --product WORK/facade-1.csv`. The output is
+the receipt's `walks` member. File digests including timings identify
+this run, not invariants across repeats. Pre-change rows are medians,
+keyed by formula ordinal and 0 TAAT / 1 DAAT; time columns are µs.
+
+The GNU JSON-on variant also passed 12 focused checks and six separate
+baseline, scope and freshness controls. Release installs (GNU/MSVC)
+each exported 157 headers, excluding the private prepared and MDBX read
+headers. A standalone C++17 package consumer per install passed reopen,
+exact Markdown source and denied access. Those consumers use the
+unchanged public path; they cannot select an experimental policy.
