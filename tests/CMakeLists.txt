@@ -903,6 +903,22 @@ if(AGENT_MEMORY_ENABLE_MDBX)
                 $<TARGET_FILE:agent_memory_mdbx_population_test>)
     endif()
 
+    add_executable(agent_memory_mdbx_provider_backup_test
+        infrastructure/mdbx/mdbx_provider_backup_test.cpp)
+    target_compile_features(agent_memory_mdbx_provider_backup_test PRIVATE cxx_std_17)
+    if(MSVC)
+        # This provider-only test does not inherit agent_memory's public MSVC settings.
+        target_compile_options(agent_memory_mdbx_provider_backup_test PRIVATE /Zc:__cplusplus)
+        target_compile_definitions(agent_memory_mdbx_provider_backup_test PRIVATE NOMINMAX)
+    endif()
+    target_link_libraries(agent_memory_mdbx_provider_backup_test
+        PRIVATE ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_provider_backup_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_mdbx_provider_backup.py
+            $<TARGET_FILE:agent_memory_mdbx_provider_backup_test>)
+    set_tests_properties(agent_memory_mdbx_provider_backup_test PROPERTIES TIMEOUT 60)
+
     add_executable(agent_memory_mdbx_durable_record_store_test
         infrastructure/mdbx/mdbx_durable_record_store_test.cpp)
     target_link_libraries(agent_memory_mdbx_durable_record_store_test
