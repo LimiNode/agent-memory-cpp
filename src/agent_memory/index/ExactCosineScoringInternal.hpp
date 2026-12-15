@@ -35,6 +35,15 @@ namespace agent_memory::index_detail {
         std::size_t limit
     );
 
+    // Same bounded candidate and ordering contract, but raw compensated dot
+    // (no normalization) with binary64 results. Does not select a legacy
+    // VectorSimilarityComputer backend or reinterpret a durable descriptor.
+    [[nodiscard]] std::vector<CosineHit> rank_stable_dot(
+        const Embedding& query,
+        const std::vector<CosineCandidate>& candidates,
+        std::size_t limit
+    );
+
 } // namespace agent_memory::index_detail
 
 #endif

@@ -23,22 +23,20 @@ namespace agent_memory::index_detail {
                 && std::numeric_limits<double>::digits == 53);
             volatile float subnormal = std::numeric_limits<float>::denorm_min();
             if(std::fegetround() != FE_TONEAREST || static_cast<double>(subnormal) == 0.0) {
-                throw std::runtime_error("explicit cosine requires nearest rounding and FP32 subnormal inputs");
+                throw std::runtime_error("stable scoring requires nearest rounding and FP32 subnormal inputs");
             }
         }
 
-        [[nodiscard]] double checked_norm(const Embedding& embedding) {
+        void require_finite(const Embedding& embedding) {
             for(const auto value : embedding.values) {
                 if(!std::isfinite(value)) {
-                    throw std::invalid_argument("explicit cosine requires finite coordinates");
+                    throw std::invalid_argument("stable scoring requires finite coordinates");
                 }
             }
-            return stable_l2_norm(embedding);
         }
 
-    } // namespace
-
-    std::vector<CosineHit> rank_explicit_cosine(
+    template<bool cosine>
+    std::vector<CosineHit> rank(
         const Embedding& query,
         const std::vector<CosineCandidate>& candidates,
         std::size_t limit
@@ -46,25 +44,27 @@ namespace agent_memory::index_detail {
         const auto dimension = query.values.size();
         if(dimension == 0 || dimension > kCosineMaxDimensions || candidates.empty()
            || candidates.size() > kCosineMaxCandidates || limit == 0) {
-            throw std::invalid_argument("explicit cosine dimension, candidate count or limit is out of bounds");
+            throw std::invalid_argument("stable scoring dimension, candidate count or limit is out of bounds");
         }
         require_fp_environment();
-        const auto query_norm = checked_norm(query);
+        require_finite(query);
+        const auto query_norm = cosine ? stable_l2_norm(query) : 1.0;
         std::vector<CosineHit> hits;
         hits.reserve(candidates.size());
         std::set<std::uint64_t> ids;
         for(const auto& candidate : candidates) {
             const auto& row = candidate.embedding.get();
             if(row.values.size() != dimension || !ids.insert(candidate.id).second) {
-                throw std::invalid_argument("explicit cosine requires matched dimensions and unique IDs");
+                throw std::invalid_argument("stable scoring requires matched dimensions and unique IDs");
             }
             // Validate even when the query is zero. FP32 ratios and the product
             // of two norms stay representable in binary64 under the bounds.
-            const auto row_norm = checked_norm(row);
+            require_finite(row);
+            const auto row_norm = cosine ? stable_l2_norm(row) : 1.0;
             const auto score = row_norm == 0.0 || query_norm == 0.0 ? 0.0
                 : compensated_dot_product(query, row) / (query_norm * row_norm);
             if(!std::isfinite(score)) {
-                throw std::overflow_error("explicit cosine produced a nonfinite score");
+                throw std::overflow_error("stable scoring produced a nonfinite score");
             }
             hits.push_back({candidate.id, score});
         }
@@ -75,6 +75,20 @@ namespace agent_memory::index_detail {
             });
         hits.resize(count);
         return hits;
+    }
+
+    } // namespace
+
+    std::vector<CosineHit> rank_explicit_cosine(
+        const Embedding& query, const std::vector<CosineCandidate>& candidates, std::size_t limit
+    ) {
+        return rank<true>(query, candidates, limit);
+    }
+
+    std::vector<CosineHit> rank_stable_dot(
+        const Embedding& query, const std::vector<CosineCandidate>& candidates, std::size_t limit
+    ) {
+        return rank<false>(query, candidates, limit);
     }
 
 } // namespace agent_memory::index_detail
