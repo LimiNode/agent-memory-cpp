@@ -150,6 +150,18 @@ def audit(cuts):
         print(f"file\t{row_id}\t{path}\t{symbols}")
 
 
+def declared_inventory(tree, run=git):
+    if tree is None:
+        return (ROOT / DEBT).read_text(encoding="utf-8")
+    entry = run("ls-tree", tree, "--", DEBT)
+    if not entry:
+        raise ValueError(f"{tree} has no {DEBT}; use --inventory for a pre-gate tree")
+    mode, kind, oid = entry.split(b"\t", 1)[0].split()
+    if kind != b"blob" or mode == b"120000":
+        raise ValueError(f"{tree}:{DEBT} is not a regular blob")
+    return run("cat-file", "blob", oid.decode()).decode("utf-8")
+
+
 def check(counter, declared, base):
     if declared != manifest(counter):
         raise ValueError("stale or new production MDBX sites; compare --inventory with " + DEBT)
@@ -181,6 +193,24 @@ def self_test():
     check(old, manifest(old), manifest(old))
     reduced = sample("mdbx_get(t,a);")
     check(reduced, manifest(reduced), manifest(old))
+    # A pinned cut must not inherit the checkout's (possibly different) ledger.
+    pinned = {
+        ("ls-tree", "cut", "--", DEBT): b"100644 blob stored\t" + DEBT.encode(),
+        ("cat-file", "blob", "stored"): manifest(reduced).encode(),
+        ("ls-tree", "legacy", "--", DEBT): b"",
+        ("ls-tree", "link", "--", DEBT): b"120000 blob stored\t" + DEBT.encode(),
+    }
+
+    def read(*args):
+        return pinned[args]
+
+    check(reduced, declared_inventory("cut", read), manifest(old))
+    for ref in ("legacy", "link"):
+        try:
+            declared_inventory(ref, read)
+        except ValueError:
+            continue
+        raise ValueError("pinned audit accepted a missing or non-file inventory")
     for changed in ("mdbx_put(t,a);", "mdbx_get(t,c);", "mdbx_get(t,a); mdbx_get(t,a);"):
         try:
             check(sample(changed), manifest(sample(changed)), manifest(old))
@@ -192,19 +222,22 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--release", action="store_true", help="reject all remaining production debt")
-    parser.add_argument("--audit", type=Path, help="file of LABEL COMMIT lines")
-    parser.add_argument("--inventory", action="store_true", help="print exact sites to stdout")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true")
+    mode.add_argument("--release", action="store_true", help="reject all remaining production debt")
+    mode.add_argument("--audit", type=Path, help="file of LABEL COMMIT lines")
+    mode.add_argument("--inventory", action="store_true", help="print exact sites to stdout")
     parser.add_argument("--base", help="compare against a PR base even if the inventory was edited")
-    parser.add_argument("--tree", help="inspect an immutable tree instead of the working directory")
+    parser.add_argument("--tree", help="read both sources and inventory from one Git tree")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
     if args.audit:
         return audit(args.audit.read_text(encoding="utf-8-sig"))
-    if args.tree:
-        files = sources_at(args.tree, ["src"], {})
+    tree = None
+    if args.tree is not None:
+        tree = git("rev-parse", "--verify", "--end-of-options", args.tree + "^{tree}").decode().strip()
+        files = sources_at(tree, ["src"], {})
     else:
         files = {}
         for path in (ROOT / "src").rglob("*"):
@@ -222,7 +255,7 @@ def main():
             raise ValueError("expected base commit SHA")
         if git("ls-tree", args.base, "--", DEBT):
             before = git("show", f"{args.base}:{DEBT}").decode()
-    check(actual, (ROOT / DEBT).read_text(encoding="utf-8"), before)
+    check(actual, declared_inventory(tree), before)
     if args.release and actual:
         raise ValueError(f"release blocked by {sum(actual.values())} native MDBX tokens")
     print(f"Production MDBX debt: {sum(actual.values())} tokens in "
