@@ -2,6 +2,7 @@
 #include <agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp>
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/index/Thq4IntervalAdcInternal.hpp>
+#include <mdbx_containers/common/Config.hpp>
 #if defined(AGENT_MEMORY_QUALIFY_TQ1)
 #include <agent_memory/index/PackedTq1Pq8ScorerInternal.hpp>
 #else
@@ -258,16 +259,91 @@ struct Benchmark {
     }
 };
 
+// Offline comparison only: the caller has pinned an entire clean database
+// image. The selector is a candidate for a fresh full audit, not a grant.
+Seal verify_copy(const std::shared_ptr<MdbxStorageContext>& ctx, Directory& store,
+                 const Layout& shape, const Input& data, const Physical& order) {
+    using Kv = mdbxc::KeyValueTable<std::string, std::string>;
+    Kv table(ctx->connection(), "research_compact_directory_exp1");
+    auto tx = ctx->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    mdbxc::ReadBudget budget({64, 4096, 2000000, 512 * 1024 * 1024, 2000000});
+    std::string raw;
+    require(table.find_bounded("selector", raw, budget, tx) == mdbxc::ReadStatus::Complete &&
+            raw.size() == 116, "missing two-layer selector");
+    const auto word = [&](std::size_t offset) {
+        Id value = 0;
+        for(auto byte : std::string_view(raw).substr(offset, 4))
+            value = (value << 8) | static_cast<unsigned char>(byte);
+        return value;
+    };
+    Seal candidate{};
+    candidate.generation = word(32);
+    candidate.publication = (std::uint64_t(word(36)) << 32) | word(40);
+    std::memcpy(candidate.layout.data(), raw.data(), 32);
+    require(candidate.generation == 1 && candidate.publication &&
+            candidate.publication <= tx.snapshot_id(), "not the initial publication");
+    std::size_t extent = 1;
+    for(Id l = 0; l < 2; ++l) {
+        const auto start = 44 + 36 * l;
+        Ref ref{word(start), {}};
+        require(ref.epoch == 1, "wrong initial root");
+        std::memcpy(ref.digest.data(), raw.data() + start + 4, 32);
+        candidate.roots.push_back(ref);
+        auto n = (count + shape.layers[l].group - 1) / shape.layers[l].group;
+        while(n > 1) {
+            extent += n;
+            n = (n + 7) / 8;
+        }
+        ++extent;
+    }
+    require(table.count(tx) == extent, "unaccounted physical rows");
+    Work work;
+    for(Id i = 0; i < count; i += 65536) {
+        std::vector<Id> slots(std::min<Id>(count - i, 65536));
+        std::iota(slots.begin(), slots.end(), i);
+        for(Id l = 0; l < 2; ++l) {
+            const auto payload = store.read(tx, candidate, l, slots, budget, work);
+            const auto width = shape.layers[l].width;
+            require(payload.size() == slots.size() * width, "truncated layer");
+            for(std::size_t j = 0; j < slots.size(); ++j) {
+                const auto id = order.ids.at(slots[j]);
+                require(order.slots.at(id) == slots[j] &&
+                        !payload.compare(j * width, width, data.code(l, id)), "wrong source row");
+            }
+        }
+    }
+    tx.commit();
+    return candidate;
+}
+
+void replay(const Input& data, const Physical& order, Directory& store, const Seal& root,
+            const std::shared_ptr<MdbxStorageContext>& ctx, const FinalModel& model,
+            const Thq& thq, const Digest& transform, const std::string& tag) {
+    Benchmark bench{data, order, store, root, ctx, model, thq, transform};
+    for(Id sample = 0; sample < 2; ++sample)
+        for(Id query = 32; query < 48; ++query)
+            for(Id top : {128, 64, 256, 0})
+                for(bool cached : {false, true}) bench.run(query, top, cached, false, sample, tag);
+    for(Id q = 32; q < 48; ++q) bench.run(q, 128, false, false, 2, tag);
+    for(Id q = 32; q != 35; ++q) bench.run(q, 0, false, true, 0, tag);
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
 #if defined(AGENT_MEMORY_QUALIFY_TQ1)
-    require(argc == 5, "expected artifacts fresh-db-path layout side64.bin");
+    constexpr int fresh = 5;
 #else
-    require(argc == 4, "expected artifacts fresh-db-path layout");
+    constexpr int fresh = 4;
 #endif
+    const bool reopen = argc == fresh + 2 && std::string_view(argv[fresh]) == "--verify-copy";
+    require(argc == fresh || reopen, "expected artifacts db layout [side64.bin] [--verify-copy sha256]");
     const Path path = argv[2];
-    require(!std::filesystem::exists(path), "fresh db required");
+    if(reopen) {
+        const auto size = std::filesystem::file_size(path);
+        require(size && size <= 512 * 1024 * 1024, "invalid image size");
+        (void)load(path, static_cast<std::size_t>(size), argv[fresh + 1]);
+    } else require(!std::filesystem::exists(path), "fresh db required");
     const std::string variant = argv[3];
     require(variant == "paired" || variant == "split" || variant == "packed", "layout name");
     const Path artifacts(argv[1]);
@@ -293,8 +369,18 @@ int main(int argc, char** argv) try {
     const Layout shape{layout.finish(), sha256("isolated qualification " + tag), count, 3,
                        {{thq.profile_id(transform), 96, 2},
                         {model.identity(), side_width, variant == "paired" ? 2U : 8U}}};
-    auto ctx = MdbxStorageContext::open(path.string());
+    mdbxc::Config config;
+    config.pathname = path.string();
+    config.max_dbs = kDefaultMdbxMaxDbs;
+    config.read_only = reopen;
+    auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
     Directory store(ctx, "research", shape);
+    if(reopen) {
+        const auto root = verify_copy(ctx, store, shape, data, order);
+        std::cout << "# verified," << tag << ',' << argv[fresh + 1] << ',' << root.publication << std::endl;
+        replay(data, order, store, root, ctx, model, thq, transform, tag);
+        return 0;
+    }
     Work work;
     const auto start = Clock::now();
     const auto staged = store.stage([&](Id l, Id i) { return data.code(l, order.ids[i]); }, work);
@@ -316,13 +402,7 @@ int main(int argc, char** argv) try {
     const auto root = store.activate(proof);
     std::cout << "# active," << tag << ',' << ms(start) - build_ms << ',' << ms(activate)
               << ',' << std::filesystem::file_size(path) << std::endl;
-    Benchmark bench{data, order, store, root, ctx, model, thq, transform};
-    for(Id sample = 0; sample < 2; ++sample)
-        for(Id query = 32; query < 48; ++query)
-            for(Id top : {128, 64, 256, 0})
-                for(bool cached : {false, true}) bench.run(query, top, cached, false, sample, tag);
-    for(Id q = 32; q < 48; ++q) bench.run(q, 128, false, false, 2, tag);
-    for(Id q = 32; q != 35; ++q) bench.run(q, 0, false, true, 0, tag);
+    replay(data, order, store, root, ctx, model, thq, transform, tag);
     return 0;
 } catch(const std::exception& e) {
     std::cerr << e.what() << '\n';

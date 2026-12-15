@@ -113,6 +113,24 @@ def audit(inputs):
     return output
 
 
+def compare_copy(layout, original, reopened, image, publication):
+    """Match the read-only replay to an independently audited fresh-build CSV."""
+    expected = audit({layout: original})[layout]
+    fresh = list(csv.reader(original.read_bytes().decode("ascii").splitlines()))[2:]
+    raw = reopened.read_bytes()
+    copy = list(csv.reader(raw.decode("ascii").splitlines()))
+    require(len(copy) == len(fresh) + 1 and len(image) == 64 and
+            all(c in "0123456789abcdef" for c in image) and
+            0 < publication < 2**64 and copy[0] == ["# verified", layout, image, str(publication)],
+            "invalid image, selector or row count")
+    for row, prior in zip(copy[1:], fresh):
+        require(row[:6] == prior[:6] and row[9:] == prior[9:], "different order or proof costs")
+        setup, storage, elapsed = map(float, row[6:9])
+        require(0 < setup < elapsed and 0 < storage < elapsed and math.isfinite(elapsed), "timings")
+    return dict(measurements=len(fresh), original=expected["sha256"], image=image,
+                replay=hashlib.sha256(raw).hexdigest(), publication=publication)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("paired", "split", "packed"):

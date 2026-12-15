@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import audit, parse
+from check import audit, compare_copy, parse
 from inverse import check_cost, compare, leaders, proof_cost
 
 
@@ -48,6 +48,35 @@ class Receipt(unittest.TestCase):
                     ["# active"], [""]):
             with self.assertRaises(ValueError):
                 audit(self.save(self.rows, bad))
+
+    def test_copy_receipt(self):
+        image = "a" * 64
+        header = [f"# verified,split,{image},378"]
+        fresh = self.save(self.rows)["split"]
+        replay = fresh.with_name("reopen.csv")
+
+        def verify(rows, prefix=header):
+            lines = prefix + [",".join(map(str, row)) for row in rows]
+            replay.write_text("\n".join(lines), encoding="ascii")
+            return compare_copy("split", fresh, replay, image, 378)
+
+        self.assertEqual(verify(self.rows)["measurements"], 275)
+        for bad in (self.header, header * 2, [header[0].replace("378", "0")],
+                    [header[0].replace("378", "379")],
+                    [header[0].replace(image, "b" * 64)]):
+            with self.assertRaises(ValueError):
+                verify(self.rows, bad)
+        repeats = [r.copy() for r in self.rows]
+        repeats[0][8] = 50
+        self.assertEqual(verify(repeats)["publication"], 378)
+        for changed in (repeats[:-1], repeats[::-1], repeats + repeats[:1]):
+            with self.assertRaises(ValueError):
+                verify(changed)
+        for pos, value in [(6, "nan"), (8, "inf"), (9, 1), (10, 124), (13, 1), (15, 42)]:
+            row = self.rows[0].copy()
+            row[pos] = value
+            with self.subTest(pos=pos), self.assertRaises(ValueError):
+                verify([row] + self.rows[1:])
 
     def test_schedule(self):
         for index in (2, 128, 256, 272):

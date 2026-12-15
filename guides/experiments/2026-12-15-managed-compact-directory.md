@@ -236,3 +236,58 @@ for a rebuild (time columns will change).
 | tq1-paired CSV | `3fdbed30fa4090d6e7b84b05959c31e4f5a99d8b3fb84c486e06c14cfaa8fafd` |
 | tq1-split CSV | `b7ab3de0a2a6d3e9051c9d227b3af164bb831e227efceba985873c17d751aca2` |
 | tq1-packed CSV | `4c05249cc870a087a799fdccdce37f50324bee1aa6833e595d6f25ab12e40413` |
+
+### Read-only verification with the 0.14.4 provider
+
+This is a **functional replay** of the six closed images above. Not a
+migration, writable-open test, or a new timing claim. Use a disposable
+byte copy on a local disk without other writers. Hash both the closed
+original and copy before and after the test. Do not copy the lock file.
+A preliminary writable-open control changed the extent of a disposable
+copy even though the wrong layout was rejected. That copy was discarded
+from evidence. None of the originals were opened for writing.
+
+Rebuild the consumer above with SYSTEM libmdbx `a032e40c` (0.14.4)
+from main `fc77aa51`. The two Release builds used local directory +
+population tree `7b87c1fd3bcbee0c98d74403ab0acc4ee4fd5192`
+(#844 `2fc879d3` + #843 `e24f52bb`), managed containers #348 + #350
+tree `cd364c7fccda3141be321d75757bc4ed76df672b`, and the scorer
+objects (#817 `4cf469c9`, #823 `070e0d6d`, #819 `e7ef8d1b`) from
+tree `6e708721ee8da26d57638b06d43797efe97e25a6`. No pin change.
+
+```text
+cascade.exe ARTIFACTS COPY LAYOUT [SIDE/side64.bin] --verify-copy IMAGE_SHA256
+```
+
+The program checks the hash **before** opening in read-only mode.
+It bounds the selector lookup, requires the initial two roots, checks
+the exact physical count and compares **all 2,000,000 layer rows**
+with the independent inputs before starting the same 275 executions.
+A selector from arbitrary storage is not a trusted approval.
+Bad image hash, accidental normal open on an existing path and a wrong
+layout each failed their own controls. Run the seven receipt tests,
+then, from the consumer directory, call the checker with the pinned
+original CSV, closed image hash and publication ID below (for the
+TQ1+PQ8 build use a `tq1-` prefix in the checker, not in LAYOUT):
+
+```python
+from pathlib import Path
+from check import compare_copy
+report = compare_copy("split", Path("split.csv"), Path("read144-split.csv"),
+                      "e1597d87364c3425f11e8be51b75d0151207de9ea05fe3f5222c40e7f8b51b6e", 378)
+```
+
+**MinGW 1,650/1,650 and MSVC 1,650/1,650** matched the previously
+audited order, top ten and every logical cost including cache state;
+only the three timer fields can differ. The image hashes below still
+matched after close on each compiler. CSV hashes pin the replays here,
+not future elapsed times.
+
+| Layout | Publication | Closed image SHA-256 | MinGW CSV SHA-256 | MSVC CSV SHA-256 |
+| --- | ---: | --- | --- | --- |
+| split | 378 | `e1597d87364c3425f11e8be51b75d0151207de9ea05fe3f5222c40e7f8b51b6e` | `3d56ea1c859ce2cff84e95a9cc2a26314e5aa9f8a7a54158655b3a32a0ce0bb6` | `0c42b15eb5f0f65f31d2d190bb1228b2aede60a2fbf04b112f2669bfb286770d` |
+| paired | 450 | `0a2a2f5e49a7d41764406c711c68195156272ee6e784706c339e507c1a48edf9` | `0c7d2820b34de95f2d7d4e696311ec81aa4feebaf20c91bb36b313e0b97cac7f` | `d923c6f71c536d50ab9ba8a7644f65a9d164d6478d7b18aca0b66613b0e946d1` |
+| packed | 378 | `9e5f826030f16eeb04b63fb4552b256f39213478f98f6d2f36d519ca242fa5bc` | `14b6de8f094b89fe864f43c691151cfa7f6e1d30e646e026f2f8633036393ffa` | `082c84d1b989abf65fd2b4e4ae4f8538db8e2a4d9e8db185d8cbd920a57aad08` |
+| tq1-paired | 504 | `475931f29289b22ba1462726e91b783ad103bc824d10869b807c3404a187fc05` | `41ce867427a315752aef9666ec10c65801a4e99168a0d69643c367cd6b6c30d9` | `2c7216b2cfe43919596f08f5980068949d6f4175f73380764f7acbb58efbf707` |
+| tq1-split | 432 | `b2a8b4955c02473f5fa8a98478760d6da99b19e6bab89c96551890fe0c0c49fc` | `294217368a3018ce80cef8fd3b5e70aa3849a10899669cf7501d5e915acfc150` | `f4e7f652835d8dfb188a5a5461f66f0b9ccb81ebfab6b5708f21c14ddb6afc4d` |
+| tq1-packed | 432 | `d3169e73521f1ac4a562aee7684248b164ae8c7db27f983a6f15d64305617a03` | `87e06b15a80d719a26b5624b4fe410ebd84f209e1bcbfc0cbaf14227b2497d83` | `220a52e2d563a3e86483acf7ce8b561e801a70f60192d5912de4e40cd9be6497` |
