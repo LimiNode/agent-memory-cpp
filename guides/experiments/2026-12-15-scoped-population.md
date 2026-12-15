@@ -247,20 +247,23 @@ Use a fresh direct workspace path without symlinks or reparse points
 for the trusted CAS. Example (substitute directory names):
 
 ```text
-g++ -std=c++17 -O3 -DNDEBUG -DNOMINMAX -DAGENT_MEMORY_HAS_MDBX=1 -DAGENT_MEMORY_ENABLE_JSON=0 -DAGENT_MEMORY_ENABLE_ZSTD=0 -IJOINT/src -IPACKED/src -IUPSTREAM/include -IPREFIX/include tools/compact-cascade-qualification/covered_rows.cpp PACKED/src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp BUILD/lib/libagent_memory.a PREFIX/lib/libmdbx.a -lntdll -o covered.exe
+g++ -std=c++17 -O3 -DNDEBUG -DNOMINMAX -DAGENT_MEMORY_HAS_MDBX=1 -DAGENT_MEMORY_ENABLE_JSON=0 -DAGENT_MEMORY_ENABLE_ZSTD=0 -IJOINT/src -IPACKED/src -IUPSTREAM/include -IPREFIX/include tools/compact-cascade-qualification/covered_rows.cpp PACKED/src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp JOINT_ARCHIVE PREFIX/lib/libmdbx.a -lntdll -o covered.exe
 covered.exe INPUT FRESH_DIRECTORY
 ```
 
 Use a **fresh** CMake build directory and the actual archive from its
-population test link command. For MinGW the path here is
-`BUILD/lib/libagent_memory.a`. Do not substitute a similarly named file
+population test link command for `JOINT_ARCHIVE`. Check with
+`ninja -C BUILD -t commands agent_memory_mdbx_population_test`.
+MinGW produced `BUILD/lib/libagent_memory.a` in the first build and
+`BUILD/libagent_memory.a` with the later provider configuration.
+Do not substitute a similarly named file
 from an older build tree. During local integration an older static archive
 in the build root plus new private stamp headers produced an invalid
 binary (access violation). Rebuilding against the CMake-selected library
 passed. The private headers are not cross-version ABI.
 
 MSVC: use the same defines, `/std:c++17 /EHsc /O2 /MD /Zc:__cplusplus`,
-`BUILD/lib/agent_memory.lib`, matching `mdbx.lib`, `ntdll.lib`, `user32.lib`,
+the CMake-selected `agent_memory.lib`, matching `mdbx.lib`, `ntdll.lib`, `user32.lib`,
 `advapi32.lib` and `shell32.lib`. Run each compiler in a different directory.
 No other preflight library is linked.
 
@@ -269,3 +272,21 @@ was `781981eda9cb985db9d9490404aa89bb8643d68b`. Six focused tests
 passed on each of MinGW 15.2 and MSVC 19.44 Release, including both
 process-reopen suites. Both standalone consumers passed on this tree.
 This is not approval of either upstream dependency.
+
+### Provider refresh
+
+At main `fc77aa51` use the SYSTEM provider built from its exact
+libmdbx `a032e40c` (0.14.4), with the same #348 + #350 containers
+tree above. Merge `e24f52bb` and #844 `2fc879d3` locally:
+tree `7b87c1fd3bcbee0c98d74403ab0acc4ee4fd5192`. Build both
+experiments in the same archive with fresh CMake caches. The four
+population/store tests above, two directory tests and the added
+`agent_memory_mdbx_provider_backup_test` passed on each compiler.
+Initial simultaneous runs on the shared HDD timed out on the population
+test at 420 s on both toolchains. Running just that test sequentially,
+with the same binaries and timeout, took 378.23 s on MinGW and 411.64 s
+on MSVC. Other six tests passed on the first attempt for each compiler.
+Do not infer latency on an idle disk. Both re-linked three-source
+consumers passed against these exact archives, including denial of
+the leader, rejected old and incomplete codes, and T1. The provider
+upgrade **does not** promote the two containers branches.
