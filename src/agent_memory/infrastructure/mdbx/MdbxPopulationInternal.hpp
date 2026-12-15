@@ -37,7 +37,7 @@ struct Metrics {
 };
 
 // Called only by the canonical store in the transaction owning this mutation.
-void changed(Table& proof, const mdbxc::Transaction& tx,
+void changed(Table& proof, const mdbxc::Transaction& tx, Seq predecessor,
              const KnowledgeUnitEnvelope* before, const KnowledgeUnitEnvelope* after);
 
 // Internal Original/Chunk covering index. A successful comparison does not

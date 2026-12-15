@@ -108,17 +108,29 @@ rows and the fence is outside this integrity boundary.
 ### Substrate gate and reproduction
 
 Not buildable with the current default dependency **when enabled**.
-The ordinary build does not use this code. Qualified locally with
-[mdbx-containers #348](https://github.com/LimiNode/mdbx-containers/pull/348)
-at `0ce676430043b8a41845fb2ea2495a1463faf8d8` plus a private test override
-requested in [#339](https://github.com/LimiNode/mdbx-containers/pull/339#issuecomment-7738020772).
-Reproduce only in a disposable upstream checkout: beside
-`EnvironmentInfo::catalog_entries` in Connection.hpp add a uint64_t
-`catalog_last_modification`; populate it in Connection.ipp from the same
-unnamed-table stat's `ms_mod_txnid`. Require a reader pinned before
-creation of a named table to retain its old value and a new writer to see
-the preceding committed value before modifying the catalog. No change to
-the pin in this repository. Require upstream admission before promotion.
+The ordinary build does not use this code. The upstream owner has now
+published both requested inspection fields as [mdbx-containers #350](https://github.com/LimiNode/mdbx-containers/pull/350).
+For this qualification only, take the following public commits and run
+`git merge-tree --write-tree` on them in a disposable upstream checkout:
+
+- [#348](https://github.com/LimiNode/mdbx-containers/pull/348)
+  `0ce676430043b8a41845fb2ea2495a1463faf8d8`;
+- #350 `a54bce1a290b4afd0866781665a5b440f19c8893` (parent #339);
+- expected tree `cd364c7fccda3141be321d75757bc4ed76df672b`.
+  Export it with `git archive` to a fresh source directory. Compile all
+  consumers together (two inspection result layouts changed). #348 alone
+  lacks the field. No consumer-side source patch is needed. This is a
+  local integration tree, **not** an accepted pin or release authority.
+
+Read catalog evidence only in the pinned reader or in a fresh writer
+**before** mutation, including before allocating an ID. Reuse that
+predecessor for an entire owning batch. Later events can observe the
+fence written in the same transaction. Abort rolls back both rows and
+proof. A missing predecessor or a gap never certifies coverage.
+The initial controls used #348 plus a one-field test override. Both
+that build and the exact two-PR tree passed the four focused tests.
+These are different experiment identities. Require independent upstream
+admission and repeat on the resulting pin before promotion.
 
 Why not simply compare transaction numbers? With normal BIGFOOT builds
 the observed read/write/read IDs were 14/15/16 **across one commit**.
@@ -132,7 +144,7 @@ dependency/provider before promotion.
 Configure C++17 with `AGENT_MEMORY_ENABLE_MDBX`,
 `AGENT_MEMORY_BUILD_TESTS`, `AGENT_MEMORY_BUILD_RESEARCH_TESTS` and
 `AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION` set to ON. Set
-`AGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR` to that local override.
+`AGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR` to the exported tree.
 Use the normal SYSTEM provider. Build the three test targets matching
 `agent_memory_mdbx_(population|knowledge_unit_store|resource_frontier_snapshot)_test`;
 CTest with those names and `agent_memory_mdbx_population_reopen`.

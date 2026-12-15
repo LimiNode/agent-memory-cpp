@@ -223,14 +223,14 @@ void revise(Table& t, const Tx& tx, const std::string& base, char family, Root& 
 
 } // namespace
 
-void changed(Table& t, const Tx& tx, const Unit* before, const Unit* after) {
+void changed(Table& t, const Tx& tx, Seq predecessor, const Unit* before, const Unit* after) {
     auto budget = internal();
     auto state = get(t, tx, fence, budget);
     if(!state || state->size() != 16) return;
     const Seq incarnation = integer(*state, 0), prior = integer(*state, 8);
     const auto writer = tx.snapshot_id();
     // Never bridge an unknown write, even on a later cooperating mutation.
-    if(!writer || !incarnation || !prior || (writer != prior && catalog(t, tx) != prior)) return;
+    if(!writer || !incarnation || !prior || !predecessor || (writer != prior && predecessor != prior)) return;
     const auto& u = before ? *before : *after;
     if(before && after)
         require(before->id == after->id && before->scope_id == after->scope_id, "scope migration");

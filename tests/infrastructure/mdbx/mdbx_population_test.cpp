@@ -159,6 +159,44 @@ void controls() {
     require(stamp(a, 6).count == 1, "recovery");
 }
 
+void batch_predecessor() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    Table other(ctx->connection(), "out_of_contract");
+    const auto one = units.create_or_get_unit(request(a, 1));
+    bool sent = false;
+    pop.bootstrap(1, {a, b}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(std::exchange(sent, true)) return std::nullopt;
+        return one;
+    });
+    auto before = [&](const ScopeId& scope) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.current(scope, 1, tx, budget);
+    };
+    auto invalid = request(b, 3);
+    invalid.primary_text = "different content hash";
+    refuse([&] { (void)units.create_or_get_units({request(a, 2), invalid}); });
+    require(before(a).count == 1 && before(a).sequence == 0 && before(b).count == 0 &&
+            !units.find(KnowledgeUnitId{2}), "partial batch or witness");
+    const auto added = units.create_or_get_units(
+        {request(a, 1), request(a, 2), request(b, 3), request(a, 2), request(a, 4)});
+    require(added.size() == 5 && added[0].id == one.id && added[1].id == added[3].id,
+            "batch replay");
+    require(pop.advance(a, 1, 8) == 2 && before(a).sequence == 2 && before(a).count == 3,
+            "batched events");
+    refuse([&] { (void)before(b); });
+    require(pop.advance(b, 1, 8) == 1 && before(b).sequence == 1 && before(b).count == 1,
+            "wrong scope state");
+    other.insert_or_assign("unrelated", "gap");
+    (void)units.create_or_get_units({request(a, 5), request(b, 6), request(a, 7)});
+    refuse([&] { (void)before(a); });
+    refuse([&] { (void)before(b); });
+    refuse([&] { (void)pop.advance(b, 1, 8); });
+}
+
 void writer_matrix() {
     Scratch disk;
     auto ctx = MdbxStorageContext::open(disk.path());
@@ -570,6 +608,7 @@ int main(int argc, char** argv) try {
     reservation_conflict();
     pinned_overlay();
     writer_matrix();
+    batch_predecessor();
     selective_open();
     if(argc == 2 && std::string(argv[1]) == "--scale") {
         std::cout << "rows,create_us,audit_us,primary_size,full_size,physical,nodes,batches,"
