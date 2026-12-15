@@ -7,6 +7,7 @@
 #include <mdbx_containers/TransactionTable.hpp>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <string_view>
@@ -119,11 +120,17 @@ struct Reader final {
     void end() const { if (!data.empty()) corrupt(); }
 };
 
-Digest row_digest(std::string_view profile, char family, std::string_view key,
-                  std::string_view body) noexcept {
+// The descriptor uses the bare domain. All other seals begin with
+// the same immutable domain and digest of the complete descriptor.
+Sha256Accumulator row_prefix(std::string_view profile) noexcept {
     Sha256Accumulator accumulator;
     accumulator.update("agent_memory.experimental.mdbx.record.v1");
     accumulator.update(profile);
+    return accumulator;
+}
+
+Digest row_digest(Sha256Accumulator accumulator, char family, std::string_view key,
+                  std::string_view body) noexcept {
     accumulator.update({&family, 1});
     const std::array<char, 2> size{static_cast<char>(key.size() >> 8), static_cast<char>(key.size())};
     accumulator.update({size.data(), size.size()});
@@ -132,14 +139,14 @@ Digest row_digest(std::string_view profile, char family, std::string_view key,
     return accumulator.finish();
 }
 
-void seal(Writer& writer, std::string_view profile, char family, std::string_view key) {
-    writer.put(bytes(row_digest(profile, family, key, bytes(writer.data))));
+void seal(Writer& writer, const Sha256Accumulator& prefix, char family, std::string_view key) {
+    writer.put(bytes(row_digest(prefix, family, key, bytes(writer.data))));
 }
 
-Reader unseal(std::string_view profile, char family, std::string_view key, std::string_view row) {
+Reader unseal(const Sha256Accumulator& prefix, char family, std::string_view key, std::string_view row) {
     if (row.size() < 32) corrupt();
     const auto body = row.substr(0, row.size() - 32);
-    if (row.substr(body.size()) != bytes(row_digest(profile, family, key, body))) corrupt();
+    if (row.substr(body.size()) != bytes(row_digest(prefix, family, key, body))) corrupt();
     return {body};
 }
 
@@ -338,7 +345,8 @@ struct MdbxDurableRecordStore::Impl final {
 
     MdbxDurableRecordOptions options;
     ByteBuffer descriptor;
-    Digest binding{};
+    Sha256Accumulator bound_prefix;
+    std::array<std::string, 3> table_names;
     std::shared_ptr<const void> instance = std::make_shared<const bool>(true);
     void (*write_checkpoint)(WriteStage) = nullptr;
     bool break_native_commit = false;
@@ -359,9 +367,11 @@ struct MdbxDurableRecordStore::Impl final {
         for (auto v : {limits.max_streams, limits.max_records, limits.max_commits, limits.max_record_bytes,
                        limits.max_batch_records, limits.max_expected_heads, limits.max_batch_bytes,
                        limits.max_retained_bytes}) encoded.u64(v);
-        seal(encoded, {}, 'D', kDescriptorKey);
+        seal(encoded, row_prefix({}), 'D', kDescriptorKey);
         descriptor = std::move(encoded.data);
-        binding = sha256(bytes(descriptor));
+        bound_prefix = row_prefix(bytes(sha256(bytes(descriptor))));
+        table_names = {options.table_prefix + "_dr_meta_exp1", options.table_prefix + "_dr_records_exp1",
+                       options.table_prefix + "_dr_receipts_exp1"};
 
         const bool create = mode == RecordProfileOpenMode::CreateOnly;
         bool committing = false;
@@ -435,12 +445,9 @@ struct MdbxDurableRecordStore::Impl final {
     }
 
     std::size_t open_tables(RecordTxn& tx, mdbxc::TableOpenMode mode, bool bootstrap = false) const {
-        constexpr std::array<std::string_view, 3> suffixes{
-            "_dr_meta_exp1", "_dr_records_exp1", "_dr_receipts_exp1"};
         std::size_t missing = 0;
         for (std::size_t i = 0; i < tx.tables.size(); ++i) {
-            const auto name = options.table_prefix + std::string(suffixes[i]);
-            const auto result = tx.tables[i].open(options.context->connection(), name, mode, tx.guard);
+            const auto result = tx.tables[i].open(options.context->connection(), table_names[i], mode, tx.guard);
             if (result == mdbxc::TableOpenStatus::Opened) continue;
             if (bootstrap && mode == mdbxc::TableOpenMode::Existing &&
                 result == mdbxc::TableOpenStatus::NotFound) {
@@ -476,12 +483,12 @@ struct MdbxDurableRecordStore::Impl final {
         if (!get(tx, 0, kDescriptorKey, work, [&](std::string_view row) {
             if (row.substr(0, kMarker.size()) != kMarker)
                 throw ReadFailure{RecordReadStatus::IncompatibleProfile};
-            static_cast<void>(unseal({}, 'D', kDescriptorKey, row));
+            static_cast<void>(unseal(row_prefix({}), 'D', kDescriptorKey, row));
             if (row != bytes(descriptor)) throw ReadFailure{RecordReadStatus::IncompatibleProfile};
         })) corrupt();
         State state;
         if (!get(tx, 0, kStateKey, work, [&](std::string_view row) {
-            auto value = unseal(bytes(binding), 'S', kStateKey, row);
+            auto value = unseal(bound_prefix, 'S', kStateKey, row);
             state = {value.u64(), value.u64(), value.u64(), value.u64()};
             value.end();
         })) corrupt();
@@ -502,7 +509,7 @@ struct MdbxDurableRecordStore::Impl final {
         writer.u64(state.stream_count);
         writer.u64(state.record_count);
         writer.u64(state.retained_bytes);
-        seal(writer, bytes(binding), 'S', kStateKey);
+        seal(writer, bound_prefix, 'S', kStateKey);
         put(tx, 0, kStateKey, writer, true);
     }
 
@@ -518,7 +525,7 @@ struct MdbxDurableRecordStore::Impl final {
 
     RecordCommit decode_receipt(const RecordBatchId& id, std::string_view key, std::string_view value,
                                  const State& state) const {
-        auto row = unseal(bytes(binding), 'B', key, value);
+        auto row = unseal(bound_prefix, 'B', key, value);
         RecordCommit result;
         result.publication_ordinal = row.u64();
         result.batch = {scope(), row.name()};
@@ -556,7 +563,7 @@ struct MdbxDurableRecordStore::Impl final {
         writer.integer(batch.appends.size(), 4);
         for (const auto& guard : batch.expected_heads) put_head(writer, guard);
         for (const auto& record : batch.appends) put_ref(writer, record.ref);
-        seal(writer, bytes(binding), 'B', bytes(key.data));
+        seal(writer, bound_prefix, 'B', bytes(key.data));
         put(tx, 2, bytes(key.data), writer);
     }
 
@@ -576,7 +583,7 @@ struct MdbxDurableRecordStore::Impl final {
                 !(commit.ordered_records[membership.record_index] == expected)) corrupt();
         };
         if (!get(tx, 1, bytes(key.data), work, [&](std::string_view value) {
-            auto row = unseal(bytes(binding), 'R', bytes(key.data), value);
+            auto row = unseal(bound_prefix, 'R', bytes(key.data), value);
             ordinal = row.u64();
             auto ref = get_ref(row, scope());
             RecordBatchId batch{scope(), row.name()};
@@ -614,7 +621,7 @@ struct MdbxDurableRecordStore::Impl final {
         put_digest(writer, record.content_digest);
         put_optional(writer, record.predecessor);
         writer.sized(bytes(record.canonical_payload));
-        seal(writer, bytes(binding), 'R', bytes(key.data));
+        seal(writer, bound_prefix, 'R', bytes(key.data));
         put(tx, 1, bytes(key.data), writer);
     }
 
@@ -623,7 +630,7 @@ struct MdbxDurableRecordStore::Impl final {
         const auto key = name_key('H', stream.name);
         RecordStreamHead result{stream, 1, std::nullopt};
         get(tx, 0, bytes(key.data), work, [&](std::string_view value) {
-            auto row = unseal(bytes(binding), 'H', bytes(key.data), value);
+            auto row = unseal(bound_prefix, 'H', bytes(key.data), value);
             result = get_head(row, scope());
             row.end();
             if (!(result.stream == stream) || result.next_sequence == 1 ||
@@ -636,7 +643,7 @@ struct MdbxDurableRecordStore::Impl final {
         const auto key = name_key('H', head.stream.name);
         Writer writer;
         put_head(writer, head);
-        seal(writer, bytes(binding), 'H', bytes(key.data));
+        seal(writer, bound_prefix, 'H', bytes(key.data));
         put(tx, 0, bytes(key.data), writer, true);
     }
 
@@ -1053,7 +1060,7 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
             if (identity.u8() != 'H') corrupt();
             const auto name = identity.name();
             identity.end();
-            auto body = unseal(bytes(store.binding), 'H', key, value);
+            auto body = unseal(store.bound_prefix, 'H', key, value);
             const auto head = get_head(body, store.scope());
             body.end();
             if (head.stream.name != name || head.next_sequence == 1) corrupt();

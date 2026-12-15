@@ -1232,28 +1232,28 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         const auto cached_output = [&](bool hit) {
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::Output);
             report.cache_hit = hit;
-            for(auto item = current_cache->folds.upper_bound(seek_root); item != current_cache->folds.end(); ++item) {
-                const auto& fold = item->second;
+            // The cache is immutable under the instance lock. Admit exactly
+            // this page before allocating, including independent output copies.
+            const auto first = current_cache->folds.upper_bound(seek_root);
+            auto end = first;
+            std::size_t count = 0;
+            for(; end != current_cache->folds.end() && count < limits.max_items; ++end) {
+                const auto& fold = end->second;
                 const auto charge = sum(fold.root_bytes, sum(fold.state_bytes, fold.content_bytes));
-                if(result.messages.size() >= limits.max_items ||
-                    charge > limits.max_output_bytes - result.output_bytes)
-                    return stop(result.messages.empty() ? (limits.max_items ? ConversationReadStatus::OversizedItem :
-                        ConversationReadStatus::BudgetExhausted) : ConversationReadStatus::Partial);
-                if(result.messages.size() == result.messages.capacity()) {
-                    const auto capacity = std::min({result.messages.capacity() ? 2U * result.messages.capacity() :
-                        std::size_t{1}, limits.max_items, current_cache->folds.size()});
-                    // Reallocation briefly retains both old and new vector storage.
-                    work.scratch(capacity * sizeof(ConversationMessageView));
-                    work.prepare((capacity - result.messages.capacity()) * sizeof(ConversationMessageView));
-                    result.messages.reserve(capacity);
-                }
-                // Cache views stay immutable; every output owns an independent
-                // copy, charged before metadata/identity/content allocations.
-                work.prepare(sum(fold.origin_live_bytes, fold.retained_content_bytes));
-                result.messages.push_back(copy_message_view(fold.view));
+                if(charge > limits.max_output_bytes - result.output_bytes) break;
+                work.prepare(sum(sizeof(ConversationMessageView),
+                    sum(fold.origin_live_bytes, fold.retained_content_bytes)));
                 result.output_bytes += static_cast<std::size_t>(charge);
+                ++count;
+            }
+            result.messages.reserve(count);
+            for(auto item = first; item != end; ++item) {
+                result.messages.push_back(copy_message_view(item->second.view));
                 seek_root = item->first;
             }
+            if(end != current_cache->folds.end())
+                return stop(count ? ConversationReadStatus::Partial : (limits.max_items ?
+                    ConversationReadStatus::OversizedItem : ConversationReadStatus::BudgetExhausted));
             return std::move(result);
         };
         if(use_cache && current_cache) {
