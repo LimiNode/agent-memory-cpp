@@ -347,9 +347,11 @@ void selective_open() {
     std::size_t grants = 0;
     bool deny = false, revoke = false;
     Seq edit = 0;
+    std::optional<KnowledgeUnitEnvelope> parent;
     const auto access = [&](const ScopeId& scope, KnowledgeUnitId unit, Seq rev) {
         ++grants;
-        if(grants == 2 && edit) (void)units.create_or_get_unit(request(edit == 1 ? a : b, edit + 42));
+        if(grants == 2 && edit)
+            parent = units.create_or_get_unit(request(edit == 1 ? a : b, edit + 42));
         return !deny && !(revoke && grants == 2) && scope == a && id == unit && revision == rev;
     };
     const auto load = [&] {
@@ -403,6 +405,40 @@ void selective_open() {
     refuse(load);
     approved = now();
     require(approved.count == 2 && load() == body, "repeated discovery after catch-up");
+
+    // Simulate a restore with an additional source dependency. Re-audit both
+    // records so the rejection cannot be explained by a stale scope fence.
+    auto child = units.find(id).value();
+    require(parent && parent->scope_id == a && parent->id != id, "missing other owner");
+    require(single_original(child), "original not admitted");
+    child.sources.front().text_origin = SourceTextOrigin::DerivedExtraction;
+    require(!single_original(child), "extraction admitted as original");
+    child.sources.front().text_origin = SourceTextOrigin::OriginalText;
+    child.derived_from = parent->id;
+    Table primary(context->connection(), "trial_knowledge_units");
+    primary.insert_or_assign(std::to_string(id.value()),
+                             MdbxKnowledgeUnitStore::encode_envelope_payload(child));
+    refuse(now);
+    auto restored = units.find(id);
+    require(restored && restored->derived_from == parent->id, "missing source dependency");
+    pop.bootstrap(2, {a}, [&] {
+        return restored ? std::exchange(restored, std::nullopt) : std::exchange(parent, std::nullopt);
+    });
+    {
+        auto tx = context->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        approved = pop.current(a, 2, tx, budget);
+        const auto covered = pop.member(approved, a, id, tx, budget);
+        require(approved.count == 2 && covered && covered->derived_from == child.derived_from &&
+                !single_original(*covered),
+                "dependent record disappeared from coverage");
+    }
+    try { (void)load(); }
+    catch(const std::runtime_error& e) {
+        require(std::string(e.what()) == "not a single original" && grants == 1, "wrong refusal");
+        return;
+    }
+    throw std::runtime_error("one grant disclosed a dependent chunk");
 }
 
 void reservation_conflict() {
@@ -846,21 +882,27 @@ int main(int argc, char** argv) try {
         crash_case(argv[1], argv[2]);
         return 0;
     }
-    approval_origin();
-    controls();
-    reservation_conflict();
-    pinned_overlay();
+    const std::string mode = argc == 2 ? argv[1] : "";
+    const bool mapped = mode == "--scale-writemap";
+    const bool scale_requested = mapped || mode == "--scale";
+    const bool all = argc == 1 || scale_requested;
+    require(argc <= 2 && (all || mode == "--core" || mode == "--pressure" || mode == "--source"),
+            "invalid population mode");
+    if(all || mode == "--core") {
+        approval_origin();
+        controls();
+        reservation_conflict();
+        pinned_overlay();
 #ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
-    independent_publication();
+        independent_publication();
 #endif
-    writer_matrix();
-    direct_and_guarded();
-    batch_predecessor();
-    limits_and_backpressure();
-    selective_open();
-    if(argc == 2) {
-        const bool mapped = std::string(argv[1]) == "--scale-writemap";
-        require(mapped || std::string(argv[1]) == "--scale", "invalid population mode");
+        writer_matrix();
+        direct_and_guarded();
+        batch_predecessor();
+    }
+    if(all || mode == "--pressure") limits_and_backpressure();
+    if(all || mode == "--source") selective_open();
+    if(scale_requested) {
         if(mapped) std::cout << "# WRITEMAP, sync_durable\n";
         std::cout << "rows,create_us,audit_us,primary_size,full_size,physical,nodes,batches,"
                      "largest,probes,bytes,scope50,scope95,scope99,member50,member95,member99,"

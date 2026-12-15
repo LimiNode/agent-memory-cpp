@@ -110,14 +110,24 @@ rows and the fence is outside this integrity boundary.
   exact opener's grant callback, even on the same connection. This
   detects accidental crossing, not intentional forgery by the host;
   the external restore barrier is still mandatory.
-  Separate `open_original` takes an operation-
-  stable host grant for (scope, ID, revision) before discovery and after
+  Separate `open_original` takes an operation-stable host grant for
+  (scope, ID, revision) before discovery and after
   authoritative hydration; it re-pins the scope at T1 even if the winning
   unit did not change. Only the matching raw_chunks_original v1 recipe
   and prefix are accepted (64 KiB returned range, 64 MiB verified CAS
   maximum; independently lowerable). This one-source primitive is not a
   guarantee against revocation after the last check or a grant to expose
   scores. The host owns the trusted CAS root. No early candidate K.
+* Membership is deliberately **not** single-source eligibility. After
+  a Raw import, attach a real second unit as `derived_from` to an
+  otherwise unchanged primary. The previous grant still opened the
+  bytes after independent rebuild. Keep both active records in the
+  audited population; refuse that grant before hydration and before
+  scoring in the joined consumer. Only a verified member with one
+  OriginalText source and no parent is supported. A derived extraction
+  also fails; a matching content hash does not convey these facts.
+  The store's M0 decoder separately enforces a revision-bound source,
+  recipe 2 and a valid content digest.
 
 ### Substrate gate and reproduction
 
@@ -161,8 +171,15 @@ Configure C++17 with `AGENT_MEMORY_ENABLE_MDBX`,
 `AGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR` to the exported tree.
 Use the normal SYSTEM provider. Build the three test targets matching
 `agent_memory_mdbx_(population|knowledge_unit_store|resource_frontier_snapshot)_test`;
-CTest with those names and `agent_memory_mdbx_population_reopen`.
-The last test uses separate processes for all four interruption cases;
+Run CTest matching
+`^agent_memory_mdbx_(population_(test|source|pressure|reopen)|knowledge_unit_store_test|resource_frontier_snapshot_test|provider_backup_test)$`
+(also build `agent_memory_mdbx_provider_backup_test`).
+The unsplit standalone test on `e24f52bb` timed out at 420.45 s and
+then passed at 419.92 s without any change on the shared HDD. Separate
+the independent core, journal pressure and source fixtures for CTest;
+serialize these and reopen with the same resource lock, 420 s per test.
+No arguments and both scale modes still run all three fixtures.
+The reopen test uses separate processes for all four interruption cases;
 it is not a power-loss simulation. Run the population executable with
 `--scale` for CSV. Use a fresh writable temporary location with room
 for several GiB. Two scopes (80/20), 257 alternating fresh readers with

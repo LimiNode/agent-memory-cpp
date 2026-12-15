@@ -527,6 +527,11 @@ std::optional<Unit> Population::member(const Stamp& approved, const ScopeId& sco
     return Store::decode_envelope_payload(*payload);
 }
 
+bool single_original(const KnowledgeUnitEnvelope& member) noexcept {
+    return visible(&member) && !member.derived_from && member.sources.size() == 1 &&
+           member.sources.front().text_origin == SourceTextOrigin::OriginalText;
+}
+
 std::string Population::open_original(Stamp approved, ScopeId scope,
         KnowledgeUnitId id, Seq revision, MdbxAuthoritativeArticleHydrationOptions source,
         const std::function<bool(const ScopeId&, KnowledgeUnitId, Seq)>& allowed,
@@ -546,6 +551,7 @@ std::string Population::open_original(Stamp approved, ScopeId scope,
         auto tx = connection->transaction(Mode::READ_ONLY);
         auto u = member(approved, scope, id, tx, budget);
         require(u && u->revision == revision, "unverified candidate");
+        require(single_original(*u), "not a single original");
         request.scope_id = scope;
         request.candidate = {id, revision, ProjectionKind::Original, 0.0F};
         request.source_range = u->sources.front().excerpt;

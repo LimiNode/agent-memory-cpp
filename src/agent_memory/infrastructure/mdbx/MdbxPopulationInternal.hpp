@@ -44,6 +44,10 @@ struct Metrics {
 void changed(Table& proof, const mdbxc::Transaction& tx, Seq predecessor,
              const KnowledgeUnitEnvelope* before, const KnowledgeUnitEnvelope* after);
 
+// Only for verified members. Coverage includes dependent chunks; a single
+// grant cannot authorize them for this profile, even for scoring.
+[[nodiscard]] bool single_original(const KnowledgeUnitEnvelope& member) noexcept;
+
 // Internal Original/Chunk covering index. A successful comparison does not
 // authorize the source, certify an ANN route, or replace root hydration.
 class Population final {

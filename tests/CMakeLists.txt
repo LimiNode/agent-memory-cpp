@@ -895,12 +895,19 @@ if(AGENT_MEMORY_ENABLE_MDBX)
                 PRIVATE AGENT_MEMORY_TEST_COMPACT_DIRECTORY=1)
         endif()
         add_test(NAME agent_memory_mdbx_population_test
-            COMMAND agent_memory_mdbx_population_test)
-        set_tests_properties(agent_memory_mdbx_population_test PROPERTIES TIMEOUT 420)
+            COMMAND agent_memory_mdbx_population_test --core)
+        add_test(NAME agent_memory_mdbx_population_pressure
+            COMMAND agent_memory_mdbx_population_test --pressure)
+        add_test(NAME agent_memory_mdbx_population_source
+            COMMAND agent_memory_mdbx_population_test --source)
         add_test(NAME agent_memory_mdbx_population_reopen
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_population_reopen.py
                 $<TARGET_FILE:agent_memory_mdbx_population_test>)
+        set_tests_properties(
+            agent_memory_mdbx_population_test agent_memory_mdbx_population_pressure
+            agent_memory_mdbx_population_source agent_memory_mdbx_population_reopen
+            PROPERTIES TIMEOUT 420 RESOURCE_LOCK mdbx_population_scratch)
     endif()
 
     add_executable(agent_memory_mdbx_provider_backup_test

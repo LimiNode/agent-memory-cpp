@@ -199,6 +199,7 @@ void check(const Path& data, const Path& workspace) {
             if(!grant(scope, u.id, u.revision)) continue;
             const auto found = pop.member(approved, scope, u.id, tx, budget);
             require(found && binding(*found) == binding(u), "stale document");
+            require(population::single_original(*found), "unsupported source profile");
             slots.push_back(i);
         }
         const auto rows = good.read(tx, seal, 0, slots, budget, work);
