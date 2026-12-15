@@ -251,7 +251,21 @@ g++ -std=c++17 -O3 -DNDEBUG -DNOMINMAX -DAGENT_MEMORY_HAS_MDBX=1 -DAGENT_MEMORY_
 covered.exe INPUT FRESH_DIRECTORY
 ```
 
+Use a **fresh** CMake build directory and the actual archive from its
+population test link command. For MinGW the path here is
+`BUILD/lib/libagent_memory.a`. Do not substitute a similarly named file
+from an older build tree. During local integration an older static archive
+in the build root plus new private stamp headers produced an invalid
+binary (access violation). Rebuilding against the CMake-selected library
+passed. The private headers are not cross-version ABI.
+
 MSVC: use the same defines, `/std:c++17 /EHsc /O2 /MD /Zc:__cplusplus`,
 `BUILD/lib/agent_memory.lib`, matching `mdbx.lib`, `ntdll.lib`, `user32.lib`,
 `advapi32.lib` and `shell32.lib`. Run each compiler in a different directory.
 No other preflight library is linked.
+
+The local joint source tree for #843 `49d62147` plus #844 `7b1310e6`
+was `781981eda9cb985db9d9490404aa89bb8643d68b`. Six focused tests
+passed on each of MinGW 15.2 and MSVC 19.44 Release, including both
+process-reopen suites. Both standalone consumers passed on this tree.
+This is not approval of either upstream dependency.
