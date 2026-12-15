@@ -1440,6 +1440,8 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_recovery_artifact_holds_test
         COMMAND agent_memory_mdbx_recovery_artifact_holds_test
     )
+    add_test(NAME agent_memory_mdbx_recovery_artifact_holds_exact_size_test
+        COMMAND agent_memory_mdbx_recovery_artifact_holds_test exact-size)
     add_executable(agent_memory_mdbx_recovery_storage_cohabitation_test
         infrastructure/mdbx/mdbx_recovery_storage_cohabitation_test.cpp)
     target_link_libraries(agent_memory_mdbx_recovery_storage_cohabitation_test

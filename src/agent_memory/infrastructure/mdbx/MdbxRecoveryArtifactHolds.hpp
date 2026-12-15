@@ -106,7 +106,9 @@ public:
         const SourceRevisionId& source_revision_id,
         const BlobDigest& digest,
         std::uint64_t size_bytes);
-    /// Verifies the exact catalog bytes, then atomically finalizes the publication and hold.
+    /// Verifies the exact catalog size and digest without materializing the body,
+    /// then atomically finalizes the publication and hold. Zero verification
+    /// budget can verify only a physically present, digest-verified empty body.
     [[nodiscard]] RecoveryArtifactHoldResult finalize(
         const RecoveryArtifactHoldRef& ref,
         std::uint64_t verification_budget_bytes);
