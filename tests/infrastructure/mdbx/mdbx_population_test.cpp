@@ -566,8 +566,8 @@ double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
 }
 
-KnowledgeUnitEnvelope indexed(Seq i) {
-    auto input = request(i % 5 == 0 ? b : a, i);
+KnowledgeUnitEnvelope indexed(Seq i, const ScopeId& scope) {
+    auto input = request(scope, i);
     KnowledgeUnitEnvelope unit;
     unit.id = KnowledgeUnitId{i};
     unit.scope_id = input.scope_id;
@@ -581,6 +581,81 @@ KnowledgeUnitEnvelope indexed(Seq i) {
     unit.priority_weight = input.priority_weight;
     unit.revision = 1;
     return unit;
+}
+
+void limits_and_backpressure() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    pop.bootstrap(1, {a, b}, [] { return std::optional<KnowledgeUnitEnvelope>{}; });
+    const auto now = [&](const ScopeId& scope, Seq incarnation = 1) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({256, 256, 3, 234, 3});
+        auto cut = pop.current(scope, incarnation, tx, budget);
+        require(budget.usage().probes == 3 && budget.usage().bytes == 234, "descriptor work");
+        return cut;
+    };
+    require(!now(a).count, "initial population");
+    for(bool short_bytes : {false, true}) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({256, 256, 3, short_bytes ? 233U : 234U, short_bytes ? 3U : 2U});
+        refuse([&] { (void)pop.current(a, 1, tx, budget); });
+    }
+    for(Seq bad : {0, 129}) {
+        refuse([&] { (void)pop.advance(a, 1, bad); });
+        refuse([&] { (void)pop.compact(a, 1, bad); });
+    }
+    // Fill the journal through the real owning batches. A caught-up
+    // overlay alone does not release journal space; compaction does.
+    for(Seq first = 1; first <= 4096; first += 128) {
+        std::vector<KnowledgeUnitCreateRequest> batch;
+        for(Seq i = 0; i != 128; ++i) batch.push_back(request(a, first+i));
+        const auto created = units.create_or_get_units(std::move(batch));
+        require(created.size() == 128 && created.front().id.value() == first, "primary batch");
+    }
+    refuse([&] { (void)now(a); });
+    for(int batch = 0; batch != 32; ++batch)
+        require(pop.advance(a, 1, 128) == 128, "full delta batch");
+    const auto full = now(a);
+    require(full.sequence == 4096 && full.count == 4096 && !now(b).count, "at capacity");
+    require(pop.compact(a, 1, 1) == 1, "failed to release journal slot");
+    require(units.create_or_get_unit(request(a, 4097)).id.value() == 4097, "slot create");
+    require(pop.advance(a, 1, 1) == 1 && now(a).sequence == 4097, "slot unavailable");
+    const auto persisted = units.create_or_get_units({request(a, 4098), request(b, 4099)});
+    require(persisted.size() == 2 && units.find(persisted[0].id) && units.find(persisted[1].id),
+            "coverage pressure blocked canonical publication");
+    refuse([&] { (void)now(a); });
+    refuse([&] { (void)now(b); });
+    refuse([&] { (void)pop.advance(a, 1, 1); });
+    refuse([&] { (void)pop.compact(a, 1, 128); });
+    Seq next = 0;
+    pop.bootstrap(2, {a, b}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(++next > 4099) return std::nullopt;
+        return indexed(next, next == 4099 ? b : a);
+    });
+    require(now(a, 2).count == 4098 && now(b, 2).count == 1, "recovery census");
+    refuse([&] { (void)now(a); });
+
+    // The covering index is optional. Its row budget must not become
+    // a new canonical write limit, including in the middle of a batch.
+    auto large = request(a, 4101);
+    large.display_text.assign(65536, 'x');
+    const auto more = units.create_or_get_units({request(b, 4100), large, request(a, 4102)});
+    require(more.size() == 3 && units.find(more[1].id).value().display_text == large.display_text &&
+            units.find(more.back().id), "optional row limit restricted canonical publication");
+    refuse([&] { (void)now(a, 2); });
+    refuse([&] { (void)now(b, 2); });
+    refuse([&] { (void)pop.advance(b, 2, 1); });
+    refuse([&] { pop.bootstrap(3, {a, b}, [] { return std::optional<KnowledgeUnitEnvelope>{}; }); });
+    require(units.erase(more[1].id), "oversize canonical erase");
+    next = 0;
+    pop.bootstrap(4, {a, b}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(++next == 4101) ++next;
+        if(next > 4102) return std::nullopt;
+        return indexed(next, next == 4099 || next == 4100 ? b : a);
+    });
+    require(now(a, 4).count == 4099 && now(b, 4).count == 2, "oversize recovery");
 }
 
 void scale(Seq n) {
@@ -602,7 +677,8 @@ void scale(Seq n) {
     const auto audit = Clock::now();
     const auto m = pop.bootstrap(1, {a, b}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
         if(i == n) return std::nullopt;
-        return indexed(++i);
+        ++i;
+        return indexed(i, i % 5 == 0 ? b : a);
     });
     require(m.indexed == n && m.largest_batch_bytes <= 524288, "bootstrap bounds");
     const auto audited = elapsed(audit);
@@ -673,6 +749,7 @@ int main(int argc, char** argv) try {
 #endif
     writer_matrix();
     batch_predecessor();
+    limits_and_backpressure();
     selective_open();
     if(argc == 2 && std::string(argv[1]) == "--scale") {
         std::cout << "rows,create_us,audit_us,primary_size,full_size,physical,nodes,batches,"

@@ -166,10 +166,6 @@ Digest leaf(const std::string& base, const Unit& unit, View payload) {
     return h.finish();
 }
 
-Digest membership(const std::string& base, const Unit* u) {
-    return visible(u) ? leaf(base, *u, Store::encode_envelope_payload(*u)) : blank;
-}
-
 std::string location(const std::string& base, Seq level, Seq group) {
     return base + static_cast<char>(level) + number(group);
 }
@@ -236,17 +232,26 @@ void changed(Table& t, const Tx& tx, Seq predecessor, const Unit* before, const 
         require(before->id == after->id && before->scope_id == after->scope_id, "scope migration");
     const auto base = domain(incarnation, scope_id(u.scope_id));
     if(get(t, tx, "C" + base, budget)) {
-        const auto old_hash = membership(base, before);
-        const auto new_hash = membership(base, after);
+        const auto previous = visible(before) ? Store::encode_envelope_payload(*before) : std::string{};
+        const auto row = visible(after) ? Store::encode_envelope_payload(*after) : std::string{};
+        // A valid canonical row can exceed the optional coverage profile.
+        // Invalidate before any derived writes; never truncate, silently
+        // skip a member, or turn the profile into canonical backpressure.
+        if(previous.size() > row_limit || row.size() > row_limit) {
+            t.insert_or_assign(fence, number(incarnation), tx);
+            return;
+        }
+        const auto old_hash = visible(before) ? leaf(base, *before, previous) : blank;
+        const auto new_hash = visible(after) ? leaf(base, *after, row) : blank;
         if(old_hash != new_hash) {
             auto r = root(t, tx, "C" + base, budget);
             const auto idx = root(t, tx, "I" + base, budget);
-            if(r.sequence < idx.compacted || r.sequence - idx.compacted >= max_lag) {
+            if(r.sequence < idx.compacted || r.sequence - idx.compacted >= max_lag ||
+               (old_hash == blank && r.count == domain_limit)) {
                 t.insert_or_assign(fence, number(incarnation), tx);
                 return;
             }
             revise(t, tx, base, 'c', r, u.id.value(), old_hash, new_hash, budget);
-            const auto row = visible(after) ? Store::encode_envelope_payload(*after) : std::string{};
             const auto event = number(u.id.value()) + bytes(old_hash) + bytes(new_hash) +
                                bytes(r.hash) + row;
             require(t.insert("J" + base + number(r.sequence), event, tx), "journal collision");

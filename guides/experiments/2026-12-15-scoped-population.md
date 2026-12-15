@@ -93,6 +93,11 @@ rows and the fence is outside this integrity boundary.
   suppress B, not just missing D. Compaction folds up to 128 events at
   once under MDBX MVCC. Unfolded events are limited to 4096 per scope;
   exceeding that disables coverage rather than concealing a missing update.
+  A valid primary row larger than the optional 64 KiB limit, or an
+  insertion beyond the covered scope capacity, also invalidates the
+  global proof in the same commit instead of blocking the primary batch.
+  Storage errors and broken invariants still abort. A cooperating writer
+  cannot repair the invalidation by publishing an unrelated change.
   A partial replay cannot certify current absence or a complete ranking.
 * `current` is one read guard, environment stat and three bounded KV
   lookups. A selected member also verifies the index path, overlay/base
@@ -157,6 +162,19 @@ catch-ups followed by one compaction. Timings are microseconds and file
 sizes are extents, not a byte charge for the selected rows.
 
 ### Combined negative control
+
+The standalone backpressure test creates 4,096 real rows, catches up in
+32 batches, frees one event, fills that slot and overflows the log across
+two scopes. Verify both primary inserts survive, no reads can resume
+through catch-up, and rebuild under a new incarnation. Then inject an
+oversized primary **between** valid rows. Before correction this rejected
+the whole canonical batch with `unsupported discovery input`. Require
+the complete batch to persist, both scopes to become unavailable, and
+an independent census after deleting the unsupported record. The empty
+and full populations both require exactly three probes and 234 bytes;
+the one-byte and one-probe short budgets must fail.
+
+### Directory coexistence
 
 With the private directory of [#844](https://github.com/LimiNode/agent-memory-cpp/pull/844)
 at `7b1310e6967f9c3b4b8d5f576108392acb6c2b30` also present, enable
