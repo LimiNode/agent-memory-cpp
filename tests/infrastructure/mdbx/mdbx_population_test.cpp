@@ -618,6 +618,67 @@ KnowledgeUnitEnvelope indexed(Seq i, const ScopeId& scope) {
     return unit;
 }
 
+void direct_and_guarded() {
+    Scratch disk;
+    const auto ctx = MdbxStorageContext::open(disk.path());
+    auto config = options(ctx);
+    config.publication_token_guard_table_name = "trial_guards";
+    const MdbxKnowledgeUnitPublicationGuard guard{"trial_guards", "resource:manual", "current"};
+    Table tokens(ctx->connection(), guard.table_name);
+    tokens.insert_or_assign(guard.key, guard.expected_token);
+    MdbxKnowledgeUnitStore units(config);
+    Population pop(ctx, "trial");
+    pop.bootstrap(1, {a, b}, [] { return std::optional<KnowledgeUnitEnvelope>{}; });
+    const auto now = [&](const ScopeId& scope) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.current(scope, 1, tx, budget);
+    };
+    const auto read = [&](const Stamp& approved, KnowledgeUnitId id) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.member(approved, a, id, tx, budget);
+    };
+    auto stale = guard;
+    stale.expected_token = "old";
+    refuse([&] { (void)units.create_or_get_unit_guarded(request(a, 1), stale); });
+    refuse([&] { (void)units.create_or_get_units_guarded({request(b, 2), request(a, 3)}, stale); });
+    require(!units.find(KnowledgeUnitId{1}) && !now(a).sequence && !now(b).sequence,
+            "stale guard committed data or events");
+    const auto first = indexed(17, a);
+    units.upsert(first);
+    refuse([&] { (void)now(a); });
+    require(pop.advance(a, 1, 1) == 1, "missing explicit upsert");
+    const auto initial = now(a);
+    require(initial.count == 1 && read(initial, first.id), "missing initial member");
+    const auto same = units.create_or_get_unit_guarded(request(a, 17), guard);
+    require(same.id == first.id && now(a).sequence == 1, "guarded replay advanced");
+    require(units.erase(first.id), "missing explicit delete");
+    refuse([&] { units.upsert(first); });
+    const auto fresh = units.create_or_get_unit_guarded(request(a, 17), guard);
+    require(fresh.id != first.id && fresh.content_hash == first.content_hash, "reused physical ID");
+    require(pop.advance(a, 1, 2) == 2, "lost re-addition");
+    const auto replacement = now(a);
+    require(replacement.count == 1 && replacement.sequence == 3 && replacement.root != initial.root &&
+            !read(replacement, first.id) && read(replacement, fresh.id), "same-content substitution");
+    refuse([&] { (void)read(initial, first.id); });
+    const auto more = units.create_or_get_units_guarded({request(b, 23), request(a, 25)}, guard);
+    require(more.size() == 2 && pop.advance(a, 1, 1) == 1 && now(a).count == 2,
+            "guarded batch did not publish");
+    refuse([&] { (void)now(b); });
+    require(pop.advance(b, 1, 1) == 1 && now(b).count == 1, "other scope missing");
+    // Metadata changes also affect the payload commitment without
+    // necessarily advancing the retrieval-visible unit revision.
+    KnowledgeUnitMutablePatch patch;
+    patch.observed_at_ms = 9;
+    const auto old = now(a);
+    const auto changed = units.update_mutable_fields(fresh.id, patch);
+    require(changed.revision == fresh.revision && pop.advance(a, 1, 1) == 1, "metadata event");
+    refuse([&] { (void)read(old, fresh.id); });
+    require(pop.compact(a, 1, 5) == 5 && read(now(a), fresh.id).value().observed_at_ms == 9 &&
+            !read(now(a), first.id), "compaction lost same-revision replacement");
+}
+
 void limits_and_backpressure() {
     Scratch disk;
     auto ctx = MdbxStorageContext::open(disk.path());
@@ -793,6 +854,7 @@ int main(int argc, char** argv) try {
     independent_publication();
 #endif
     writer_matrix();
+    direct_and_guarded();
     batch_predecessor();
     limits_and_backpressure();
     selective_open();
