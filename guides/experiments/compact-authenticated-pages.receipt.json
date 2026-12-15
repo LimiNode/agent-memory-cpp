@@ -272,5 +272,32 @@
       "smoke-g64/measurements.csv": "4189f9356703e732b787df49004eacf4d67df8b190bc0f737ca37ba75707d30d",
       "smoke-g8/measurements.csv": "7424c87693e87f8e4ca88d67b20ad0aa428cffbf1d30cdce4e8689928c20933c"
     }
+  },
+  "reopen": {
+    "commit": "cdd6071591fc8852391d2b783a6ba34c14fe599f",
+    "workspace": ".artifacts/agent-memory-workspaces/2026-12-15-compact-reopen-v1",
+    "status": "PASS_FIXTURE_ONLY",
+    "shas": {
+      "tools/compact-generation-probe/main.cpp": "cbfb64cdd92712b1e9843766994d5d0d2f727f313159e26bf00b45cef0ad595c",
+      "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+      "tools/compact-generation-probe/test_recovery.py": "94059050f992e9d103c5e28e06913a4a38e972f422abece5cd0a18c24c76bfda",
+      "tools/compact-generation-probe/test_audit.py": "db7dca867d5089b4e41773929276beb5474bacd8bce991f8cd15d5fd37e73ab4",
+      "tools/compact-generation-probe/audit.py": "e22d0332b6892fb1d98bc76b34dee0478b4d57709b6365f8e10e40b89171a8a6"
+    },
+    "exes": {
+      "s-compact-directory/compact_generation_probe.exe": "0d677d0d82c33dfdff91fa8b085e34d24022a758a422d120da635e641282f13b",
+      "s-compact-directory-msvc/Release/compact_generation_probe.exe": "b940fc36c9373029721668f92c5e916e8cbf0fd45121915410294a1b8a8484f6",
+      "s-compact-directory-msvc/Debug/compact_generation_probe.exe": "7a133f84711788ad1bf816eea91c3958d644019fb4cb26950c2f79ebe97637b2"
+    },
+    "tests": "MinGW Release, MSVC Debug and Release: 2/2 CTests each, including 10 process cuts and their wrong recovery controls. Reuse an owner address and DBI stamp across different stores and a reopen; stale certification and edit fences must fail before puts. Re-certification must succeed.",
+    "comparison": "Repeat packing.commands in this workspace: smoke with G=1,2,4,8,64; 1m with G=2. MinGW Release. All 2280 rows match packing.measurement excluding ms, writer_ms and file_bytes; all selectors and ordinal traces match byte-for-byte. 15 smoke auditor refusals per G. This does not update the original timings.",
+    "reports_sha256": {
+      "smoke-g1/measurements.csv": "4c1eac0279c5893aa227fceb0ba375d34d08dcf6f025d36a09c0d37f857cdcca",
+      "smoke-g2/measurements.csv": "457f04a95dab012132884689e7fef426b67a40b7bdad3cfdf74d8d5c1949686b",
+      "smoke-g4/measurements.csv": "9c3e339fb753bc07d72fa088aa99bd8cfb38450526d300d41f6cdf911d9b6479",
+      "smoke-g8/measurements.csv": "afce14d9d9ed89b764804dce6a91537c0191ad1c8e13174c485a23c5caca89c3",
+      "smoke-g64/measurements.csv": "818424f0a660181be05332332a07d88cb575a85a2d7b06aa38d327550e855a87",
+      "1m-g2/measurements.csv": "7c94cb9834bcd13a522c13697a8ecf6ce770a6872e79d204432bc2ffe64014a6"
+    }
   }
 }

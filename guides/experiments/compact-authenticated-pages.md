@@ -318,3 +318,26 @@ the same stratum. After extending process cuts, all smoke configurations
 and the 1M runs with G=1,2 were repeated. All 2,660 repeated rows match
 outside timing and file length. In both sizes the 190 control rows for
 8/1 match v5 on that basis; trace and selector bytes match exactly.
+
+### Reopening and certification (2026-12-15)
+
+A saved pointer to an environment and its DBI modification stamp were
+insufficient. Two stores staged with different profiles at the **same**
+owner address and stamp accepted the first certificate on the second
+store. An edit also accepted its prior fence on an unchanged reopen.
+Both counterexamples ran in rollback-only writers on the earlier probe.
+
+Only a dedicated read transaction now issues a certificate. Both the
+certificate and the edit fence refer weakly to one live environment
+opening. A closed opening cannot be reused or kept alive by them.
+The selector and modification checks still apply. The test reuses the
+same owner storage, checks the stamps, rejects stale approvals and
+edits before writing, and re-certifies the original stage. An aborted
+activation yields no edit fence. This is not a transaction activation
+identifier or permission to resume edits after restart.
+
+The [receipt](compact-authenticated-pages.receipt.json) separates this
+replay from the original timings. All five smoke groups and the 1M paired
+group matched 2,280 logical rows and all ordinal files and selectors.
+MinGW Release and MSVC Debug/Release passed both CTests; the MDBX
+benchmark CI step runs the short controls, not the million-row experiment.
