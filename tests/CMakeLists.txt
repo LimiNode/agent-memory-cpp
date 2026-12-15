@@ -30,6 +30,8 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
+    "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -141,6 +143,11 @@ add_executable(agent_memory_durable_record_store_test storage/durable_record_sto
 target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memory::agent_memory Threads::Threads)
 add_test(NAME agent_memory_durable_record_store_test COMMAND agent_memory_durable_record_store_test)
 set_tests_properties(agent_memory_durable_record_store_test PROPERTIES TIMEOUT 30)
+
+add_executable(agent_memory_exact_source_publication_fixture storage/exact_source_publication_fixture.cpp)
+target_link_libraries(agent_memory_exact_source_publication_fixture PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_exact_source_publication_fixture COMMAND agent_memory_exact_source_publication_fixture)
+set_tests_properties(agent_memory_exact_source_publication_fixture PROPERTIES TIMEOUT 30)
 
 add_executable(agent_memory_conversation_store_revision_test storage/conversation_store_revision_test.cpp)
 target_link_libraries(agent_memory_conversation_store_revision_test PRIVATE agent_memory::agent_memory)
@@ -874,6 +881,33 @@ target_compile_definitions(agent_memory_feature_flags_test
 add_test(NAME agent_memory_feature_flags_test COMMAND agent_memory_feature_flags_test)
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(agent_memory_mdbx_provider_backup_test
+        infrastructure/mdbx/mdbx_provider_backup_test.cpp)
+    target_compile_features(agent_memory_mdbx_provider_backup_test PRIVATE cxx_std_17)
+    if(MSVC)
+        # This provider-only test does not inherit agent_memory's public MSVC settings.
+        target_compile_options(agent_memory_mdbx_provider_backup_test PRIVATE /Zc:__cplusplus)
+        target_compile_definitions(agent_memory_mdbx_provider_backup_test PRIVATE NOMINMAX)
+    endif()
+    target_link_libraries(agent_memory_mdbx_provider_backup_test
+        PRIVATE ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_provider_backup_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_mdbx_provider_backup.py
+            $<TARGET_FILE:agent_memory_mdbx_provider_backup_test>)
+    set_tests_properties(agent_memory_mdbx_provider_backup_test PROPERTIES TIMEOUT 60)
+
+    add_executable(agent_memory_mdbx_durable_record_store_test
+        infrastructure/mdbx/mdbx_durable_record_store_test.cpp)
+    target_link_libraries(agent_memory_mdbx_durable_record_store_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_durable_record_store_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_mdbx_durable_record_store.py
+            $<TARGET_FILE:agent_memory_mdbx_durable_record_store_test>)
+    set_tests_properties(agent_memory_mdbx_durable_record_store_test PROPERTIES TIMEOUT 120)
+
     add_executable(agent_memory_conversation_current_cache_test
         infrastructure/mdbx/current_cache_test.cpp)
     target_link_libraries(agent_memory_conversation_current_cache_test
@@ -1294,6 +1328,32 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         NAME agent_memory_mdbx_projection_store_test
         COMMAND agent_memory_mdbx_projection_store_test
     )
+
+    add_executable(agent_memory_mdbx_conversation_episode_memory_test
+        infrastructure/mdbx/mdbx_conversation_episode_memory_test.cpp)
+    target_link_libraries(agent_memory_mdbx_conversation_episode_memory_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_conversation_episode_memory_test
+        COMMAND agent_memory_mdbx_conversation_episode_memory_test)
+    set_tests_properties(agent_memory_mdbx_conversation_episode_memory_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_episode_destination_copy_test
+        infrastructure/mdbx/episode_destination_copy_test.cpp)
+    target_link_libraries(agent_memory_episode_destination_copy_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    if(MINGW)
+        # Ensure std::string allocation calls reach the executable's replacement new.
+        target_link_options(agent_memory_episode_destination_copy_test PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    add_test(NAME agent_memory_episode_destination_copy_test COMMAND agent_memory_episode_destination_copy_test)
+    set_tests_properties(agent_memory_episode_destination_copy_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_episode_host_serialization_test
+        infrastructure/mdbx/episode_host_serialization_test.cpp)
+    target_link_libraries(agent_memory_episode_host_serialization_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_episode_host_serialization_test COMMAND agent_memory_episode_host_serialization_test)
+    set_tests_properties(agent_memory_episode_host_serialization_test PROPERTIES TIMEOUT 60)
 
     add_executable(agent_memory_mdbx_derived_publication_store_test
         infrastructure/mdbx/mdbx_derived_publication_store_test.cpp
