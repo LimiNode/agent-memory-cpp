@@ -2643,6 +2643,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
+        PATTERN "ModernR4RouteInternal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
