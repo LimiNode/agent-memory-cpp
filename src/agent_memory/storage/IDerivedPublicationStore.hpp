@@ -6,7 +6,9 @@
 /// \brief Backend-neutral contract for atomic, storage-only derived publication.
 
 #include <agent_memory/domain/SearchProjection.hpp>
+#include <agent_memory/domain/ByteView.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -25,6 +27,19 @@ namespace agent_memory {
         std::string source_digest;
     };
 
+    /// Opaque wire binding authored by a versioned, typed source adapter.
+    /// The storage layer compares it exactly; it does not resolve or authorize it.
+    struct DerivedDirectInput final {
+        std::string source_profile;
+        ByteBuffer binding;
+        std::array<std::uint8_t, 32> evidence_sha256{};
+    };
+
+    struct DerivedDirectEvidence final {
+        std::string recipe_id;
+        std::vector<DerivedDirectInput> ordered_inputs;
+    };
+
     /// \brief Input and output state committed as one derived publication.
     struct DerivedPublicationRequest final {
         ScopeId scope_id;
@@ -37,6 +52,8 @@ namespace agent_memory {
         std::vector<DerivedPublicationInput> inputs;
         std::uint64_t generation = 0;
         std::string dependency_frontier;
+        /// Explicit storage-only extension. Cannot be combined with unit inputs.
+        std::optional<DerivedDirectEvidence> direct_evidence;
     };
 
     /// \brief Durable state of one publication read.
