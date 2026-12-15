@@ -1,0 +1,117 @@
+"""Receipt controls, independent of the availability of the DE-1M artifacts."""
+import tempfile
+from pathlib import Path
+import unittest
+
+from check import audit, parse
+from inverse import check_cost, compare, leaders, proof_cost
+
+
+class Receipt(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.file = Path(temp.name) / "rows.csv"
+        self.header = ["# staged,split,100,10,524288", "# active,split,30,1,300000000"]
+        keys = [(q, k, cache, 0, rep) for rep in (0, 1) for q in range(32, 48)
+                for k in (128, 64, 256, 0) for cache in (0, 1)]
+        keys += [(q, 128, 0, 0, 2) for q in range(32, 48)]
+        keys += [(q, 0, 0, 1, 0) for q in range(32, 35)]
+        self.rows = []
+        entries = 0
+        for key in keys:
+            _, k, cache, dense, sample = key
+            pins = 32 if dense else 5128 if sample == 2 else 2
+            hits = entries if cache else 0
+            if cache:
+                entries = 200
+            reads = 714300 if dense else 5000 + (k or 5000) + 200 - hits
+            size = 200000000 if dense else 2000000 - 288*hits
+            mapped = size + 52*reads + 124*pins
+            self.rows.append(["split", *key, 1, 8, 10, size, mapped, reads,
+                              hits, entries, entries*288, *range(10)])
+
+    def save(self, rows, header=None):
+        data = (self.header if header is None else header) + [",".join(map(str, row)) for row in rows]
+        self.file.write_text("\n".join(data), encoding="ascii")
+        return {"split": self.file}
+
+    def test_population(self):
+        info = audit(self.save(self.rows))["split"]
+        self.assertEqual(info["measurements"], 275)
+        self.assertGreater(info["groups"]["priming128"]["reads"]["maximum"],
+                           info["groups"]["warm128"]["reads"]["maximum"])
+        for incomplete in (self.rows[:-1], self.rows[:256]+self.rows[-3:], self.rows+self.rows[:1]):
+            with self.assertRaises(ValueError):
+                audit(self.save(incomplete))
+        for bad in ([], self.header[:1], self.header[::-1], self.header + self.header,
+                    ["# active"], [""]):
+            with self.assertRaises(ValueError):
+                audit(self.save(self.rows, bad))
+
+    def test_schedule(self):
+        for index in (2, 128, 256, 272):
+            rows = self.rows.copy()
+            rows[index], rows[index+1] = rows[index+1], rows[index]
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "reordered"):
+                audit(self.save(rows))
+
+    def test_change(self):
+        for pos, value in [(0, "tq1-split"), (1, 50), (6, "nan"), (8, "inf"), (9, 1),
+                           (10, 200), (11, 0), (12, 1), (13, 30), (15, 1), (16, 1000000)]:
+            row = self.rows[0].copy()
+            row[pos] = value
+            with self.subTest(pos=pos), self.assertRaises(ValueError):
+                audit(self.save([row]+self.rows[1:]))
+        self.rows[0][-2:] = [9, 8]
+        with self.assertRaisesRegex(ValueError, "results change"):
+            audit(self.save(self.rows))
+        with self.assertRaisesRegex(ValueError, "mixed scorers"):
+            audit({"tq1-split": self.file, "split": self.file})
+
+    def test_fictitious_reuse(self):
+        for line, col, change in [(1, 14, -36), (2, 13, -1), (3, 12, -1), (129, 12, -1),
+                                  (129, 10, -1), (256, 10, -124), (-1, 10, -124)]:
+            with self.subTest(line=line, col=col), self.assertRaises(ValueError):
+                rows = [r.copy() for r in self.rows]
+                rows[line][col] += change
+                audit(self.save(rows))
+        with self.assertRaisesRegex(ValueError, "paired proof reuse"):
+            rows = [r.copy() for r in self.rows]
+            for row in rows:
+                if row[3]:
+                    row[9:12] = self.rows[0][9:12]
+                row[12:15] = [0, 0, 0]
+            audit(self.save(rows))
+
+    def test_consistent_wrong_order(self):
+        import numpy as np
+        for row in self.rows:
+            row[15:17] = [1, 0]
+        audit(self.save(self.rows))
+        rows, _ = parse(self.file, "split")
+        ref = leaders(np.arange(11)[::-1], np.ones(11))
+        with self.assertRaisesRegex(ValueError, "split q32"):
+            compare(rows, {(32, 128, 0): ref}, "split")
+
+    def test_independent_proof(self):
+        import numpy as np
+        # Two sibling ordinals have one shared leaf. Repeat with
+        # point reads, then batch against the warm directory.
+        pair = np.array([999998, 999999])
+        cold = proof_cost(pair, 96, 2, None)
+        self.assertEqual(proof_cost(pair, 96, 2, None, True)[:2],
+                         (2*cold[0], 2*cold[1]))
+        cache = {}
+        self.assertEqual(proof_cost(pair, 96, 2, cache)[:2], cold[:2])
+        self.assertEqual(proof_cost(pair, 96, 2, cache), (1, 192, cold[0]-1, 0, 0))
+        # A fabricated but internally balanced row ledger passes the
+        # cheap checks. Its physical addresses cannot incur those charges.
+        audit(self.save(self.rows))
+        rows, _ = parse(self.file, "split")
+        with self.assertRaisesRegex(ValueError, "proof trace differs"):
+            check_cost(rows, "split", None, {(32, 0): np.arange(5000), (32, 128): np.arange(128)})
+
+
+if __name__ == "__main__":
+    unittest.main()

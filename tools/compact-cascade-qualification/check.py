@@ -16,11 +16,13 @@ def require(condition, message):
 def parse(file, expected):
     data = {}
     meta = {}
-    for fields in csv.reader(file.read_text().splitlines()):
+    raw = file.read_bytes()
+    for fields in csv.reader(raw.decode("ascii").splitlines()):
+        require(fields, "empty record")
         kind = fields[0]
         if kind.startswith("# "):
-            require(kind in ("# staged", "# active") and kind not in meta and
-                    fields[1] == expected and len(fields) == 5, "header")
+            require(not data and len(meta) < 2 and kind == ("# staged", "# active")[len(meta)] and
+                    len(fields) == 5 and fields[1] == expected, "header")
             meta[kind] = [float(v) for v in fields[2:]]
             continue
         require(kind == expected and len(fields) == 25, "layout/width")
@@ -29,17 +31,30 @@ def parse(file, expected):
         setup, storage, elapsed = map(float, fields[6:9])
         values, mapped, reads, hits, entries, cached_bytes = map(int, fields[9:15])
         require(0 < setup < elapsed and 0 < storage < elapsed and math.isfinite(elapsed), "timings")
-        require(0 < values <= mapped and 0 < reads and 0 <= hits and 0 <= entries and
-                0 <= cached_bytes <= 96 * 1024**2 and (key[2] or not hits), "proof accounting")
+        n = 1_000_000 if key[3] else 5000
+        side = 64 if expected.startswith("tq1-") else 36
+        minimum = n*96 + (key[1] or n)*side
+        # Each read charges a 52-byte block key. A 124-byte selector
+        # probe is repeated once per layer, point call or 65,536 chunk.
+        pins = 32 if key[3] else 5128 if key[4] == 2 else 2
+        require(minimum <= values <= mapped <= 512 * 1024**2 and 0 < reads <= 2_000_000 and
+                mapped == values + 52 * reads + 124 * pins and
+                0 <= hits <= entries and 36 * entries <= cached_bytes <= 288 * entries and
+                cached_bytes <= 96 * 1024**2 and cached_bytes % 36 == 0 and
+                (not hits or key[2]),
+                "proof accounting")
         ordinals = tuple(map(int, fields[15:]))
         require(len(set(ordinals)) == 10 and min(ordinals) >= 0 and max(ordinals) < 10**6,
                 "top ten")
         data[key] = (ordinals, dict(setup_ms=setup, storage_ms=storage, total_ms=elapsed,
                                     value_bytes=values, mapped_bytes=mapped, reads=reads,
-                                    hits=hits, cache_payload=cached_bytes))
+                                    hits=hits, entries=entries, cache_payload=cached_bytes))
+    require(len(meta) == 2, "missing header")
     staged, active = meta["# staged"], meta["# active"]
-    require(staged[1] > 1 and 0 < staged[2] <= 524288 and all(v > 0 for v in active), "limits")
-    return data, dict(sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
+    require(all(math.isfinite(x) and x > 0 for x in staged + active) and
+            staged[1].is_integer() and staged[1] > 1 and staged[2].is_integer() and
+            staged[2] <= 524288 and active[2].is_integer() and active[0] >= active[1], "limits")
+    return data, dict(sha256=hashlib.sha256(raw).hexdigest(),
                       stage_ms=staged[0], batches=staged[1], max_batch=staged[2],
                       certify_and_activate_ms=active[0], activate_ms=active[1], file_bytes=active[2])
 
@@ -51,21 +66,42 @@ def summary(rows):
 
 
 def audit(inputs):
+    require(inputs and len({name.startswith("tq1-") for name in inputs}) == 1, "mixed scorers")
     output, references = {}, {}
     for layout, file in inputs.items():
         data, info = parse(file, layout)
-        cube = {(q, top, cache, 0, sample) for q in range(32, 48)
-                for top in (0, 64, 128, 256) for cache in (0, 1) for sample in (0, 1)}
-        points = {(q, 128, 0, 0, 2) for q in range(32, 48)}
-        dense = {(q, 0, 0, 1, 0) for q in range(32, 35)}
-        require(data.keys() == cube | points | dense, "missing or extra executions")
+        # A cache hit depends on the entire execution prefix, not just
+        # the unordered set of requests or the final resident size.
+        schedule = [(q, top, cache, 0, sample) for sample in (0, 1) for q in range(32, 48)
+                    for top in (128, 64, 256, 0) for cache in (0, 1)]
+        schedule.extend((q, 128, 0, 0, 2) for q in range(32, 48))
+        schedule.extend((q, 0, 0, 1, 0) for q in range(32, 35))
+        require(list(data) == schedule, "missing, extra or reordered executions")
         groups = {}
+        entries = payload = 0
         for (q, top, cache, full, sample), (result, work) in data.items():
             ref = references.setdefault((q, top, full), result)
             require(result == ref, "results change across repeats/layout/cache/traversal")
-            if not sample and not full:
+            added = work["entries"] - entries
+            amount = work["cache_payload"] - payload
+            require(added >= 0 and 36*added <= amount <= 288*added, "cache growth")
+            if cache:
+                plain = data[q, top, 0, 0, sample][1]
+                warm = data[q, top, 1, 0, 1][1]
+                hits = work["hits"]
+                saved = plain["value_bytes"] - work["value_bytes"]
+                require(hits <= entries and hits + added == warm["hits"] > 0 and
+                        hits + work["reads"] == plain["reads"] and
+                        36*hits <= saved <= 288*hits and saved % 36 == 0 and
+                        work["value_bytes"] == warm["value_bytes"] + amount and
+                        warm["reads"] <= 5000 + (top or 5000), "paired proof reuse")
+            else:
+                require(not added, "uncached run populated cache")
+            entries, payload = work["entries"], work["cache_payload"]
+            if not sample and not full and not (cache and top == 128):
                 continue
             key = ("dense" if full else "point128" if sample == 2 else
+                   "priming128" if not sample else
                    ("warm" if cache else "uncached") + str(top or "direct"))
             groups.setdefault(key, []).append(work)
         info["measurements"] = len(data)
@@ -81,4 +117,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("paired", "split", "packed"):
         parser.add_argument("--" + name, required=True, type=Path)
-    print(json.dumps(audit(vars(parser.parse_args())), indent=2, allow_nan=False, sort_keys=True))
+    parser.add_argument("--tq1", action="store_true", help="require ordinal TQ1+PQ8 side64 rows")
+    options = vars(parser.parse_args())
+    prefix = "tq1-" if options.pop("tq1") else ""
+    print(json.dumps(audit({prefix + key: path for key, path in options.items()}),
+                     indent=2, allow_nan=False, sort_keys=True))
