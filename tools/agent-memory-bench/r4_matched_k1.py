@@ -53,12 +53,13 @@ def native(args, name, means, queries):
         decoded, _, _ = pq_vectors(vectors, side[i:i+2048], src)
         ref = queries.astype("f8") @ decoded.T
         peak_error = max(peak_error, float(np.max(abs(ref - data["tqpq"][:, i:i+2048]))))
-        for q in (0, 77, 151):
+        for q in range(len(queries)) if getattr(args, "all_costs", False) else (0, 77, 151):
             cost = thq_cost(batch, queries[q], thresholds)
             require(np.array_equal(cost, data["thq"][q, i:i+2048]), "THQ K1 mismatch")
     require(peak_error < 2e-6 and np.isfinite(data["thq"]).all() and
             np.isfinite(data["tqpq"]).all(), "K1 scores")
     record = dict(rows=n, sha256=sha(path), binary=sha(args.binary), max_pq_error=peak_error,
+                  interval_queries=len(queries) if getattr(args, "all_costs", False) else 3,
                   queries=sha(src / "queries"), means=sha(src / "means"))
     (src / "receipt.json").write_text(json.dumps(record, sort_keys=True)+"\n", encoding="utf-8")
     print(name, record, flush=True)
@@ -126,5 +127,6 @@ if __name__ == "__main__":
         cli.add_argument("--" + key, type=Path, required=True)
     cli.add_argument("--family", choices=FAMILIES, required=True)
     cli.add_argument("--tag", choices=["k1", "k2", "k3"], required=True)
+    cli.add_argument("--all-costs", action="store_true", help="audit all interval scores, not three probes")
     with threadpool_limits(4):
         run(cli.parse_args())

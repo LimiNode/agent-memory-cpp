@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -14,6 +15,7 @@ from r4_match_codes import windows
 from r4_match_bounds import certify
 from r4_match_quality import refine, sorted_top
 from r4_match_recode import chunk
+from r4_match_summary import PIN, eq, replay as matrix_replay, summarize_route
 from r4_match_cascade import checked
 from r4_matched_sweep import choose, layout
 from r4_match_visits import price, within
@@ -23,6 +25,44 @@ from r4_screen_verify_codecs import normalized
 
 
 class MatchedControls(unittest.TestCase):
+    def test_native_replay(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            for tag in ("k1", "k2"):
+                base = root / (tag+"-test-7")
+                base.mkdir()
+                for file, count in (("means", 1536), ("queries", 256), ("rows", 1984)):
+                    (base/file).write_bytes(bytes(count))
+                receipt = dict(binary=tag, queries=sha(base/"queries"), means=sha(base/"means"),
+                               rows=1, sha256=sha(base/"rows"), max_pq_error=0, interval_queries=152)
+                (base/"receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+            with patch.dict(PIN, {"queries.f32": receipt["queries"]}):
+                self.assertEqual(matrix_replay(root, "test", 7, "k2")["first_binary"], "k1")
+                for field, value in (("interval_queries", 3), ("max_pq_error", .1),
+                                     ("rows", 2), ("sha256", "0"*64), ("binary", "k1")):
+                    with self.subTest(field=field), self.assertRaises(ValueError):
+                        (base/"receipt.json").write_text(json.dumps({**receipt, field: value}),
+                                                        encoding="utf-8")
+                        matrix_replay(root, "test", 7, "k2")
+
+    def test_sweep_totals(self):
+        axes = (4096, 2, 128)
+        row = dict(depth=4096, streams=2, target=128, reached=1, unique=135, visits=141,
+                   duplicate=6, coarse=10, hits=9, clipped=8, refine=10240, postings=15)
+        sample = {k: np.full(152, v) for k, v in row.items()}
+        sample["q"] = np.arange(152)
+        totals = summarize_route(sample, *axes)
+        self.assertEqual(totals, [152*i for i in (1, 10, 8, 9, 10240, 141, 135, 15)])
+        for field, value in (("q", 1), ("visits", 140), ("hits", 7), ("coarse", 8),
+                             ("reached", 0), ("streams", 3)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                bad = dict(sample)
+                bad[field] = sample[field].copy()
+                bad[field][0] = value
+                summarize_route(bad, *axes)
+        with self.assertRaisesRegex(ValueError, "loss drift"):
+            eq(dict(mean=0., worst=.3), dict(mean=0., worst=0.))
+
     def test_numeric_refusal(self):
         order = np.arange(32)[::-1]
         same = np.zeros(32)
