@@ -4,6 +4,7 @@
 
 #include "MdbxKnowledgeUnitStore.hpp"
 #include "MdbxAuthoritativeArticleHydration.hpp"
+#if AGENT_MEMORY_HAS_MDBX
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <array>
@@ -78,4 +79,5 @@ private:
 
 } // namespace agent_memory::population
 
+#endif // AGENT_MEMORY_HAS_MDBX
 #endif

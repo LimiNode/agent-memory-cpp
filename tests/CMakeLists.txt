@@ -26,6 +26,7 @@ file(GLOB_RECURSE agent_memory_public_headers
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxPopulationInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
