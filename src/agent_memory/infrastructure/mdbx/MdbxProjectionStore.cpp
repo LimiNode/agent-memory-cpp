@@ -193,11 +193,13 @@ public:
                                         options.relative_to_exe,
                                         options.max_dbs
                                     )),
-          name(table_name(options.table_prefix)),
-          projections(context->connection(), name) {}
+          projections(context->connection(), table_name(options.table_prefix)) {
+        auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        max_key_bytes = context->connection()->inspect_environment(txn).max_key_bytes;
+    }
 
     std::shared_ptr<MdbxStorageContext> context;
-    std::string name;
+    std::size_t max_key_bytes = 0;
     mutable mdbxc::KeyValueTable<std::string, std::string> projections;
 };
 
@@ -307,20 +309,20 @@ std::optional<SearchProjection> mdbx_detail::BoundedDestinationReadAccess::proje
     const MdbxProjectionStore& store, const ScopeId& scope, KnowledgeUnitId unit,
     ProjectionKind kind, std::uint64_t revision, const mdbxc::Transaction& txn,
     std::size_t max_value_bytes, DestinationReadBudget& remaining) {
-    const auto* env = require_destination_snapshot(txn, *store.m_impl->context);
-    const auto max_key_size = mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS);
-    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0 || max_key_size <= 0 ||
-        scope.value().size() > static_cast<std::size_t>(max_key_size))
+    require_destination_snapshot(txn, *store.m_impl->context);
+    const auto max_key_size = store.m_impl->max_key_bytes;
+    if(scope.empty() || unit.empty() || !is_valid_projection_kind(kind) || revision == 0 ||
+       scope.value().size() > max_key_size)
         throw std::invalid_argument("invalid exact projection identity");
     auto key = projection_prefix(scope, unit);
     append_u64(key, static_cast<std::uint16_t>(kind));
     append_u64(key, revision);
-    if(key.size() > static_cast<std::size_t>(max_key_size))
+    if(key.size() > max_key_size)
         throw std::invalid_argument("projection key exceeds the environment limit");
-    const auto value = bounded_destination_value(txn, store.m_impl->name, key, max_value_bytes, remaining);
-    if(!value) return std::nullopt;
-    auto result = deserialize(*value);
-    if(projection_key(result) != key) throw std::runtime_error("projection key and payload identity mismatch");
+    std::optional<SearchProjection> result;
+    if(!bounded_destination_value(txn, store.m_impl->projections, key, max_value_bytes, remaining,
+        [&](std::string_view value) { result = deserialize(value); })) return std::nullopt;
+    if(projection_key(*result) != key) throw std::runtime_error("projection key and payload identity mismatch");
     return result;
 }
 

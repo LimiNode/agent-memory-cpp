@@ -204,33 +204,25 @@ void build_outline(Structure& structure) {
         ancestors.push_back(index);
     }
 }
-void check_db_flags(const std::string& name, unsigned expected, const mdbxc::Transaction& txn) {
-    MDBX_dbi dbi{};
-    const auto opened = mdbx_dbi_open(txn.handle(), name.c_str(), MDBX_DB_ACCEDE, &dbi);
-    if(opened == MDBX_NOTFOUND) return;
-    if(opened != MDBX_SUCCESS) throw std::runtime_error("cannot inspect flat DBI");
-    unsigned flags = 0;
-    if(mdbx_dbi_flags(txn.handle(), dbi, &flags) != MDBX_SUCCESS || flags != expected)
-        throw std::runtime_error("incompatible flat DBI comparator flags");
-}
 std::shared_ptr<MdbxStorageContext> validate_context(const MdbxCanonicalFlatStorageOptions& options) {
     if(options.max_records == 0U) throw std::invalid_argument("max_records must be positive");
     auto context = options.context ? options.context : MdbxStorageContext::open(
         options.path, options.relative_to_exe, options.max_dbs);
     auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    const auto inspect = [&](std::string_view suffix, mdbxc::TableKeyOrder order) {
+        return context->connection()->inspect_table(table_name(options.table_prefix, suffix), txn, order).status;
+    };
     for(const auto* suffix : {"canonical_flat_meta_v1", "canonical_flat_heads_v1",
                              "canonical_flat_structures_v1", "canonical_flat_blocks_v1"}) {
-        MDBX_dbi dbi{};
-        const auto name = table_name(options.table_prefix, suffix);
-        const auto rc = mdbx_dbi_open(txn.handle(), name.c_str(), MDBX_DB_ACCEDE, &dbi);
-        if(rc != MDBX_NOTFOUND) {
-            if(rc != MDBX_SUCCESS) throw std::runtime_error("cannot inspect old flat DBI");
+        if(inspect(suffix, mdbxc::TableKeyOrder::Bytewise) != mdbxc::TableStatus::Missing)
             throw std::runtime_error("flat v1 requires explicit export/rebuild into a fresh namespace");
-        }
     }
-    for(const auto* suffix : {"canonical_flat_meta_v2", "canonical_flat_structures_v2", "canonical_flat_blocks_v2"})
-        check_db_flags(table_name(options.table_prefix, suffix), 0U, txn);
-    check_db_flags(table_name(options.table_prefix, "canonical_flat_heads_v2"), MDBX_INTEGERKEY, txn);
+    for(const auto* suffix : {"canonical_flat_meta_v2", "canonical_flat_structures_v2", "canonical_flat_blocks_v2"}) {
+        if(inspect(suffix, mdbxc::TableKeyOrder::Bytewise) == mdbxc::TableStatus::Incompatible)
+            throw std::runtime_error("incompatible flat DBI comparator flags");
+    }
+    if(inspect("canonical_flat_heads_v2", mdbxc::TableKeyOrder::UInt64) == mdbxc::TableStatus::Incompatible)
+        throw std::runtime_error("incompatible flat DBI comparator flags");
     txn.commit();
     return context;
 }

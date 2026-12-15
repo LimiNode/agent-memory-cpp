@@ -9,10 +9,12 @@
 #if AGENT_MEMORY_HAS_MDBX
 #include <mdbx_containers/common.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace agent_memory::mdbx_detail {
@@ -33,52 +35,43 @@ struct DestinationReadBudget final {
 };
 
 /// A point reader may only borrow bytes from its own active read snapshot.
-inline const MDBX_env* require_destination_snapshot(const mdbxc::Transaction& transaction,
+inline void require_destination_snapshot(const mdbxc::Transaction& transaction,
     const MdbxStorageContext& context) {
-    auto* handle = transaction.handle();
-    const auto* env = context.connection()->env_handle();
-    if(!handle || !env || mdbx_txn_env(handle) != env)
+    if(!context.connection()->owns_active_transaction(transaction))
         throw std::invalid_argument("destination read requires the local MDBX environment");
-    const auto flags = mdbx_txn_flags(handle);
-    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0 || (flags & MDBX_TXN_RDONLY) == 0)
+    if(transaction.mode() != mdbxc::TransactionMode::READ_ONLY)
         throw std::invalid_argument("destination read requires an active read-only snapshot");
-    return env;
 }
 
-/// Borrow only inside a verified transaction. Size-check before owning decode.
-inline std::optional<std::string_view> bounded_destination_value(
-    const mdbxc::Transaction& transaction, const std::string& table,
-    std::string_view key, std::size_t max_value_bytes, DestinationReadBudget& remaining,
-    MDBX_db_flags_t flags = MDBX_DB_DEFAULTS) {
-    if(!remaining.records || key.size() > remaining.bytes)
+inline std::size_t destination_key_size(const std::string& key) noexcept { return key.size(); }
+inline std::size_t destination_key_size(std::uint64_t key) noexcept { return sizeof(key); }
+
+// Admit the physical row before entering the domain decoder. Only decoded,
+// owned output may outlive the callback. A miss still consumes one probe/key.
+template<class Table, class Key, class Visitor>
+bool bounded_destination_value(const mdbxc::Transaction& transaction, const Table& table,
+    const Key& key, std::size_t max_value_bytes, DestinationReadBudget& remaining, Visitor&& visit) {
+    const auto key_bytes = destination_key_size(key);
+    if(!remaining.records || key_bytes > remaining.bytes)
         throw std::runtime_error("destination key exceeds remaining read allowance");
-    MDBX_dbi db = 0;
-    const auto opened = mdbx_dbi_open(transaction.handle(), table.c_str(), flags, &db);
-    if(opened != MDBX_SUCCESS) throw std::runtime_error("destination table unavailable");
-    MDBX_val input{}, value{};
-    input.iov_base = const_cast<char*>(key.data());
-    input.iov_len = key.size();
-    const auto result = mdbx_get(transaction.handle(), db, &input, &value);
-    if(result == MDBX_NOTFOUND) {
-        remaining.consume(1, key.size(), 0);
-        return std::nullopt;
+    mdbxc::ReadBudget budget({key_bytes, std::min(max_value_bytes, remaining.output), 1, remaining.bytes, 1});
+    const auto status = table.with_value_view(key, budget, [&](mdbxc::MappedBytes value) {
+        remaining.consume(1, budget.usage().bytes, value.size);
+        visit(std::string_view(value.size ? reinterpret_cast<const char*>(value.data) : "", value.size));
+    }, transaction);
+    if(status == mdbxc::ReadStatus::NotFound) {
+        remaining.consume(1, key_bytes, 0);
+        return false;
     }
-    if(result != MDBX_SUCCESS) throw std::runtime_error("destination lookup unavailable");
-    if(value.iov_len > max_value_bytes || value.iov_len > remaining.bytes - key.size() ||
-        value.iov_len > remaining.output)
-        throw std::runtime_error("mapped destination value exceeds read allowance before copy");
-    remaining.consume(1, key.size() + value.iov_len, value.iov_len);
-    return std::string_view(value.iov_len ? static_cast<const char*>(value.iov_base) : "", value.iov_len);
+    if(status != mdbxc::ReadStatus::Complete)
+        throw std::runtime_error("destination lookup unavailable or exceeds read allowance");
+    return true;
 }
 
-inline std::string_view destination_numeric_key(const std::uint64_t& id) noexcept {
-    return {reinterpret_cast<const char*>(&id), sizeof(id)};
-}
-
-inline bool destination_id_matches(std::optional<std::string_view> value, std::uint64_t expected) noexcept {
-    if(!value || value->size() != sizeof(expected)) return false;
+inline bool destination_id_matches(std::string_view value, std::uint64_t expected) noexcept {
+    if(value.size() != sizeof(expected)) return false;
     std::uint64_t actual = 0;
-    std::memcpy(&actual, value->data(), sizeof(actual));
+    std::memcpy(&actual, value.data(), sizeof(actual));
     return actual == expected;
 }
 
