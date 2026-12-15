@@ -8,8 +8,10 @@ are independent evidence, not an alternative backend.
 
 ## Snapshot and enforcement
 
-[Snapshot](snapshot.tsv): actual main `174c321f`, local R2/Episode tree
-`b661fd0e`, and all 125 GitHub PR heads open at capture on 2026-12-14.
+[Snapshot](snapshot.tsv): main after #785 (`3a24d614`, 2026-12-15) and
+the historical main `174c321f`, R2/Episode composition and all 125 PR heads
+open at the initial capture on 2026-12-14. The integrated and prospective
+trees are identical (`b661fd0e`); the former is the reproducible baseline.
 These are source snapshots, not endorsement, execution or merge receipts.
 Use `python tools/validate-mdbx-substrate.py --audit guides/audits/mdbx-substrate/snapshot.tsv`
 with the listed Git objects (fetch by SHA; the R2/Episode composition was
@@ -30,8 +32,28 @@ be traded against removals. Changing a native statement requires review;
 do not whitelist the new statement. `--release` requires zero. Existing
 experimental Drafts are not added as exceptions: previously authorized
 integration can first land and be reflected in the initial baseline.
-Downstream PRs must adopt upstream APIs before new production bypasses are
-accepted. Do not copy native helpers into RuntimeEpisode or mixed sources.
+Downstream PRs must use upstream APIs, not add production bypasses. Do not
+copy native helpers into RuntimeEpisode or mixed sources.
+
+The initial gate installs the **exact** inventory of integrated main after
+#799 and #785: 322 references (including types and flags) in eight files.
+The earlier 187 references were measured before those two integrations.
+The gate itself adds zero. Source inventories of the new base and candidate
+match byte-for-byte; the strict release check fails as intended. No later
+exception or increase is authorized.
+
+| Port | Count on `3a24d614` | Required preservation check |
+| --- | ---: | --- |
+| Conversation durable | 161 | Three tables, order, quotas, canonical witnesses, exact historical targets, failure/retry |
+| R2 | 112 | Original AMDR0002 receipts, qualified guards, verified recovery, transaction faults |
+| Bounded destination, typed units and projections | 19 + 2 + 2 | Shared snapshot, aggregate pre-copy budget, unchanged Summary/v3 bytes |
+| Canonical flat / storage identity / artifact catalog | 16 + 7 + 3 | Activation, effective capacity, historical lookup and identifier scope |
+
+Recovery Holds, bounded artifact metadata and Compact Generation are not in
+that tree. They need a managed port before crossing the ratchet, not a
+baseline increase. Coordinate the latter two with the search owner. Exact
+comparator qualification and transaction-local borrowed views remain
+admission requirements even if the spelling-based counter reaches zero.
 
 ## Existing API and gaps
 
