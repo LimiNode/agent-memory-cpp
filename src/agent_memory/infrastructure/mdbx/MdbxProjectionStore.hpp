@@ -7,6 +7,7 @@
 
 #include <agent_memory/storage/IProjectionStore.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -20,6 +21,8 @@ class Transaction;
 }
 
 namespace agent_memory {
+
+    namespace mdbx_detail { struct BoundedDestinationReadAccess; }
 
     struct MdbxProjectionStoreOptions final {
         std::string path;
@@ -57,6 +60,13 @@ namespace agent_memory {
             std::optional<ProjectionKind> kind = std::nullopt
         ) const;
 
+        /// Reads an exact projection revision without enumerating other revisions.
+        /// Requires an active read-only snapshot from this store's environment.
+        /// Checks the mapped record size before decoding into an owning projection.
+        [[nodiscard]] std::optional<SearchProjection> find_revision_in_transaction(
+            const ScopeId&, KnowledgeUnitId, ProjectionKind, std::uint64_t projection_revision,
+            const mdbxc::Transaction&, std::size_t max_payload_bytes) const;
+
         [[nodiscard]] bool delete_revision(
             const ScopeId& scope_id,
             const KnowledgeUnitId& unit_id,
@@ -65,6 +75,7 @@ namespace agent_memory {
         ) override;
 
     private:
+        friend struct mdbx_detail::BoundedDestinationReadAccess;
         class Impl;
         std::unique_ptr<Impl> m_impl;
     };
