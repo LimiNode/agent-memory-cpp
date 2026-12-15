@@ -1449,6 +1449,11 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_test(NAME agent_memory_mdbx_recovery_storage_cohabitation_test
         COMMAND agent_memory_mdbx_recovery_storage_cohabitation_test)
     set_tests_properties(agent_memory_mdbx_recovery_storage_cohabitation_test PROPERTIES TIMEOUT 90)
+    add_test(NAME agent_memory_storage_foundation_restore_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_storage_foundation_restore.py
+            $<TARGET_FILE:agent_memory_mdbx_recovery_storage_cohabitation_test>)
+    set_tests_properties(agent_memory_storage_foundation_restore_test PROPERTIES TIMEOUT 90)
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME agent_memory_mdbx_recovery_artifact_holds_restart_test
             COMMAND ${Python3_EXECUTABLE}
