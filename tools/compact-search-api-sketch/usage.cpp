@@ -4,6 +4,13 @@
 #include <agent_memory/retrieval/RevisionBoundRetrieval.hpp>
 #include <agent_memory/storage/IDerivedPublicationStore.hpp>
 
+#include <agent_memory/index/ExactVectorIndex.hpp>
+#include <agent_memory/lexical/ExactLexicalIndex.hpp>
+#include <agent_memory/lexical/StandardTokenizer.hpp>
+
+#include <stdexcept>
+#include <map>
+#include <set>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -18,7 +25,7 @@
 #include <variant>
 #include <vector>
 
-// Review-only shapes. Nothing here opens an index, authorizes or returns a hit.
+// Private review fixture. Discovery is not authorization or source verification.
 namespace {
 
 namespace am = agent_memory;
@@ -113,10 +120,14 @@ struct LayerStorage {
     Layout layout;
     std::uint32_t rows_per_value, wire_version;
 };
+struct RoutingScores {
+    am::BlobDigest coarse, fine; // independent representation + scorer + fitted parameters
+};
 struct FilterStage {
     Prefilter scorer;
     LayerId layer;
     std::size_t shortlist;
+    am::BlobDigest parameters;
 };
 struct Arm {
     std::string branch, index;
@@ -126,24 +137,35 @@ struct Arm {
     std::optional<LayerId> final_layer;
     Scorer final_scorer;
     std::optional<am::BlobDigest> field_schema = {};
+    std::size_t candidates = 32;
+    am::BlobDigest parameters = {}; // scorer-specific identity, not a row codec
+    std::optional<RoutingScores> routing = {};
+    std::optional<am::Bm25Options> bm25 = {};
+};
+struct IndexBuild {
+    std::vector<EncodedLayer> layers;
+    std::vector<LayerStorage> storage;
 };
 struct ConfiguredProfile {
     std::vector<Arm> arms;
     Fusion fusion;
-    std::vector<EncodedLayer> layers;
-    std::vector<LayerStorage> storage;
+    IndexBuild build;
     std::size_t hydration_limit;
     std::optional<std::size_t> external_reranker_limit;
+    // Last arm consumes the bounded fused window; it cannot add a candidate.
+    std::size_t rerank_window = 0;
 };
 
 struct Generation {
     std::string index, incarnation;
     std::uint64_t number;
-    am::BlobDigest profile, manifest;
+    am::BlobDigest profile, manifest, ordinal_map;
+    std::vector<LayerId> installed;
 };
 bool same_generation(const Generation& a, const Generation& b) {
     return a.index == b.index && a.incarnation == b.incarnation && a.number == b.number &&
-           same_digest(a.profile, b.profile) && same_digest(a.manifest, b.manifest);
+           same_digest(a.profile, b.profile) && same_digest(a.manifest, b.manifest) &&
+           same_digest(a.ordinal_map, b.ordinal_map) && a.installed == b.installed;
 }
 
 // A stage declares its simultaneous live set, including LUTs retained from
@@ -192,27 +214,36 @@ bool present(const am::BlobDigest& digest) {
 }
 
 const EncodedLayer* find_layer(const ConfiguredProfile& p, LayerId id) {
-    for(const auto& layer : p.layers) if(layer.id == id) return &layer;
+    for(const auto& layer : p.build.layers) if(layer.id == id) return &layer;
     return nullptr;
 }
 
 bool valid_layer_map(const ConfiguredProfile& p) {
-    if(p.layers.size() > 32 || p.layers.size() != p.storage.size() || p.arms.empty() ||
-       p.arms.size() > 16 || (p.arms.size() > 1) != (p.fusion == Fusion::Rrf60)) return false;
-    for(const auto& l : p.layers) {
+    if(p.build.layers.size() > 32 || p.build.layers.size() != p.build.storage.size() || p.arms.empty() ||
+       p.arms.size() > 16) return false;
+    const auto sources = p.arms.size() - (p.rerank_window != 0);
+    if(!sources || (sources > 1 ? p.fusion != Fusion::Rrf60 : p.fusion != Fusion::None) ||
+       (p.rerank_window && (p.arms.back().route != Route::Flat ||
+                            p.arms.back().candidates != p.rerank_window))) return false;
+    for(const auto& l : p.build.layers) {
         if(find_layer(p, l.id) != &l || l.id == LayerId{} || !present(l.producer) ||
-           l.space.model.dimension != 384 || l.space.recipe.empty() || !present(l.space.model_digest) ||
+           !l.space.model.dimension || l.space.model.dimension > 65536 ||
+           l.space.model.model_id.empty() || l.space.recipe.empty() || !present(l.space.model_digest) ||
            !present(l.space.preprocessing_digest)) return false;
-        if(std::count_if(p.storage.begin(), p.storage.end(), [&](const LayerStorage& layout) {
+        if(std::count_if(p.build.storage.begin(), p.build.storage.end(), [&](const LayerStorage& layout) {
                return layout.layer == l.id && layout.rows_per_value && layout.wire_version &&
                       (layout.layout != Layout::RowKv || layout.rows_per_value == 1);
            }) != 1) return false;
-        // These are the D=384 historical side widths, not independent payloads.
+        // Historical trained profiles qualify only D=384. FP32 and raw INT8
+        // controls use the space width, not a global dimension.
+        const auto dim = l.space.model.dimension;
+        if(l.codec != Codec::Fp32 && l.codec != Codec::Int8Direct &&
+           l.codec != Codec::Int8WithNorm && dim != 384) return false;
         std::size_t width = 0;
         switch(l.codec) {
-        case Codec::Fp32: width = 1536; break;
-        case Codec::Int8Direct: width = 384; break;
-        case Codec::Int8WithNorm: width = 392; break;
+        case Codec::Fp32: width = 4 * dim; break;
+        case Codec::Int8Direct: width = dim; break;
+        case Codec::Int8WithNorm: width = dim + 8; break;
         case Codec::Thq4: width = 96; break;
         case Codec::Tq1: width = 60; break; // sign + scale + independent binary64 norm
         case Codec::Tq1Pq8: width = 64; break;
@@ -236,7 +267,12 @@ bool valid_layer_map(const ConfiguredProfile& p) {
         }
     }
     for(const auto& arm : p.arms) {
-        if(arm.index.empty()) return false;
+        const bool ann = arm.route == Route::PrIvf || arm.route == Route::ModernR4;
+        if(arm.index.empty() || !arm.candidates || !present(arm.parameters) ||
+           ann != bool(arm.routing) ||
+           (arm.routing && (!present(arm.routing->coarse) || !present(arm.routing->fine))) ||
+           (arm.final_scorer == Scorer::Bm25) != bool(arm.bm25) ||
+           (arm.bm25 && !am::is_valid(*arm.bm25))) return false;
         if(arm.route == Route::Postings || arm.route == Route::TypedReferences) {
             const auto scorer = arm.final_scorer;
             const bool lexical = scorer == Scorer::Bm25 || scorer == Scorer::Bm25Plus ||
@@ -253,6 +289,7 @@ bool valid_layer_map(const ConfiguredProfile& p) {
         if(arm.prefilter) {
             const auto* filter = find_layer(p, arm.prefilter->layer);
             if(!filter || filter->codec != Codec::Thq4 || !arm.prefilter->shortlist ||
+               !present(arm.prefilter->parameters) || arm.prefilter->shortlist > arm.candidates ||
                !same_space(filter->space, layer->space) || (layer->base && *layer->base != filter->id))
                 return false;
         }
@@ -280,13 +317,20 @@ bool same_profile(const ConfiguredProfile& a, const ConfiguredProfile& b) {
     const auto arm = [](const Arm& x, const Arm& y) {
         return x.branch == y.branch && x.index == y.index && x.route == y.route &&
                x.final_scorer == y.final_scorer && x.final_layer == y.final_layer &&
+               same_digest(x.parameters, y.parameters) && x.candidates == y.candidates &&
+               bool(x.bm25) == bool(y.bm25) &&
+               (!x.bm25 || (x.bm25->k1 == y.bm25->k1 && x.bm25->b == y.bm25->b)) &&
+               bool(x.routing) == bool(y.routing) &&
+               (!x.routing || (same_digest(x.routing->coarse, y.routing->coarse) &&
+                                same_digest(x.routing->fine, y.routing->fine))) &&
                bool(x.field_schema) == bool(y.field_schema) &&
                (!x.field_schema || same_digest(*x.field_schema, *y.field_schema)) &&
                bool(x.input_space) == bool(y.input_space) &&
                (!x.input_space || same_space(*x.input_space, *y.input_space)) &&
                bool(x.prefilter) == bool(y.prefilter) &&
                (!x.prefilter || (x.prefilter->layer == y.prefilter->layer &&
-                 x.prefilter->scorer == y.prefilter->scorer && x.prefilter->shortlist == y.prefilter->shortlist));
+                 x.prefilter->scorer == y.prefilter->scorer && x.prefilter->shortlist == y.prefilter->shortlist &&
+                 same_digest(x.prefilter->parameters, y.prefilter->parameters)));
     };
     const auto layer = [](const EncodedLayer& x, const EncodedLayer& y) {
         return x.id == y.id && x.codec == y.codec && same_space(x.space, y.space) &&
@@ -297,11 +341,12 @@ bool same_profile(const ConfiguredProfile& a, const ConfiguredProfile& b) {
         return x.layer == y.layer && x.layout == y.layout && x.rows_per_value == y.rows_per_value &&
                x.wire_version == y.wire_version;
     };
-    return a.fusion == b.fusion && a.hydration_limit == b.hydration_limit &&
+    return a.fusion == b.fusion && a.rerank_window == b.rerank_window &&
+           a.hydration_limit == b.hydration_limit &&
            a.external_reranker_limit == b.external_reranker_limit &&
            std::equal(a.arms.begin(), a.arms.end(), b.arms.begin(), b.arms.end(), arm) &&
-           std::equal(a.layers.begin(), a.layers.end(), b.layers.begin(), b.layers.end(), layer) &&
-           std::equal(a.storage.begin(), a.storage.end(), b.storage.begin(), b.storage.end(), layout);
+           std::equal(a.build.layers.begin(), a.build.layers.end(), b.build.layers.begin(), b.build.layers.end(), layer) &&
+           std::equal(a.build.storage.begin(), a.build.storage.end(), b.build.storage.begin(), b.build.storage.end(), layout);
 }
 
 // The trusted side is supplied separately. Equality to these owned fixtures
@@ -348,7 +393,6 @@ bool same_inputs(const SearchRequest& request, const SearchRequest& bound_reques
 bool matches(const SearchRequest& request, const Arm& arm) {
     for(const auto& branch : request.plan.branches) {
         if(branch.id != arm.branch) continue;
-        if(arm.prefilter && arm.prefilter->shortlist > branch.candidates) return false;
         if(!arm.input_space) return true;
         return std::count_if(request.external_embeddings.begin(), request.external_embeddings.end(),
                              [&](const QualifiedEmbedding& e) {
@@ -368,6 +412,18 @@ private:
     bool consumed = false;
 };
 
+std::set<LayerId> needed(const ConfiguredProfile& p, const std::string& index) {
+    std::set<LayerId> required;
+    for(const auto& arm : p.arms) {
+        if(arm.index != index || !arm.final_layer) continue;
+        required.insert(*arm.final_layer);
+        const auto* final = find_layer(p, *arm.final_layer);
+        if(final && final->base) required.insert(*final->base);
+        if(arm.prefilter) required.insert(arm.prefilter->layer);
+    }
+    return required;
+}
+
 std::optional<Failure> check_shape(const ConfiguredProfile& p, const SearchRequest& request,
                                   const ResolvedRetrievalPlan& active, SelectionEvidence& selected) {
     if(!selected.consume()) return Failure::AuthorityUnavailable;
@@ -381,10 +437,32 @@ std::optional<Failure> check_shape(const ConfiguredProfile& p, const SearchReque
        active.indexes.size() != proof.indexes.size() || active.indexes.size() > p.arms.size() ||
        !std::equal(active.indexes.begin(), active.indexes.end(), proof.indexes.begin(), same_generation))
         return Failure::InconsistentSnapshot;
+    std::map<LayerId, am::BlobDigest> owners;
     for(const auto& gen : active.indexes) {
+        const auto expected = needed(p, gen.index);
+        if(!present(gen.ordinal_map) ||
+           !std::equal(gen.installed.begin(), gen.installed.end(), expected.begin(), expected.end()))
+            return Failure::InconsistentSnapshot;
+        for(auto id : gen.installed) {
+            const auto prior = owners.emplace(id, gen.ordinal_map);
+            if(!prior.second && !same_digest(prior.first->second, gen.ordinal_map))
+                return Failure::InconsistentSnapshot;
+        }
         if(gen.incarnation.empty() || !gen.number || !present(gen.profile) || !present(gen.manifest) ||
            std::none_of(p.arms.begin(), p.arms.end(), [&](const Arm& arm) { return arm.index == gen.index; }))
             return Failure::InconsistentSnapshot;
+    }
+    if(owners.size() != p.build.layers.size()) return Failure::InconsistentSnapshot;
+    for(const auto& branch : request.plan.branches) {
+        auto remaining = branch.candidates;
+        bool routed = false;
+        for(const auto& arm : p.arms) {
+            if(arm.branch != branch.id) continue;
+            if(arm.candidates > remaining) return Failure::BudgetExceeded;
+            remaining -= arm.candidates;
+            routed |= !p.rerank_window || &arm != &p.arms.back();
+        }
+        if(branch.derivation == Derivation::Original && !routed) return Failure::UnsupportedProfile;
     }
     for(const auto& arm : p.arms) {
         if(!matches(request, arm)) return Failure::UnsupportedInput;
@@ -399,6 +477,168 @@ std::optional<Failure> check_shape(const ConfiguredProfile& p, const SearchReque
        (p.external_reranker_limit && request.query.limit > *p.external_reranker_limit))
         return Failure::BudgetExceeded;
     return std::nullopt;
+}
+
+// Window owned by a trusted read fixture, not user-supplied access flags.
+// Positions and float scores never cross an index boundary as identities.
+using Unit = std::uint64_t;
+using Order = std::vector<Unit>;
+using Ranks = std::vector<Order>;
+struct InputRow {
+    am::SearchProjection projection;
+    std::map<LayerId, am::Embedding> vectors;
+};
+struct Grant { am::ProjectionVersionRef version; bool allowed; };
+struct Population {
+    std::uint64_t frontier;
+    std::vector<Generation> indexes;
+    std::vector<InputRow> rows;
+    std::map<Unit, Grant> grants;
+};
+struct Discovery { Order order; Coverage coverage; Ranks ranks; };
+using Attempt = std::variant<Discovery, Failure>;
+
+bool same_revision(const am::ProjectionVersionRef& a, const am::ProjectionVersionRef& b) {
+    return a.unit_revision_at_build == b.unit_revision_at_build &&
+           a.projection_revision == b.projection_revision &&
+           a.derivation_generation == b.derivation_generation &&
+           a.derivation_fingerprint == b.derivation_fingerprint;
+}
+
+template<class Scores>
+Order ranked(const Scores& scores) {
+    Order ids;
+    for(const auto& item : scores) ids.push_back(item.first);
+    std::sort(ids.begin(), ids.end(), [&](Unit a, Unit b) {
+        const auto x = scores.at(a), y = scores.at(b);
+        return x != y ? x > y : a < b;
+    });
+    return ids;
+}
+
+Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live,
+                 SelectionEvidence& selected, const Population& window, OperationBudget& budget) try {
+    const auto& p = live.profile;
+    if(const auto refusal = check_shape(p, request, live, selected)) return *refusal;
+    if(!request.query.metadata_filters.empty()) return Failure::UnsupportedInput;
+    if(window.frontier != live.frontier || window.grants.size() > window.rows.size() ||
+       !std::equal(live.indexes.begin(), live.indexes.end(), window.indexes.begin(), window.indexes.end(),
+                   same_generation)) return Failure::InconsistentSnapshot;
+    // Explicit small-window bound; this is not a memory admission policy for Product.
+    if(window.rows.size() > 256) return Failure::BudgetExceeded;
+    std::map<Unit, const InputRow*> allowed;
+    std::set<Unit> seen;
+    for(const auto& row : window.rows) {
+        const auto& projection = row.projection;
+        const auto id = projection.unit_id.value();
+        const auto grant = window.grants.find(id);
+        if(grant == window.grants.end()) return Failure::AuthorityUnavailable;
+        if(!seen.insert(id).second || !am::is_valid_search_projection(projection) ||
+           projection.body.empty() || projection.scope_id.value() != live.scope ||
+           !am::is_valid_revision_bound_candidate_identity(
+               {projection.unit_id, projection.version.unit_revision_at_build, projection.kind}) ||
+           !same_revision(grant->second.version, projection.version)) return Failure::InconsistentSnapshot;
+        if(grant->second.allowed) allowed.emplace(id, &row);
+    }
+
+    std::map<Unit, double> fused;
+    Discovery result{{}, Coverage::Exhaustive, {}};
+    am::StandardTokenizer tokenizer;
+    for(const auto& arm : p.arms) {
+        const bool lexical = arm.route == Route::Postings && arm.final_scorer == Scorer::Bm25;
+        const bool dense = arm.route == Route::Flat && !arm.prefilter &&
+                           (arm.final_scorer == Scorer::Dot || arm.final_scorer == Scorer::Cosine);
+        if(!lexical && !dense) return Failure::UnsupportedProfile;
+        const auto& branch = *std::find_if(request.plan.branches.begin(), request.plan.branches.end(),
+            [&](const QueryBranch& b) { return b.id == arm.branch; });
+        const bool downstream = p.rerank_window && &arm == &p.arms.back();
+        Order ids;
+        if(downstream) {
+            ids = ranked(fused);
+            if(ids.size() > p.rerank_window) {
+                ids.resize(p.rerank_window);
+                result.coverage = Coverage::Approximate;
+            }
+        } else {
+            for(const auto& item : allowed) ids.push_back(item.first);
+        }
+
+        WorkVector work{};
+        work[ScoredRows] = ids.size();
+        work[UniqueCandidates] = ids.size();
+        if(lexical) {
+            if(branch.text.size() > 4096) return Failure::BudgetExceeded;
+            work[DecodedBytes] = branch.text.size();
+            for(auto id : ids) {
+                const auto bytes = allowed.at(id)->projection.body.size();
+                if(bytes > 4096) return Failure::BudgetExceeded;
+                work[DecodedBytes] += bytes;
+            }
+        } else {
+            work[ScoreCoordinates] = ids.size() * arm.input_space->model.dimension;
+            work[CodeBytes] = work[ScoreCoordinates] * sizeof(float);
+        }
+        if(!budget.charge(work, ids.size() * sizeof(Unit), 0)) return Failure::BudgetExceeded;
+        std::map<Unit, float> local;
+        std::map<am::ChunkId, Unit> identity;
+        for(auto id : ids) identity.emplace(am::ChunkId(std::to_string(id)), id);
+        // Keep all arm scores until the numeric tie break, including at the boundary.
+        if(lexical && !ids.empty()) {
+            am::ExactLexicalIndex index;
+            am::LexicalSearchQuery query{{}, ids.size(), {}, arm.bm25};
+            for(auto& token : tokenizer.tokenize(branch.text).tokens) query.terms.push_back(token.text);
+            if(query.terms.empty()) return Failure::UnsupportedInput;
+            for(const auto& item : identity) {
+                const auto& row = allowed.at(item.second)->projection;
+                am::ResourceRevision revision;
+                revision.resource_id = am::ResourceId(item.first.value());
+                revision.generation = row.version.unit_revision_at_build;
+                revision.content_hash = revision.pipeline_config_hash = 1;
+                auto tokens = tokenizer.tokenize(row.body);
+                if(tokens.empty()) return Failure::UnsupportedInput;
+                index.upsert({item.first, revision, std::move(tokens.tokens), {}});
+            }
+            for(const auto& hit : index.search(query)) local.emplace(identity.at(hit.chunk_id), hit.score);
+        } else if(dense && !ids.empty()) {
+            const auto& space = *arm.input_space;
+            const auto metric = arm.final_scorer == Scorer::Dot ?
+                am::SimilarityMetric::DotProduct : am::SimilarityMetric::Cosine;
+            if(space.model.similarity_metric != metric) return Failure::UnsupportedProfile;
+            am::ExactVectorIndex index({space.model.dimension, metric, false});
+            const auto embedding = std::find_if(request.external_embeddings.begin(), request.external_embeddings.end(),
+                [&](const QualifiedEmbedding& e) {
+                    return e.branch == arm.branch && e.source_text == branch.text && same_space(e.space, space);
+                });
+            for(const auto& item : identity) {
+                const auto& vectors = allowed.at(item.second)->vectors;
+                const auto found = vectors.find(*arm.final_layer);
+                if(found == vectors.end()) return Failure::InconsistentSnapshot;
+                index.upsert({item.first, found->second, {}});
+            }
+            for(const auto& hit : index.search({embedding->value, ids.size(), {}}))
+                local.emplace(identity.at(hit.chunk_id), hit.score);
+        }
+        if(std::any_of(local.begin(), local.end(), [](const auto& pair) { return !std::isfinite(pair.second); }))
+            return Failure::UnsupportedInput;
+        auto order = ranked(local);
+        if(order.size() > arm.candidates) {
+            order.resize(arm.candidates);
+            result.coverage = Coverage::Approximate;
+        }
+        result.ranks.push_back(order);
+        if(downstream) {
+            result.order = std::move(order);
+            return result;
+        }
+        for(std::size_t rank = 0; rank != order.size(); ++rank)
+            fused[order[rank]] += 1.0 / (61 + rank);
+    }
+    result.order = ranked(fused);
+    return result;
+} catch(const std::invalid_argument&) {
+    return Failure::UnsupportedInput;
+} catch(const std::overflow_error&) {
+    return Failure::UnsupportedInput;
 }
 
 // Keep ordinals local; resolve canonical/versioned identity before fusion.
@@ -439,7 +679,7 @@ int main() {
     b.model_digest = d(3);
     const ThqRecipe recipe{d(4), d(5), d(6), 1};
     constexpr LayerId fp{1}, thq{2}, tq{3}, pq{4}, i8{5}, lsq{6}, fp_b{7};
-    const FilterStage filter{Prefilter::IntervalAdcThq4, thq, 128};
+    const FilterStage filter{Prefilter::IntervalAdcThq4, thq, 128, d(19)};
     const Arm bm25{"q", "lex", Route::Postings, {}, {}, {}, Scorer::Bm25};
     const Arm dot{"q", "dense-a", Route::Flat, a, {}, fp, Scorer::Dot};
     const Arm cosine{"q", "dense-a", Route::Flat, a, {}, fp, Scorer::Cosine};
@@ -453,12 +693,19 @@ int main() {
     const EncodedLayer plain{fp, Codec::Fp32, a, 1536, d(9), {}, {}};
     const auto profile = [](std::vector<Arm> arms, std::vector<EncodedLayer> layers) {
         const auto fusion = arms.size() > 1 ? Fusion::Rrf60 : Fusion::None;
-        ConfiguredProfile p{std::move(arms), fusion, std::move(layers), {}, 64, 32};
-        for(const auto& l : p.layers) p.storage.push_back({l.id, Layout::RowKv, 1, 1});
+        for(auto& arm : arms) {
+            arm.parameters = fixture_digest(static_cast<std::uint8_t>(100 + int(arm.final_scorer)));
+            if(arm.final_scorer == Scorer::Bm25) arm.bm25 = am::Bm25Options{};
+            if(arm.route == Route::ModernR4 || arm.route == Route::PrIvf)
+                arm.routing = RoutingScores{fixture_digest(47), fixture_digest(48)};
+            if(arm.prefilter) arm.candidates = arm.prefilter->shortlist;
+        }
+        ConfiguredProfile p{std::move(arms), fusion, {std::move(layers), {}}, 64, 32};
+        for(const auto& l : p.build.layers) p.build.storage.push_back({l.id, Layout::RowKv, 1, 1});
         return p;
     };
     const auto input = [](const Space& space, std::string branch, std::string text, float marker) {
-        return QualifiedEmbedding{"id", std::move(branch), std::move(text), space, {std::vector<float>(384, marker)}};
+        return QualifiedEmbedding{"id", std::move(branch), std::move(text), space, {std::vector<float>(space.model.dimension, marker)}};
     };
     SearchRequest request{"id", {"search", {}, 10, {}}, {{{"q", "search", Derivation::Original, "", 5000}}, 8, 5300},
                           {input(a, "q", "search", 1)}};
@@ -468,7 +715,9 @@ int main() {
             if(std::none_of(plan.indexes.begin(), plan.indexes.end(),
                             [&](const Generation& g) { return g.index == arm.index; })) {
                 const auto n = static_cast<std::uint8_t>(plan.indexes.size() + 1);
-                plan.indexes.push_back({arm.index, arm.index + "-incarnation", n, d(20 + n), d(50 + n)});
+                const auto ids = needed(p, arm.index);
+                plan.indexes.push_back({arm.index, arm.index + "-incarnation", n, d(20 + n), d(50 + n),
+                                        d(82), {ids.begin(), ids.end()}});
             }
         }
         return plan;
@@ -506,40 +755,44 @@ int main() {
         const auto bound = resolve(p);
         SelectionEvidence selection(bound);
         if(check_shape(p, request, bound, selection)) return 37;
-        p.layers.back().base.reset();
+        p.build.layers.back().base.reset();
         if(valid_layer_map(p)) return 38;
     }
     const auto compact = profile({r4, flat}, {shared, residual, additive});
     for(std::size_t i : {1, 2}) {
         auto wrong = compact;
-        wrong.layers[i].base.reset();
+        wrong.build.layers[i].base.reset();
         if(valid_layer_map(wrong)) return 2;
         wrong = compact;
-        wrong.layers[i].thq->transform = d(71);
+        wrong.build.layers[i].thq->transform = d(71);
         if(valid_layer_map(wrong)) return 3;
         wrong = compact;
-        wrong.layers[i].thq->thresholds = d(72);
+        wrong.build.layers[i].thq->thresholds = d(72);
         if(valid_layer_map(wrong)) return 4;
         wrong = compact;
-        wrong.layers[i].thq->producer = d(73);
+        wrong.build.layers[i].thq->producer = d(73);
         if(valid_layer_map(wrong)) return 5;
         wrong = compact;
-        wrong.layers[i].space = b;
+        wrong.build.layers[i].space = b;
         if(valid_layer_map(wrong)) return 6;
         wrong = compact;
-        wrong.layers[i].base = wrong.layers[i].id;
+        wrong.build.layers[i].base = wrong.build.layers[i].id;
         if(valid_layer_map(wrong)) return 7;
     }
     auto invalid = compact;
-    std::swap(invalid.layers[0], invalid.layers[1]);
+    std::swap(invalid.build.layers[0], invalid.build.layers[1]);
     if(valid_layer_map(invalid)) return 8;
     invalid = compact;
-    invalid.storage.back().rows_per_value = 32;
+    invalid.build.storage.back().rows_per_value = 32;
     if(valid_layer_map(invalid)) return 9;
     invalid = compact;
     invalid.arms.front().final_layer = thq;
     if(valid_layer_map(invalid)) return 10;
 
+    auto reused = resolve(compact);
+    reused.indexes.back().ordinal_map = d(83);
+    SelectionEvidence reuse_proof(reused);
+    if(check_shape(compact, request, reused, reuse_proof) != Failure::InconsistentSnapshot) return 51;
     request.plan.branches.insert(request.plan.branches.end(), {
         {"r", "rewrite", Derivation::Rewrite, "q", 100},
         {"h", "hypothesis", Derivation::Hyde, "q", 50},
@@ -599,7 +852,7 @@ int main() {
     ++changed.operation;
     if(check(request, changed) != Failure::InconsistentSnapshot) return 21;
     changed = plan;
-    changed.profile.storage.front().layout = Layout::Blocks;
+    changed.profile.build.storage.front().layout = Layout::Blocks;
     if(check(request, changed) != Failure::InconsistentSnapshot) return 22;
 
     const auto rejects_profile_change = [&](const ConfiguredProfile& candidate) {
@@ -607,7 +860,7 @@ int main() {
         return check_shape(candidate, request, plan, selection) == Failure::InconsistentSnapshot;
     };
     auto changed_profile = hybrid;
-    changed_profile.layers.front().producer = d(91);
+    changed_profile.build.layers.front().producer = d(91);
     if(!rejects_profile_change(changed_profile)) return 30;
     changed_profile = hybrid;
     changed_profile.arms[1].final_scorer = Scorer::Cosine;
@@ -638,5 +891,86 @@ int main() {
        std::get<Success>(approximate_empty).coverage == Coverage::Exhaustive ||
        derived_shape.disclosed_score ||
        !std::holds_alternative<am::DerivedPublication>(derived_shape.provenance)) return 26;
-    std::cout << "C++17 profile shapes: 8 controls, policy and residual variants + 6-arm hybrid, 5 branches / 4 indexes; no backend executed\n";
+    // Lexical 2 > 3. Dense-A 3 > 2. A rank tie resolves by numeric unit ID.
+    // Dense-B globally prefers 4, which must not enter the fused window.
+    const Space small_a{{"model-a", 2, 0, am::SimilarityMetric::DotProduct}, "raw", d(1), d(2)};
+    const Space small_b{{"model-b", 3, 0, am::SimilarityMetric::Cosine}, "raw", d(3), d(2)};
+    request = {"id", {"search", {}, 1, {}}, {{{"q", "search", Derivation::Original, "", 6}}, 1, 6},
+               {input(small_a, "q", "search", 1), input(small_b, "q", "search", 1)}};
+    auto slice = profile({bm25, {"q", "dense-a", Route::Flat, small_a, {}, fp, Scorer::Dot},
+                          {"q", "dense-b", Route::Flat, small_b, {}, fp_b, Scorer::Cosine}},
+                         {{fp, Codec::Fp32, small_a, 8, d(9), {}, {}},
+                          {fp_b, Codec::Fp32, small_b, 12, d(10), {}, {}}});
+    for(auto& arm : slice.arms) arm.candidates = 2;
+    slice.rerank_window = 2;
+    const auto selected = resolve(slice);
+    const auto row = [&](unsigned id, std::string text, float x, std::vector<float> z) {
+        am::SearchProjection projection;
+        projection.scope_id = am::ScopeId("scope");
+        projection.unit_id = am::KnowledgeUnitId(id);
+        projection.version = {3, 1, 7, "original"};
+        projection.body = std::move(text);
+        return InputRow{projection, {{fp, {{x, 0}}}, {fp_b, {std::move(z)}}}};
+    };
+    Population population{15, selected.indexes,
+        {row(4, "other", -3, {1,1,1}), row(3, "search other", 2, {1,1,0}),
+         row(2, "search search", 1, {1,0,0}), row(1, "search search search", 99, {1,1,1})}, {}};
+    for(const auto& item : population.rows) {
+        const auto& p = item.projection;
+        population.grants.emplace(p.unit_id.value(), Grant{p.version, p.unit_id.value() != 1});
+    }
+    const auto run = [&](const ResolvedRetrievalPlan& live, std::size_t rows) {
+        SelectionEvidence proof(selected);
+        OperationBudget budget{{}, 65536};
+        budget.remaining.fill(65536);
+        budget.remaining[ScoredRows] = rows;
+        return discover(request, live, proof, population, budget);
+    };
+    const auto discovery = std::get<Discovery>(run(selected, 8));
+    if(discovery.order != std::vector<Unit>{3, 2} || discovery.coverage != Coverage::Approximate ||
+       discovery.ranks != Ranks{{2,3}, {3,2}, {3,2}}) return 39;
+    if(std::get<Failure>(run(selected, 7)) != Failure::BudgetExceeded) return 40;
+    auto stale = population;
+    ++population.rows.front().projection.version.projection_revision;
+    if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 41;
+    population = stale;
+    population.grants.erase(1);
+    if(std::get<Failure>(run(selected, 8)) != Failure::AuthorityUnavailable) return 42;
+    population = stale;
+    ++population.indexes.back().number;
+    if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 43;
+    population = stale;
+    auto altered = selected;
+    altered.profile.arms.front().bm25->b = 0.1F;
+    if(std::get<Failure>(run(altered, 8)) != Failure::InconsistentSnapshot) return 44;
+    altered = selected;
+    altered.profile.arms.front().parameters = d(211);
+    if(std::get<Failure>(run(altered, 8)) != Failure::InconsistentSnapshot) return 45;
+    const auto rejected = [&](const ConfiguredProfile& p, Failure why) {
+        const auto chosen = resolve(p);
+        SelectionEvidence proof(chosen);
+        return check_shape(p, request, chosen, proof) == why;
+    };
+    auto unfunded = slice;
+    ++unfunded.arms[1].candidates;
+    if(!rejected(unfunded, Failure::BudgetExceeded)) return 46;
+    auto stale_map = selected;
+    stale_map.indexes[1].installed = {fp_b};
+    SelectionEvidence map_proof(stale_map);
+    if(check_shape(slice, request, stale_map, map_proof) != Failure::InconsistentSnapshot) return 47;
+    population = stale;
+    population.rows[1].vectors.at(fp_b).values.pop_back();
+    if(std::get<Failure>(run(selected, 8)) != Failure::UnsupportedInput) return 49;
+    population = stale;
+    population.grants[3].allowed = false;
+    const auto revised = std::get<Discovery>(run(selected, 6));
+    if(revised.order != Order{4, 2} || revised.coverage != Coverage::Exhaustive) return 50;
+    request.plan.total_candidates += 4;
+    ++request.plan.max_branches;
+    request.plan.branches.push_back({"r", "rewrite", Derivation::Rewrite, "q", 4});
+    request.external_embeddings.push_back(input(small_a, "r", "rewrite", 1));
+    auto missing_original = slice;
+    missing_original.arms[0].branch = missing_original.arms[1].branch = "r";
+    if(!rejected(missing_original, Failure::UnsupportedProfile)) return 48;
+    std::cout << "C++17 profile controls + BM25 / Dot RRF -> constrained Cosine, 2 spaces, 8 scored rows\n";
 }

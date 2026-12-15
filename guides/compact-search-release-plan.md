@@ -390,6 +390,43 @@ attest a current source; a successful short run does not establish a host
 p99. Require host-approved limits for reader/writer latency, peak live
 memory, mapped file and retention before enabling a Product profile.
 
+## Internal execution check (2026-12-15)
+
+Require a branch to fund all its arms, not just its largest arm. Original
+must contribute an executed first-stage route. A layer needs an explicit
+binding to an index incarnation, generation and ordinal map. Reuse across
+indexes is legal only for the same map, space and compatible recipe. Scorer
+parameters remain independent of encoding. Test two distinct dimensions,
+stale manifests, an absent Original route, an overdrawn branch, a denied
+leader and a globally winning document outside the fused shortlist.
+
+The executable path is an in-memory discovery control only: BM25 and exact
+FP32 retrieval, bounded RRF, then one optional candidate-constrained FP32
+rerank. No arbitrary graph, raw score fusion, persisted state, external
+model invocation or source disclosure. Refuse unsupported profiles. Keep
+the wider shape controls; do not infer Product qualification from them.
+
+The static library now executes this slice in the standalone target.
+Fixture grants represent an independently selected small window (up to
+256 rows); no caller selects access through the request. Match scope,
+Original, all projection version fields, grant, generation and frontier
+before indexing, even for an unselected candidate. Compute local BM25
+statistics only on admitted bodies. The decimal chunk key is local to
+these legacy exact controls: map all scores back to numeric IDs before
+truncation. Do not equate this with the persistent Product BM25 corpus.
+Refuse metadata filters and unimplemented arms. Only candidate/scored-row,
+logical vector/text and ID-buffer counters are exercised, not allocator
+capacity or deadlines. Discovery returns a ranked window, never verified
+hits; final K still belongs after evidence opening.
+
+For the four-row control, ID 1 is denied. Original BM25 [2,3] and D=2 Dot
+[3,2] tie under RRF60; D=3 Cosine ranks [3,2], **not** global winner 4.
+Coverage is approximate. With ID 3 also denied, both remaining documents
+reach Cosine, which ranks [4,2] exhaustively in that window. Seven scored
+rows cannot fund the former 3+3+2 work. Both MinGW and MSVC Release pass.
+Model parameters, grant values, source revisions and ordinals here are
+fixture inputs, not cryptographic or persistent proofs.
+
 ## Compile the review fixture
 
 ```text
@@ -398,8 +435,8 @@ cmake --build <fresh-build-dir> --config Release
 ctest --test-dir <fresh-build-dir> -C Release --output-on-failure
 ```
 
-The fixture uses repository value-type headers and C++17 only. It tests
+The fixture uses the C++17 static library. It tests
 consumer shapes, exact-vs-approximate discrimination, optional diagnostics,
 numeric ID separation, representation dependencies, exact generation binding
-and a shared operation allowance. It links no backend, installs nothing, and
-emits no simulated retrieval or quality result.
+and a shared operation allowance. It installs nothing and emits no Product
+retrieval or quality claim.

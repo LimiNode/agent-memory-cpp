@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(compact_search_api_sketch LANGUAGES CXX)
 
+option(AGENT_MEMORY_ENABLE_JSON "Build optional dataset readers" OFF)
+add_subdirectory(../.. agent-memory EXCLUDE_FROM_ALL)
 add_executable(compact_search_api_sketch usage.cpp)
 set_target_properties(compact_search_api_sketch PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-target_include_directories(compact_search_api_sketch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
+target_link_libraries(compact_search_api_sketch PRIVATE agent_memory::agent_memory)
 if(MSVC)
     target_compile_options(compact_search_api_sketch PRIVATE /W4 /Zc:__cplusplus)
 else()
