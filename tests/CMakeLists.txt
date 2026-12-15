@@ -45,6 +45,13 @@ if(NOT AGENT_MEMORY_ENABLE_JSON)
     )
 endif()
 
+# These two non-installed headers depend on the mapped read contract.
+# Test each in isolation with the backend, without broadening the public target.
+set(agent_memory_mdbx_reader_headers
+    "agent_memory/infrastructure/mdbx/MdbxArtifactMetadataReadInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxRawMarkdownSourceReadInternal.hpp"
+)
+set(agent_memory_mdbx_reader_sources)
 set(agent_memory_header_self_sufficiency_sources)
 set(agent_memory_header_self_sufficiency_dir
     ${CMAKE_CURRENT_BINARY_DIR}/header_self_sufficiency
@@ -64,9 +71,11 @@ foreach(agent_memory_public_header IN LISTS agent_memory_public_headers)
         "#include <${agent_memory_public_header}>\n\n"
         "void ${agent_memory_header_source_name}_is_self_sufficient() {}\n"
     )
-    list(APPEND agent_memory_header_self_sufficiency_sources
-        "${agent_memory_header_source}"
-    )
+    if(AGENT_MEMORY_ENABLE_MDBX AND agent_memory_public_header IN_LIST agent_memory_mdbx_reader_headers)
+        list(APPEND agent_memory_mdbx_reader_sources "${agent_memory_header_source}")
+    else()
+        list(APPEND agent_memory_header_self_sufficiency_sources "${agent_memory_header_source}")
+    endif()
 endforeach()
 
 set(agent_memory_header_self_sufficiency_main
@@ -1427,6 +1436,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
 
     add_executable(agent_memory_mdbx_artifact_catalog_test
         infrastructure/mdbx/mdbx_artifact_catalog_test.cpp
+        ${agent_memory_mdbx_reader_sources}
     )
     target_link_libraries(agent_memory_mdbx_artifact_catalog_test
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers

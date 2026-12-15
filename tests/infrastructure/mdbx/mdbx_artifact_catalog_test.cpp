@@ -117,6 +117,12 @@ void test_bounded_metadata() {
     const auto join_payload = raw_join.find(join_key).value();
 
     auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    ArtifactMetadataReadCharge probe_charge;
+    ArtifactMetadataReader probe(*context, read, {}, probe_charge,
+                                 context->connection()->inspect_environment(read).max_key_bytes);
+    bool called = false;
+    expect(probe.visit(raw_schema, "schema", [&](std::string_view value) { called = value == schema_payload; }) &&
+               called && probe_charge.values == 1, "failed to bind the initial snapshot");
     const auto read_join = [&](ArtifactMetadataReadLimits limits = {}) {
         return TypedArtifactJoinReadAccess::find(joins, revision, read, limits);
     };
@@ -157,6 +163,14 @@ void test_bounded_metadata() {
     expect(joined.record->source_revision_id == input.source_revision_id &&
                retained.record->artifact.id == artifact_id, "metadata results did not own decoded bytes");
     read.begin();
+    called = false;
+    bool expired = false;
+    try {
+        (void)probe.visit(raw_schema, "schema", [&](std::string_view) { called = true; });
+    } catch(const ArtifactMetadataReadFailure& error) {
+        expired = error.status == Status::Unavailable;
+    }
+    expect(expired && !called && probe_charge.values == 1, "old metadata reader crossed transaction activation");
     const auto pending = read_catalog();
     expect(read_join().status == Status::Missing && pending.status == Status::Found &&
                pending.record && !pending.record->receipt_finalized,

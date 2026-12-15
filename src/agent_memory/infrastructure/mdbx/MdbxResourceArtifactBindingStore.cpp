@@ -147,11 +147,15 @@ public:
                                         options.path,
                                         options.relative_to_exe,
                                         options.max_dbs)),
-          table(context->connection(), table_name(options.table_prefix)) {}
+          table(context->connection(), table_name(options.table_prefix)) {
+        auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        max_key_bytes = context->connection()->inspect_environment(txn).max_key_bytes;
+    }
 
     std::shared_ptr<MdbxStorageContext> context;
     mutable std::mutex mutex;
     mdbxc::KeyValueTable<std::string, std::string> table;
+    std::size_t max_key_bytes = 0;
 };
 
 MdbxResourceArtifactBindingStore::MdbxResourceArtifactBindingStore(
@@ -222,17 +226,22 @@ mdbx_detail::TypedArtifactJoinReadAccess::find(
 ) {
     const auto& impl = *store.m_impl;
     ArtifactMetadataReadResult<ResourceArtifactBinding> result;
-    ArtifactMetadataReader reader(*impl.context, transaction, limits, result.charge);
+    ArtifactMetadataReader reader(*impl.context, transaction, limits, result.charge, impl.max_key_bytes);
     if(revision.resource_id.value().size() > limits.max_total_bytes) {
         result.status = ArtifactMetadataReadStatus::BudgetExceeded;
         return result;
     }
     const auto key = key_for(revision);
     try {
-        const auto value = reader.find(impl.table.dbi_name(), key);
-        if(value) result.record = decode(revision, *value);
-        result.status = result.record ? ArtifactMetadataReadStatus::Found
-                                      : ArtifactMetadataReadStatus::Missing;
+        std::optional<ResourceArtifactBinding> record;
+        if(reader.visit(impl.table, key, [&](std::string_view bytes) { record = decode(revision, bytes); })) {
+            result.record = std::move(record);
+            result.status = ArtifactMetadataReadStatus::Found;
+        } else {
+            result.status = ArtifactMetadataReadStatus::Missing;
+        }
+    } catch(const mdbxc::MdbxException&) {
+        result.status = ArtifactMetadataReadStatus::Unavailable;
     } catch(const ArtifactMetadataReadFailure& error) {
         result.status = error.status;
     } catch(const MdbxPersistedMetadataError&) {

@@ -7,9 +7,12 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <mdbx_containers/common.hpp>
+
 #include <cstddef>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace agent_memory::mdbx_detail {
@@ -85,13 +88,44 @@ public:
     ArtifactMetadataReader(const MdbxStorageContext& context,
                            const mdbxc::Transaction& transaction,
                            ArtifactMetadataReadLimits limits,
-                           ArtifactMetadataReadCharge& charge);
+                           ArtifactMetadataReadCharge& charge,
+                           std::size_t max_key_bytes);
 
-    [[nodiscard]] std::optional<std::string_view> find(
-        const std::string& table_name, std::string_view key);
+    // The visitor must decode or compare synchronously, without a nested
+    // table operation. Only owned results leave the callback.
+    template<class Table, class Visitor>
+    [[nodiscard]] bool visit(const Table& table, const std::string& key, Visitor&& visitor) {
+        if(!m_transaction.is_active(m_activation))
+            throw ArtifactMetadataReadFailure(ArtifactMetadataReadStatus::Unavailable,
+                                              "expired artifact metadata snapshot");
+        const auto room = m_limits.max_total_bytes - m_charge.bytes;
+        if(key.size() > room)
+            throw ArtifactMetadataReadFailure(ArtifactMetadataReadStatus::BudgetExceeded,
+                                              "artifact metadata key budget exceeded");
+        m_charge.bytes += key.size();
+        if(key.size() > m_max_key_bytes)
+            throw ArtifactMetadataReadFailure(ArtifactMetadataReadStatus::Malformed,
+                                              "artifact metadata key too large for this environment");
+        mdbxc::ReadBudget budget({key.size(), m_limits.max_value_bytes, 1, room, 1});
+        const auto status = table.with_value_view(key, budget, [&](mdbxc::MappedBytes value) {
+            m_charge.bytes += value.size;
+            ++m_charge.values;
+            visitor(std::string_view(value.size ? reinterpret_cast<const char*>(value.data) : "", value.size));
+        }, m_transaction);
+        if(status == mdbxc::ReadStatus::NotFound) return false;
+        if(status == mdbxc::ReadStatus::Complete) return true;
+        if(status == mdbxc::ReadStatus::LimitExceeded)
+            throw ArtifactMetadataReadFailure(ArtifactMetadataReadStatus::BudgetExceeded,
+                                              "artifact metadata value budget exceeded");
+        throw ArtifactMetadataReadFailure(status == mdbxc::ReadStatus::IncompatibleTable
+            ? ArtifactMetadataReadStatus::Incompatible : ArtifactMetadataReadStatus::Unavailable,
+            "artifact metadata lookup refused");
+    }
 
 private:
     const mdbxc::Transaction& m_transaction;
+    mdbxc::TransactionActivationId m_activation;
+    std::size_t m_max_key_bytes;
     ArtifactMetadataReadLimits m_limits;
     ArtifactMetadataReadCharge& m_charge;
 };
