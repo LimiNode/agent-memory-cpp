@@ -485,6 +485,7 @@ using Unit = std::uint64_t;
 using Order = std::vector<Unit>;
 using Ranks = std::vector<Order>;
 struct InputRow {
+    am::KnowledgeUnitEnvelope unit;
     am::SearchProjection projection;
     std::map<LayerId, am::Embedding> vectors;
 };
@@ -533,10 +534,16 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         const auto id = projection.unit_id.value();
         const auto grant = window.grants.find(id);
         if(grant == window.grants.end()) return Failure::AuthorityUnavailable;
+        // This fixture has no resolver for historical or mixed-source grants.
+        // Check the owner row as well as the projection discriminator.
+        if(row.unit.kind != am::KnowledgeUnitKind::Chunk || row.unit.derived_from ||
+           projection.kind != am::ProjectionKind::Original) return Failure::UnsupportedProfile;
         if(!seen.insert(id).second || !am::is_valid_search_projection(projection) ||
            projection.body.empty() || projection.scope_id.value() != live.scope ||
-           !am::is_valid_revision_bound_candidate_identity(
-               {projection.unit_id, projection.version.unit_revision_at_build, projection.kind}) ||
+           row.unit.scope_id != projection.scope_id || row.unit.primary_text != projection.body ||
+           row.unit.lifecycle_state != am::KnowledgeUnitLifecycleState::Active ||
+           !am::matches_revision_bound_candidate_identity(
+               {projection.unit_id, projection.version.unit_revision_at_build, projection.kind}, row.unit) ||
            !same_revision(grant->second.version, projection.version)) return Failure::InconsistentSnapshot;
         if(grant->second.allowed) allowed.emplace(id, &row);
     }
@@ -910,7 +917,12 @@ int main() {
         projection.unit_id = am::KnowledgeUnitId(id);
         projection.version = {3, 1, 7, "original"};
         projection.body = std::move(text);
-        return InputRow{projection, {{fp, {{x, 0}}}, {fp_b, {std::move(z)}}}};
+        am::KnowledgeUnitEnvelope unit;
+        unit.id = projection.unit_id;
+        unit.scope_id = projection.scope_id;
+        unit.revision = projection.version.unit_revision_at_build;
+        unit.primary_text = projection.body;
+        return InputRow{unit, projection, {{fp, {{x, 0}}}, {fp_b, {std::move(z)}}}};
     };
     Population population{15, selected.indexes,
         {row(4, "other", -3, {1,1,1}), row(3, "search other", 2, {1,1,0}),
@@ -961,6 +973,34 @@ int main() {
     population = stale;
     population.rows[1].vectors.at(fp_b).values.pop_back();
     if(std::get<Failure>(run(selected, 8)) != Failure::UnsupportedInput) return 49;
+    // Neither an Original label nor a matching single grant certifies a
+    // Conversation, Runtime Summary or mixed-source recipe.
+    for(auto kind : {am::KnowledgeUnitKind::ConversationEpisode, am::KnowledgeUnitKind::Summary,
+                     am::KnowledgeUnitKind::Relation}) {
+        population = stale;
+        population.rows.front().unit.kind = kind;
+        const auto attempt = run(selected, 8);
+        if(!std::holds_alternative<Failure>(attempt) ||
+           std::get<Failure>(attempt) != Failure::UnsupportedProfile) return 51;
+    }
+    population = stale;
+    population.rows[1].projection.kind = am::ProjectionKind::Summary;
+    if(std::get<Failure>(run(selected, 8)) != Failure::UnsupportedProfile) return 52;
+    population = stale;
+    population.rows[1].unit.derived_from = am::KnowledgeUnitId(9);
+    if(std::get<Failure>(run(selected, 8)) != Failure::UnsupportedProfile) return 53;
+    population = stale;
+    ++population.rows.back().unit.revision;
+    if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 54;
+    population = stale;
+    population.rows[1].unit.lifecycle_state = am::KnowledgeUnitLifecycleState::Erased;
+    if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 55;
+    population = stale;
+    population.rows[1].unit.scope_id = am::ScopeId("other");
+    if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 56;
+    population = stale;
+    population.rows[1].unit.primary_text += " changed";
+    if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 57;
     population = stale;
     population.grants[3].allowed = false;
     const auto revised = std::get<Discovery>(run(selected, 6));

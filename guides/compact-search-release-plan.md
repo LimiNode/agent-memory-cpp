@@ -498,6 +498,35 @@ rows cannot fund the former 3+3+2 work. Both MinGW and MSVC Release pass.
 Model parameters, grant values, source revisions and ordinals here are
 fixture inputs, not cryptographic or persistent proofs.
 
+### Episode and mixed-source boundary
+
+The window additionally pairs the Original projection with an active
+Chunk envelope. Match ID, revision, scope and primary text. Refuse
+derived units, ConversationEpisode, Summary (including Runtime), Relation
+and non-Original projections even with an otherwise matching single grant.
+The first negative test returned exit 51 before the guard. Both Release
+compilers now pass. Never infer access to every historical input from a
+role match, a current Chunk grant or a search score. This is a conservative
+compatibility check, **not** an episode reader or an authority implementation.
+
+Separate storage composition (not code on this branch): combine the
+#843 / #844 controls at `af9ab0dd` / `7b1310e6` with
+[#835](https://github.com/LimiNode/agent-memory-cpp/pull/835) at
+`e72fafdb`, using managed upstream #348 + #350. With both experiments
+enabled, CTest `episode_|exact_source_publication_fixture` plus the six
+scope/directory/store/frontier tests passed 12/12 on MinGW 15.2 Release.
+The role fixture checks four independent grants, and refuses an entire
+window when CAS for a later candidate is one byte short, before final K.
+No automatic promotion of the mixed-source recipe.
+
+MSVC 19.44 Release passed the other 11. At this cut the unmodified
+exact-source fixture failed C2512 on Candidate at lines 753/761.
+Explicit returns there alone exposed the same issue for Result in
+`search_window`. Moving the three local structs and their two status
+aliases out of the function template in a private copy compiled and ran
+against the same library. Keep the unmodified MSVC case **blocked** for
+the episode owner; the private run is not an upstream pass.
+
 ## Compile the review fixture
 
 ```text
