@@ -5,13 +5,17 @@
 #include <agent_memory/domain/conversation_codec.hpp>
 #include <agent_memory/domain/Resource.hpp>
 #include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/ingestion/StructuralSegmentSet.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxEpisodeDestinationInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxVerifiedArtifactHydration.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <string_view>
@@ -194,10 +198,12 @@ void record_ref_field(am::ByteBuffer& out, const am::RecordRef& ref) {
 }
 
 am::DerivedDirectEvidence runtime_inputs(const am::IDurableRecordStore& store,
-                                        const am::RecordHistoricalFrontier& anchor) {
-    const auto pin = store.resolve_frontier(anchor);
+                                        const am::RecordHistoricalFrontier& anchor,
+                                        std::string* utf8 = nullptr) {
+    const auto pin = store.resolve_frontier(anchor, {1, 8, 256, 2U * 1024U * 1024U});
     require(pin.status == am::RecordReadStatus::Found && pin.frontier, "no exact runtime frontier");
-    const auto original = store.lookup_commit(anchor.batch, {}, &*pin.frontier);
+    const auto original = store.lookup_commit(anchor.batch, {16, 65536, 256, 2U * 1024U * 1024U},
+        &*pin.frontier);
     require(original.status == am::RecordReadStatus::Found && original.commit &&
         original.commit->publication_ordinal == anchor.publication_ordinal, "no original receipt");
     am::ByteBuffer receipt;
@@ -217,7 +223,8 @@ am::DerivedDirectEvidence runtime_inputs(const am::IDurableRecordStore& store,
     const auto receipt_digest = digest(receipt);
     am::DerivedDirectEvidence evidence{"runtime-transition.v1", {}};
     for (const auto& ref : original.commit->ordered_records) {
-        const auto exact = store.read_qualified({anchor.store, ref}, {}, &*pin.frontier);
+        const auto exact = store.read_qualified({anchor.store, ref}, {1, 4096, 256, 2U * 1024U * 1024U},
+            &*pin.frontier);
         require(exact.status == am::RecordReadStatus::Found && exact.record &&
             exact.record->membership.batch == anchor.batch &&
             exact.record->membership.record_index == evidence.ordered_inputs.size() &&
@@ -232,6 +239,18 @@ am::DerivedDirectEvidence runtime_inputs(const am::IDurableRecordStore& store,
         binding.insert(binding.end(), receipt_digest.begin(), receipt_digest.end());
         record_ref_field(binding, ref);
         const auto& content = exact.record->envelope.content_digest;
+        if (utf8) {
+            const auto& bytes = exact.record->envelope.canonical_payload;
+            require(content.profile == am::RecordPayloadProfile{"fixture.markdown", 1} &&
+                !bytes.empty() && bytes.size() <= 1024 &&
+                am::digest_record_payload(content.profile, {bytes.data(), bytes.size()}) == content,
+                "expected a bounded verified Markdown record");
+            auto text = am::build_structural_segment_set(
+                {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, anchor.batch.name,
+                {1024, 1024, 16}).normalized_utf8;
+            if (!utf8->empty()) utf8->push_back('\n');
+            utf8->append(text);
+        }
         field(binding, content.profile.name);
         field(binding, content.profile.revision);
         binding.push_back(static_cast<std::uint8_t>(content.algorithm));
@@ -495,7 +514,7 @@ struct DocumentEvidence final {
 
 std::optional<am::DerivedDirectInput> bound_document(
     const am::MdbxResourceArtifactBindingStore& joins, const am::MdbxArtifactMaterializer& artifacts,
-    const am::ScopeId& authorized_scope, const DocumentEvidence& document) {
+    const am::ScopeId& authorized_scope, const DocumentEvidence& document, std::string* body = nullptr) {
     if (authorized_scope != scope) return std::nullopt;
     const auto joined = joins.find(document.revision);
     if (!joined || joined->source_revision_id != document.bytes.source_revision_id ||
@@ -503,6 +522,7 @@ std::optional<am::DerivedDirectInput> bound_document(
     const auto verified = artifacts.materialize(document.bytes);
     if (verified.status != am::VerifiedArtifactMaterializationStatus::Materialized ||
         am::sha256(verified.bytes) != document.revision.body_digest.bytes) return std::nullopt;
+    if (body) *body = verified.bytes;
     am::ByteBuffer binding;
     field(binding, authorized_scope.value());
     field(binding, document.revision.resource_id.value());
@@ -512,6 +532,317 @@ std::optional<am::DerivedDirectInput> bound_document(
     field(binding, verified.artifact_id.value());
     return am::DerivedDirectInput{"test.verified-resource-revision.v1",
         std::move(binding), document.revision.body_digest.bytes};
+}
+
+namespace ed = am::experimental::episode_detail;
+namespace ex = am::experimental;
+
+constexpr ed::Recipe kNotes{am::KnowledgeUnitKind::Summary, "fixture.two-notes.utf8.v1",
+    "two-notes:", 2, 2, 1};
+constexpr ed::Recipe kMixed{am::KnowledgeUnitKind::Summary, "fixture.mixed-sources.v1",
+    "mixed-sources:", 4, 4, 1};
+constexpr ed::Recipe kDelivery{am::KnowledgeUnitKind::Summary, "fixture.delivery-frame.v1",
+    "delivery-frame:", 4, 4, 1};
+
+struct Output final {
+    std::string body;
+    am::DerivedDirectEvidence evidence;
+};
+
+using Anchors = std::array<am::RecordHistoricalFrontier, 2>;
+
+Output notes(const am::IDurableRecordStore& runtime, const Anchors& anchors, std::size_t max_bytes,
+    std::array<std::string, 2>* parts = nullptr) {
+    require(anchors[0].store == anchors[1].store && anchors[0].batch.scope == scope &&
+        anchors[1].batch.scope == scope && anchors[0].publication_ordinal < anchors[1].publication_ordinal,
+        "foreign or unordered runtime inputs");
+    Output output{{}, {std::string{kNotes.id}, {}}};
+    std::array<std::string, 2> selected;
+    const auto limit = std::min(max_bytes, ed::kMaxBody);
+    for (std::size_t i = 0; i != anchors.size(); ++i) {
+        auto verified = runtime_inputs(runtime, anchors[i], &selected[i]);
+        require(verified.ordered_inputs.size() == 1, "recipe expects one note per batch");
+        const auto room = limit - output.body.size();
+        require((!i || room) && selected[i].size() <= room - (i ? 1 : 0), "aggregate UTF-8 byte limit");
+        if (i) output.body.push_back('\n');
+        output.body += selected[i];
+        output.evidence.ordered_inputs.push_back(std::move(verified.ordered_inputs.front()));
+    }
+    if (parts) *parts = std::move(selected);
+    return output;
+}
+
+struct ResolvedInputs final {
+    std::array<am::DerivedDirectInput, 4> evidence;
+    std::array<std::string, 4> text;
+};
+
+ResolvedInputs resolve_inputs(const am::IConversationHistory& messages, const am::EntryRef& sender,
+    const am::IDurableRecordStore& runtime, const Anchors& anchors,
+    const am::MdbxResourceArtifactBindingStore& joins, const am::MdbxArtifactMaterializer& artifacts,
+    const DocumentEvidence& document) {
+    ResolvedInputs resolved;
+    resolved.evidence[0] = entry_input(messages, sender);
+    resolved.text[0] = conversation_body(messages, sender);
+    const auto item = bound_document(joins, artifacts, scope, document, &resolved.text[1]);
+    require(item.has_value(), "cannot prove document identity");
+    resolved.evidence[1] = *item;
+    std::array<std::string, 2> parts;
+    auto verified = notes(runtime, anchors, ed::kMaxBody, &parts);
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        resolved.text[2 + i] = std::move(parts[i]);
+        resolved.evidence[2 + i] = std::move(verified.evidence.ordered_inputs[i]);
+    }
+    return resolved;
+}
+
+Output mixed_summary(const ResolvedInputs& inputs) {
+    Output out{{}, {std::string{kMixed.id}, {}}};
+    for (std::size_t i = 0; i < inputs.text.size(); ++i) {
+        if (i) out.body.push_back('\n');
+        require(!inputs.text[i].empty() && out.body.size() <= ed::kMaxBody &&
+            inputs.text[i].size() <= ed::kMaxBody - out.body.size(), "mixed output limit");
+        out.body += inputs.text[i];
+        out.evidence.ordered_inputs.push_back(inputs.evidence[i]);
+    }
+    return out;
+}
+
+// The nested transfer has three named roles and a fourth, independent source
+// for the outer decision. Positions refer only to this manifest, not to names.
+struct Approval final {
+    std::string occurrence;
+    struct Transfer final {
+        std::size_t actor = 0, item = 1, recipient = 2;
+    } transfer;
+    std::size_t decision = 3;
+};
+
+constexpr const char* kPaths[]{"transfer.actor", "transfer.item", "transfer.recipient", "decision"};
+
+Output delivery(const Approval& frame, const ResolvedInputs& inputs) {
+    const auto& transfer = frame.transfer;
+    auto roles = std::array<std::size_t, 4>{transfer.actor, transfer.item, transfer.recipient, frame.decision};
+    auto sorted = roles;
+    std::sort(sorted.begin(), sorted.end());
+    require(sorted == std::array<std::size_t, 4>{0, 1, 2, 3} &&
+        transfer.item == 1 && frame.decision == 3 && !frame.occurrence.empty() && frame.occurrence.size() <= 64,
+        "invalid approval frame");
+    Output output{"Approval(Transfer)", {std::string{kDelivery.id}, {}}};
+    for (std::size_t i = 0; i != roles.size(); ++i) {
+        output.body += "\n" + std::string{kPaths[i]} + "=" + inputs.text.at(roles[i]);
+        require(output.body.size() <= ed::kMaxBody, "oversized role-aware body");
+        const auto& ref = inputs.evidence.at(roles[i]);
+        am::ByteBuffer binding;
+        field(binding, frame.occurrence);
+        field(binding, kPaths[i]);
+        field(binding, ref.source_profile);
+        field(binding, ref.binding);
+        output.evidence.ordered_inputs.push_back({"fixture.role-ref.v1", std::move(binding), ref.evidence_sha256});
+    }
+    return output;
+}
+
+Approval read_approval(const Output& stored, const ResolvedInputs& inputs) {
+    require(stored.evidence.recipe_id == kDelivery.id && stored.evidence.ordered_inputs.size() == 4,
+        "unknown approval schema");
+    Approval result;
+    std::array<std::size_t*, 4> slots{&result.transfer.actor, &result.transfer.item,
+        &result.transfer.recipient, &result.decision};
+    for (std::size_t role = 0; role != slots.size(); ++role) {
+        const auto& input = stored.evidence.ordered_inputs[role];
+        require(input.source_profile == "fixture.role-ref.v1", "unknown role binding");
+        ed::BindingReader reader{input.binding};
+        const auto occurrence = reader.take_field(64);
+        if (!role) result.occurrence = occurrence;
+        require(result.occurrence == occurrence && reader.take_field(32) == kPaths[role],
+            "cross-occurrence or wrong role");
+        const auto profile = reader.take_field(128);
+        const auto length = reader.take_number();
+        require(length && length <= 4096, "invalid nested reference length");
+        const auto ref = reader.take(static_cast<std::size_t>(length));
+        require(reader.cursor == input.binding.size(), "trailing role bytes");
+        const auto matches = [&](const am::DerivedDirectInput& source) {
+            return source.source_profile == profile && source.evidence_sha256 == input.evidence_sha256 &&
+                std::equal(source.binding.begin(), source.binding.end(), ref.data, ref.data + ref.size);
+        };
+        const auto found = std::find_if(inputs.evidence.begin(), inputs.evidence.end(), matches);
+        require(found != inputs.evidence.end() && std::none_of(found + 1, inputs.evidence.end(), matches),
+            "role must resolve to one exact input");
+        *slots[role] = static_cast<std::size_t>(found - inputs.evidence.begin());
+    }
+    require(delivery(result, inputs).body == stored.body, "invalid role-aware body");
+    return result;
+}
+
+template<class Action>
+bool rejected(Action&& action) {
+    try { action(); }
+    catch (const std::invalid_argument&) { return true; }
+    catch (const std::runtime_error&) { return true; }
+    return false;
+}
+
+bool matches(const ed::EpisodeDestination& target, const ed::Recipe& recipe,
+             am::KnowledgeUnitId id, const Output& expected) {
+    am::mdbx_detail::DestinationReadBudget budget{32, 262144, 262144};
+    const auto result = target.read(recipe, scope, id, budget);
+    if (result.status != ex::EpisodeReadStatus::Historical || !result.episode) return false;
+    const auto& request = result.episode->request;
+    return request.body == expected.body && request.direct_evidence &&
+        request.direct_evidence->recipe_id == expected.evidence.recipe_id &&
+        std::equal(expected.evidence.ordered_inputs.begin(), expected.evidence.ordered_inputs.end(),
+            request.direct_evidence->ordered_inputs.begin(), request.direct_evidence->ordered_inputs.end(),
+            ed::same_input);
+}
+
+void check_deferred_roles(const ed::EpisodeDestination& target, am::KnowledgeUnitId original,
+    am::KnowledgeUnitId reversed, const ResolvedInputs& inputs, const Output& frame,
+    const Output& swap, const Output& other) {
+    for (const auto& id : {original, reversed}) {
+        am::mdbx_detail::DestinationReadBudget budget{32, 262144, 262144};
+        const auto stored = target.read(kDelivery, scope, id, budget);
+        require(stored.status == ex::EpisodeReadStatus::Historical && stored.episode &&
+            stored.episode->request.direct_evidence, "missing structured historical publication");
+        const auto& request = stored.episode->request;
+        const auto decoded = read_approval({request.body, *request.direct_evidence}, inputs);
+        require(decoded.occurrence == "transfer@1" && decoded.transfer.actor == (id == original ? 0U : 2U) &&
+            decoded.transfer.recipient == (id == original ? 2U : 0U) &&
+            decoded.transfer.item == 1 && decoded.decision == 3, "incorrect nested role resolution");
+    }
+    const auto rejects = [&](Output altered) {
+        return rejected([&] { (void)read_approval(altered, inputs); });
+    };
+    auto altered = frame;
+    altered.evidence.ordered_inputs[3] = other.evidence.ordered_inputs[3];
+    require(rejects(altered), "accepted mixed occurrence ids");
+    altered = frame;
+    altered.evidence.ordered_inputs[0] = swap.evidence.ordered_inputs[0];
+    require(rejects(altered), "accepted duplicate role target");
+    altered = frame;
+    altered.evidence.ordered_inputs[1].binding.push_back(0);
+    require(rejects(altered), "accepted trailing role bytes");
+    altered = frame;
+    altered.evidence.ordered_inputs[2].evidence_sha256.back() ^= 1;
+    require(rejects(altered), "accepted a foreign role digest");
+    altered = frame;
+    altered.body = swap.body;
+    require(rejects(altered), "accepted a mismatched derived body");
+}
+
+void extensions(const am::MdbxResourceArtifactBindingStore& joins,
+    const am::MdbxArtifactMaterializer& artifacts, const DocumentEvidence& document) {
+    EpisodeDatabase db;
+    mdbxc::Config config;
+    config.pathname = (db.directory / "journal.mdbx").string();
+    config.relative_to_exe = false;
+    config.no_subdir = true;
+    config.page_size = 4096;
+    constexpr std::uint64_t companion_peak = 3 + 5 + 1; // Other journal, typed units, projections/publications.
+    config.max_dbs = 3 + companion_peak + 16;
+    config.size_upper = 64U * 1024U * 1024U;
+    config.growth_step = 1024U * 1024U;
+    am::ConversationDurableProfileOptions profile{conversation.allocation_namespace,
+        {8, 64, 8, 1024U * 1024U, 64, 1024U * 1024U}, 64U * 1024U * 1024U, 1024U * 1024U};
+    profile.other_profile_peak_dbis = companion_peak;
+    ex::MdbxDurableRecordOptions options;
+    options.table_prefix = "source_notes";
+    options.companion_peak_dbis = companion_peak;
+    options.identity = {{"fixture", "journal", "notes", "record-store", std::nullopt,
+                         am::ExternalObjectKey{"run"}}, {7}};
+    options.limits.scope = scope;
+    const am::RecordStreamId stream{scope, "flow"};
+    const am::RecordStreamId guard{scope, "decision-authority"};
+    const std::string first = u8"\u0410\u043d\u043d\u0430", second = u8"\u540c\u610f \U0001f4dd";
+    const auto text = first + "\n" + second;
+    Anchors anchors;
+    am::EntryRef sender;
+    am::KnowledgeUnitId history, mixed, approval, reversed;
+    std::optional<am::QualifiedRecordDigest> previous;
+    const auto append = [&](ex::MdbxDurableRecordStore& runtime, std::uint64_t sequence, std::string_view value) {
+        const am::RecordBatchId batch{scope, "note-" + std::to_string(sequence)};
+        am::ByteBuffer bytes(value.begin(), value.end());
+        auto hash = am::digest_record_payload({"fixture.markdown", 1}, {bytes.data(), bytes.size()});
+        require(runtime.append_batch({batch, {{stream, sequence, previous}, {guard, 1, {}}},
+            {{{stream, sequence}, hash, std::move(bytes), previous}}}) == am::RecordMutationStatus::Committed,
+            "note append");
+        previous = hash;
+        const auto commit = runtime.lookup_commit(batch);
+        require(commit.commit && commit.commit->expected_heads.size() == 2, "lost guard-only stream");
+        return am::RecordHistoricalFrontier{options.identity, batch, commit.commit->publication_ordinal};
+    };
+    {
+        options.context = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        auto messages = am::create_mdbx_conversation_import_sink(options.context, profile);
+        require(messages->create_conversation(access, conversation).status == am::ConversationWriteStatus::Applied,
+            "source creation");
+        auto original = observation("sender");
+        original.payload = am::ConversationSourceMessage{am::ConversationSourceMessageKind::Created,
+            {std::string{"Rina"}, {}}};
+        const auto imported = messages->import_observation(access, original);
+        require(imported.status == am::ConversationWriteStatus::Applied && imported.ref, "sender admission");
+        sender = *imported.ref;
+        ex::MdbxDurableRecordStore runtime(options, ex::RecordProfileOpenMode::CreateOnly);
+        anchors[0] = append(runtime, 1, first);
+        anchors[1] = append(runtime, 2, second);
+    }
+    options.context.reset();
+    for (bool verify : {false, true}) {
+        options.context = am::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        {
+            auto messages = am::open_mdbx_conversation_import_sink(options.context, profile);
+            ex::MdbxDurableRecordStore runtime(options, ex::RecordProfileOpenMode::ExistingOnly);
+            ed::EpisodeDestination target(options.context, "fixture_extensions");
+            const auto summary = notes(runtime, anchors, text.size());
+            require(summary.body == text, "historical UTF-8 bytes changed");
+            const auto inputs = resolve_inputs(messages->history(), sender, runtime, anchors, joins, artifacts, document);
+            const auto note = mixed_summary(inputs);
+            require(note.body == "Message 1: Rina\nA stable build note\n" + text,
+                "body must come from the three verified sources");
+            const auto frame = delivery({"transfer@1", {0, 1, 2}, 3}, inputs);
+            const auto swap = delivery({"transfer@1", {2, 1, 0}, 3}, inputs);
+            const auto other = delivery({"transfer@2", {0, 1, 2}, 3}, inputs);
+            if (!verify) {
+                history = target.publish(kNotes, scope, summary.body, summary.evidence, 2);
+                mixed = target.publish(kMixed, scope, note.body, note.evidence, 2);
+                approval = target.publish(kDelivery, scope, frame.body, frame.evidence, 2);
+                reversed = target.publish(kDelivery, scope, swap.body, swap.evidence, 2);
+                require(approval != reversed, "role swap collapsed different interpretations");
+                require(messages->import_observation(access, observation("later")).status ==
+                    am::ConversationWriteStatus::Applied, "later Conversation occurrence");
+                append(runtime, 3, "newer");
+                const auto malformed = append(runtime, 4, std::string_view{"\xf0\x9f", 2});
+                auto foreign = anchors;
+                ++foreign[1].store.incarnation.back();
+                auto missing = sender;
+                missing.entry = am::EntryId{std::uint64_t{63}};
+                auto wrong = document;
+                wrong.bytes.binding_id = am::ArtifactBindingId{"unmatched"};
+                const auto resolve = [&](const am::EntryRef& actor, const Anchors& refs,
+                                         const DocumentEvidence& item) {
+                    return mixed_summary(resolve_inputs(messages->history(), actor, runtime, refs, joins, artifacts, item));
+                };
+                require(rejected([&] { (void)notes(runtime, anchors, text.size() - 1); }) &&
+                    rejected([&] { (void)notes(runtime, {anchors[1], anchors[0]}, text.size()); }) &&
+                    rejected([&] { (void)notes(runtime, {anchors[0], malformed}, ed::kMaxBody); }) &&
+                    rejected([&] { (void)resolve(sender, foreign, document); }) &&
+                    rejected([&] { (void)resolve(missing, anchors, document); }) &&
+                    rejected([&] { (void)resolve(sender, anchors, wrong); }),
+                    "unsupported selection admitted as historical evidence");
+            }
+            require(matches(target, kNotes, history, summary) && matches(target, kMixed, mixed, note) &&
+                matches(target, kDelivery, approval, frame) &&
+                matches(target, kDelivery, reversed, swap) && !matches(target, kDelivery, approval, swap) &&
+                !matches(target, kDelivery, approval, other) && !matches(target, kNotes, approval, summary),
+                "schema, nested role or occurrence check failed");
+            check_deferred_roles(target, approval, reversed, inputs, frame, swap, other);
+            require(target.publish(kDelivery, scope, frame.body, frame.evidence, 2) == approval &&
+                target.publish(kMixed, scope, note.body, note.evidence, 2) == mixed &&
+                target.publish(kNotes, scope, summary.body, summary.evidence, 2) == history,
+                "historical recipe not replayable");
+        }
+        options.context.reset();
+    }
 }
 
 // This fixture verifies shared persistence only. The source adapters, not the
@@ -663,6 +994,7 @@ void mixed_manifest_storage() {
         PersistedEpisode admitted_mixed("mixed-admitted", source_document, 1, inputs);
         require(admitted_mixed.publish(Evidence::Current), "verified mixed evidence refused");
         admitted_mixed.verify_reopened();
+        extensions(joins, artifacts, document);
     }
 }
 #endif
