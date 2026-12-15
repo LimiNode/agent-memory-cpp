@@ -69,10 +69,11 @@ struct FileRawBlobStoreOptions final {
 /// Files are written through an exclusive temporary sibling and atomically
 /// linked into a deterministic `sha256/<prefix>/<digest>.raw` path without
 /// clobbering an existing target. Reads verify the complete opened byte stream
-/// with bounded memory before returning a requested range. This establishes
-/// atomic visibility and verified integrity for ordinary trusted local storage,
-/// not crash durability or protection against a hostile process that can mutate
-/// the filesystem concurrently. No fsync-equivalent, ingest lease, catalog
+/// with bounded memory before returning a requested range. A missing body
+/// is distinct from an invalid file type and a filesystem inspection error.
+/// This establishes atomic visibility and verified integrity for ordinary
+/// trusted local storage, not crash durability or protection against a hostile
+/// process that can mutate the filesystem concurrently. No fsync-equivalent, ingest lease, catalog
 /// commit, orphan recovery, GC or compression metadata is provided here. Those
 /// are separate publication layers.
 class FileRawBlobStore final {
