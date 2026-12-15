@@ -247,7 +247,7 @@ Use a fresh direct workspace path without symlinks or reparse points
 for the trusted CAS. Example (substitute directory names):
 
 ```text
-g++ -std=c++17 -O3 -DNDEBUG -DNOMINMAX -DAGENT_MEMORY_HAS_MDBX=1 -DAGENT_MEMORY_ENABLE_JSON=0 -DAGENT_MEMORY_ENABLE_ZSTD=0 -IJOINT/src -IPACKED/src -IUPSTREAM/include -IPREFIX/include tools/compact-cascade-qualification/covered_rows.cpp PACKED/src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp BUILD/libagent_memory.a PREFIX/lib/libmdbx.a -lntdll -o covered.exe
+g++ -std=c++17 -O3 -DNDEBUG -DNOMINMAX -DAGENT_MEMORY_HAS_MDBX=1 -DAGENT_MEMORY_ENABLE_JSON=0 -DAGENT_MEMORY_ENABLE_ZSTD=0 -IJOINT/src -IPACKED/src -IUPSTREAM/include -IPREFIX/include tools/compact-cascade-qualification/covered_rows.cpp PACKED/src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp BUILD/lib/libagent_memory.a PREFIX/lib/libmdbx.a -lntdll -o covered.exe
 covered.exe INPUT FRESH_DIRECTORY
 ```
 
