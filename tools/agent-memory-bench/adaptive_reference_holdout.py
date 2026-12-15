@@ -50,18 +50,23 @@ def load():
     return blobs, raw
 
 
-def build(blobs, raw):
+def occurrences(blobs, name, body):
+    seen = set()
+    for match in LINK.finditer(body):
+        to = match[1].decode()
+        if to not in blobs or to == name or to in seen:
+            continue
+        seen.add(to)
+        yield name, blobs[name], "markdown-link", match.start(), to, blobs[to]
+
+
+def build(blobs, raw, *, materialize=True):
     # A reference occurrence names its exact parent revision and local span.
     # Grouping incidence by source or target changes access, not facts.
     incident, outgoing = defaultdict(list), defaultdict(list)
     for name, body in raw.items():
-        seen = set()
-        for match in LINK.finditer(body):
-            to = match[1].decode()
-            if to not in blobs or to == name or to in seen:
-                continue
-            seen.add(to)
-            occurrence = (name, blobs[name], "markdown-link", match.start(), to, blobs[to])
+        for occurrence in occurrences(blobs, name, body):
+            to = occurrence[4]
             incident[name].append(occurrence)
             incident[to].append(occurrence)
             outgoing[name].append(occurrence)
@@ -69,6 +74,8 @@ def build(blobs, raw):
         rows.sort()
     # Precompute the optional bridge from exactly the same directed facts.
     derived = defaultdict(list)
+    if not materialize:
+        return incident, outgoing, derived, 0
     pairs = 0
     for a, first in list(outgoing.items()):
         for one in first:
@@ -104,7 +111,7 @@ class Exhausted(Exception):
     pass
 
 
-def search(arm, a, c, index, blobs, raw, denied=frozenset(), limits=LIMITS):
+def search(arm, a, c, index, blobs, raw, denied=frozenset(), limits=LIMITS, *, proof=None):
     incident, outgoing, derived, _ = index
     work = Counter()
 
@@ -149,6 +156,8 @@ def search(arm, a, c, index, blobs, raw, denied=frozenset(), limits=LIMITS):
 
     def conclude(first, second):
         root = prove(first, second)
+        if root is not None and proof is not None:
+            proof.append((first, second))
         return root, work, "complete" if root is not None else "unknown"
 
     try:
