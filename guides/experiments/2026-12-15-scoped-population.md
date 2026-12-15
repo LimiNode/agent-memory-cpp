@@ -101,7 +101,16 @@ rows and the fence is outside this integrity boundary.
   A partial replay cannot certify current absence or a complete ranking.
 * `current` is one read guard, environment stat and three bounded KV
   lookups. A selected member also verifies the index path, overlay/base
-  and exact primary bytes. Separate `open_original` takes an operation-
+  and exact primary bytes. A stamp is **operation-local**, not a
+  portable credential. Two independent databases with the same scope,
+  counters and root formerly accepted each other's stamp. A retained,
+  immutable prefix object now binds the identity of this opening (not
+  merely the prefix text); it holds neither the database nor a reader.
+  Obtain a new stamp on reopen. A foreign stamp must not reach the
+  exact opener's grant callback, even on the same connection. This
+  detects accidental crossing, not intentional forgery by the host;
+  the external restore barrier is still mandatory.
+  Separate `open_original` takes an operation-
   stable host grant for (scope, ID, revision) before discovery and after
   authoritative hydration; it re-pins the scope at T1 even if the winning
   unit did not change. Only the matching raw_chunks_original v1 recipe

@@ -393,7 +393,7 @@ Root construct(Stage& stage, char family, const std::string& base,
 } // namespace
 
 Population::Population(std::shared_ptr<MdbxStorageContext> ctx, const std::string& prefix)
-    : connection(owner(ctx, prefix)), table_prefix(prefix),
+    : connection(owner(ctx, prefix)), table_prefix(std::make_shared<const std::string>(prefix)),
       primary(connection, prefix + "_knowledge_units"),
       proof(connection, prefix + "_population_exp1") {}
 
@@ -484,7 +484,7 @@ Stamp Population::current(const ScopeId& scope, Seq incarnation,
     const auto right = root(proof, tx, "I" + base, budget);
     require(left.count == right.count && left.sequence == right.sequence &&
             left.hash == right.hash, "index not current");
-    return {incarnation, left.sequence, left.count, right.generation, left.hash, id};
+    return {incarnation, left.sequence, left.count, right.generation, left.hash, id, table_prefix};
 }
 
 namespace {
@@ -508,7 +508,7 @@ Digest payload_hash(const std::string& base, Seq id, const std::optional<std::st
 } // namespace
 
 static bool same(const Stamp& now, const Stamp& approved) {
-    return now.incarnation == approved.incarnation &&
+    return now.origin == approved.origin && now.incarnation == approved.incarnation &&
            now.sequence == approved.sequence && now.root == approved.root &&
            now.scope == approved.scope && now.generation == approved.generation &&
            now.count == approved.count;
@@ -531,11 +531,12 @@ std::string Population::open_original(Stamp approved, ScopeId scope,
         KnowledgeUnitId id, Seq revision, MdbxAuthoritativeArticleHydrationOptions source,
         const std::function<bool(const ScopeId&, KnowledgeUnitId, Seq)>& allowed,
         mdbxc::ReadBudget& budget) const {
-    require(source.context && source.context->connection() == connection &&
-            source.table_prefix == table_prefix && revision && !id.empty() &&
+    require(approved.origin == table_prefix && source.context &&
+            source.context->connection() == connection &&
+            source.table_prefix == *table_prefix && revision && !id.empty() &&
             source.expected_manifest_schema_version == 1 &&
             source.expected_manifest_schema_id ==
-                "agent_memory.m0_resource_importer.raw_chunks_original@" + table_prefix &&
+                "agent_memory.m0_resource_importer.raw_chunks_original@" + *table_prefix &&
             source.max_range_bytes && source.max_range_bytes <= row_limit &&
             source.max_verified_cas_bytes && source.max_verified_cas_bytes <= 64U * 1024U * 1024U &&
             allowed &&

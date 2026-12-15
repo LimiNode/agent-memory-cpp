@@ -87,6 +87,35 @@ MdbxKnowledgeUnitStoreOptions options(const std::shared_ptr<MdbxStorageContext>&
     return o;
 }
 
+void approval_origin() {
+    Scratch first, second;
+    const auto publish = [&](const std::shared_ptr<MdbxStorageContext>& ctx, Population& pop) {
+        MdbxKnowledgeUnitStore store(options(ctx));
+        auto unit = store.create_or_get_unit(request(a, 1));
+        bool done = false;
+        pop.bootstrap(1, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(done) return std::nullopt;
+            done = true;
+            return unit;
+        });
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.current(a, 1, tx, budget);
+    };
+    auto left = MdbxStorageContext::open(first.path());
+    auto right = MdbxStorageContext::open(second.path());
+    Population origin(left, "trial"), replica(right, "trial");
+    const auto from_left = publish(left, origin);
+    const auto from_right = publish(right, replica);
+    require(from_left.root == from_right.root && from_left.generation == from_right.generation,
+            "replica control needs equal evidence");
+    auto tx = right->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget budget({});
+    const auto id = KnowledgeUnitId{1};
+    require(replica.member(from_right, a, id, tx, budget).has_value(), "lost local member");
+    refuse([&] { (void)replica.member(from_left, a, id, tx, budget); });
+}
+
 void controls() {
     Scratch disk;
     auto ctx = MdbxStorageContext::open(disk.path());
@@ -328,6 +357,12 @@ void selective_open() {
         mdbxc::ReadBudget budget({});
         return pop.open_original(approved, a, id, revision, source, access, budget);
     };
+    {
+        Population reopened(context, "trial");
+        mdbxc::ReadBudget budget({});
+        refuse([&] { (void)reopened.open_original(approved, a, id, revision, source, access, budget); });
+        require(!grants && !budget.usage().probes, "foreign approval reached policy or discovery");
+    }
     require(load() == body && grants == 2, "wrong selective source");
     deny = true;
     refuse(load);
@@ -750,6 +785,7 @@ int main(int argc, char** argv) try {
         crash_case(argv[1], argv[2]);
         return 0;
     }
+    approval_origin();
     controls();
     reservation_conflict();
     pinned_overlay();

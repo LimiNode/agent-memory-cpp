@@ -9,7 +9,9 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,9 @@ struct Stamp {
     Seq generation;
     Digest root;
     Digest scope;
+    // Per-open identity, not a persisted field or an access grant. Keep
+    // only the prefix object alive, never the connection or a read guard.
+    std::shared_ptr<const std::string> origin;
 };
 
 struct Metrics {
@@ -72,7 +77,7 @@ public:
 
 private:
     std::shared_ptr<mdbxc::Connection> connection;
-    const std::string table_prefix;
+    const std::shared_ptr<const std::string> table_prefix;
     Table primary;
     Table proof;
 };
