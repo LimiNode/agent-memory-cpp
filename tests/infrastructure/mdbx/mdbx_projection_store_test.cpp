@@ -106,15 +106,28 @@ bool throws_message(const std::function<void()>& operation, std::string_view mes
     return false;
 }
 
+bool rejects_snapshot(const std::function<void()>& operation, std::string_view message) {
+    try {
+        operation();
+    } catch(const std::invalid_argument& error) {
+        return error.what() == message;
+    }
+    return false;
+}
+
 } // namespace
 
 int main() {
     using namespace agent_memory;
     const auto path = test_path();
+    auto other_path = path;
+    other_path.replace_filename("agent_memory_m0_projection_store_test_other.mdbx");
     std::error_code error;
     std::filesystem::remove(path, error);
     expect(!error && !std::filesystem::exists(path),
            "projection test database was not cleanly removed before opening");
+    std::filesystem::remove(other_path, error);
+    expect(!error && !std::filesystem::exists(other_path), "second projection test database was not clean");
     const ScopeId scope{"tenant-a"};
     const ScopeId other_scope{"tenant-b"};
     const KnowledgeUnitId id{42};
@@ -169,6 +182,33 @@ int main() {
         const auto original_values = store.list(scope, id, ProjectionKind::Original);
         expect(original_values.size() == 1 && original_values.front().body == "second body",
                "original projection revision did not survive reopen");
+        {
+            auto other_context = MdbxStorageContext::open(other_path.string());
+            MdbxProjectionStoreOptions other_options;
+            other_options.context = other_context;
+            MdbxProjectionStore other_store(std::move(other_options));
+            other_store.put(projection(scope, id, 2, 2, "other snapshot body"));
+            const auto checked_read = [&](const MdbxProjectionStore& selected, const mdbxc::Transaction& txn) {
+                return selected.find_revision_in_transaction(scope, id, ProjectionKind::Original, 2, txn, 2048);
+            };
+            {
+                auto other_txn = other_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+                const auto own = checked_read(other_store, other_txn);
+                expect(own && own->body == "other snapshot body", "second snapshot fixture was not readable");
+                expect(rejects_snapshot([&] { (void)checked_read(store, other_txn); },
+                    "destination read requires the local MDBX environment"), "wrong projection environment was accepted");
+            }
+            {
+                auto local_txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+                const auto own = checked_read(store, local_txn);
+                expect(own && own->body == "second body", "exact projection read did not return its local row");
+            }
+            {
+                auto write_txn = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+                expect(rejects_snapshot([&] { (void)checked_read(store, write_txn); },
+                    "destination read requires an active read-only snapshot"), "writable projection snapshot was accepted");
+            }
+        }
         bool rejected = false;
         try {
             store.put(projection(scope, id, 2, 2, "different body"));
@@ -256,6 +296,9 @@ int main() {
     const auto removed = std::filesystem::remove(path, error);
     expect(!error && (removed || !std::filesystem::exists(path)),
            "projection test database could not be removed");
+    const auto removed_other = std::filesystem::remove(other_path, error);
+    expect(!error && (removed_other || !std::filesystem::exists(other_path)),
+           "second projection test database could not be removed");
     std::cout << "mdbx projection store tests passed\n";
     return 0;
 }

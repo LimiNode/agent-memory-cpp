@@ -180,6 +180,9 @@ jobs:
           cmake --build $consumerBuild --parallel
           & (Join-Path $consumerBuild 'agent_memory_mdbx_installed_consumer')
           if ($LASTEXITCODE -ne 0) { throw 'MDBX installed consumer failed' }
+          $recordFixture = New-Item -ItemType Directory -Path (Join-Path $consumerBuild 'durable-record-fixture')
+          & (Join-Path $consumerBuild 'agent_memory_mdbx_durable_record_installed_consumer') $recordFixture.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'MDBX durable record installed consumer failed' }
 
           # A new process opens the same DB using only relocated public headers and libraries.
           $durableConsumer = Join-Path $consumerBuild 'agent_memory_conversation_durable_installed_consumer'
@@ -194,10 +197,16 @@ jobs:
             cmake -S (Join-Path $repo 'packaging/consumers/mdbx-installed') -B $relocatedBuild -G Ninja `
               -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$relocatedPath"
             if ($LASTEXITCODE -ne 0) { throw 'Relocated MDBX configure failed' }
-            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer --parallel
+            cmake --build $relocatedBuild --target agent_memory_conversation_durable_installed_consumer agent_memory_conversation_episode_installed_consumer agent_memory_episode_destination_copy_installed_consumer agent_memory_episode_host_installed_consumer --parallel
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation build failed' }
             & (Join-Path $relocatedBuild 'agent_memory_conversation_durable_installed_consumer') verify $durableDatabase
             if ($LASTEXITCODE -ne 0) { throw 'Relocated public durable Conversation reopen/replay failed' }
+            & (Join-Path $relocatedBuild 'agent_memory_conversation_episode_installed_consumer')
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated ConversationEpisode completion fixture failed' }
+            & (Join-Path $relocatedBuild 'agent_memory_episode_destination_copy_installed_consumer')
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated Episode destination copy fixture failed' }
+            & (Join-Path $relocatedBuild 'agent_memory_episode_host_installed_consumer')
+            if ($LASTEXITCODE -ne 0) { throw 'Relocated Episode host serialization fixture failed' }
           } finally {
             Move-Item -LiteralPath $relocatedPrefix -Destination $packagePrefix
           }
