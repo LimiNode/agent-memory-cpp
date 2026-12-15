@@ -54,10 +54,14 @@ struct StoredEpisodeRead final {
     std::optional<StoredEpisode> episode;
 };
 
+/// Internal test seam. Interruptions at these points must roll back the entire write.
+enum class WriteStage { Unit, Projection, Body, Manifest, Marker };
+using WriteProbe = void (*)(WriteStage);
+
 /// One shared destination boundary; owns no source reader and uses no native operations.
 class EpisodeDestination final {
 public:
-    EpisodeDestination(std::shared_ptr<MdbxStorageContext>, const std::string&);
+    EpisodeDestination(std::shared_ptr<MdbxStorageContext>, const std::string&, WriteProbe = nullptr);
     [[nodiscard]] KnowledgeUnitId publish(const Recipe&, const ScopeId&, std::string body,
         DerivedDirectEvidence, std::uint64_t generation, const Digest* selection = nullptr);
     [[nodiscard]] StoredEpisodeRead read(const Recipe&, const ScopeId&, KnowledgeUnitId,
@@ -67,6 +71,7 @@ private:
     MdbxKnowledgeUnitTypedStore m_units;
     MdbxProjectionStore m_projections;
     MdbxDerivedPublicationStore m_publications;
+    WriteProbe m_probe;
 };
 
 template<class Result, class Inspect>

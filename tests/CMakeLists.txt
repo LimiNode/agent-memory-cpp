@@ -1333,6 +1333,16 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_mdbx_runtime_episode_memory_test)
     set_tests_properties(agent_memory_mdbx_runtime_episode_memory_test PROPERTIES TIMEOUT 30)
 
+    add_executable(agent_memory_episode_destination_process_test
+        infrastructure/mdbx/episode_destination_process_test.cpp)
+    target_link_libraries(agent_memory_episode_destination_process_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_episode_destination_process_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_episode_destination.py
+            $<TARGET_FILE:agent_memory_episode_destination_process_test>)
+    set_tests_properties(agent_memory_episode_destination_process_test PROPERTIES TIMEOUT 90)
+
     add_executable(agent_memory_episode_destination_copy_test
         infrastructure/mdbx/episode_destination_copy_test.cpp)
     target_link_libraries(agent_memory_episode_destination_copy_test

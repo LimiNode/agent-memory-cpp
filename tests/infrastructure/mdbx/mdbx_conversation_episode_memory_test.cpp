@@ -164,8 +164,15 @@ void check() {
         am::MdbxProjectionStore projection(projection_options);
         require(projection.delete_revision(access.scope, reversed, am::ProjectionKind::Summary, 1),
             "fixture did not remove the exact projection");
-        require(complete_empty(memory.search(sink->history(), access, {reversed}, "orbit")),
-            "marker without exact projection leaked as current");
+        for (const bool historical : {false, true}) {
+            const auto incomplete = memory.inspect(sink->history(), access, reversed, historical);
+            require(incomplete.status == State::Unavailable && !incomplete.hit,
+                "published episode without its projection looked stale or absent");
+        }
+        for (const auto& candidates : {std::vector{reversed}, std::vector{original, reversed},
+                                       std::vector{reversed, original}})
+            require(unavailable(memory.search(sink->history(), access, candidates, "orbit")),
+                "incomplete destination yielded complete or partial results");
     }
     {
         auto env = context(scratch);

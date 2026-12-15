@@ -5,7 +5,8 @@
 namespace agent_memory::experimental {
 
 /// NotFound describes absent destination publication, not a missing bound source.
-/// Required source absence is Unavailable; it cannot prove the episode stale.
+/// A published episode missing a required destination row or bound source
+/// is Unavailable. Stale requires verified lifecycle, revision or source change.
 enum class EpisodeReadStatus { Current, Historical, Stale, NotFound, Denied, Unavailable };
 
 /// Completion is relative to the supplied candidate window and access scope.

@@ -492,8 +492,15 @@ The manifest binds the scoped store incarnation, exact frontier, ordered
 positions, original receipt digest, qualified payload and predecessor
 digests, and membership positions. Later ordinary appends are not freshness
 checks for this historical recipe. Missing evidence, unknown profile, budget
-refusal and corrupt sources admit no Summary. A stale, denied or absent
-destination is filtered within a bounded candidate window. RuntimeEpisode
+refusal and corrupt sources admit no Summary. Both episode recipes distinguish
+an absent publication (no body, manifest or marker) from an incomplete one.
+A verified marker requires its typed unit, indexes and exact Summary projection.
+Partial publication rows, missing required rows and contradictory identities
+or content at the same revision are `Unavailable`, including for historical
+inspection. The entire candidate window then returns no hits. Only a verified
+lifecycle/revision change or a complete Conversation fold showing changed
+evidence proves staleness. Stale, denied and absent candidates are filtered.
+RuntimeEpisode
 does not replace a currentness proof, production retrieval or R2 recovery.
 
 ## MemWalker and RAPTOR evaluation

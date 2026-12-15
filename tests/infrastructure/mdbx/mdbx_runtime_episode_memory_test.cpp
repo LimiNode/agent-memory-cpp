@@ -304,6 +304,21 @@ int main() try {
         require(unavailable.status == ex::EpisodeSearchStatus::Unavailable && unavailable.hits.empty(),
             "missing or wrong-membership source emitted partial hits");
     }
+    const am::KnowledgeUnitId absent{std::uint64_t{999}};
+    const auto normal = episodes.search(reopened, authorized_access, {absent, original_id}, "workflow");
+    require(episodes.inspect(reopened, authorized_access, absent).status == Status::NotFound &&
+        normal.status == ex::EpisodeSearchStatus::Complete && normal.hits.size() == 1,
+        "absent publication did not behave as an ordinary noncandidate");
+    mdbxc::KeyValueTable<std::uint64_t, std::string> rows(options.context->connection(),
+        std::string(kEpisode) + "_ku_typed_v1");
+    rows.erase(later_id.value()); // Leave the confirmed marker, projection and indexes in place.
+    const auto damaged = episodes.inspect(reopened, authorized_access, later_id);
+    require(damaged.status == Status::Unavailable && !damaged.hit, "missing required unit looked stale or absent");
+    for (const auto& window : {std::vector{original_id, later_id}, std::vector{later_id, original_id}}) {
+        const auto result = episodes.search(reopened, authorized_access, window, "workflow");
+        require(result.status == ex::EpisodeSearchStatus::Unavailable && result.hits.empty(),
+            "incomplete destination exposed a partial result");
+    }
     mdbxc::KeyValueTable<std::string, std::string> raw(options.context->connection(),
         std::string(kJournal) + "_dr_records_exp1");
     require(!raw.empty(), "corruption fixture had no rows");

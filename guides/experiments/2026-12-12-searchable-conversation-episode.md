@@ -103,10 +103,11 @@ interpreting typed ConversationEpisode outputs.
 ## Consistency and work limits
 
 The destination uses existing DBI families in an isolated caller-selected
-prefix. Unit and projection writes precede the existing derived marker commit;
-this candidate claims neither cross-adapter atomicity nor orphan-free writes.
-No marker means no searchable unit; a missing/mismatched projection, canonical
-revision, lifecycle or exact source also suppresses the hit. Publication,
+prefix. Before the shared destination, unit and projection writes could survive
+failure of the final marker write. The shared destination stages all three in
+one local transaction, not a transaction spanning source adapters. No publication
+means no searchable unit. Missing committed rows refuse the whole window;
+verified lifecycle or revision changes instead suppress the stale hit. Publication,
 projection and typed unit are read together in one destination read transaction;
 that transaction closes before any source callback. Caller-held exclusive serialization
 of relevant source and destination writers is required across each operation.

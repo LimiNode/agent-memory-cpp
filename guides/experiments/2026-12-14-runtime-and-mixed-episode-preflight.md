@@ -192,3 +192,34 @@ The original R1 control is retained. The R2 test requires an explicit 4096
 byte MDBX page size; the low-level fixture supplies it through the pinned
 provider. This test proves neither production RuntimeEpisode lookup nor
 policy against a durable document source.
+
+## 2026-12-15 — Mandatory rows and process interruption
+
+Negative control on `c9be21bb`: deleting an exact Conversation projection
+or a Runtime typed primary while preserving its committed marker returned
+`Stale`. Search filtered the damaged candidate and could report a complete
+window. Both strengthened tests failed before the shared correction.
+A verified change of lifecycle/revision or of selected Conversation content
+is still stale. Missing required rows, or contradictory contents at a fixed
+version, now refuse inspection and the entire window without partial hits.
+A completely absent publication is still a noncandidate; this test cannot
+detect coherent deletion of *all* publication evidence.
+
+The private destination probe exercises the real transaction after inserting
+the typed unit and indexes, projection, body, manifest, and final marker.
+At each point a thrown exception and a separate child calling `std::_Exit`
+must preserve the six logical tables byte-for-byte, including the allocator
+and an unrelated first publication. A lost acknowledgement after commit
+must preserve both publications on replay. The child uses a test recipe
+through the shared writer, not a workflow owner. Process exit is not device
+or power-loss durability.
+
+Reproduce with MDBX enabled and CTest `episode_|exact_source_publication_fixture`.
+Windows Release: MinGW 15.2 SYSTEM 10/10 (also R2, typed units, projection,
+derived publication), MSVC 19.44 BUNDLED 6/6. Physically relocated MinGW
+C++17 consumers 4/4. The four-process Conversation control against the
+previous `b661fd0e` tree preserved all six table fingerprints in both
+directions. The independent pre-v3 executable and the corrected reader
+preserved all nine body/manifest/marker hashes through old seed, v3 append,
+old refusal and new reopen. No persisted migration or simultaneous mixed
+writer claim.

@@ -98,10 +98,17 @@ bool same_input(const DerivedDirectInput& lhs, const DerivedDirectInput& rhs) {
         lhs.evidence_sha256 == rhs.evidence_sha256;
 }
 
-EpisodeDestination::EpisodeDestination(std::shared_ptr<MdbxStorageContext> storage, const std::string& prefix)
+EpisodeDestination::EpisodeDestination(std::shared_ptr<MdbxStorageContext> storage, const std::string& prefix,
+    WriteProbe probe)
     : m_context(std::move(storage)), m_units(options<MdbxKnowledgeUnitTypedStoreOptions>(m_context, prefix)),
       m_projections(options<MdbxProjectionStoreOptions>(m_context, prefix)),
-      m_publications(options<MdbxDerivedPublicationStoreOptions>(m_context, prefix)) {}
+      m_publications([this, &prefix, probe] {
+          auto config = options<MdbxDerivedPublicationStoreOptions>(m_context, prefix);
+          if (probe) config.fault_injector = [probe](MdbxDerivedPublicationFaultPoint point) {
+              probe(point == MdbxDerivedPublicationFaultPoint::AfterBodyWrite ? WriteStage::Body : WriteStage::Manifest);
+          };
+          return config;
+      }()), m_probe(probe) {}
 
 KnowledgeUnitId EpisodeDestination::publish(const Recipe& recipe, const ScopeId& scope, std::string body,
     DerivedDirectEvidence evidence, std::uint64_t generation, const Digest* selection) {
@@ -119,6 +126,7 @@ KnowledgeUnitId EpisodeDestination::publish(const Recipe& recipe, const ScopeId&
                 stored.lifecycle_state != KnowledgeUnitLifecycleState::Active)
                 throw std::invalid_argument("episode unit collision, changed revision or inactive unit");
 
+            if (m_probe) m_probe(WriteStage::Unit);
             SearchProjection projection;
             projection.scope_id = scope;
             projection.unit_id = stored.id;
@@ -126,6 +134,7 @@ KnowledgeUnitId EpisodeDestination::publish(const Recipe& recipe, const ScopeId&
             projection.version = {stored.revision, 1, generation, stamp};
             projection.body = body;
             m_projections.put_with_transaction(std::move(projection), &txn);
+            if (m_probe) m_probe(WriteStage::Projection);
 
             DerivedPublicationRequest request;
             request.scope_id = scope;
@@ -137,6 +146,7 @@ KnowledgeUnitId EpisodeDestination::publish(const Recipe& recipe, const ScopeId&
             request.dependency_frontier = stamp;
             request.direct_evidence = std::move(evidence);
             m_publications.publish_with_transaction(std::move(request), &txn);
+            if (m_probe) m_probe(WriteStage::Marker);
         }).id;
 }
 
@@ -161,14 +171,16 @@ StoredEpisodeRead EpisodeDestination::read(const Recipe& recipe, const ScopeId& 
         request.kind != ProjectionKind::Summary || request.body.empty() || request.body.size() > kMaxBody) return {};
     const auto fingerprint = identity(scope, request.body, *evidence);
     const auto& stamp = request.dependency_frontier;
-    if (!unit || unit->scope_id != scope || unit->kind != recipe.kind ||
-        unit->lifecycle_state != KnowledgeUnitLifecycleState::Active || unit->revision != request.output_revision ||
-        unit->primary_text != request.body || (!selection_keyed && unit->content_hash != short_hash(fingerprint)) ||
-        stamp != hex(fingerprint)) return {EpisodeReadStatus::Stale, {}};
-    if (!projection || projection->body != request.body ||
-        projection->version.unit_revision_at_build != unit->revision ||
+    // A verified publication commits to all of these rows, even on a historical read.
+    if (!unit || !projection || unit->scope_id != scope || unit->kind != recipe.kind ||
+        request.output_revision != 1 || stamp != hex(fingerprint) || projection->body != request.body ||
+        projection->version.unit_revision_at_build != request.output_revision ||
         projection->version.derivation_generation != request.generation ||
-        projection->version.derivation_fingerprint != stamp) return {EpisodeReadStatus::Stale, {}};
+        projection->version.derivation_fingerprint != stamp) return {};
+    if (unit->revision != request.output_revision || unit->lifecycle_state != KnowledgeUnitLifecycleState::Active)
+        return {EpisodeReadStatus::Stale, {}};
+    if (unit->primary_text != request.body || (!selection_keyed && unit->content_hash != short_hash(fingerprint)))
+        return {};
     return {EpisodeReadStatus::Historical, StoredEpisode{std::move(request), unit->content_hash}};
 }
 

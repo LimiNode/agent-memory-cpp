@@ -470,7 +470,7 @@ void MdbxDerivedPublicationStore::publish_with_transaction(
        marker.size() > kMaxSerializedBytes - request.body.size() - manifest.size())
         throw std::invalid_argument("derived publication serialized payload exceeds its byte budget");
     if(txn) {
-        m_impl->publish_in_transaction(request, manifest, marker, *txn, false);
+        m_impl->publish_in_transaction(request, manifest, marker, *txn, true);
         return;
     }
     auto active = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
