@@ -194,3 +194,55 @@ the semantic relationship to a particular code. Both the intervening
 publication and the subsequent audit have a cost. This
 conservative refusal is an availability limitation, not an atomic joint
 publisher or a scalable Product activation.
+
+### Opt-in packed discovery and exact opening across both components
+
+The separate [consumer](../../tools/compact-cascade-qualification/covered_rows.cpp)
+tests an **explicit host pairing** of two approved snapshots. It does
+not infer a relationship from matching counts, transaction IDs or a
+shared database. First import the three real #827 E5 documents (DE
+ordinals 54/137/138) through Raw Markdown and retain their complete
+primary identities in physical order. The pinned input contains their
+texts, FP32 vectors, THQ codes and models. Check the TQ1+PQ8 residual
+stream against the digest of the same three rows of the million-row
+materialization. This is an offline provenance assumption, not proof
+that the host ran a particular encoder.
+
+Publish 128-byte rows (32-byte full envelope binding + 96 common bytes)
+and 64-byte residuals. Directory certification here deliberately checks
+only against the producer's manifest. During **population** bootstrap,
+read both layers from that published seal, compare the ordinal, primary
+binding and both code rows against the independent frozen input, and
+feed only the joined envelopes to the physical census comparison.
+This costs a full maintenance pass. Retain the successful seal and
+scope stamp as one operation-local host decision. No restart trust,
+shared commit, mutable pairing or new stable schema is implied.
+
+With the join omitted, a physically valid duplicate replaced the last
+row, yet the submitted list passed (exit 1: `accepted: wrong primary`).
+With it enabled both GNU and MSVC Release rejected that duplicate, an
+omission, a stale revision and the wrong residual. Only admitted slots
+are read and scored in one guard; scores match a direct packed replay.
+The chosen source is then independently opened through CAS and T1. A
+denied leader yields the next allowed document, never that leader.
+Editing a nonwinner blocks discovery both before and after coverage
+catch-up. Rebootstrapping the old codes also fails. This is direct
+scoring on three rows, **not** release of a selective-verification
+profile, proof of ANN completeness or end-to-end million-row search.
+
+Build the joint library as above; use #827 at `e715b727` only for
+its independent encoder translation unit. INPUT is `model-and-rows.bin`
+from its `check-product-packed-artifacts.py`, SHA-256
+`6fcd0d2f4a0922ba4ffef817f69b3924471d4bb23246b18413935aca73790cdf`.
+Use a fresh direct workspace path without symlinks or reparse points
+for the trusted CAS. Example (substitute directory names):
+
+```text
+g++ -std=c++17 -O3 -DNDEBUG -DNOMINMAX -DAGENT_MEMORY_HAS_MDBX=1 -DAGENT_MEMORY_ENABLE_JSON=0 -DAGENT_MEMORY_ENABLE_ZSTD=0 -IJOINT/src -IPACKED/src -IUPSTREAM/include -IPREFIX/include tools/compact-cascade-qualification/covered_rows.cpp PACKED/src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp BUILD/libagent_memory.a PREFIX/lib/libmdbx.a -lntdll -o covered.exe
+covered.exe INPUT FRESH_DIRECTORY
+```
+
+MSVC: use the same defines, `/std:c++17 /EHsc /O2 /MD /Zc:__cplusplus`,
+`BUILD/lib/agent_memory.lib`, matching `mdbx.lib`, `ntdll.lib`, `user32.lib`,
+`advapi32.lib` and `shell32.lib`. Run each compiler in a different directory.
+No other preflight library is linked.
