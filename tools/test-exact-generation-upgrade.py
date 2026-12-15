@@ -18,6 +18,37 @@ UPGRADE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(UPGRADE)
 
 
+class InstalledPairTest(unittest.TestCase):
+    def test_header_inventory_rejects_mixed_and_stale_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, prefix = Path(tmp) / "source", Path(tmp) / "installed"
+            for base in (source, prefix):
+                headers = base / "include/mdbx_containers"
+                headers.mkdir(parents=True)
+                (headers / "Table.hpp").write_bytes(b"old")
+            self.assertTrue(UPGRADE.check_container_install(source, prefix))
+            (headers / "Table.hpp").write_bytes(b"new")
+            with self.assertRaisesRegex(RuntimeError, "headers differ"):
+                UPGRADE.check_container_install(source, prefix)
+            (headers / "Table.hpp").write_bytes(b"old")
+            (headers / "Extra.ipp").write_bytes(b"stale")
+            with self.assertRaisesRegex(RuntimeError, "headers differ"):
+                UPGRADE.check_container_install(source, prefix)
+
+    def test_package_cache_cannot_substitute_another_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "old"
+            cache = root / "CMakeCache.txt"
+            line = "mdbx_containers_DIR:PATH="
+            cache.write_text(f"{line}{prefix}/lib/cmake/mdbx_containers\n")
+            UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
+            for value in ("", f"{line}{prefix}-new/lib/cmake/mdbx_containers\n"):
+                cache.write_text(value)
+                with self.assertRaisesRegex(RuntimeError, "own installed"):
+                    UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
+
+
 class DependencyAuditTest(unittest.TestCase):
     OLD_TREE = "b949d6822582edc1f445837442b91aabf5093ac6"
     NEW_TREE = "b816ddeccafa0375c15b977e71d4a36f6728f59f"
@@ -25,6 +56,8 @@ class DependencyAuditTest(unittest.TestCase):
     NEW_CONTAINERS = "c2a2326273a3d85f29283e2cd34942c7b8d72cbd"
     MERGED_TREE = "f5679c6faf286af65e637301aed320c4e433f918"
     MERGED_CONTAINERS = "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+    MANAGED_TREE = "c5d734523d1ad3dbd095ff138f407c03268c9cf6"
+    MANAGED_CONTAINERS = "0ce676430043b8a41845fb2ea2495a1463faf8d8"
     OLD_ENTRIES = "\0".join((
         "160000 commit 3f3429661187e4c24a490a0f148fc6bc89042b3d\thnswlib",
         "160000 commit fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f\tlibmdbx",
@@ -35,6 +68,34 @@ class DependencyAuditTest(unittest.TestCase):
     ))
     NEW_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, NEW_CONTAINERS)
     MERGED_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, MERGED_CONTAINERS)
+    MANAGED_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, MANAGED_CONTAINERS)
+
+    def test_exact_managed_candidate_audit(self) -> None:
+        self.assertEqual(UPGRADE.audit_dependency_transition(
+            self.OLD_TREE, self.MANAGED_TREE, self.OLD_ENTRIES, self.MANAGED_ENTRIES
+        ), "mdbxc-managed-table-candidate-2026-12-15")
+
+    def test_managed_candidate_audit_remains_directional(self) -> None:
+        old, new = self.OLD_ENTRIES, self.MANAGED_ENTRIES
+        extra = "160000 commit " + "3" * 40 + "\tunaudited\0"
+        controls = {
+            "reverse": (self.MANAGED_TREE, self.OLD_TREE, new, old),
+            "incremental": (self.MERGED_TREE, self.MANAGED_TREE, self.MERGED_ENTRIES, new),
+            "previous_pin": (self.OLD_TREE, self.MANAGED_TREE, old, self.MERGED_ENTRIES),
+            "previous_tree": (self.OLD_TREE, self.MERGED_TREE, old, new),
+            "wrong_origin": (self.NEW_TREE, self.MANAGED_TREE, old, new),
+            "extra_entry": (self.OLD_TREE, self.MANAGED_TREE, old, new + extra),
+            "mode": (self.OLD_TREE, self.MANAGED_TREE, old, new.replace("160000", "100644", 1)),
+            "changed_provider": (
+                self.OLD_TREE, self.MANAGED_TREE, old,
+                new.replace("fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f", "2" * 40)
+            ),
+        }
+        for name, values in controls.items():
+            with self.subTest(control=name), self.assertRaisesRegex(
+                RuntimeError, "no explicit audit admits"
+            ):
+                UPGRADE.audit_dependency_transition(*values)
 
     def test_exact_directional_audit(self) -> None:
         self.assertEqual(UPGRADE.audit_dependency_transition(
