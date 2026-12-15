@@ -57,7 +57,7 @@ def layout(documents, addresses, width, module, far, physical):
                 mean=mean.astype("<f4"))
 
 
-def train(source, destination, name, width, n=None, seeds=SEEDS):
+def train(source, destination, name, width, n=None, seeds=SEEDS, stride=16):
     module = load("run-neuroute-width-scale-budget")
     far = load("run-neuroute-r4-document-representatives")
     physical = load("materialize-neuroute-r4-layout-benchmark")
@@ -65,7 +65,8 @@ def train(source, destination, name, width, n=None, seeds=SEEDS):
     contract["encoder"].update(bits=width, torch_threads=4)
     treatment = next(t for t in contract["treatments"] if t["id"] == "raw_euclidean_mined_pairs")
     docs = matrix(source, name)[:n]
-    anchors = np.arange(0, len(docs), 16, dtype=np.int32)
+    require(stride in (1, 4, 16), "unknown document stride")
+    anchors = np.arange(0, len(docs), stride, dtype=np.int32)
     data = {"documents": docs, "queries": docs[anchors]}
     trainer = module.trainer
     nn, sim = trainer.alignment.german.v2.nearest(docs, docs, 16, np.arange(len(docs), dtype=np.int32))
@@ -83,7 +84,7 @@ def train(source, destination, name, width, n=None, seeds=SEEDS):
         keys = module.addresses_from_logits(logits - threshold)
         topology = dest / f"{seed}-layout.npz"
         np.savez(topology, median=threshold, **layout(docs, keys, width, module, far, physical))
-        result = {"source": DOCS[name][1], "population": len(docs), "width": width,
+        result = {"anchor_stride": stride, "source": DOCS[name][1], "population": len(docs), "width": width,
                   "seed": seed, "model": sha(model), "layout": sha(topology),
                   "occupied": len(np.unique(keys)), "training": report,
                   "total_seconds": time.perf_counter() - start}

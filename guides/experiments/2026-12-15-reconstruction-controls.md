@@ -92,3 +92,18 @@ topologies separately and reject prior memberships. No automatic splits,
 activation or release thresholds. Investigate (do not promote) a review
 trigger: maximum relative to initial maximum >2, total variation >0.20
 or mean teacher overlap drop >0.05. Drift is diagnostic, not revocation.
+
+## Paired document-anchor sensitivity (not confirmation)
+
+Before inspecting alternative anchor runs: hold the #829 pinned ArguAna
+and Cranfield documents and three seeds fixed. Change ONLY pseudo-query
+stride (16 original, 4, 1); retain the original nearest-neighbor and
+mining recipe. All training is corpus-only. Pair the learned 8-bit and
+256-cell spherical heads at 64 coarse cells/stream, mean-first-16 and
+max-FF32, three streams. Sweep 128, 256, 512, 1024, 2048 and 5000; report
+unreached targets explicitly. Measure teacher recall after coarse and
+whole posting expansion, bit correlations, skew, within-cell cosine and
+partition agreement adjusted for chance. Check real suppression before
+building the teacher and counting emitted candidates. This changes
+training exposure and compute, not just the sample identity. It is not
+a new profile-selection set.
