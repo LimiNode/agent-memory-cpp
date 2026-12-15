@@ -107,3 +107,21 @@ partition agreement adjusted for chance. Check real suppression before
 building the teacher and counting emitted candidates. This changes
 training exposure and compute, not just the sample identity. It is not
 a new profile-selection set.
+
+## Address-stage sensitivity: old arithmetic, new assignments
+
+Post hoc to the FP32/THQ/TQ1 sweeps; specified before using the old
+native runner on either reconstructed family. Accept a runner only if
+all three complete archived CR01 orders (IDs **and** scores) reproduce
+byte-for-byte. This checks coarse mean-of-up-to-16, per-coordinate
+INT8, AVX2 AoSoA32, then maximum over per-row scaled INT8 FF32. It is
+not a recovery of missing posting tails. Do not select a compiler by
+its final retrieval quality.
+
+For both new 16-bit families replay that same executable, quantization,
+seed order, depths 8192 / 16384, 152 queries and triple-stream merge
+to whole postings at 5000. Report actual work, teacher top-ten retention,
+pairwise gained/lost teacher IDs vs new FP32 and prefix overlap. Keep
+the other five target depths as diagnostics. Validate the INT8 writer
+on the archived bytes before using it. Do not reinterpret #407/#410 as
+an independent holdout or assume equivalent scores imply same visits.
