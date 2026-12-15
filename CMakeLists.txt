@@ -178,6 +178,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageIdentityMapping.cpp
             src/agent_memory/infrastructure/mdbx/MdbxExactIndexGenerationStore.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxCompactGenerationInternal.cpp
             src/agent_memory/infrastructure/mdbx/MdbxCanonicalContentStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxCanonicalFlatStorage.cpp
             src/agent_memory/infrastructure/mdbx/MdbxCanonicalContentRouter.cpp
@@ -2643,6 +2644,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
+        PATTERN "MdbxCompactGenerationInternal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"

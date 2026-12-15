@@ -30,6 +30,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxCompactGenerationInternal.hpp"
     "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
 )
 
@@ -1286,6 +1287,14 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     )
     add_test(NAME agent_memory_mdbx_exact_index_generation_test
         COMMAND agent_memory_mdbx_exact_index_generation_test)
+    add_executable(agent_memory_mdbx_compact_generation_test
+        infrastructure/mdbx/mdbx_compact_generation_test.cpp
+    )
+    target_link_libraries(agent_memory_mdbx_compact_generation_test
+        PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
+    )
+    add_test(NAME agent_memory_mdbx_compact_generation_test
+        COMMAND agent_memory_mdbx_compact_generation_test)
     target_link_libraries(agent_memory_mdbx_raw_markdown_product_ingestion_test
         PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers
     )
