@@ -4,6 +4,7 @@
 
 #include "MdbxStorageContext.hpp"
 
+#if AGENT_MEMORY_HAS_MDBX
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <array>
@@ -120,4 +121,5 @@ private:
 
 } // namespace agent_memory::compact_directory
 
+#endif // AGENT_MEMORY_HAS_MDBX
 #endif
