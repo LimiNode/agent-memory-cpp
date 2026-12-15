@@ -441,9 +441,11 @@ void run(const std::filesystem::path& root, Action action) {
     config.max_dbs = kMaximum;
     config.size_upper = kMapUpper;
     config.growth_step = kMapGrowth;
+    // Inspect unopened physical rows independently. A native DBI probe must
+    // not install handles of unknown comparator provenance in the host.
+    const auto unopened = inventory(mdbxc::Connection::create(config));
     const auto connection = mdbxc::Connection::create(config);
     auto context = am::MdbxStorageContext::attach(connection);
-    const auto unopened = inventory(connection);
     if(!create) expect(unopened.size() == kOccupied, "incomplete snapshot before opening adapters");
     if(action == Action::Misbind) {
         // Test-only substitution: two valid retained values, wrong exact revision.
