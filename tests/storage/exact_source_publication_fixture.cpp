@@ -730,6 +730,58 @@ void check_deferred_roles(const ed::EpisodeDestination& target, am::KnowledgeUni
     require(rejects(altered), "accepted a mismatched derived body");
 }
 
+// The same window as the two episode adapters. Host grants are independent
+// of the projection's roles. Re-resolve all exact inputs before final K.
+template<class Resolve>
+void check_role_window(const ed::EpisodeDestination& target, am::KnowledgeUnitId original,
+    am::KnowledgeUnitId reversed, std::size_t document_bytes, Resolve resolve) {
+    using Read = ex::EpisodeReadStatus;
+    using Search = ex::EpisodeSearchStatus;
+    struct Hit final { am::KnowledgeUnitId id; std::string body; };
+    struct Candidate final { Read status = Read::Unavailable; std::optional<Hit> hit; };
+    struct Result final { Search status = Search::Unavailable; std::vector<Hit> hits; };
+    const auto select_first = [&](am::KnowledgeUnitId first, am::KnowledgeUnitId second,
+                                  std::optional<std::size_t> actor, std::array<bool, 4> grants,
+                                  std::size_t bytes) {
+        am::mdbx_detail::DestinationReadBudget budget{64, 524288, 524288};
+        auto result = ed::search_window<Result>({first, first, second}, "approval", Read::Historical,
+            [&](am::KnowledgeUnitId id) -> Candidate {
+                if (std::find(grants.begin(), grants.end(), false) != grants.end()) return {Read::Denied, {}};
+                const auto stored = target.read(kDelivery, scope, id, budget);
+                if (stored.status != Read::Historical || !stored.episode) return {stored.status, {}};
+                const auto& request = stored.episode->request;
+                if (!request.direct_evidence) return {};
+                try {
+                    const auto sources = resolve(std::min(bytes, document_bytes));
+                    if (bytes < document_bytes) throw std::logic_error("over-budget CAS verification");
+                    bytes -= document_bytes;
+                    const auto approval = read_approval({request.body, *request.direct_evidence}, sources);
+                    if (actor && approval.transfer.actor != *actor) return {Read::NotFound, {}};
+                    return {Read::Historical, Hit{id, request.body}};
+                } catch (const std::runtime_error&) { return {}; }
+            });
+        if (result.hits.size() > 1) result.hits.erase(result.hits.begin() + 1, result.hits.end());
+        return result;
+    };
+    constexpr std::array<bool, 4> allow{true, true, true, true};
+    const auto both = document_bytes * 2;
+    const auto selected = select_first(reversed, original, 0, allow, both);
+    require(selected.status == Search::Complete && selected.hits.size() == 1 &&
+        selected.hits.front().id == original, "role selection applied after truncation");
+    const auto any = select_first(reversed, original, {}, allow, both);
+    require(any.status == Search::Complete && any.hits.size() == 1 && any.hits.front().id == reversed,
+        "unexpected admitted window order");
+    for (std::size_t source = 0; source != allow.size(); ++source) {
+        auto grants = allow;
+        grants[source] = false;
+        const auto denied = select_first(original, reversed, 0, grants, both);
+        require(denied.status == Search::Complete && denied.hits.empty(), "role or summary bypassed source denial");
+    }
+    const auto short_read = select_first(original, reversed, {}, allow, both - 1);
+    require(short_read.status == Search::Unavailable && short_read.hits.empty(),
+        "partial result leaked when the second source verification failed");
+}
+
 void extensions(const am::MdbxResourceArtifactBindingStore& joins,
     const am::MdbxArtifactMaterializer& artifacts, const DocumentEvidence& document) {
     EpisodeDatabase db;
@@ -836,6 +888,11 @@ void extensions(const am::MdbxResourceArtifactBindingStore& joins,
                 !matches(target, kDelivery, approval, other) && !matches(target, kNotes, approval, summary),
                 "schema, nested role or occurrence check failed");
             check_deferred_roles(target, approval, reversed, inputs, frame, swap, other);
+            check_role_window(target, approval, reversed, document.bytes.length, [&](std::size_t remaining) {
+                auto selected = document;
+                selected.bytes.verification_budget_bytes = remaining;
+                return resolve_inputs(messages->history(), sender, runtime, anchors, joins, artifacts, selected);
+            });
             require(target.publish(kDelivery, scope, frame.body, frame.evidence, 2) == approval &&
                 target.publish(kMixed, scope, note.body, note.evidence, 2) == mixed &&
                 target.publish(kNotes, scope, summary.body, summary.evidence, 2) == history,

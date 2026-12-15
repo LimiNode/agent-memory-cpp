@@ -251,3 +251,21 @@ against the unmodified #832 static library. Linux GCC BUNDLED 4/4 including
 the unchanged Conversation, Runtime and destination process tests. MinGW
 MDBX OFF 1/1 exercises the existing non-MDBX fallback only, **not** A–C.
 The separate search representation probe is not part of this fixture.
+
+### Search-owner boundary follow-up
+
+Use the [agreed existing seam](https://github.com/LimiNode/agent-memory-cpp/pull/770)
+rather than a second retrieval engine. The same episode search window
+deduplicates input IDs, reopens the versioned manifest, projection and unit,
+and checks the ordered role bindings against all four freshly resolved
+sources. The caller supplies four independent grants; an actor role selects
+a candidate and cannot grant disclosure. Truncation to one hit follows
+admission of the entire bounded window. The first matching result must
+not escape if CAS verification for the second candidate is one byte short.
+
+The added assertions pass on MinGW GCC 15.2 Release, MDBX ON (1/1);
+the OFF fallback still passes (1/1). This is a fixed fixture policy and
+bounded candidate window, not a new general authorization layer, atomic
+snapshot across stores, or approval of Compact Generation. The companion
+[representation test](https://github.com/LimiNode/agent-memory-cpp/pull/836)
+exercises the public query and index contract separately.
