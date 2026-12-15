@@ -418,8 +418,11 @@ struct MdbxConversationDurable::Impl final {
             profile.descriptor.codec.max_frame_bytes + kConversationValueOverheadBytes, [&](ByteView raw) {
                 work.prepare(raw.size);
                 result = stored([&] {
+                    // Like the profile, metadata is verified and charged on
+                    // every read. Only event and generation digests belong
+                    // to the Current reconstruction counters.
                     return decode_conversation_row(unwrap_value(profile, TableKind::Metadata, view(key), raw,
-                        kMaxPhysicalBytes, work.phase_profile, &metadata_prefix));
+                        kMaxPhysicalBytes, nullptr, &metadata_prefix));
                 });
             });
         if(!found) return std::nullopt;

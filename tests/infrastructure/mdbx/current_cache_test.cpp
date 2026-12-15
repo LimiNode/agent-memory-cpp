@@ -514,6 +514,8 @@ void phase_diagnostics_are_opt_in_and_preserve_pages() {
     same_page(profiled.read_current(access(), conversation()), expected);
     expect(last_work.cache_hit && !last_work.frame_decodes && last_work.phase_clock_reads > 2,
         "profiled hit does not decode frames");
+    expect(last_work.physical_rows == 2 && last_work.digest_calls == 0,
+        "profiled hit charges profile and metadata without counting event digests");
 }
 } // namespace
 
