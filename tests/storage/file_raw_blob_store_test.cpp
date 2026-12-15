@@ -1,5 +1,6 @@
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/storage/FileRawBlobStore.hpp>
+#include <agent_memory/storage/FileRawBlobStoreInternal.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -138,6 +139,28 @@ void check_binary_cas(const std::filesystem::path& workspace) {
     const auto empty = store.put_bytes({}, 1);
     expect(empty.status == RawBlobStatus::Ok && empty.metadata && empty.metadata->size_bytes == 0,
            "empty ByteView did not publish the empty object");
+    detail::RawBlobVerificationWork verified_work;
+    const auto exact_empty = detail::RawBlobVerificationAccess::read_expected_size(
+        store, empty.metadata->artifact_id, 0, 0, 0, verified_work);
+    expect(exact_empty.status == RawBlobStatus::Ok && exact_empty.bytes.empty() &&
+               verified_work.opened && verified_work.bytes_read == 0,
+           "exact empty read did not open and verify the empty object");
+    const FileRawBlobStore missing_empty_store(workspace / "missing-empty-cas");
+    expect(detail::RawBlobVerificationAccess::read_expected_size(
+               missing_empty_store, empty.metadata->artifact_id, 0, 0, 0, verified_work).status ==
+               RawBlobStatus::NotFound && !verified_work.opened,
+           "a missing empty object was treated as verified");
+    expect(detail::RawBlobVerificationAccess::read_expected_size(
+               store, id, 0, 0, 0, verified_work).status ==
+               RawBlobStatus::Corrupt && !verified_work.opened &&
+           detail::RawBlobVerificationAccess::read_expected_size(
+               store, empty.metadata->artifact_id, 0, 0, 1, verified_work).status ==
+               RawBlobStatus::Corrupt && !verified_work.opened,
+           "exact-size mismatch was not refused before opening");
+    expect(detail::RawBlobVerificationAccess::read_expected_size(
+               store, id, 0, 0, 5, verified_work).status == RawBlobStatus::Ok &&
+               verified_work.opened && verified_work.bytes_read == 5,
+           "empty range on a nonempty object bypassed digest verification");
     const auto empty_range = store.read_range_bytes_bounded(empty.metadata->artifact_id, 0, 0, 1);
     expect(empty_range.status == RawBlobStatus::Ok && empty_range.bytes.empty(),
            "verified empty binary result was treated as absent");
