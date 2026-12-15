@@ -390,6 +390,77 @@ attest a current source; a successful short run does not establish a host
 p99. Require host-approved limits for reader/writer latency, peak live
 memory, mapped file and retention before enabling a Product profile.
 
+## Integration cut (2026-12-15 15:49 UTC)
+
+[All 137 open proposals](experiments/search-queue-2026-12-15.tsv) after #799
+and #785 reached main (`3a24d614cf53eeaacb8bce79210e02bdc2cbf91c`,
+tree `b661fd0e`). This is **not** a merge instruction. Review and workflow
+states were sampled, not locked. The table deliberately includes the head
+of this proposal *before* adding the snapshot. No self-certification.
+
+- 11 independently promotable components: #771 -> #795 -> #817; #819
+  and #823 separately; #769, #788-790 and #792 as isolated changes;
+  #802 with its portability owner. Recheck each diff against then-current
+  main, especially after admitting its predecessor. These do not wait
+  for Product Search. A class is not a passed gate.
+- 24 dependency, 10 Product-profile and 7 release blocks. No new public
+  API, format, dependency pin, data migration, configuration or default.
+- 81 evidence-only and 4 superseded. Preserve the controls (notably #818,
+  #824-826, #829-830 and #833) individually, without importing preflight
+  stacks. External rows describe search dependencies only.
+
+`current_base` is the remote tip, not the last recorded GitHub base.
+`stacked_on` is the maximal open-head frontier in its ancestry outside
+main. Check `extra_ancestors` even for a clean PR. All merge bases are
+retained. Compare statement fingerprints with the merge base (both sides
+of the criss-cross in #800 require the explicit base-tip comparison).
+`exact_runs` lists GitHub check counts by run for the sampled SHA, including
+queued, skipped and duplicate-workflow checks. Inspect runs and required
+gates again immediately before promotion; skipped is not executed.
+
+Run the [offline checker](../tools/compact-search-api-sketch/verify_queue.py)
+from a full clone containing the pinned heads and bases:
+
+```text
+python -B tools/compact-search-api-sketch/verify_queue.py --history --substrate
+```
+
+Local run: 2,976 commits; all 137 graph and #831 fingerprint rows agree.
+The check also pins the TSV digest; it cannot re-attest GitHub Actions or
+approve a PR. Missing objects are errors, never evidence of a clean cut.
+
+### Reader handoff and independent probes
+
+- #734 `907bc4fb`: lexical owner, 4/4. #755 `b8a0fa91`: artifact owner
+  overlap, 4/4. #770 `71cf55f0`: 7/7. Keep both internal-header install
+  exclusions. Composing #784 `688e7f30` gives the same tree as the
+  Runtime owner (`faf24e929c1923b5e9b4c6eed52aeb8d7b811432`). Do not
+  stamp either side eligible based on this alone.
+- #802 `39261fe2`: 109 behind; 3/3 signature probes and install on
+  local composition tree `df59b925`, not an update to its branch.
+- MinGW Release and install on the isolated #771/#795/#817 chain and
+  #819, #823 passed one focused CTest per head. The API sketch below also
+  passed MSVC Release. These are component checks, not publication proofs.
+- Release still requires zero inventory. Main has 322 tokens. #734 adds
+  14 and #755 adds 24; #770 also has fingerprint churn. Do **not**
+  authorize the unconverted heads. For the managed overlap include the
+  Artifact/Holds work through #840, not a second table wrapper. In the
+  lexical adapter reject foreign, inactive, wrong-thread, **writable** or
+  zero-snapshot transactions before reading: a bounded mapped reader
+  legitimately supports writer guards; search must not rank uncommitted
+  state. Leave caller ownership intact after rejection.
+- Local qualification only: #840 `25561c22` plus #734 `907bc4fb`
+  with the managed lexical conversion above, and #784 `688e7f30`, against
+  unmodified mdbx-containers #348 `0ce67643`. Original local conversion
+  failed the writer test. The guarded one (local tree
+  `b74a2a8fea6431d618625f4d044d192ea9261b07`) passed 9/9 and
+  install, including Holds exact size and catalog process interruption.
+  The process test timed out on a contended volume, then passed in
+  8.87 s on local scratch with the same 90 s limit. #831 release scan:
+  zero production markers on this combination only. Neither upstream
+  approval nor published code for that conversion is implied. Keep the
+  managed patch pending explicit dependency admission.
+
 ## Internal execution check (2026-12-15)
 
 Require a branch to fund all its arms, not just its largest arm. Original
