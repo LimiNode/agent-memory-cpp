@@ -40,10 +40,11 @@ def summarize_route(z, depth, streams, target):
                                     visits, unique, z["postings"][sel])]
 
 
-def replay(directory, family, seed, binary):
+def replay(directory, family, seed, binary, stripe=None):
     matrices = []
     for tag in ("k1", "k2"):
-        parent = directory / f"{tag}-{family}-{seed}"
+        path = f"{family}-{seed}" if stripe is None else f"18-{family}-{seed}-{stripe}"
+        parent = directory / f"{tag}-{path}"
         record = read(parent / "receipt.json")
         require(record["queries"] == PIN["queries.f32"] == sha(parent / "queries") and
                 record["means"] == sha(parent / "means") and record["sha256"] == sha(parent / "rows")
@@ -54,11 +55,13 @@ def replay(directory, family, seed, binary):
         matrices.append(record)
     a, b = matrices
     require(all(a[k] == b[k] for k in ("queries", "means", "sha256", "rows")) and
-            b["binary"] == binary and b["interval_queries"] == 152, "incomplete K1 replay")
+            b["binary"] == binary and b["interval_queries"] == 152 and
+            (stripe is None or (a["binary"] == binary and a["interval_queries"] == 152)),
+            "incomplete K1 replay")
     return dict(**b, first_binary=a["binary"], first_error=a["max_pq_error"])
 
 
-def routes(work, population, widths, raw):
+def routes(work, population, widths, raw, native_bits=16):
     directory = work / "rebuilt"
     head = read(directory / "assignments.json")
     with np.load(work/"prototype-1/comparison.npz") as prototype:
@@ -67,21 +70,30 @@ def routes(work, population, widths, raw):
             and set(held) | set(head["training_positions"]) == set(range(305)),
             "assignment lineage")
     cells = read(work / population)
-    joint = read(work / "joint-1/summary.json")
+    wide = native_bits == 18
+    folder = work / ("joint-18" if wide else "joint-1")
+    joint = read(folder/"summary.json")
+    require(joint.get("bits", 16) == native_bits, "wrong address width")
     supplied = read(work / "oldwindows-1/history.json")
     require(supplied["binary"] == joint["binary"] and
             supplied["output"] == sha(work / "oldwindows-1/scores"), "changed supplied-window replay")
     _, _, teacher, positive = controls(raw)
     truth = graded(teacher, positive)
-    matrices = {f"{family}-{seed}": replay(directory, family, seed, joint["binary"])
-                for family, seed in itertools.product(FAMILIES, SEEDS)}
+    matrices = {}
+    for family, seed in itertools.product(FAMILIES, SEEDS):
+        size = cells[f"{family}-{native_bits}-{seed}"]["occupied"]
+        for i in range(0, size, 65536):
+            block = replay(directory, family, seed, joint["binary"], i if wide else None)
+            require(block["rows"] == min(size-i, 65536), "missing last stripe")
+            name = f"{family}-{seed}" + (f"-{i}" if wide else "")
+            matrices[name] = block
     result = {}
     seen = 0
     for family, bits in itertools.product(FAMILIES, widths):
         prefix = f"{family}-{bits}"
         inputs = [cells[f"{prefix}-{seed}"]["layout"] for seed in SEEDS]
         labels = ["fp32"]
-        if bits == 16:
+        if bits == native_bits:
             labels += [f"k1-{c}-{f}" for c in ("fp32", "thq", "tqpq") for f in ("int8", "fp16", "fp32")]
         for label in labels:
             path = directory / (prefix+"-"+label)
@@ -102,14 +114,21 @@ def routes(work, population, widths, raw):
                 z = dict(stored)
             axes = itertools.product([8192] if native else DEPTHS, [3] if native else (1, 2, 3), TARGETS)
             totals = [list(ax)+summarize_route(z, *ax) for ax in axes]
+            if wide and native:
+                for row in totals:
+                    sel = z["target"] == row[2]
+                    unique, hits = z["raw_unique"][sel], z["raw_hits"][sel]
+                    require(((unique > 0) & (unique <= row[2])).all() and
+                            ((hits >= 0) & (hits <= z["clipped"][sel])).all(), "raw read budget")
+                    row.extend([int(unique.sum()), int(hits.sum())])
             require(len(z["q"]) == info["count"] == len(totals)*152, "incomplete sweep")
             result[path.name] = dict(input=info["sha256"], totals=totals)
             seen += len(z["q"])
     scores = {}
     changes = {arm: {cut: 0 for cut in DEPTH[1:]} for arm in ARMS}
     for name, digest in joint["files"].items():
-        require(sha(work / "joint-1" / name) == digest, "changed joint output")
-    with np.load(work / "joint-1/rankings.npz") as orders:
+        require(sha(folder / name) == digest, "changed joint output")
+    with np.load(folder/"rankings.npz") as orders:
         for tag in joint["source"]:
             scores[tag] = []
             for n, arm in itertools.product(DEPTH, ARMS):
@@ -130,6 +149,16 @@ def routes(work, population, widths, raw):
                                     s["paired"]["worst"], s["total"]["worst"]])
         require(len(joint["source"]) == 20 and len(orders.files)*152 == joint["comparisons"] == 45600,
                 "missing paired results")
+    if wide:
+        earlier = read(work/"joint-1/summary.json")
+        for key in ("legacy", "prototype"):
+            require(earlier["source"][key] == joint["source"][key] and
+                    earlier["results"][key] == joint["results"][key], "baseline changed")
+        return dict(observations=seen, matrices=matrices, changed_order=changes,
+                    sweep_columns="A,streams,target,reached,coarse,clipped,hits,refine,visits,"
+                                  "unique,postings[,raw_unique,raw_hits]",
+                    sweep=result, joint_columns="cut,arm,survival,ndcg,paired_mean,paired_max,total_max",
+                    joint={k: v for k, v in joint.items() if k != "results"}, scores=scores)
     legacy = read(work / "replay407-2/receipt.json")
     address = read(work / "address-1/comparison.json")
     require(address["replay"] == legacy["replayed_address_stage"], "different historical executable")
@@ -202,17 +231,59 @@ def final(work, name):
                 transfer=read(work/"transfer-3"/name/"recoded.json") if name == "de" else None)
 
 
+def route_excerpt(data):
+    """Keep replay hashes and the comparisons cited in the routing note."""
+    keys = ("observations", "joint", "changed_order", "sweep_columns", "joint_columns",
+            "population", "historical", "side", "supplied", "prototype")
+    result = {k: data[k] for k in keys if k in data}
+    result["matrices"] = {name: [r["rows"], r["means"], r["sha256"],
+                                  r["interval_queries"], r["max_pq_error"]]
+                          for name, r in data["matrices"].items()}
+    result["matrix_columns"] = "count,means,rows,queries_checked,pq_peak_error"
+    result["sweep"] = {}
+    for key, arm in data["sweep"].items():
+        rows = [r for r in arm["totals"] if r[:3] == [8192, 3, 5000] or
+                (key.endswith("-16-fp32") and
+                 (r[:2] == [8192, 3] or (r[2] == 5000 and (r[0] == 8192 or r[1] == 3))))]
+        result["sweep"][key] = dict(input=arm["input"], totals=rows)
+    result["scores"] = {name: [row for row in rows if row[0] == 128]
+                        for name, rows in data["scores"].items()}
+    return result
+
+
+def quality_excerpt(data):
+    """Archive one matched-depth sample; keep the rest of the matrix external."""
+    result = dict(columns=data["columns"], datasets={}, intervals={})
+    for name, corpus in data["datasets"].items():
+        route = "legacy" if name == "de" else "flat"
+        chosen = corpus["results"][route + "_128"]
+        fits = corpus["books"]
+        result["datasets"][name] = dict(
+            windows=corpus["windows"], samples=corpus["source"],
+            queries=corpus["n"], ordinals=corpus["ordinals"], route=route, depth=128,
+            train_ids=fits["train_ids"], training_rows=fits["rows"],
+            trained=corpus["new"]["training_hits"],
+            books={k: model["sha"] for k, model in fits["books"].items()},
+            measurements=chosen)
+        result["intervals"][name] = {arm: windows["128"] for arm, windows
+                                     in data["intervals"]["results"][name].items()}
+    return result
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("work", type=Path)
-    cli.add_argument("part", choices=("routing", "quality"))
+    cli.add_argument("part", choices=("routing", "wide", "quality"))
     cli.add_argument("output", type=Path)
     cli.add_argument("--raw", type=Path, help="frozen input root, required for routing")
+    cli.add_argument("--excerpt", type=Path, help="also save the compact review subset")
     args = cli.parse_args()
-    if args.part == "routing":
+    if args.part in ("routing", "wide"):
         if args.raw is None:
             cli.error("--raw is required for routing")
-        summary = routes(args.work, "verified-population.json", [12, 14, 16, 18], args.raw)
+        wide = args.part == "wide"
+        summary = routes(args.work, "verified-population.json", [18] if wide else [12, 14, 16, 18],
+                         args.raw, 18 if wide else 16)
     else:
         summary = dict(columns="overlap,ndcg,loss_mean,p95,p99,worst,above05,better,worse,"
                        "err_mean,p99,max,changed,rank10,flip,worst_id[,fp16_calls,worst,fp32_calls,worst]",
@@ -220,3 +291,7 @@ if __name__ == "__main__":
                        datasets={name: final(args.work, name) for name in WINDOWS})
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(summary, file, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    if args.excerpt:
+        selected = quality_excerpt(summary) if args.part == "quality" else route_excerpt(summary)
+        with args.excerpt.open("x", encoding="utf-8") as file:
+            json.dump(selected, file, sort_keys=True, allow_nan=False, separators=(",", ":"))

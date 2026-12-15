@@ -17,6 +17,7 @@ from r4_match_quality import refine, sorted_top
 from r4_match_recode import chunk
 from r4_match_summary import PIN, eq, replay as matrix_replay, summarize_route
 from r4_match_cascade import checked
+from r4_matched_k1 import wide_scores
 from r4_matched_sweep import choose, layout
 from r4_match_visits import price, within
 from r4_reindex import build, decode
@@ -25,6 +26,18 @@ from r4_screen_verify_codecs import normalized
 
 
 class MatchedControls(unittest.TestCase):
+    def test_stripes(self):
+        means = np.arange(65537, dtype=np.int32)
+        def fake(args, name, part, q):
+            self.assertEqual(name, "stream-" + str(part[0]))
+            return dict(thq=part[None, :], tqpq=-part[None, :])
+
+        with patch("r4_matched_k1.native", side_effect=fake) as run:
+            data = wide_scores(None, "stream", means, None)
+            self.assertEqual(run.call_count, 2)
+        self.assertEqual(choose(data["thq"][0], 2).tolist(), [65536, 65535])
+        self.assertEqual(choose(data["tqpq"][0], 2).tolist(), [0, 1])
+
     def test_native_replay(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

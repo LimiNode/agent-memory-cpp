@@ -24,6 +24,7 @@ FIXED = {"legacy": "legacy", "rebuilt-k1-fp32-fp32": "rebuilt",
 
 
 def routes(args):
+    bits = args.bits
     legacy = args.raw / "legacy/r4-fused-candidate-materialization-raw/candidate-fused-flat.bin"
     proto = args.work / "prototype-1"
     before, saved = proto/"candidate.bin", proto/"comparison.npz"
@@ -37,11 +38,11 @@ def routes(args):
     for family, coarse, fine in itertools.product(FAMILIES, ("fp32", "thq", "tqpq"),
                                                    ("fp32", "fp16", "int8")):
         label = f"k1-{coarse}-{fine}"
-        path = args.work / "rebuilt" / f"{family}-16-{label}.npz"
+        path = args.work / "rebuilt" / f"{family}-{bits}-{label}.npz"
         evidence = json.loads(path.with_suffix(".json").read_bytes())
         require(evidence["family"] == family and evidence["label"] == label and
                 evidence["corpus"] == CORPUS and evidence["controls"] == PIN and
-                evidence["bits"] == 16 and evidence["sha256"] == sha(path), "K1 provenance")
+                evidence["bits"] == bits and evidence["sha256"] == sha(path), "K1 provenance")
         with np.load(path) as z:
             yield family+"-"+label, [z[f"q{i}"] for i in range(152)], evidence["sha256"]
 
@@ -138,7 +139,7 @@ def run(args):
             pos = np.searchsorted(keys, route[i])
             require(np.array_equal(keys[pos], route[i]), "wrong ordinals")
             keep = pos[np.lexsort((keys[pos], -cost[pos]))[:512]]
-            if tag in FIXED:
+            if tag == "legacy" or (args.bits == 16 and tag in FIXED):
                 require(np.array_equal(keys[keep], sealed[FIXED[tag]+"_ids"][i]), "changed filter")
             for cutoff in DEPTH:
                 selected = keep[:cutoff] if cutoff else pos
@@ -159,7 +160,7 @@ def run(args):
     ranked = args.out / "rankings.npz"
     with ranked.open("xb") as file:
         np.savez(file, **arrays)
-    record = dict(source=source, runner=sha(Path(__file__)), binary=sha(args.binary),
+    record = dict(source=source, bits=args.bits, runner=sha(Path(__file__)), binary=sha(args.binary),
                   exact=float(exact.mean()), comparisons=len(rankings)*len(exact),
                   requests=sum(map(len, combined)), peak=high.tolist(), results=metrics,
                   files={f: sha(args.out/f) for f in ("slots", "offsets", "scores", ranked.name)})
@@ -170,6 +171,7 @@ def run(args):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--bits", type=int, choices=(16, 18), default=16)
     for k in ("raw", "work", "binary", "out"):
         cli.add_argument(k, type=Path)
     with threadpool_limits(4):
