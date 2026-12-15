@@ -147,6 +147,36 @@ void tampering_controls() {
     require(lookup() == payload, "restored exact leaf");
 }
 
+void consecutive_edits() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    auto shape = layout();
+    shape.capacity = 193;
+    shape.retained = 257;
+    Directory store(ctx, "series", shape);
+    Kv foreign(ctx->connection(), "observer");
+    Work w;
+    const auto staged = store.stage(code, w);
+    const auto stale = store.certify(staged, code, w);
+    foreign.insert_or_assign("unrelated", "gap");
+    refuse([&] { (void)store.activate(stale); });
+    auto now = store.activate(store.certify(staged, code, w));
+    for(Id i = 0; i != 256; ++i) {
+        Work change;
+        const auto old_publication = now.publication;
+        const auto replacement = code(0, 40 + i);
+        const auto prior_side = now.roots[1];
+        now = store.replace(now, 0, {replacement, code(1, 0)}, change);
+        require(now.publication > old_publication && now.generation == i + 2 &&
+                now.roots[1].digest == prior_side.digest && now.roots[1].epoch == 1,
+                "generation ordering or reuse");
+        require(change.reads < 12 && change.writes < 12, "non-local update");
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        require(store.read(tx, now, 0, {0}, budget, w) == replacement, "series value");
+    }
+}
+
 void visibility_controls() {
     Scratch disk;
     Work w;
@@ -298,6 +328,7 @@ int main(int argc, char** argv) try {
     tampering_controls();
     evidence_controls();
     visibility_controls();
+    consecutive_edits();
     std::cout << "managed compact directory: PASS\n";
     return 0;
 } catch(const std::exception& e) {
