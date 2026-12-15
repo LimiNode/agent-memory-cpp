@@ -198,12 +198,15 @@ def final(work, name):
         prefix = f"{route}_{depth}_"
         teacher, direct, ref = (z[prefix+k] for k in ("teacher", "route", "prefilter"))
         stage = item["stages"]
+        require(abs(stage["fp_ndcg"] - teacher.mean()) < 1e-12 and
+                abs(stage["prefilter_ndcg"] - ref.mean()) < 1e-12, "changed stage mean")
         eq(loss(teacher, direct), stage["route_loss"])
         eq(loss(direct, ref), stage["filter_loss"])
         require(np.array_equal(ref, z[prefix+"fp"]), "changed FP32 window")
         rows = {}
         for arm, v in item["arms"].items():
             current = z[prefix+arm]
+            require(abs(v["ndcg"] - current.mean()) < 1e-12, "changed arm mean")
             delta = loss(ref, current)
             eq(delta, v["paired"])
             eq(loss(teacher, current), v["total"])

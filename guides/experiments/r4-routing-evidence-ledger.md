@@ -831,3 +831,23 @@ the original SHA-256 `4d036fa4026c083007155ea0fb92123d89d7ceb81b1a378a209f6b97a1
 This is replay agreement, not a comparability claim about wall time or
 a storage format guarantee. MSVC used the matching static libmdbx build
 for each runtime; no project dependency or provider selection changed.
+
+## Retrospective follow-up: 2026-12-15
+
+Separate inputs and questions. None replaces the earlier measurements
+or authorizes the next release profile.
+
+- [Protocol and sealed splits](2026-12-15-reconstruction-controls.md).
+- [Reconstructed routing and address replay](2026-12-15-r4-matched-routing.md):
+  exact #407 score replay, new memberships, measured coarse and fine work.
+- [Anchor geometry](2026-12-15-r4-anchor-geometry.md):
+  sensitivity to document-only training exposure.
+- [Matched final precision](2026-12-15-r4-matched-precision.md):
+  archived and refitted books, query-level losses and bounded refinement.
+- [Retention and drift](2026-12-15-r4-retention-drift.md):
+  reindexing without persistent FP32, regeneration and 32,768 more edits.
+
+The learned and spherical controls trade off teacher recall and work.
+Neither the historical route label nor a favorable mean authorizes
+replacement of the whole-document oracle. Keep visibility and quality
+as separate decisions; no automatic topology change or gate relaxation.
