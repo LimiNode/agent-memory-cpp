@@ -14,6 +14,7 @@
 #include <future>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <random>
@@ -142,23 +143,22 @@ struct Seal {
 const Bytes active_key{0};
 
 struct Env {
-    MDBX_env* env = nullptr;
+    std::shared_ptr<MDBX_env> env;
     explicit Env(const std::filesystem::path& dir, bool inspect = false) {
-        check(mdbx_env_create(&env));
-        try {
-            if(!inspect) check(mdbx_env_set_geometry(env, -1, -1, 1500LL << 20, 1 << 20, -1, -1));
-            check(mdbx_env_open(env, dir.string().c_str(), inspect ? MDBX_RDONLY : MDBX_ENV_DEFAULTS, 0644));
-        } catch(...) { mdbx_env_close(env); throw; }
+        MDBX_env* raw = nullptr;
+        check(mdbx_env_create(&raw));
+        env.reset(raw, [](MDBX_env* handle) { mdbx_env_close(handle); });
+        if(!inspect) check(mdbx_env_set_geometry(raw, -1, -1, 1500LL << 20, 1 << 20, -1, -1));
+        check(mdbx_env_open(raw, dir.string().c_str(), inspect ? MDBX_RDONLY : MDBX_ENV_DEFAULTS, 0644));
     }
     Env(const Env&) = delete;
-    ~Env() { mdbx_env_close(env); }
 };
 struct Tx {
     MDBX_txn* txn = nullptr;
     MDBX_dbi dbi{};
     const Env& owner;
     explicit Tx(Env& db, bool write = false) : owner(db) {
-        check(mdbx_txn_begin(db.env, nullptr, write ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn));
+        check(mdbx_txn_begin(db.env.get(), nullptr, write ? MDBX_TXN_READWRITE : MDBX_TXN_RDONLY, &txn));
         const auto rc = mdbx_dbi_open(txn, nullptr, MDBX_DB_DEFAULTS, &dbi);
         if(rc != MDBX_SUCCESS) { mdbx_txn_abort(txn); check(rc); }
     }
@@ -367,14 +367,22 @@ Stage stage(Env& db, const Shape& s, bool cut_after_first = false) {
     return staged;
 }
 
-// Operation-local only: this observation cannot cross close/reopen.
+// A weak reference to this opening, never the address of a reusable
+// owner. A saved observation must not keep the database open.
+struct Fence {
+    std::weak_ptr<MDBX_env> opening;
+    std::uint64_t modified = 0;
+
+    bool matches(const Tx& tx) const {
+        return opening.lock() == tx.owner.env && modified && stats(tx).ms_mod_txnid == modified;
+    }
+};
 struct Certification {
-    const Env* owner;
-    std::uint64_t modified;
+    Fence stage;
     Bytes approved;
 };
 
-Certification certify(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
+std::uint64_t verify_stage(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
     std::uint64_t expected = 0;
     for(Id level = 0; level <= s.height(); ++level) expected += layers * s.count(level);
     const auto stat = stats(tx);
@@ -382,23 +390,29 @@ Certification certify(const Tx& tx, const Shape& s, const Seal& root, Work& w) {
     // cardinality excludes both surplus keys and same-count substitution.
     require(root.generation == 1 && stat.ms_entries == expected, "incomplete or extra stage");
     verify_all(tx, s, root, w);
-    return {&tx.owner, stat.ms_mod_txnid, root.encode_root(s)};
+    return stat.ms_mod_txnid;
+}
+
+// Only a committed view can mint a certificate for use in a later writer.
+Certification certify(Env& db, const Shape& s, const Seal& root, Work& w) {
+    return {{db.env, verify_stage(Tx(db), s, root, w)}, root.encode_root(s)};
 }
 
 enum class Finish { Commit, Abort, CutBeforeCommit };
 
 // The only write in a newly opened transaction. A DBI modification stamp
 // alone is neither a generation identity nor evidence about uncommitted puts.
-std::uint64_t activate(Env& db, const Shape& s, const Seal& root,
-                       const Certification& proof, Work& w, Finish finish = Finish::Commit) {
+Fence activate(Env& db, const Shape& s, const Seal& root,
+               const Certification& proof, Work& w, Finish finish = Finish::Commit) {
     Tx writer(db, true);
-    require(proof.owner == &db && proof.modified && stats(writer).ms_mod_txnid == proof.modified &&
-            proof.approved == root.encode_root(s), "stage changed after verification");
+    require(proof.stage.matches(writer) && proof.approved == root.encode_root(s),
+            "stage changed after verification");
     const auto id = mdbx_txn_id(writer.txn);
     w.write(writer, active_key, proof.approved);
     if(finish == Finish::CutBeforeCommit) std::_Exit(72);
-    if(finish == Finish::Commit) writer.commit();
-    return id;
+    if(finish != Finish::Commit) return {};
+    writer.commit();
+    return {db.env, id};
 }
 
 Ref revise(Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
@@ -429,9 +443,9 @@ Ref revise(Tx& tx, const Shape& s, Id layer, Id level, Id index, const Ref& ref,
 // Fence every committed change to this dedicated DBI, including an
 // out-of-band same-count replacement of an unvisited row.
 Seal edit(Env& db, const Shape& s, const Seal& root, Id ordinal, Id state, Work& w,
-          std::uint64_t& fence, Finish finish = Finish::Commit) {
+          Fence& fence, Finish finish = Finish::Commit) {
     Tx tx(db, true);
-    require(fence && stats(tx).ms_mod_txnid == fence, "unaccounted write");
+    require(fence.matches(tx), "unaccounted write");
     require(ordinal < s.capacity && state <= 3 && root.generation < UINT32_MAX, "invalid mutation");
     pin(tx, s, root, w);
     const auto depth = s.height();
@@ -447,7 +461,7 @@ Seal edit(Env& db, const Shape& s, const Seal& root, Id ordinal, Id state, Work&
     if(finish == Finish::Commit) {
         const auto id = mdbx_txn_id(tx.txn);
         tx.commit();
-        fence = id;
+        fence.modified = id;
     }
     return next;
 }
@@ -488,7 +502,7 @@ void grouped_controls() {
     Env db(scratch.dir);
     const auto base = stage(db, s).root;
     Work w;
-    const auto proof = certify(Tx(db), s, base, w);
+    const auto proof = certify(db, s, base, w);
     refuses([&] { activate(db, other, base, proof, w); }, "group substitution accepted");
     auto fence = activate(db, s, base, proof, w);
     Seal latest{};
@@ -516,6 +530,40 @@ void grouped_controls() {
     refuses([&] { expect_state(broken, s, latest, 65, 2); }, "sibling not authenticated");
 }
 
+// Reuse the exact storage of the C++ owner. Neither an equal DBI stamp
+// nor identical approved bytes can authorize a different opening.
+void reopening_controls() {
+    const Shape s{67, 8};
+    Scratch first("."), second(".");
+    std::optional<Env> db(std::in_place, first.dir);
+    const auto root = stage(*db, s).root;
+    Work w;
+    const auto saved = certify(*db, s, root, w);
+    const auto place = &*db;
+    db.emplace(second.dir);
+    auto other = s;
+    other.profile++;
+    const auto replacement = stage(*db, other).root;
+    const auto fresh = certify(*db, other, replacement, w);
+    require(&*db == place && saved.stage.modified == fresh.stage.modified && saved.approved != fresh.approved,
+            "different-stage control did not reproduce address and stamp");
+    refuses([&] { activate(*db, s, root, saved, w, Finish::Abort); }, "cross-store approval accepted");
+    auto fence = activate(*db, other, replacement, fresh, w);
+    db.emplace(second.dir);
+    expect_state(Tx(*db), other, replacement, 2, 1);
+    require(stats(Tx(*db)).ms_mod_txnid == fence.modified, "edit control changed stamp");
+    const auto writes = w.writes;
+    refuses([&] { edit(*db, other, replacement, 2, 2, w, fence, Finish::Abort); },
+            "edit fence reused after reopen");
+    db.emplace(first.dir);
+    require(stats(Tx(*db)).ms_mod_txnid == saved.stage.modified, "approval control changed stamp");
+    refuses([&] { activate(*db, s, root, saved, w, Finish::Abort); }, "reopened approval accepted");
+    require(w.writes == writes, "reopen rejection happened after a write");
+    const auto renewed = certify(*db, s, root, w);
+    activate(*db, s, root, renewed, w);
+    expect_state(Tx(*db), s, root, 2, 1);
+}
+
 void controls() {
     const Shape s{67, 8};
     require(stage_budget(stage_limit, false) == stage_limit, "wrong exact batch");
@@ -534,7 +582,7 @@ void controls() {
         Env db(sandbox.dir);
         Work w;
         refuses([&] { pin(Tx(db), s, base, w); }, "interrupted stage was visible");
-        const auto certified = certify(Tx(db), s, base, w);
+        const auto certified = certify(db, s, base, w);
         const auto key = s.key(1, 0, 0, 2);
         for(int variant = 0; variant < 5; ++variant) {
             Tx tx(db, true);
@@ -543,7 +591,7 @@ void controls() {
             if(variant == 1 || variant == 2) tx.put(s.key(1, 0, 0, 67), row(0, 2, 1));
             if(variant == 3) tx.put(key, row(0, 3, 1), MDBX_UPSERT);
             if(variant == 4) tx.put(s.key(1, 1, 1, 2), {1}, MDBX_UPSERT);
-            refuses([&] { certify(tx, s, base, w); }, "malformed staged set accepted");
+            refuses([&] { verify_stage(tx, s, base, w); }, "malformed staged set accepted");
         }
         {
             Tx tx(db, true);
@@ -553,7 +601,7 @@ void controls() {
             tx.commit();
         }
         refuses([&] { activate(db, s, base, certified, w); }, "ABA stage accepted");
-        const auto fresh = certify(Tx(db), s, base, w);
+        const auto fresh = certify(db, s, base, w);
         auto forged = base;
         forged.roots[1].digest.back() ^= 1;
         refuses([&] { activate(db, s, forged, fresh, w); }, "unverified root accepted");
@@ -563,7 +611,8 @@ void controls() {
         different = s;
         different.profile++;
         refuses([&] { activate(db, different, base, fresh, w); }, "different profile accepted");
-        activate(db, s, base, fresh, w, Finish::Abort);
+        const auto abandoned = activate(db, s, base, fresh, w, Finish::Abort);
+        require(!abandoned.modified && abandoned.opening.expired(), "aborted activation returned a fence");
         refuses([&] { pin(Tx(db), s, base, w); }, "aborted activation visible");
         auto fence = activate(db, s, base, fresh, w);
         edit(db, s, base, 2, 2, w, fence, Finish::Abort);
@@ -634,7 +683,7 @@ void pinned_retirement() {
     const auto s = cut_shape;
     const auto base = stage(db, s).root;
     Work w;
-    const auto proof = certify(Tx(db), s, base, w);
+    const auto proof = certify(db, s, base, w);
     auto fence = activate(db, s, base, proof, w);
     Seal latest{};
     const auto erase = [](Tx& tx, const Bytes& key) {
@@ -677,7 +726,7 @@ void cut(const std::string& phase, const Shape& s) {
     Env db(cut_dir);
     Work w;
     const auto root = stage(db, s, phase == "stage").root;
-    const auto proof = certify(Tx(db), s, root, w);
+    const auto proof = certify(db, s, root, w);
     auto fence = activate(db, s, root, proof, w,
                           phase == "pre-activate" ? Finish::CutBeforeCommit : Finish::Commit);
     if(phase == "post-activate") std::_Exit(72);
@@ -713,11 +762,11 @@ void recover(const std::string& phase, const Shape& s) {
     auto root = stage(clean, s).root;
     Work w;
     if(!active) {
-        certify(tx, s, root, w);
+        verify_stage(tx, s, root, w);
         return;
     }
     if(changed) {
-        const auto proof = certify(Tx(clean), s, root, w);
+        const auto proof = certify(clean, s, root, w);
         auto fence = activate(clean, s, root, proof, w);
         const auto swapped = edit(clean, s, root, 3, 2, w, fence, Finish::Abort);
         refuses([&] { pin(tx, s, swapped, w); }, "matching count hid wrong changed slot");
@@ -779,14 +828,14 @@ void bench(const std::filesystem::path& path, const Shape& s, std::ostream& out)
     start = Clock::now();
     {
         Tx tx(db, true);
-        const auto verified_stage = certify(tx, s, staged.root, in_writer);
-        in_writer.write(tx, active_key, verified_stage.approved);
+        verify_stage(tx, s, staged.root, in_writer);
+        in_writer.write(tx, active_key, staged.root.encode_root(s));
     }
     auto duration = elapsed(start);
     emit(out, s, "writer_rollback", s.capacity, layers, false, true, 0, in_writer, duration, size(), duration, 0);
     Work phased;
     start = Clock::now();
-    const auto witness = certify(Tx(db), s, staged.root, phased);
+    const auto witness = certify(db, s, staged.root, phased);
     duration = elapsed(start);
     emit(out, s, "certify", s.capacity, layers, false, true, 0, phased, duration, size(), 0, 0);
     start = Clock::now();
@@ -877,6 +926,7 @@ int main(int argc, char** argv) try {
     }
     if(argc == 2 && std::string(argv[1]) == "controls") {
         controls();
+        reopening_controls();
         pinned_retirement();
         grouped_controls();
         return 0;
