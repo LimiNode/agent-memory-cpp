@@ -18,6 +18,37 @@ UPGRADE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(UPGRADE)
 
 
+class InstalledPairTest(unittest.TestCase):
+    def test_header_inventory_rejects_mixed_and_stale_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, prefix = Path(tmp) / "source", Path(tmp) / "installed"
+            for base in (source, prefix):
+                headers = base / "include/mdbx_containers"
+                headers.mkdir(parents=True)
+                (headers / "Table.hpp").write_bytes(b"old")
+            self.assertTrue(UPGRADE.check_container_install(source, prefix))
+            (headers / "Table.hpp").write_bytes(b"new")
+            with self.assertRaisesRegex(RuntimeError, "headers differ"):
+                UPGRADE.check_container_install(source, prefix)
+            (headers / "Table.hpp").write_bytes(b"old")
+            (headers / "Extra.ipp").write_bytes(b"stale")
+            with self.assertRaisesRegex(RuntimeError, "headers differ"):
+                UPGRADE.check_container_install(source, prefix)
+
+    def test_package_cache_cannot_substitute_another_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "old"
+            cache = root / "CMakeCache.txt"
+            line = "mdbx_containers_DIR:PATH="
+            cache.write_text(f"{line}{prefix}/lib/cmake/mdbx_containers\n")
+            UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
+            for value in ("", f"{line}{prefix}-new/lib/cmake/mdbx_containers\n"):
+                cache.write_text(value)
+                with self.assertRaisesRegex(RuntimeError, "own installed"):
+                    UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
+
+
 class DependencyAuditTest(unittest.TestCase):
     OLD_TREE = "b949d6822582edc1f445837442b91aabf5093ac6"
     NEW_TREE = "b816ddeccafa0375c15b977e71d4a36f6728f59f"
