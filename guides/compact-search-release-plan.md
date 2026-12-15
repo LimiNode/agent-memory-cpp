@@ -486,9 +486,10 @@ statistics only on admitted bodies. The decimal chunk key is local to
 these legacy exact controls: map all scores back to numeric IDs before
 truncation. Do not equate this with the persistent Product BM25 corpus.
 Refuse metadata filters and unimplemented arms. Only candidate/scored-row,
-logical vector/text, identity and ID-buffer counters are exercised, not allocator
-capacity or deadlines. Discovery returns a ranked window, never verified
-hits; final K still belongs after evidence opening.
+logical vector/text, lexical term probes, identity and ID-buffer counters
+are exercised, not allocator capacity or deadlines. Discovery returns a
+ranked window, never verified hits; final K still belongs after evidence
+opening.
 
 For the four-row control, ID 1 is denied. Original BM25 [2,3] and D=2 Dot
 [3,2] tie under RRF60; D=3 Cosine ranks [3,2], **not** global winner 4.
@@ -505,6 +506,19 @@ coverage (regression exit 58). Now require **all admitted IDs** to
 reach the downstream scorer before claiming that coverage, even when
 the upstream union is empty. The shared budget still charges both
 visits to the same candidate; attempting 3+3+2 with 7 leaves 1 unspent.
+
+The logical ID peak includes previously retained rankings and the
+larger of the uncut fusion order and the current input plus its maximum
+output. For the example, Dot needs 2 retained + 3 input + 3 output
+IDs. The final Cosine window also reaches eight IDs, including its
+provenance. 63 bytes formerly passed (exit 74); now 64 are required.
+This models live elements of order vectors, not their allocations,
+maps or the underlying indexes. `Postings` in this exact lexical
+control means each term probe on each admitted row, including misses
+and repeats, as in `ExactLexicalIndex::score_record`. With three
+documents a two-probe limit used to pass (exit 76). The two identical
+lexical arms require six probes in total; with five, the second is
+refused before scoring. Not a claim about a persistent posting walk.
 
 In the shape checks a named index has one route, embedding space and
 topology identity in the selected generation. A different permitted

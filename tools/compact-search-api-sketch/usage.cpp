@@ -602,6 +602,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
     std::map<Unit, double> fused;
     Discovery result{{}, Coverage::Exhaustive, {}};
     am::StandardTokenizer tokenizer;
+    std::size_t retained = 0;
     for(const auto& arm : p.arms) {
         const bool lexical = arm.route == Route::Postings && arm.final_scorer == Scorer::Bm25;
         const bool dense = arm.route == Route::Flat && !arm.prefilter &&
@@ -610,6 +611,14 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         const auto& branch = *std::find_if(request.plan.branches.begin(), request.plan.branches.end(),
             [&](const QueryBranch& b) { return b.id == arm.branch; });
         const bool downstream = p.rerank_window && &arm == &p.arms.back();
+        // Bound logical ID buffers *before* materializing them. A fused
+        // window is sorted before clipping. Ranking may then retain a
+        // second ID for every input, including at a cutoff tie. Prior
+        // ranks stay live for provenance (16 arms of at most 256 IDs).
+        const auto available = downstream ? fused.size() : allowed.size();
+        const auto count = downstream ? std::min(available, p.rerank_window) : available;
+        if(!budget.charge({}, std::max(available, count * 2) * sizeof(Unit),
+                          retained * sizeof(Unit))) return Failure::BudgetExceeded;
         Order ids;
         if(downstream) {
             ids = ranked(fused);
@@ -624,6 +633,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         WorkVector work{};
         work[ScoredRows] = ids.size();
         work[UniqueCandidates] = ids.size();
+        am::LexicalSearchQuery query{{}, ids.size(), {}, arm.bm25};
         if(lexical) {
             if(branch.text.size() > 4096) return Failure::BudgetExceeded;
             work[DecodedBytes] = branch.text.size();
@@ -632,20 +642,23 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
                 if(bytes > 4096) return Failure::BudgetExceeded;
                 work[DecodedBytes] += bytes;
             }
+            if(work[DecodedBytes] > budget.remaining[DecodedBytes]) return Failure::BudgetExceeded;
+            for(const auto& token : tokenizer.tokenize(branch.text).tokens) query.terms.push_back(token.text);
+            if(query.terms.empty()) return Failure::UnsupportedInput;
+            // ExactLexicalIndex::score_record probes each query term in
+            // each admitted record, including repeats and absent terms.
+            work[Postings] = ids.size() * query.terms.size();
         } else {
             work[ScoreCoordinates] = ids.size() * arm.input_space->model.dimension;
             work[CodeBytes] = work[ScoreCoordinates] * sizeof(float);
         }
-        if(!budget.charge(work, ids.size() * sizeof(Unit), 0)) return Failure::BudgetExceeded;
+        if(!budget.charge(work, 0, 0)) return Failure::BudgetExceeded;
         std::map<Unit, float> local;
         std::map<am::ChunkId, Unit> identity;
         for(auto id : ids) identity.emplace(am::ChunkId(std::to_string(id)), id);
         // Keep all arm scores until the numeric tie break, including at the boundary.
         if(lexical) {
             am::ExactLexicalIndex index;
-            am::LexicalSearchQuery query{{}, ids.size(), {}, arm.bm25};
-            for(auto& token : tokenizer.tokenize(branch.text).tokens) query.terms.push_back(token.text);
-            if(query.terms.empty()) return Failure::UnsupportedInput;
             for(const auto& item : identity) {
                 const auto& row = allowed.at(item.second)->projection;
                 am::ResourceRevision revision;
@@ -683,14 +696,19 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             order.resize(arm.candidates);
             result.coverage = Coverage::Approximate;
         }
-        result.ranks.push_back(order);
+        ids.clear();
+        retained += order.size();
+        result.ranks.push_back(std::move(order));
         if(downstream) {
-            result.order = std::move(order);
+            result.order = result.ranks.back();
             return result;
         }
-        for(std::size_t rank = 0; rank != order.size(); ++rank)
-            fused[order[rank]] += 1.0 / (61 + rank);
+        const auto& ranks = result.ranks.back();
+        for(std::size_t rank = 0; rank != ranks.size(); ++rank)
+            fused[ranks[rank]] += 1.0 / (61 + rank);
     }
+    if(!budget.charge({}, fused.size() * sizeof(Unit), retained * sizeof(Unit)))
+        return Failure::BudgetExceeded;
     result.order = ranked(fused);
     return result;
 } catch(const std::invalid_argument&) {
@@ -1041,6 +1059,34 @@ int main() {
     if(discovery.order != std::vector<Unit>{3, 2} || discovery.coverage != Coverage::Approximate ||
        discovery.ranks != Ranks{{2,3}, {3,2}, {3,2}}) return 39;
     if(std::get<Failure>(run(selected, 7)) != Failure::BudgetExceeded) return 40;
+    // Three serial stages keep all prior ranks. Dot has two retained IDs
+    // and up to three input plus three output IDs. Cosine finishes with
+    // six rank IDs and a two-ID output. A per-stage-only cap admits 63.
+    for(std::size_t capacity : {63, 64}) {
+        SelectionEvidence once(selected);
+        OperationBudget limit{{}, capacity};
+        limit.remaining.fill(65536);
+        const auto attempt = discover(request, selected, once, population, limit);
+        if(capacity == 63) {
+            const auto* refused = std::get_if<Failure>(&attempt);
+            if(!refused || *refused != Failure::BudgetExceeded ||
+               limit.remaining[ScoredRows] != 65533) return 74;
+        } else if(!std::holds_alternative<Discovery>(attempt) || limit.peak != 64) return 75;
+    }
+    // One query term is probed on all three admitted bodies, including
+    // the miss. Repeating the same lexical arm spends those probes again.
+    for(std::size_t probes : {2, 3}) {
+        SelectionEvidence once(selected);
+        OperationBudget limit{{}, 65536};
+        limit.remaining.fill(65536);
+        limit.remaining[Postings] = probes;
+        const auto attempt = discover(request, selected, once, population, limit);
+        if(probes == 2) {
+            const auto* refused = std::get_if<Failure>(&attempt);
+            if(!refused || *refused != Failure::BudgetExceeded ||
+               limit.remaining[ScoredRows] != 65536) return 76;
+        } else if(!std::holds_alternative<Discovery>(attempt) || limit.remaining[Postings]) return 77;
+    }
     // The local reader validates each owner binding, including denied rows.
     // Four "scope", four "article:N", four "original" and both text
     // and preview of the 5, 12, 13 and 20 byte bodies: 188 logical bytes.
@@ -1145,7 +1191,14 @@ int main() {
     budget.remaining[ScoredRows] = 8;
     const auto reduced = std::get<Discovery>(discover(request, rerank, proof, population, budget));
     if(reduced.coverage != Coverage::Approximate || reduced.order != Order{3, 2} ||
-       budget.remaining[ScoredRows] != 0) return 58;
+       budget.remaining[ScoredRows] != 0 || budget.remaining[Postings] != 65530) return 58;
+    SelectionEvidence repeated(rerank);
+    budget.remaining[Postings] = 5;
+    budget.remaining[ScoredRows] = 8;
+    if(std::get<Failure>(discover(request, rerank, repeated, population, budget)) !=
+       Failure::BudgetExceeded || budget.remaining[Postings] != 2 ||
+       budget.remaining[ScoredRows] != 5) return 78;
+    budget.remaining[Postings] = 65536;
     SelectionEvidence overdrawn(rerank);
     budget.remaining[ScoredRows] = 7;
     if(std::get<Failure>(discover(request, rerank, overdrawn, population, budget)) !=
