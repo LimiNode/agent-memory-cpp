@@ -22,6 +22,8 @@ class Transaction;
 
 namespace agent_memory {
 
+    namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+
     struct MdbxResourceFrontierSnapshot;
 
     /// \brief Caller-owned metadata for one fenced derived publication.
@@ -98,6 +100,15 @@ namespace agent_memory {
             const std::string& current_dependency_frontier
         ) const override;
 
+        /// Compares the exact stored recipe, ordered bindings and frontier.
+        /// StoredMatch does not establish source availability or currentness.
+        [[nodiscard]] DerivedPublicationReadResult read_direct(
+            const ScopeId& access_scope,
+            const std::string& publication_id,
+            const DerivedDirectEvidence& expected,
+            const std::string& expected_dependency_frontier
+        ) const;
+
         /// \brief Reads and validates publication rows in a caller-owned snapshot.
         ///
         /// The transaction must remain active on its creating thread. This
@@ -110,6 +121,7 @@ namespace agent_memory {
         ) const;
 
     private:
+        friend struct mdbx_detail::BoundedDestinationReadAccess;
         class Impl;
         std::unique_ptr<Impl> m_impl;
     };
