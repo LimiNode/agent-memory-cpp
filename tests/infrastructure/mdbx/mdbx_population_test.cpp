@@ -1,0 +1,585 @@
+#include <agent_memory/infrastructure/mdbx/MdbxPopulationInternal.hpp>
+#include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceImporter.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxRawMarkdownProductIngestion.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxProjectionStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceManifestStorage.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.hpp>
+
+#include <mdbx_containers/common/Config.hpp>
+
+#include <chrono>
+#include <future>
+#include <cstdlib>
+#include <utility>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+#include <algorithm>
+
+using namespace agent_memory;
+using namespace agent_memory::population;
+
+namespace {
+
+void require(bool ok, const char* msg) {
+    if(!ok) throw std::runtime_error(msg);
+}
+
+template<class Fn>
+void refuse(Fn f) {
+    try { f(); } catch(const std::exception&) { return; }
+    throw std::runtime_error("invalid operation accepted");
+}
+
+struct Scratch {
+    std::filesystem::path dir;
+    Scratch() {
+        dir = std::filesystem::temp_directory_path() / ("managed_population_" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(std::filesystem::create_directory(dir), "unique scratch");
+    }
+    std::string path() const { return (dir / "directory.db").string(); }
+    ~Scratch() {
+        std::error_code ec;
+        std::filesystem::remove(dir / "directory.db", ec);
+        std::filesystem::remove(dir / "directory.db-lck", ec);
+        std::filesystem::remove_all(dir / "cas", ec);
+        std::filesystem::remove(dir, ec);
+    }
+};
+
+
+using Mode = mdbxc::TransactionMode;
+const ScopeId a{"alpha"}, b{"beta"};
+
+KnowledgeUnitCreateRequest request(const ScopeId& scope, Seq id) {
+    KnowledgeUnitCreateRequest r;
+    r.kind = KnowledgeUnitKind::Chunk;
+    r.scope_id = scope;
+    r.primary_text = "qualified source " + std::to_string(id);
+    r.display_text = r.primary_text;
+    SourceRefSummary source;
+    source.resource_id = ResourceId{"resource:manual"};
+    ResourceBodyDigest digest;
+    digest.bytes = sha256("article");
+    source.resource_revision = ResourceRevisionRef{source.resource_id, 7, digest};
+    source.uri = "https://example.test/knowledge";
+    source.confidence = 0.9;
+    source.preview = "qualified";
+    source.excerpt = TextRange{0, 9};
+    source.quote_hash = compute_quote_hash(source.preview);
+    r.sources.push_back(source);
+    r.created_at_ms = r.observed_at_ms = 1;
+    r.content_hash_recipe_version = 2;
+    r.content_hash = compute_chunk_content_hash(r.scope_id, r.primary_text, r.sources, 2);
+    return r;
+}
+
+MdbxKnowledgeUnitStoreOptions options(const std::shared_ptr<MdbxStorageContext>& ctx) {
+    MdbxKnowledgeUnitStoreOptions o;
+    o.context = ctx;
+    o.table_prefix = "trial";
+    return o;
+}
+
+void controls() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore store(options(ctx));
+    Population pop(ctx, "trial");
+    Table other(ctx->connection(), "out_of_contract");
+    auto rows = store.create_or_get_units({request(a, 1), request(a, 2), request(b, 3)});
+    const auto init = [&](Seq incarnation, std::vector<KnowledgeUnitEnvelope> input) {
+        std::size_t next = 0;
+        return pop.bootstrap(incarnation, {a, b}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(next == input.size()) return std::nullopt;
+            return input[next++];
+        });
+    };
+    const auto stamp = [&](const ScopeId& scope, Seq incarnation = 5) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({256, 256, 4, 1024, 4});
+        return pop.current(scope, incarnation, tx, budget);
+    };
+    refuse([&] { init(1, {rows[0], rows[2]}); });
+    refuse([&] { init(2, {rows[1], rows[1], rows[2]}); });
+    auto substitution = rows;
+    substitution[1].id = KnowledgeUnitId{51};
+    refuse([&] { init(3, substitution); });
+    substitution = rows;
+    ++substitution[1].revision;
+    refuse([&] { init(4, substitution); });
+    init(5, rows);
+    const auto first = stamp(a);
+    require(first.count == 2, "wrong census");
+    refuse([&] { (void)stamp(a, 3); });
+    const auto unrelated = store.create_or_get_unit(request(b, 4));
+    require(stamp(a).sequence == first.sequence, "unrelated mutation");
+    refuse([&] { (void)stamp(b); });
+    const auto added = store.create_or_get_unit(request(a, 5));
+    require(store.erase(rows[1].id), "erase");
+    refuse([&] { (void)stamp(a); });
+    require(pop.advance(a, 5, 1) == 1, "partial advance");
+    refuse([&] { (void)stamp(a); });
+    require(pop.advance(a, 5, 8) == 1, "missing event");
+    auto now = stamp(a);
+    require(now.sequence == first.sequence + 2 && now.root != first.root &&
+            now.count == first.count, "same count substitution");
+    const auto member = [&](const Stamp& approved, KnowledgeUnitId id) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.member(approved, a, id, tx, budget);
+    };
+    require(!member(now, rows[1].id) && member(now, added.id).has_value(), "mask");
+    refuse([&] { (void)member(first, rows[0].id); });
+    KnowledgeUnitMutablePatch patch;
+    patch.display_text = "revision two";
+    auto edited = store.update_mutable_fields(added.id, patch);
+    require(edited.revision == 2 && pop.advance(a, 5, 1) == 1, "replace");
+    require(member(stamp(a), added.id).value().revision == 2, "stale after replace");
+    patch.lifecycle_state = KnowledgeUnitLifecycleState::Deprecated;
+    edited = store.update_mutable_fields(added.id, patch);
+    pop.advance(a, 5, 1);
+    require(!member(stamp(a), added.id), "stale after lifecycle");
+    require(pop.compact(a, 5, 2) == 2, "bounded compaction");
+    require(!member(stamp(a), added.id) && !member(stamp(a), rows[1].id), "resurrection");
+    const auto old = stamp(a);
+    const auto transient = store.create_or_get_unit(request(a, 999));
+    require(store.erase(transient.id), "ABA erase");
+    pop.advance(a, 5, 2);
+    require(stamp(a).root == old.root && stamp(a).sequence > old.sequence, "lost ABA");
+    refuse([&] { (void)member(old, rows[0].id); });
+    other.insert_or_assign("raw", "change");
+    const auto sixth = store.create_or_get_unit(request(b, 6));
+    refuse([&] { (void)stamp(a); });
+    refuse([&] { init(5, rows); });
+    init(6, {rows[0], rows[2], unrelated, sixth});
+    require(stamp(a, 6).count == 1, "recovery");
+}
+
+void writer_matrix() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    MdbxResourceImporterOptions importer_options;
+    importer_options.context = ctx;
+    importer_options.table_prefix = "trial";
+    importer_options.publication_profile = ResourceImportPublicationProfile::LexicalWithRawAndOriginalProjections;
+    bool interrupt = false;
+    importer_options.fault_injector = [&](ResourceImporterFaultPoint point) {
+        if(interrupt && point == ResourceImporterFaultPoint::AfterRawUnitPublication)
+            throw std::runtime_error("interrupted import");
+    };
+    MdbxResourceImporter importer(importer_options);
+    MdbxProjectionStoreOptions po;
+    po.context = ctx;
+    po.table_prefix = "trial";
+    MdbxProjectionStore projections(po);
+    MdbxResourceManifestStorageOptions mo;
+    mo.context = ctx;
+    mo.table_prefix = "trial";
+    MdbxResourceManifestStorage manifests(mo);
+    MdbxResourceArtifactBindingStoreOptions bo;
+    bo.context = ctx;
+    bo.table_prefix = "trial";
+    MdbxResourceArtifactBindingStore bindings(bo);
+    Seq epoch = 0;
+    std::vector<KnowledgeUnitEnvelope> input;
+    const auto current = [&] {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.current(a, epoch, tx, budget);
+    };
+    const auto recover = [&] {
+        std::size_t next = 0;
+        pop.bootstrap(++epoch, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(next == input.size()) return std::nullopt;
+            return input[next++];
+        });
+        require(current().count == input.size(), "wrong audited count");
+    };
+    recover();
+    ObservedResource source;
+    source.scope_id = a;
+    source.resource_id = ResourceId{"resource:import"};
+    source.source_uri = "https://example.test/article";
+    source.utf8_body = "canonical source in a real import";
+    const auto imported = importer.import(source);
+    require(imported.revision.body_digest && manifests.find_manifest(source.resource_id), "import failed");
+    refuse(current);
+    const auto unit = units.find(KnowledgeUnitId{1});
+    require(unit && unit->primary_text == source.utf8_body, "raw publication");
+    input.push_back(*unit);
+    recover();
+    units.upsert(*unit);
+    require(current().sequence == 0, "idempotent upsert disturbed coverage");
+    const auto projection = projections.list(a, unit->id, ProjectionKind::Original).at(0);
+    require(projections.delete_revision(a, unit->id, projection.kind,
+        projection.version.projection_revision), "projection erase");
+    refuse(current);
+    recover();
+    projections.put(projection);
+    refuse(current);
+    recover();
+    bindings.put({*unit->sources.front().resource_revision, SourceRevisionId{"src"}, ArtifactBindingId{"bind"}});
+    refuse(current);
+    recover();
+    const auto manifest = manifests.find_manifest(source.resource_id).value();
+    require(manifests.erase_manifest(source.resource_id), "manifest erase");
+    refuse(current);
+    recover();
+    manifests.upsert_manifest(manifest);
+    refuse(current);
+    recover();
+    interrupt = true;
+    source.utf8_body = "another revision";
+    refuse([&] { (void)importer.import(source); });
+    require(units.find(KnowledgeUnitId{2}).has_value(), "did not interrupt after guarded unit publication");
+    refuse(current);
+}
+
+void selective_open() {
+    Scratch disk;
+    const auto context = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore units(options(context));
+    RawMarkdownProductIngestionOptions config;
+    config.context = context;
+    config.table_prefix = "trial";
+    config.raw_cas_root = disk.dir / "cas";
+    const std::string body = "# Witness\n\nOnly the chosen exact source.";
+    MdbxRawMarkdownProductIngestion product(config);
+    const auto published = product.import(ObservedResource{
+        a, ResourceId{"resource:approved"}, "https://example.test/one.md", body,
+        SourceTextOrigin::OriginalText, std::nullopt, 1
+    }, 1);
+    require(published.status == RawMarkdownProductImportStatus::Published && published.resource &&
+            published.resource->raw_units.size() == 1, "raw publication");
+    const auto id = published.resource->raw_units.front();
+    auto input = units.find(id);
+    const auto revision = input.value().revision;
+    MdbxAuthoritativeArticleHydrationOptions source;
+    source.context = context;
+    source.table_prefix = config.table_prefix;
+    source.raw_cas_root = config.raw_cas_root;
+    source.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@trial";
+    source.max_range_bytes = source.max_verified_cas_bytes = body.size();
+    Population pop(context, "trial");
+    pop.bootstrap(1, {a, b}, [&] { return std::exchange(input, std::nullopt); });
+    const auto now = [&] {
+        auto tx = context->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.current(a, 1, tx, budget);
+    };
+    auto approved = now();
+    std::size_t grants = 0;
+    bool deny = false, revoke = false;
+    Seq edit = 0;
+    const auto access = [&](const ScopeId& scope, KnowledgeUnitId unit, Seq rev) {
+        ++grants;
+        if(grants == 2 && edit) (void)units.create_or_get_unit(request(edit == 1 ? a : b, edit + 42));
+        return !deny && !(revoke && grants == 2) && scope == a && id == unit && revision == rev;
+    };
+    const auto load = [&] {
+        grants = 0;
+        mdbxc::ReadBudget budget({});
+        return pop.open_original(approved, a, id, revision, source, access, budget);
+    };
+    require(load() == body && grants == 2, "wrong selective source");
+    deny = true;
+    refuse(load);
+    require(grants == 1, "denial after source discovery");
+    deny = false;
+    revoke = true;
+    refuse(load);
+    require(grants == 2, "missing final grant");
+    revoke = false;
+    --source.max_verified_cas_bytes;
+    refuse(load);
+    ++source.max_verified_cas_bytes;
+    source.table_prefix = "other";
+    refuse(load);
+    source.table_prefix = "trial";
+    source.max_verified_cas_bytes = 64U * 1024U * 1024U + 1U;
+    refuse(load);
+    require(!grants, "oversize budget reached policy");
+    source.max_verified_cas_bytes = body.size();
+    source.max_range_bytes = 65537;
+    refuse(load);
+    require(!grants, "oversize range reached policy");
+    source.max_range_bytes = body.size();
+    ++source.expected_manifest_schema_version;
+    refuse(load);
+    require(!grants, "unsupported version reached policy");
+    --source.expected_manifest_schema_version;
+    source.expected_manifest_schema_id += "-other";
+    refuse(load);
+    require(!grants, "unsupported recipe reached policy");
+    source.expected_manifest_schema_id.resize(source.expected_manifest_schema_id.size() - 6);
+    edit = 2;
+    require(load() == body, "covered unrelated update invalidated scope");
+    edit = 1;
+    refuse(load);
+    require(grants == 2 && pop.advance(a, 1, 1) == 1, "missing concurrent edit");
+    edit = 0;
+    refuse(load);
+    approved = now();
+    require(approved.count == 2 && load() == body, "repeated discovery after catch-up");
+}
+
+void reservation_conflict() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    const auto old = units.create_or_get_unit(request(a, 1));
+    bool intervened = false;
+    refuse([&] {
+        pop.bootstrap(9, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(intervened) return std::nullopt;
+            // An input producer is allowed to use the store. Its write must
+            // succeed, but it invalidates this generation's earlier census.
+            const auto next = units.create_or_get_unit(request(a, 2));
+            intervened = next.id == KnowledgeUnitId{2};
+            require(intervened, "producer write");
+            return old;
+        });
+    });
+    require(intervened && units.find(KnowledgeUnitId{2}), "writer held across producer");
+    auto rebuild = [&](Seq incarnation) {
+        Seq i = 0;
+        return pop.bootstrap(incarnation, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(++i > 2) return std::nullopt;
+            return units.find(KnowledgeUnitId{i});
+        });
+    };
+    refuse([&] { (void)rebuild(8); });
+    refuse([&] { (void)rebuild(9); });
+    require(rebuild(10).indexed == 2, "fresh rebuild");
+}
+
+void pinned_overlay() {
+    Scratch disk;
+    // On Windows a mapping resize needs all local readers to drain.
+    // Exercise snapshot isolation within a pre-sized environment.
+    mdbxc::Config config;
+    config.pathname = disk.path();
+    config.relative_to_exe = false;
+    config.no_subdir = true;
+    config.max_dbs = kDefaultMdbxMaxDbs;
+    config.size_now = config.size_lower = 16 * 1024 * 1024;
+    auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    const auto old = units.create_or_get_unit(request(a, 1));
+    bool sent = false;
+    pop.bootstrap(1, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(std::exchange(sent, true)) return std::nullopt;
+        return old;
+    });
+    auto pinned = ctx->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget budget({});
+    const auto t0 = pop.current(a, 1, pinned, budget);
+    std::exception_ptr failure;
+    std::promise<void> done;
+    auto finished = done.get_future();
+    std::thread writer([&] {
+        try {
+            auto two = request(a, 2);
+            auto three = request(a, 3);
+            auto updated = units.create_or_get_units({two, three});
+            require(updated.size() == 2, "batch");
+            require(units.erase(old.id), "remove");
+            require(pop.advance(a, 1, 3) == 3, "missing contiguous suffix");
+            require(pop.compact(a, 1, 3) == 3, "base fold");
+        } catch(...) { failure = std::current_exception(); }
+        done.set_value();
+    });
+    if(finished.wait_for(std::chrono::seconds(90)) != std::future_status::ready) {
+        pinned.commit();
+        writer.join();
+        throw std::runtime_error("writer stalled while snapshot pinned");
+    }
+    writer.join();
+    if(failure) std::rethrow_exception(failure);
+    require(pop.member(t0, a, old.id, pinned, budget).has_value(), "pinned base was rewritten");
+    require(!pop.member(t0, a, KnowledgeUnitId{2}, pinned, budget), "future batch visible at T0");
+    pinned.commit();
+    refuse([&] { (void)pop.current(a, 1, pinned, budget); });
+    auto current = ctx->connection()->transaction(Mode::READ_ONLY);
+    const auto t1 = pop.current(a, 1, current, budget);
+    require(t1.count == 2 && t1.sequence == 3 &&
+            !pop.member(t1, a, old.id, current, budget) &&
+            pop.member(t1, a, KnowledgeUnitId{3}, current, budget), "new base");
+    refuse([&] { (void)pop.member(t0, a, old.id, current, budget); });
+    auto mixed = t1;
+    mixed.generation = t0.generation;
+    refuse([&] { (void)pop.member(mixed, a, KnowledgeUnitId{2}, current, budget); });
+}
+
+void crash_case(const std::string& phase, const std::string& path) {
+    auto ctx = MdbxStorageContext::open(path);
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    if(phase == "recover") {
+        require(units.find(KnowledgeUnitId{1}).has_value(), "lost durable canonical owner");
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        refuse([&] { (void)pop.current(a, 1, tx, budget); });
+        return;
+    }
+    if(phase == "catchup" || phase == "read") {
+        if(phase == "catchup") {
+            {
+                auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+                mdbxc::ReadBudget budget({});
+                refuse([&] { (void)pop.current(a, 1, tx, budget); });
+            }
+            require(pop.advance(a, 1, 1) == 1, "lost journal on restart");
+        }
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        const auto now = pop.current(a, 1, tx, budget);
+        require(now.sequence == 1 && now.count == 2 &&
+            pop.member(now, a, KnowledgeUnitId{2}, tx, budget).value().primary_text == "qualified source 2",
+            "recovered wrong revision");
+        return;
+    }
+    const auto unit = units.create_or_get_unit(request(a, 1));
+    bool sent = false;
+    pop.bootstrap(1, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(phase == "bootstrap") std::_Exit(42);
+        if(std::exchange(sent, true)) return std::nullopt;
+        return unit;
+    });
+    require(units.create_or_get_unit(request(a, 2)).id == KnowledgeUnitId{2}, "canonical append");
+    if(phase == "canonical") std::_Exit(42);
+    require(pop.advance(a, 1, 1) == 1, "lost update");
+    if(phase == "fold") require(pop.compact(a, 1, 1) == 1, "fold");
+    std::_Exit(42);
+}
+
+using Clock = std::chrono::steady_clock;
+
+double elapsed(Clock::time_point start) {
+    return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+}
+
+KnowledgeUnitEnvelope indexed(Seq i) {
+    auto input = request(i % 5 == 0 ? b : a, i);
+    KnowledgeUnitEnvelope unit;
+    unit.id = KnowledgeUnitId{i};
+    unit.scope_id = input.scope_id;
+    unit.kind = input.kind;
+    unit.primary_text = input.primary_text;
+    unit.display_text = input.display_text;
+    unit.sources = std::move(input.sources);
+    unit.created_at_ms = unit.observed_at_ms = unit.updated_at_ms = 1;
+    unit.content_hash = *input.content_hash;
+    unit.content_hash_recipe_version = 2;
+    unit.priority_weight = input.priority_weight;
+    unit.revision = 1;
+    return unit;
+}
+
+void scale(Seq n) {
+    Scratch disk;
+    const auto begin = Clock::now();
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore store(options(ctx));
+    Population pop(ctx, "trial");
+    for(Seq first = 1; first <= n; first += kMdbxKnowledgeUnitMaxBatchSize) {
+        std::vector<KnowledgeUnitCreateRequest> inputs;
+        for(auto id = first; id <= n && inputs.size() < kMdbxKnowledgeUnitMaxBatchSize; ++id)
+            inputs.push_back(request(id % 5 == 0 ? b : a, id));
+        const auto created = store.create_or_get_units(std::move(inputs));
+        require(created.front().id.value() == first, "primary sequence");
+    }
+    const auto imported = elapsed(begin);
+    const auto before = std::filesystem::file_size(disk.path());
+    Seq i = 0;
+    const auto audit = Clock::now();
+    const auto m = pop.bootstrap(1, {a, b}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(i == n) return std::nullopt;
+        return indexed(++i);
+    });
+    require(m.indexed == n && m.largest_batch_bytes <= 524288, "bootstrap bounds");
+    const auto audited = elapsed(audit);
+    const auto after = std::filesystem::file_size(disk.path());
+    std::vector<double> lookup, verify, patch, overlay;
+    Seq probes = 0, bytes = 0;
+    for(Seq j = 0; j < 257; ++j) {
+        const auto start = Clock::now();
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({256, 256, 4, 1024, 4});
+        const auto scope = j % 2 == 0 ? a : b;
+        const auto now = pop.current(scope, 1, tx, budget);
+        require(now.count == (scope == a ? n * 4 / 5 : n / 5), "wrong scope population");
+        lookup.push_back(elapsed(start));
+        probes = budget.usage().probes;
+        bytes = budget.usage().bytes;
+        const Seq id = ((j * 17389) % (n / 5)) * 5 + (scope == a ? 1 : 5);
+        const auto proof_start = Clock::now();
+        mdbxc::ReadBudget one({256, 65536, 24, 131072, 24});
+        const auto item = pop.member(now, scope, KnowledgeUnitId{id}, tx, one);
+        require(item && item->primary_text == "qualified source " + std::to_string(id),
+                "membership");
+        verify.push_back(elapsed(proof_start));
+    }
+    for(Seq j = 0; j < 64; ++j) {
+        const auto id = KnowledgeUnitId{n - 1 - 5 * j};
+        KnowledgeUnitMutablePatch update;
+        update.display_text = "changed";
+        auto start = Clock::now();
+        const auto updated = store.update_mutable_fields(id, update);
+        patch.push_back(elapsed(start));
+        require(updated.revision == 2, "wrong replacement");
+        start = Clock::now();
+        require(pop.advance(a, 1, 1) == 1, "lag");
+        overlay.push_back(elapsed(start));
+    }
+    require(pop.compact(a, 1, 64) == 64, "compaction");
+    auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget checked({});
+    require(pop.current(a, 1, tx, checked).sequence == 64 &&
+            pop.current(b, 1, tx, checked).sequence == 0, "scope contamination");
+    const auto stats = [](std::vector<double>& values) {
+        std::sort(values.begin(), values.end());
+        for(const auto p : {50, 95, 99}) std::cout << ',' << values[(values.size() - 1) * p / 100];
+    };
+    std::cout << n << ',' << imported << ',' << audited << ',' << before << ',' << after << ','
+              << m.primary_rows << ',' << m.nodes << ',' << m.batches << ',' << m.largest_batch_bytes
+              << ',' << probes << ',' << bytes;
+    stats(lookup);
+    stats(verify);
+    stats(patch);
+    stats(overlay);
+    std::cout << std::endl;
+}
+
+} // namespace
+
+int main(int argc, char** argv) try {
+    if(argc == 3) {
+        crash_case(argv[1], argv[2]);
+        return 0;
+    }
+    controls();
+    reservation_conflict();
+    pinned_overlay();
+    writer_matrix();
+    selective_open();
+    if(argc == 2 && std::string(argv[1]) == "--scale") {
+        std::cout << "rows,create_us,audit_us,primary_size,full_size,physical,nodes,batches,"
+                     "largest,probes,bytes,scope50,scope95,scope99,member50,member95,member99,"
+                     "write50,write95,write99,delta50,delta95,delta99\n";
+        for(Seq n : {1000, 10000, 100000, 1000000}) scale(n);
+    }
+    std::cout << "population proofs: PASS\n";
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

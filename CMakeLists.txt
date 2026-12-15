@@ -169,6 +169,11 @@ if(AGENT_MEMORY_ENABLE_WARNINGS)
 endif()
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    if(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION)
+        target_sources(agent_memory PRIVATE
+            src/agent_memory/infrastructure/mdbx/MdbxPopulationInternal.cpp)
+        target_compile_definitions(agent_memory PRIVATE AGENT_MEMORY_HAS_MDBX_POPULATION=1)
+    endif()
     target_sources(agent_memory
         PRIVATE
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
@@ -2637,6 +2642,7 @@ install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
+        PATTERN "MdbxPopulationInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
         PATTERN "DurableRecordRecoveryInternal.hpp" EXCLUDE

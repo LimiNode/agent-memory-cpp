@@ -882,6 +882,20 @@ add_test(NAME agent_memory_feature_flags_test COMMAND agent_memory_feature_flags
 
 if(AGENT_MEMORY_ENABLE_MDBX)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    if(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION)
+        add_executable(agent_memory_mdbx_population_test
+            infrastructure/mdbx/mdbx_population_test.cpp)
+        target_link_libraries(agent_memory_mdbx_population_test
+            PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        add_test(NAME agent_memory_mdbx_population_test
+            COMMAND agent_memory_mdbx_population_test)
+        set_tests_properties(agent_memory_mdbx_population_test PROPERTIES TIMEOUT 420)
+        add_test(NAME agent_memory_mdbx_population_reopen
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_population_reopen.py
+                $<TARGET_FILE:agent_memory_mdbx_population_test>)
+    endif()
+
     add_executable(agent_memory_mdbx_durable_record_store_test
         infrastructure/mdbx/mdbx_durable_record_store_test.cpp)
     target_link_libraries(agent_memory_mdbx_durable_record_store_test

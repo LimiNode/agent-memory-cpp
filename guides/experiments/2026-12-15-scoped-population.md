@@ -1,0 +1,145 @@
+# Persistent scope-local discovery membership
+
+Disabled, private M0 Chunk qualification. Not an exemption from the strict
+128-physical-row Product census, CAS-before-K, or access and hydration
+checks. See the [publication protocol](2026-10-24-mdbx-publication-coordinator-protocol.md)
+and [resource frontiers](../root-resource-frontier-conformance.md).
+
+* Maintenance scans physical primary rows independently, not the scope
+  secondary or the submitted list. Reject malformed, skipped, duplicate,
+  extra or substituted records. Build separate canonical and index radix
+  roots over active IDs, revisions, lifecycle, deterministic Original
+  projection and revision-bound source bytes. Actual indexed rows, not
+  supplied digest claims, determine the index root. The first discovery
+  index is a covering Original scan, not ANN or production release.
+* An explicit experimental build uses managed bounded readers and one
+  independent DBI. Initial population and bounded proof construction
+  require exclusive publication intervals. The host must allocate a
+  never-reused incarnation for bootstrap/rebuild and retain its approval
+  outside rollback. The same managed transaction as each canonical
+  change updates the scope root, sequence and old/new journal. Indexing
+  applies an exact contiguous suffix (including replacements and
+  tombstones); a stale generation or gap is not searchable.
+* A persistent global writer fence detects commits outside participating
+  owners, even if subsequent in-scope commits follow. Untracked
+  projection/manifest/binding/catalog changes, partial imports, sync,
+  migration, physical restore and raw writes require independent audit,
+  never a relaxed global-transaction comparison. A complete rollback
+  including the fence requires host-side restore detection; it cannot be
+  proved from rolled-back bytes alone. Other scopes can advance without
+  invalidating the requested scope only through covered writers.
+* Test T0/T1, omission, extra and duplicate IDs, same-count substitution,
+  nonwinning additions, ABA, interrupted writes, bounded overlays and
+  recovery. Measure real primary/index storage at 1k/10k/100k/1M with
+  multiple scopes. Require constant descriptor reads for a fresh scope
+  (no full scan on the query path), bounded point work, and zero stale
+  admissions, independently of timing.
+
+## What is actually implemented
+
+`MdbxKnowledgeUnitStore` owns the mutation; search adapters do not patch
+a root after commit. This restricted profile borrows the
+[coordinator](2026-10-24-mdbx-publication-coordinator-protocol.md) rule
+that state and frontier share the owning transaction. It does **not** make
+the separate Raw, manifest, projection and catalog writers atomic by
+calling a second coordinator. The source opener delegates to the existing
+authoritative article hydrator, including its resource frontier, manifest,
+projection, binding, catalog and CAS checks. No change to strict search.
+
+| Mutation path | Coverage and failure behavior |
+| --- | --- |
+| New upsert, single/guarded/batched create, mutable revision, deactivate, erase | Same writer updates canonical leaves and event log. Exact replay does not issue a replacement write. Used IDs cannot be recycled. Scope migration is not an edit. |
+| Covered update in another scope | Retain the requested scope stamp; the edited scope remains unavailable until independently caught up. |
+| Import including partial publication; projection or manifest change; artifact rebinding | Treat the first nonparticipating commit as a global gap. A later cooperating write cannot heal it. Tests exercise real import, fault after Raw, removal and replacement and binding writes. |
+| Competing store, raw writer, sync, supersession outside the store, migration | No eligibility through these paths. A catalog change outside the owner blocks reads. Independent rebuild under a new incarnation required. |
+| Restore of an entire environment or replay of an old approved pair | Requires a trusted host high-water mark/restore barrier outside this database. Never claim rollback protection from the restored database itself. |
+
+The supported discovery population is active M0 Chunks only, not rows of a
+particular lexical or vector scorer, ConversationEpisode, RuntimeEpisode or
+mixed-source publications. Its Original projection is deterministic from
+the canonical unit. Stored projection/manifest coverage is **not** inferred
+from it. A future index must derive its own witness from its own persisted
+rows. The host must use the exclusive owner model, not inject foreign writes
+into the same managed transaction. A raw writer capable of forging proof
+rows and the fence is outside this integrity boundary.
+
+### Work and identity
+
+* Each scope has two independently constructed 16-level radix trees over
+  64-bit IDs, addressed by leading nibbles. Domain separation includes
+  incarnation, scope and location. A 512-byte node contains 16 SHA-256
+  children; an absent subtree has a reserved empty value. The leaf binds
+  serialized primary bytes including revision-bound source, and Original
+  bytes and version. The secondary scope index is **not** a census oracle.
+* In the single experimental KV table `AMPW0001` is the singleton fence
+  (incarnation plus catalog modification ID, or only incarnation while
+  unavailable). Other keys have family + big-endian incarnation + scope
+  digest, then: nothing for C/I descriptors; level + group for c/i nodes;
+  unit ID for B/D base and delta rows; scope-local sequence for J events.
+  Unknown primary metadata or ambiguous decimal IDs stop bootstrap.
+* At most 64 admitted scopes, 2M covered entries, 64 KiB per payload and
+  6M physical primary records. Full bootstrap is a maintenance operation:
+  one primary walk, independent producer, one committed B-row walk and two
+  sorted reductions. This is **O(N log N)** time with **O(N)** scratch
+  (two vectors of ID + 32-byte digest, plus spare capacity), not a constant
+  memory or online rebuild. Staging caps key/value bytes at 512 KiB and
+  4096 records per write transaction. Input callbacks run outside writers.
+  The high-water reservation disables the old fast path before staging;
+  an incomplete attempt consumes its incarnation. Retain old namespaces;
+  no deletion, migration or reuse in this profile.
+* Member changes append old hash, new hash, post-root and actual payload
+  or tombstone. Replay in batches of at most 128 checks the old effective
+  row, the stored replacement and every intermediate root. Tombstones
+  suppress B, not just missing D. Compaction folds up to 128 events at
+  once under MDBX MVCC. Unfolded events are limited to 4096 per scope;
+  exceeding that disables coverage rather than concealing a missing update.
+  A partial replay cannot certify current absence or a complete ranking.
+* `current` is one read guard, environment stat and three bounded KV
+  lookups. A selected member also verifies the index path, overlay/base
+  and exact primary bytes. Separate `open_original` takes an operation-
+  stable host grant for (scope, ID, revision) before discovery and after
+  authoritative hydration; it re-pins the scope at T1 even if the winning
+  unit did not change. Only the matching raw_chunks_original v1 recipe
+  and prefix are accepted (64 KiB returned range, 64 MiB verified CAS
+  maximum; independently lowerable). This one-source primitive is not a
+  guarantee against revocation after the last check or a grant to expose
+  scores. The host owns the trusted CAS root. No early candidate K.
+
+### Substrate gate and reproduction
+
+Not buildable with the current default dependency **when enabled**.
+The ordinary build does not use this code. Qualified locally with
+[mdbx-containers #348](https://github.com/LimiNode/mdbx-containers/pull/348)
+at `0ce676430043b8a41845fb2ea2495a1463faf8d8` plus a private test override
+requested in [#339](https://github.com/LimiNode/mdbx-containers/pull/339#issuecomment-7738020772).
+Reproduce only in a disposable upstream checkout: beside
+`EnvironmentInfo::catalog_entries` in Connection.hpp add a uint64_t
+`catalog_last_modification`; populate it in Connection.ipp from the same
+unnamed-table stat's `ms_mod_txnid`. Require a reader pinned before
+creation of a named table to retain its old value and a new writer to see
+the preceding committed value before modifying the catalog. No change to
+the pin in this repository. Require upstream admission before promotion.
+
+Why not simply compare transaction numbers? With normal BIGFOOT builds
+the observed read/write/read IDs were 14/15/16 **across one commit**.
+Comparing snapshots to the writer ID, or assuming a gap of one from a
+previous writer, rejected healthy updates. Relinking without BIGFOOT
+removed that symptom but is not a consumer solution. This experiment
+uses the actual catalog modification ID. Unknown, unsupported and zero
+evidence must not certify current. Qualify this behavior for each
+dependency/provider before promotion.
+
+Configure C++17 with `AGENT_MEMORY_ENABLE_MDBX`,
+`AGENT_MEMORY_BUILD_TESTS`, `AGENT_MEMORY_BUILD_RESEARCH_TESTS` and
+`AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION` set to ON. Set
+`AGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR` to that local override.
+Use the normal SYSTEM provider. Build the three test targets matching
+`agent_memory_mdbx_(population|knowledge_unit_store|resource_frontier_snapshot)_test`;
+CTest with those names and `agent_memory_mdbx_population_reopen`.
+The last test uses separate processes for all four interruption cases;
+it is not a power-loss simulation. Run the population executable with
+`--scale` for CSV. Use a fresh writable temporary location with room
+for several GiB. Two scopes (80/20), 257 alternating fresh readers with
+a deterministic point proof, then 64 revision edits and 64 single-event
+catch-ups followed by one compaction. Timings are microseconds and file
+sizes are extents, not a byte charge for the selected rows.

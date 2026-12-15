@@ -3,6 +3,9 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <mdbx_containers/KeyValueTable.hpp>
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+#include "MdbxPopulationInternal.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -552,6 +555,9 @@ namespace agent_memory {
                                             options.relative_to_exe,
                                             options.max_dbs))
             , m_units(m_context->connection(), table_name(m_prefix, "knowledge_units"))
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            , m_population(m_context->connection(), table_name(m_prefix, "population_exp1"))
+#endif
             , m_content_keys(
                 m_context->connection(),
                 table_name(m_prefix, "content_key_to_unit_id")
@@ -617,7 +623,9 @@ namespace agent_memory {
                         "Knowledge-unit content index does not match its envelope"
                     );
                 }
+#ifndef AGENT_MEMORY_HAS_MDBX_POPULATION
                 m_units.insert_or_assign(id_key(envelope.id), serialize_envelope(envelope), txn);
+#endif
                 txn.commit();
                 return;
             }
@@ -643,6 +651,9 @@ namespace agent_memory {
             m_content_keys.insert_or_assign(key_payload, id_key(envelope.id), txn);
             append_index_entries(envelope, envelope.id, txn);
             advance_next_id(envelope.id, txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, nullptr, &envelope);
+#endif
             txn.commit();
         }
 
@@ -663,6 +674,9 @@ namespace agent_memory {
             remove_index_entry(index_key(envelope.scope_id, envelope.kind), id, txn);
             m_content_keys.erase(content_key(key), txn);
             m_units.erase(id_key(id), txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, &envelope, nullptr);
+#endif
             txn.commit();
             return true;
         }
@@ -790,6 +804,9 @@ namespace agent_memory {
             m_content_keys.insert_or_assign(key_payload, id_key(id), txn);
 
             append_index_entries(envelope, id, txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, nullptr, &envelope);
+#endif
             return envelope;
         }
 
@@ -943,6 +960,9 @@ namespace agent_memory {
                 throw std::invalid_argument("Invalid mutable knowledge-unit patch");
             }
             m_units.insert_or_assign(id_key(id), serialize_envelope(envelope), txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, &previous, &envelope);
+#endif
             txn.commit();
             return envelope;
         }
@@ -1138,6 +1158,9 @@ namespace agent_memory {
         std::string m_prefix;
         std::shared_ptr<MdbxStorageContext> m_context;
         mdbxc::KeyValueTable<std::string, std::string> m_units;
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+        population::Table m_population;
+#endif
         mdbxc::KeyValueTable<std::string, std::string> m_content_keys;
         mdbxc::KeyValueTable<std::string, std::string> m_kind_index;
         std::string m_publication_token_guard_table_name;
