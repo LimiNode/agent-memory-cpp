@@ -2644,6 +2644,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
+        PATTERN "PrIvfReferenceInternal.hpp" EXCLUDE
         PATTERN "ExactCosineScoringInternal.hpp" EXCLUDE
         PATTERN "ExactNumericalPrimitivesInternal.hpp" EXCLUDE
         PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE
