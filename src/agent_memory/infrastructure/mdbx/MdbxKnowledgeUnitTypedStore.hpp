@@ -19,6 +19,8 @@
 
 namespace agent_memory {
 
+namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+
 /// \brief Configuration for the isolated typed numeric KnowledgeUnit store.
 ///
 /// The adapter owns a versioned, opt-in DBI family. It never opens or rewrites
@@ -74,6 +76,7 @@ class MdbxKnowledgeUnitTypedStore final : public IKnowledgeUnitStore {
     ) override;
 
   private:
+    friend struct mdbx_detail::BoundedDestinationReadAccess;
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };

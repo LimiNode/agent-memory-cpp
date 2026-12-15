@@ -6,18 +6,28 @@ workspace as evidence storage.
 
 ## Canonical locations
 
+Local paths below are relative to the primary repository checkout, including
+when running a command from a linked worktree. Keep working directories out of
+the parent directory shared by other repositories.
+
 | Kind | Canonical location | Git policy |
 | --- | --- | --- |
-| Repository source and PR branch | `E:\_repoz\agent-memory-cpp` and a named Git worktree | committed through a PR |
-| Immutable source bundle | `E:\_repoz\agent-memory-workspaces\canonical-<dataset>-source\payload` | do not mutate from runners |
-| Raw experiment payloads | `E:\_repoz\agent-memory-workspaces\<experiment-id>-v<N>` | outside Git; bind with SHA-256 |
+| Repository source and PR branch | primary checkout and `.worktrees/<topic>/` | committed through a PR |
+| Immutable source bundle | `.artifacts/agent-memory-workspaces/canonical-<dataset>-source/payload/` | do not mutate from runners |
+| Raw experiment payloads | `.artifacts/agent-memory-workspaces/<experiment-id>-v<N>/` | outside Git; bind with SHA-256 |
 | Compact note, receipt, and audit | `guides/experiments/` | committed with the runner |
-| Disposable build output | `build-*` beneath the current worktree | never evidence |
+| Disposable build output | `.build/<topic>-<profile>/` | never evidence |
+| Disposable scratch | `.tmp/<topic>/` | never the sole copy of evidence |
 
 An existing legacy source can remain read-only while it is byte-for-byte bound
 to the canonical workspace by a junction and a receipt.  A move or copy becomes
 canonical only after the source validator succeeds and the new receipt records
 both source hashes.
+
+Historical receipts keep the original paths and source identities. When using
+relocated evidence, supply its verified local path explicitly. Do not edit an
+old receipt or reuse a moved CMake cache as a new build receipt; configure for
+the current source, build and install paths.
 
 ## Naming and lifecycle
 
@@ -38,7 +48,7 @@ both source hashes.
 
 ## Worktree discipline
 
-- Use a named worktree rooted at `E:\_repoz\agent-memory-<topic>` for one PR.
+- Use a named `.worktrees/<topic>/` checkout for one PR.
 - Do not edit the primary checkout when it contains another task's changes.
 - Before opening a PR, push the exact branch and verify its remote HEAD; a
   local-only commit is not reviewable evidence.
