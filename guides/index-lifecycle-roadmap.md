@@ -181,6 +181,18 @@ Changing even the candidate gitlink after upstream integration needs a
 new audit. The original source tree, other entries, direction, refusal
 controls and evidence class remain mandatory.
 
+The header-only dependency belongs to each executable separately. A local
+WSL control at this candidate linked the historical archive with the new
+container headers in the consumer: OLD create stalled twice before taking
+a snapshot and timed out in a bounded repeat. With the **same archive**
+and OLD headers, all seven processes completed with the expected exits
+and one unchanged canonical digest. Do not mix header revisions within a
+process. Install the containers matching each library, compare their
+header inventories against the respective submodule, and check the CMake
+package paths before building either consumer. A shared, unchanged
+libmdbx provider is intentional. A successful replay tests persistence,
+not C++ ABI compatibility across different header sets.
+
 The migration-backed numeric OLD/NEW gate is **NOT_EXECUTED**. Selecting
 `--post-numeric-upgrade` currently writes a `NOT_EXECUTED` receipt and exits with
 code 3; it never runs the historical consumer as numeric proof. A CLI flag,
