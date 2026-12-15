@@ -1,8 +1,9 @@
 # RuntimeEpisode and mixed-source preflight
 
-Status: isolated experimental implementation on the verified prospective R2
-and ConversationEpisode composition. Merge, final retarget and release
-qualification wait for actual integration of both dependencies.
+Status: experimental Draft on integrated R2 and ConversationEpisode. The
+actual main at `3a24d614` has the previously qualified tree `b661fd0e`.
+The corrective cut `4547f91b` and its merge with this main (`f8087291`)
+have the same tree `3a5a7bde`. Promotion and release still require review.
 No new physical storage profile, table, KnowledgeUnitKind, automatic journal
 indexing, or source-of-truth replacement. The typed facade is opt-in.
 
