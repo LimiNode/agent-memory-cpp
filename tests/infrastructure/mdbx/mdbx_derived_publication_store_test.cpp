@@ -8,6 +8,7 @@
 
 #include <mdbx_containers/KeyValueTable.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <cstdint>
@@ -276,10 +277,185 @@ void expect_invalid_publish(agent_memory::MdbxDerivedPublicationStore& store,
     expect(rejected, message);
 }
 
+// The same fixture can be linked against the frozen, pre-v3 library and its
+// headers. In that build only the direct-evidence API helpers are omitted.
+constexpr char kCompatFenced[] = "compat-fenced";
+constexpr char kCompatDirect[] = "compat-direct";
+constexpr char kCompatDirectBody[] = "Selected historical message";
+const agent_memory::ScopeId kCompatScope{"workspace-a"};
+
+using PublicationRows = std::array<std::optional<std::string>, 3>;
+
+PublicationRows publication_rows(const std::shared_ptr<agent_memory::MdbxStorageContext>& context,
+                                 std::string_view id) {
+    return {read_field(context, id, 'b'), read_field(context, id, 'm'), read_field(context, id, 'a')};
+}
+
+bool version_is(const std::optional<std::string>& row, std::string_view expected) {
+    return row && row->rfind(std::to_string(expected.size()) + ":" + std::string{expected}, 0) == 0;
+}
+
+void write_legacy_publications(const std::shared_ptr<agent_memory::MdbxStorageContext>& context,
+                               agent_memory::MdbxDerivedPublicationStore& store) {
+    using namespace agent_memory;
+    store.publish(fixture_request());
+    const ResourceId resource{"compat-resource"};
+    MdbxResourceManifestStorage manifests({"", "agent_memory", false, kDefaultMdbxMaxDbs, context});
+    MdbxKnowledgeUnitStore units({"", "agent_memory", false, kDefaultMdbxMaxDbs, context});
+    manifests.upsert_manifest(frontier_manifest(resource, 1, 21));
+    const auto unit = units.create_or_get_unit(frontier_unit_request(kCompatScope, resource, 1, 21));
+    auto frontier = MdbxResourceFrontierSnapshotReader(context).read(kCompatScope, {
+        {unit.id, unit.revision, ResourceRevisionRef{resource, 1, frontier_digest(21)}}
+    });
+    expect(frontier.status == MdbxResourceFrontierSnapshotStatus::Available && frontier.snapshot,
+           "compatibility fixture did not obtain a fenced frontier");
+    frontier.snapshot->read_transaction_owner.reset();
+    const auto result = store.publish_fenced(*frontier.snapshot,
+        {kCompatFenced, ProjectionKind::QACombined, 1, "Fenced legacy publication", 1, "pipeline@1"});
+    expect(result.status == MdbxFencedDerivedPublicationStatus::Published && result.publication,
+           "legacy fenced publish or exact replay failed");
+}
+
+void verify_legacy_publications(const std::shared_ptr<agent_memory::MdbxStorageContext>& context,
+                                const agent_memory::MdbxDerivedPublicationStore& store) {
+    using namespace agent_memory;
+    const auto request = fixture_request();
+    const auto unfenced = store.read(kCompatScope, request.publication_id, request.inputs, request.dependency_frontier);
+    expect(unfenced.status == DerivedPublicationReadStatus::StoredMatch && unfenced.publication &&
+               !unfenced.publication->fenced_admission && unfenced.publication->request.body == request.body,
+           "legacy unfenced publication no longer matches");
+    MdbxCurrentDerivedPublicationReader current(context);
+    const auto fenced = current.read_current(kCompatScope, kCompatFenced);
+    expect(fenced.status == MdbxCurrentDerivedPublicationStatus::Current && fenced.publication &&
+               fenced.publication->fenced_admission && fenced.publication->request.body == "Fenced legacy publication",
+           "legacy fenced publication no longer verifies as current");
+    const auto unfenced_rows = publication_rows(context, request.publication_id);
+    const auto fenced_rows = publication_rows(context, kCompatFenced);
+    constexpr char kV1[] = "agent_memory.derived_publication.v1";
+    expect(version_is(unfenced_rows[1], kV1) && version_is(unfenced_rows[2], kV1) &&
+               version_is(fenced_rows[1], kV1) &&
+               version_is(fenced_rows[2], "agent_memory.derived_publication.v2"),
+           "legacy manifests or marker versions changed");
+}
+
+void check_direct_boundary(const std::shared_ptr<agent_memory::MdbxStorageContext>& context,
+                           agent_memory::MdbxDerivedPublicationStore& store) {
+    using namespace agent_memory;
+    const auto rows = publication_rows(context, kCompatDirect);
+    expect(rows[0] == kCompatDirectBody && version_is(rows[1], "agent_memory.derived_publication.v3") &&
+               version_is(rows[2], "agent_memory.derived_publication.v1"),
+           "v3 publication must only extend the manifest, not the unfenced marker format");
+    const auto generic = store.read(kCompatScope, kCompatDirect, {}, "conversation@1");
+    const MdbxCurrentDerivedPublicationReader current(context);
+    const auto current_read = current.read_current(kCompatScope, kCompatDirect);
+    expect(current_read.status == MdbxCurrentDerivedPublicationStatus::Unavailable && !current_read.publication,
+           "unit-fenced Current reader misclassified direct evidence as current");
+    const auto historical = current.read_historical(kCompatScope, kCompatDirect);
+#ifdef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+    expect(generic.status == DerivedPublicationReadStatus::Unavailable && !generic.publication &&
+               historical.status == MdbxCurrentDerivedPublicationStatus::Unavailable && !historical.publication,
+           "pre-v3 reader must refuse a present but unsupported manifest, not report it missing or expose a body");
+#else
+    expect(generic.status == DerivedPublicationReadStatus::StoredMismatch && !generic.publication &&
+               historical.status == MdbxCurrentDerivedPublicationStatus::Historical && historical.publication &&
+               !historical.publication->fenced_admission && historical.publication->request.direct_evidence,
+           "v3 should be available as exact historical storage evidence, not a legacy-unit match");
+#endif
+    auto conflicting = fixture_request(kCompatDirectBody, 1, "conversation@1");
+    conflicting.publication_id = kCompatDirect;
+    conflicting.kind = ProjectionKind::Summary;
+    expect_invalid_publish(store, std::move(conflicting), "legacy writer overwrote a conflicting v3 identity");
+    expect(publication_rows(context, kCompatDirect) == rows,
+           "refusal rewrote direct-evidence publication bytes");
+}
+
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+agent_memory::DerivedPublicationRequest direct_fixture() {
+    using namespace agent_memory;
+    auto request = fixture_request(kCompatDirectBody, 1, "conversation@1");
+    request.publication_id = kCompatDirect;
+    request.kind = ProjectionKind::Summary;
+    request.inputs.clear();
+    request.direct_evidence = DerivedDirectEvidence{"compat-selected-message", {
+        {"compat-amce-content", {0x00, 0x80, 0xff}, sha256("fixture source bytes")},
+        {"compat-amce-state", {0x01, 0x00, 0xfe}, sha256("fixture state bytes")}
+    }};
+    return request;
+}
+
+void verify_direct_publication(const agent_memory::MdbxDerivedPublicationStore& store) {
+    using namespace agent_memory;
+    auto request = direct_fixture();
+    const auto direct = store.read_direct(kCompatScope, kCompatDirect, *request.direct_evidence,
+                                          request.dependency_frontier);
+    expect(direct.status == DerivedPublicationReadStatus::StoredMatch && direct.publication &&
+               !direct.publication->fenced_admission && direct.publication->request.body == request.body,
+           "reopened v3 publication did not match exact ordered binary evidence");
+    std::swap(request.direct_evidence->ordered_inputs[0], request.direct_evidence->ordered_inputs[1]);
+    const auto mismatch = store.read_direct(kCompatScope, kCompatDirect, *request.direct_evidence,
+                                             request.dependency_frontier);
+    expect(mismatch.status == DerivedPublicationReadStatus::StoredMismatch && !mismatch.publication,
+           "reopened v3 reader accepted a different input order");
+}
+#endif
+
+void check_compatibility(std::string_view mode, const std::filesystem::path& path) {
+    using namespace agent_memory;
+    auto context = MdbxStorageContext::open(path.string());
+    MdbxDerivedPublicationStore store({"", "agent_memory", false, kDefaultMdbxMaxDbs, context});
+    if(mode == "seed-legacy") {
+        write_legacy_publications(context, store);
+    } else if(mode == "verify-mixed") {
+        check_direct_boundary(context, store);
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+        verify_direct_publication(store);
+#endif
+    } else {
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+        expect(mode == "add-direct", "unknown compatibility operation");
+        const auto legacy_id = fixture_request().publication_id;
+        const auto unfenced = publication_rows(context, legacy_id);
+        const auto fenced = publication_rows(context, kCompatFenced);
+        expect(unfenced[0] && fenced[0], "seed legacy rows before attempting v3 coexistence");
+        write_legacy_publications(context, store); // Requires exact persisted-byte equality on replay.
+        store.publish(direct_fixture());
+        expect(publication_rows(context, legacy_id) == unfenced && publication_rows(context, kCompatFenced) == fenced,
+               "adding v3 or exact replay changed one of the legacy publication rows");
+#else
+        throw std::invalid_argument("unknown pre-v3 compatibility operation");
+#endif
+    }
+    verify_legacy_publications(context, store);
+    // Emit deterministic fingerprints of each literal row, not database file or
+    // page data, for independent old/new process comparison.
+    for(const auto& id : {fixture_request().publication_id, std::string{kCompatFenced}, std::string{kCompatDirect}}) {
+        const auto rows = publication_rows(context, id);
+        if(!rows[0]) continue;
+        std::cout << id;
+        for(const auto& row : rows) {
+            expect(row.has_value(), "compatibility fixture returned a partial publication");
+            static constexpr char kHex[] = "0123456789abcdef";
+            std::cout << ' ';
+            for(const auto byte : sha256(*row)) std::cout << kHex[byte >> 4U] << kHex[byte & 0x0fU];
+        }
+        std::cout << '\n';
+    }
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using namespace agent_memory;
+    if(argc != 1) {
+        try {
+            expect(argc == 4 && std::string_view{argv[1]} == "--compat", "expected --compat MODE PATH");
+            check_compatibility(argv[2], argv[3]);
+            return 0;
+        } catch(const std::exception& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     auto database = TestDatabase::create("agent_memory_derived_publication_store");
     const auto& path = database.path();
 
@@ -937,6 +1113,13 @@ int main() {
     }
     current_database.cleanup_or_fail();
     database.cleanup_or_fail();
+#ifndef AGENT_MEMORY_TEST_LEGACY_DERIVED_READER
+    auto mixed_database = TestDatabase::create("agent_memory_derived_publication_compatibility");
+    check_compatibility("seed-legacy", mixed_database.path());
+    check_compatibility("add-direct", mixed_database.path());
+    check_compatibility("verify-mixed", mixed_database.path());
+    mixed_database.cleanup_or_fail();
+#endif
     std::cout << "mdbx derived publication store tests passed\n";
     return 0;
 }
