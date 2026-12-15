@@ -202,6 +202,17 @@ MdbxResourceArtifactBindingStore::find_in_transaction(
     return decode(revision, *value);
 }
 
+bool mdbx_detail::TypedArtifactJoinReadAccess::matches_namespace(
+    const MdbxResourceArtifactBindingStore& store, std::string_view prefix,
+    const mdbxc::Transaction& transaction
+) {
+    constexpr std::string_view suffix = "_resource_artifact_bindings";
+    const std::string_view name = store.m_impl->table.dbi_name();
+    return name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix &&
+           name.substr(0, name.size() - suffix.size()) == prefix &&
+           ArtifactMetadataReader::matches_read_snapshot(*store.m_impl->context, transaction);
+}
+
 mdbx_detail::ArtifactMetadataReadResult<ResourceArtifactBinding>
 mdbx_detail::TypedArtifactJoinReadAccess::find(
     const MdbxResourceArtifactBindingStore& store,
