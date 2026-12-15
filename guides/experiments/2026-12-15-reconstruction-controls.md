@@ -125,3 +125,22 @@ pairwise gained/lost teacher IDs vs new FP32 and prefix overlap. Keep
 the other five target depths as diagnostics. Validate the INT8 writer
 on the archived bytes before using it. Do not reinterpret #407/#410 as
 an independent holdout or assume equivalent scores imply same visits.
+
+## Can bounded verification avoid a wrong ordered top ten?
+
+Additional diagnostic after seeing the fixed .001-gap failures. No
+change to that control. Use **only** the frozen 64/128/256/512 windows:
+flat on Cranfield and ArguAna, archived 5000 prefix on DE. Compare FP16,
+INT16, INT8 cosine, TQ1+PQ8 and LSQ32 with original books. At build
+time charge two additional bytes per code for a rounded-up FP16 L2
+reconstruction error. At query time compare score intervals from that
+error and the query norm. Refine the most competitive unresolved row
+on overlap, retaining numeric tie order. Stop after 20 FP32 reads of
+1,536 bytes; return **no** ranking on unresolved ambiguity.
+
+Require zero wrong ordered lists among certificates. Count refusals
+over **all** requests, calls including failures and maximum cost.
+Compare to FP32 on that window, not corpus truth. This is a feasibility
+test with retained originals, not a way to qualify a compact-only
+profile, a bound for unverified input vectors, or a change to any gate.
+Leave both independent splits sealed.
