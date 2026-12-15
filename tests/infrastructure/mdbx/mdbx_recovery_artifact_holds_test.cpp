@@ -11,6 +11,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 void expect(bool value, const char* message) {
@@ -330,6 +332,24 @@ int main(int argc, char** argv) try {
     expect(unheld.status == RecoveryHoldStatus::Ok && unheld.unheld_publications.size() == 1 &&
            catalog.read_binding(request.binding_id).status == ArtifactCatalogStatus::Ok,
            "report-only view removed or lost the catalog object");
+
+    // Independent physical accounting: one descriptor and one state, a
+    // publication and both hold receipts. No partial liveness on refusal.
+    mdbxc::KeyValueTable<std::string, std::string> raw(
+        context->connection(), "holds_catalog_recovery_hold_exp1");
+    std::vector<std::pair<std::string, std::string>> physical;
+    raw.load(physical);
+    std::uint64_t total = 0;
+    for(const auto& row : physical) total += row.first.size() + row.second.size();
+    expect(physical.size() == 5 && total != 0, "unexpected hold inventory");
+    const auto exact = holds.report_unheld(physical.size(), total);
+    expect(exact.status == RecoveryHoldStatus::Ok && exact.unheld_publications.size() == 1 &&
+               exact.unheld_publications.front().binding_id == ref.binding_id, "exact inventory refused");
+    for(const auto& refused : {holds.report_unheld(physical.size() - 1, total),
+                               holds.report_unheld(physical.size(), total - 1)}) {
+        expect(refused.status == RecoveryHoldStatus::VerificationBudgetExceeded &&
+                   refused.unheld_publications.empty(), "partial hold inventory escaped");
+    }
 
     const auto body_path = cas_path(catalog.raw_cas(), ingested.record->artifact.id);
     const RecoveryArtifactHoldRef third{request.binding_id, "workflow-c", "intent-3"};
