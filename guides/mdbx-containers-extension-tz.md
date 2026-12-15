@@ -1355,6 +1355,7 @@ allowing separate typed-store namespaces.
 ```text
 dbi-profile-delta-review-projection-v1
 # name|owner|table_type|opens|wire_sync_support|replication_semantics|physical_key|migration_peak
+compact_directory_exp1|compact_search|KeyValueTable|component_profile|kv_supported|logical_adapter_required|SelectorOrLayoutDigest,Layer,Epoch,PostorderEnd,Level,Index|1
 dr_meta_exp1|durable_record_memory|KeyValueTable|component_profile|kv_supported|logical_adapter_required|RowKind,OptionalStreamName|1
 dr_records_exp1|durable_record_memory|KeyValueTable|component_profile|kv_supported|logical_adapter_required|RowKind,StreamName,RecordSequence|1
 dr_receipts_exp1|durable_record_memory|KeyValueTable|component_profile|kv_supported|logical_adapter_required|RowKind,BatchName|1

@@ -1,0 +1,123 @@
+#pragma once
+#ifndef AGENT_MEMORY_HEADER_INFRASTRUCTURE_MDBX_MDBX_COMPACT_DIRECTORY_INTERNAL_HPP_INCLUDED
+#define AGENT_MEMORY_HEADER_INFRASTRUCTURE_MDBX_MDBX_COMPACT_DIRECTORY_INTERNAL_HPP_INCLUDED
+
+#include "MdbxStorageContext.hpp"
+
+#include <mdbx_containers/KeyValueTable.hpp>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace agent_memory::compact_directory {
+
+using Digest = std::array<std::uint8_t, 32>;
+using Id = std::uint32_t;
+using Rows = std::function<std::string(Id layer, Id ordinal)>;
+
+struct Layer {
+    Digest representation;
+    Id width;
+    Id group;
+};
+
+struct Layout {
+    Digest index;
+    Digest incarnation;
+    Id capacity;
+    Id retained;
+    std::vector<Layer> layers;
+};
+
+struct Ref {
+    Id epoch;
+    Digest digest;
+};
+
+struct Seal {
+    Digest layout;
+    Id generation;
+    std::vector<Ref> roots;
+    std::uint64_t publication;
+};
+
+struct Work {
+    std::uint64_t values = 0;
+    std::uint64_t reads = 0;
+    std::uint64_t writes = 0;
+    std::uint64_t batches = 0;
+    std::size_t largest_batch = 0;
+    std::uint64_t hits = 0;
+};
+
+class Directory;
+
+// Process-local proof of a committed stage. Never deserialize from user bytes.
+class Certificate {
+    friend class Directory;
+    Certificate() = default;
+    std::weak_ptr<mdbxc::Connection> opening;
+    std::string name;
+    std::uint64_t snapshot = 0;
+    Seal seal{};
+};
+
+// Not shared between threads. Holds verified owned directory bytes, never leaves.
+class Cache {
+    friend class Directory;
+    std::string root;
+    std::size_t limit;
+    std::size_t used = 0;
+    std::unordered_map<std::uint64_t, std::string> pages;
+public:
+    explicit Cache(std::size_t bytes) : limit(bytes) {}
+    [[nodiscard]] std::size_t payload_bytes() const noexcept { return used; }
+    [[nodiscard]] std::size_t entries() const noexcept { return pages.size(); }
+};
+
+class Directory final {
+public:
+    Directory(std::shared_ptr<MdbxStorageContext> context, std::string prefix, Layout layout);
+
+    // Independent sources: build input vs authoritative rows in physical order.
+    Seal stage(const Rows& source, Work& work);
+    Certificate certify(Seal staged, const Rows& authoritative, Work& work) const;
+    Seal activate(const Certificate& proof);
+    Seal revalidate(const Seal& approved, Work& work);
+    // Require one row per representation. Retain the old path for
+    // byte-identical layers. A failure in a later layer rolls back all.
+    Seal replace(const Seal& approved, Id ordinal, const std::vector<std::string_view>& rows, Work& work);
+
+    // Sorted unique ordinals; no partial output. Caller may retain a read
+    // transaction across several layers. Budget is cumulative across calls.
+    [[nodiscard]] std::string read(const mdbxc::Transaction& txn, const Seal& approved,
+        Id layer, const std::vector<Id>& ordinals, mdbxc::ReadBudget& budget,
+        Work& work, Cache* cache = nullptr) const;
+
+private:
+    using Table = mdbxc::KeyValueTable<std::string, std::string>;
+    std::shared_ptr<mdbxc::Connection> connection;
+    Layout shape;
+    Digest identity;
+    std::string name;
+    Table table;
+
+    Id count(Id layer, Id level) const;
+    Id height(Id layer) const;
+    Id width(Id layer, Id level, Id index) const;
+    std::string key(Id layer, Id level, Id index, Id epoch) const;
+    std::string selector(const Seal& seal) const;
+    void pin(const mdbxc::Transaction& txn, const Seal& seal, mdbxc::ReadBudget& budget) const;
+    std::string block(const mdbxc::Transaction& txn, Id layer, Id level, Id index,
+        const Ref& ref, mdbxc::ReadBudget& budget, Work& work) const;
+};
+
+} // namespace agent_memory::compact_directory
+
+#endif

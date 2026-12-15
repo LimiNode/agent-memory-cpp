@@ -168,6 +168,14 @@ if(AGENT_MEMORY_ENABLE_WARNINGS)
     endif()
 endif()
 
+if(AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY)
+    if(NOT AGENT_MEMORY_ENABLE_MDBX OR NOT AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+        message(FATAL_ERROR "The private directory requires MDBX and research tests")
+    endif()
+    target_sources(agent_memory PRIVATE
+        src/agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.cpp)
+endif()
+
 if(AGENT_MEMORY_ENABLE_MDBX)
     target_sources(agent_memory
         PRIVATE
@@ -2645,6 +2653,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE
+        PATTERN "MdbxCompactDirectoryInternal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
