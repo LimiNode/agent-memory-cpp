@@ -658,10 +658,18 @@ void limits_and_backpressure() {
     require(now(a, 4).count == 4099 && now(b, 4).count == 2, "oversize recovery");
 }
 
-void scale(Seq n) {
+void scale(Seq n, bool mapped) {
     Scratch disk;
     const auto begin = Clock::now();
-    auto ctx = MdbxStorageContext::open(disk.path());
+    mdbxc::Config config;
+    config.pathname = disk.path();
+    config.max_dbs = kDefaultMdbxMaxDbs;
+    config.writemap_mode = mapped;
+    // Keep normal durability in both profiles. WRITEMAP is a separately
+    // reported host option for scratch databases, not a library default.
+    config.sync_durable = true;
+    auto ctx = mapped ? MdbxStorageContext::attach(mdbxc::Connection::create(config))
+                      : MdbxStorageContext::open(disk.path());
     MdbxKnowledgeUnitStore store(options(ctx));
     Population pop(ctx, "trial");
     for(Seq first = 1; first <= n; first += kMdbxKnowledgeUnitMaxBatchSize) {
@@ -695,6 +703,7 @@ void scale(Seq n) {
         lookup.push_back(elapsed(start));
         probes = budget.usage().probes;
         bytes = budget.usage().bytes;
+        require(probes == 3 && bytes == 234, "scale descriptor cost changed");
         const Seq id = ((j * 17389) % (n / 5)) * 5 + (scope == a ? 1 : 5);
         const auto proof_start = Clock::now();
         mdbxc::ReadBudget one({256, 65536, 24, 131072, 24});
@@ -751,11 +760,14 @@ int main(int argc, char** argv) try {
     batch_predecessor();
     limits_and_backpressure();
     selective_open();
-    if(argc == 2 && std::string(argv[1]) == "--scale") {
+    if(argc == 2) {
+        const bool mapped = std::string(argv[1]) == "--scale-writemap";
+        require(mapped || std::string(argv[1]) == "--scale", "invalid population mode");
+        if(mapped) std::cout << "# WRITEMAP, sync_durable\n";
         std::cout << "rows,create_us,audit_us,primary_size,full_size,physical,nodes,batches,"
                      "largest,probes,bytes,scope50,scope95,scope99,member50,member95,member99,"
                      "write50,write95,write99,delta50,delta95,delta99\n";
-        for(Seq n : {1000, 10000, 100000, 1000000}) scale(n);
+        for(Seq n : {1000, 10000, 100000, 1000000}) scale(n, mapped);
     }
     std::cout << "population proofs: PASS\n";
     return 0;
