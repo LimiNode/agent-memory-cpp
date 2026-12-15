@@ -165,6 +165,22 @@ The original audit remains reproducible and all evidence-class restrictions
 above apply unchanged. See the [downstream corrective qualification
 receipt](experiments/2026-11-27-mdbx-335-336-downstream-qualification.md).
 
+Audit `mdbxc-managed-table-candidate-2026-12-15` adds a third exact
+destination from that same historical OLD external tree:
+`c5d734523d1ad3dbd095ff138f407c03268c9cf6`. The only changed entry
+is `mdbx-containers` -> `0ce676430043b8a41845fb2ea2495a1463faf8d8`
+([candidate #348](https://github.com/LimiNode/mdbx-containers/pull/348)).
+It retains both previous fixes and adds transaction identity, catalog
+inspection, mapped reads, strict table binding, capture failure handling
+and replay key-order corrections. The consumer uses sync OFF and unchanged
+flat libmdbx. The audit admits running the **historical** installed
+consumer, not approval of the upstream evidence stack or every table type.
+The [v1.0.1 compatibility failures](https://github.com/LimiNode/mdbx-containers/pull/346)
+are independent; this fixture neither uses that tag nor supports a downgrade.
+Changing even the candidate gitlink after upstream integration needs a
+new audit. The original source tree, other entries, direction, refusal
+controls and evidence class remain mandatory.
+
 The migration-backed numeric OLD/NEW gate is **NOT_EXECUTED**. Selecting
 `--post-numeric-upgrade` currently writes a `NOT_EXECUTED` receipt and exits with
 code 3; it never runs the historical consumer as numeric proof. A CLI flag,
