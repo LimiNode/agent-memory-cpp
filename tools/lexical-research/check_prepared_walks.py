@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import subprocess
 
 import numpy as np
 
@@ -170,6 +171,37 @@ def product(path):
                     for (t, k), trials in ledger.items()})
 
 
+def collect(args):
+    """Write only new measurements. Keep baseline and telemetry separate."""
+    args.work.mkdir(parents=True, exist_ok=False)
+
+    def run(exe, source, prefix, log):
+        require(not prefix.with_suffix(".rows").exists() and
+                not prefix.with_suffix(".words").exists(), "refuse to overwrite")
+        with log.open("xb") as file:
+            subprocess.run([exe, source, prefix.with_suffix(".rows"), prefix.with_suffix(".words"),
+                            "1.2", "0.5", "--prepared"], stdout=file, check=True)
+
+    for i, facade in enumerate(args.facade or []):
+        path = args.work / f"facade-{i}.csv"
+        with path.open("xb") as file:
+            subprocess.run([facade, "compare"], check=True, stdout=file)
+        product(path)
+        args.product.append(path)
+    if args.samples:
+        require(args.cost is not None, "missing allocation executable")
+        for name in ("tech", "short", "arg"):
+            source = args.allocations / f"{name}.input"
+            prefix = args.allocations / f"{name}-{args.suffix}"
+            run(args.cost, source, prefix, prefix.with_suffix(".log"))
+            run(args.run, source, args.work / name, args.work / (name+".log"))
+    for name in args.names:
+        source = args.baseline / f"{name}.input"
+        require(sha(source) == DIGEST[name], "pre-change collection")
+        prefix = args.work / (name + ("-new" if name == "tech" else "-all"))
+        run(args.run, source, prefix, prefix.with_suffix(".log"))
+
+
 def main(args):
     require(not args.samples or args.allocations is not None, "paired probes missing")
     raw = args.reader.read_bytes().replace(b"\r\n", b"\n")
@@ -179,6 +211,10 @@ def main(args):
         raw = (FIXTURES / file).read_bytes().replace(b"\r\n", b"\n")
         require(hashlib.sha256(raw).hexdigest() == digest, "fixture drift: " + file)
     require(len(set(args.names)) == len(args.names), "duplicate dataset")
+    require(not (args.facade or args.cost) or args.run is not None, "executable without --run")
+    require(args.suffix.isalnum(), "invalid measurement suffix")
+    if args.run:
+        collect(args)
     report = {}
     for name in args.names:
         data = technical() if name == "tech" else read(args.source, name)
@@ -196,7 +232,10 @@ if __name__ == "__main__":
     for key in ("baseline", "work", "reader", "source"):
         cli.add_argument("--" + key, required=True, type=Path)
     cli.add_argument("--allocations", type=Path)
-    cli.add_argument("--product", type=Path, action="append", help="compare-mode CSV; repeat per build")
+    cli.add_argument("--product", type=Path, action="append", default=[], help="compare-mode CSV; repeat per build")
+    cli.add_argument("--run", type=Path, help="execute a prepared screen before auditing a new workspace")
+    cli.add_argument("--cost", type=Path, help="separate allocation probe executable")
+    cli.add_argument("--facade", type=Path, action="append", help="run full compare mode; repeat per build")
     cli.add_argument("--suffix", default="alloc2")
     cli.add_argument("--samples", action="store_true", help="pair allocation probes with uninstrumented samples")
     cli.add_argument("names", choices=["tech", "cran", "arg"], nargs="+")

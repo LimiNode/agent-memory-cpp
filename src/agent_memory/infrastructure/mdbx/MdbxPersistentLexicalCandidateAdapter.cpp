@@ -805,36 +805,44 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_prepared_selected(
         bool matched = false;
         const FlatLexicalPosting& head() const { return list->at(pos); }
     };
+    // Group occurrences in contiguous storage, then restore the query
+    // order by position before adding FP32 contributions. Sorting distinct
+    // terms alone would change scores for interleaved repetitions.
+    using Slot = std::pair<TokenId, std::size_t>;
+    std::vector<Slot> slots;
+    slots.reserve(terms.size());
+    for(const auto& term : terms)
+        if(const auto token = view.find_token_id(term.text)) slots.emplace_back(*token, slots.size());
+    if(slots.empty()) return result;
+    std::sort(slots.begin(), slots.end());
+    constexpr auto retired = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> occurrences(slots.size(), retired);
     std::vector<Cursor> cursors;
-    std::vector<std::size_t> occurrences;
-    std::map<TokenId, std::size_t> slots;
+    cursors.reserve(std::min(slots.size(), view.terms.size()));
     auto remaining = limits.max_posting_visits;
     std::size_t physical = 0;
     const bool classic = policy.formula == SelectedBm25::Classic;
-    for(const auto& term : terms) {
-        const auto token = view.find_token_id(term.text);
-        if(!token) continue;
-        auto found = slots.find(*token);
-        if(found == slots.end()) {
-            const auto* entry = checked_term(view, *token);
-            if(!entry) return refuse(Completeness::InconsistentSnapshot, "invalid term");
-            if(!entry->statistics) continue;
-            const auto df = entry->postings.size();
-            if(df > limits.max_postings_per_term || df > remaining)
-                return refuse(Completeness::Truncated, "posting budget");
-            found = slots.emplace(*token, cursors.size()).first;
-            cursors.push_back({*token, &entry->postings, classic ? lexical_detail::bm25_idf(n, df)
-                                                               : variant_idf(policy.formula, n, df)});
-            physical += df;
-        }
-        auto& cursor = cursors[found->second];
-        if(cursor.list->size() > remaining) return refuse(Completeness::Truncated, "visit budget");
-        remaining -= cursor.list->size();
-        ++cursor.visits;
-        occurrences.push_back(found->second);
+    for(std::size_t i = 0; i < slots.size();) {
+        const auto first = i;
+        const auto token = slots[i].first;
+        do { ++i; } while(i < slots.size() && slots[i].first == token);
+        const auto* entry = checked_term(view, token);
+        if(!entry) return refuse(Completeness::InconsistentSnapshot, "invalid term");
+        if(!entry->statistics) continue;
+        const auto df = entry->postings.size();
+        const auto repeats = i - first;
+        if(df > limits.max_postings_per_term || df > remaining / repeats)
+            return refuse(Completeness::Truncated, "posting or visit budget");
+        remaining -= df * repeats;
+        for(auto j = first; j < i; ++j) occurrences[slots[j].second] = cursors.size();
+        const auto idf = classic ? lexical_detail::bm25_idf(n, df) : variant_idf(policy.formula, n, df);
+        cursors.push_back({token, &entry->postings, idf, repeats});
+        physical += df;
     }
+    occurrences.erase(std::remove(occurrences.begin(), occurrences.end(), retired), occurrences.end());
     result.distinct_terms = cursors.size();
-    result.scratch_bytes = cursors.capacity()*sizeof(Cursor) + occurrences.capacity()*sizeof(std::size_t);
+    result.scratch_bytes = slots.capacity()*sizeof(Slot) + cursors.capacity()*sizeof(Cursor) +
+                           occurrences.capacity()*sizeof(std::size_t);
     if(cursors.empty()) return result;
     if(walk == SelectedWalk::Dense && physical > 4'000'000)
         return refuse(Completeness::Truncated, "dense scratch limit");
@@ -924,6 +932,7 @@ mdbx_detail::SelectedDaatScoringResult mdbx_detail::score_prepared_selected(
             std::vector<std::size_t> heap;
             const bool ordered = walk == SelectedWalk::Heap;
             if(ordered) {
+                heap.reserve(cursors.size());
                 for(std::size_t i = 0; i != cursors.size(); ++i) heap.push_back(i);
                 std::make_heap(heap.begin(), heap.end(), later);
                 result.scratch_bytes += heap.capacity()*sizeof(std::size_t);
