@@ -63,6 +63,22 @@ are specified in
 [`storage-backend-integration-roadmap.md`](storage-backend-integration-roadmap.md);
 this dependency guide only owns the CMake lookup and flat-submodule topology.
 
+### Provider copy qualification
+
+The flat libmdbx pin is [v0.14.4](https://github.com/erthink/libmdbx/tree/v0.14.4)
+(`a032e40c1c06eaf695a163cfc32d4a01ffb8b26c`). The previous development
+snapshot `fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f` can report success for a
+non-compacting copy that reopens without the expected tables. See the
+[upstream fix](https://github.com/erthink/libmdbx/commit/a3e890aab2ed0e9bdab5ac36c385c45993b2a709).
+Do not rely on such copies without independent content verification.
+Changing the provider cannot recover missing contents in an existing copy.
+
+For any substitute provider, run `agent_memory_mdbx_provider_backup_test`
+with MDBX enabled. Separate read-only processes check two named tables in
+normal and compact copies after the writer changes and closes the source.
+This tests the provider, not a backup API for Agent Memory, CAS retention,
+an online consistency guarantee, a migration or device-level durability.
+
 ## SIMDComp Benchmark Adapter
 
 `external/simdcomp` pins `fast-pack/simdcomp` for the optional x86/SSE2

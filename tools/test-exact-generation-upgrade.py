@@ -18,6 +18,53 @@ UPGRADE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(UPGRADE)
 
 
+class InstalledPairTest(unittest.TestCase):
+    def test_header_inventory_rejects_mixed_and_stale_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, prefix = Path(tmp) / "source", Path(tmp) / "installed"
+            for base in (source, prefix):
+                headers = base / "include/mdbx_containers"
+                headers.mkdir(parents=True)
+                (headers / "Table.hpp").write_bytes(b"old")
+            self.assertTrue(UPGRADE.check_container_install(source, prefix))
+            (headers / "Table.hpp").write_bytes(b"new")
+            with self.assertRaisesRegex(RuntimeError, "headers differ"):
+                UPGRADE.check_container_install(source, prefix)
+            (headers / "Table.hpp").write_bytes(b"old")
+            (headers / "Extra.ipp").write_bytes(b"stale")
+            with self.assertRaisesRegex(RuntimeError, "headers differ"):
+                UPGRADE.check_container_install(source, prefix)
+
+    def test_actual_provider_headers_must_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, prefix = Path(tmp) / "source", Path(tmp) / "installed"
+            source.mkdir()
+            (prefix / "include").mkdir(parents=True)
+            for name in ("mdbx.h", "mdbx.h++"):
+                (source / name).write_bytes(b"old")
+                (prefix / "include" / name).write_bytes(b"old")
+            self.assertTrue(UPGRADE.check_provider_install(source, prefix))
+            for name in ("mdbx.h", "mdbx.h++"):
+                header = prefix / "include" / name
+                header.write_bytes(b"new")
+                with self.assertRaisesRegex(RuntimeError, "libmdbx header differs"):
+                    UPGRADE.check_provider_install(source, prefix)
+                header.write_bytes(b"old")
+
+    def test_package_cache_cannot_substitute_another_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "old"
+            cache = root / "CMakeCache.txt"
+            line = "mdbx_containers_DIR:PATH="
+            cache.write_text(f"{line}{prefix}/lib/cmake/mdbx_containers\n")
+            UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
+            for value in ("", f"{line}{prefix}-new/lib/cmake/mdbx_containers\n"):
+                cache.write_text(value)
+                with self.assertRaisesRegex(RuntimeError, "own installed"):
+                    UPGRADE.check_package_selection(root, "mdbx_containers", prefix)
+
+
 class DependencyAuditTest(unittest.TestCase):
     OLD_TREE = "b949d6822582edc1f445837442b91aabf5093ac6"
     NEW_TREE = "b816ddeccafa0375c15b977e71d4a36f6728f59f"
@@ -25,6 +72,8 @@ class DependencyAuditTest(unittest.TestCase):
     NEW_CONTAINERS = "c2a2326273a3d85f29283e2cd34942c7b8d72cbd"
     MERGED_TREE = "f5679c6faf286af65e637301aed320c4e433f918"
     MERGED_CONTAINERS = "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+    BACKUP_TREE = "825d3249fd5574ffac5138ef2c5515ef76f098d0"
+    PROVIDER = "a032e40c1c06eaf695a163cfc32d4a01ffb8b26c"
     OLD_ENTRIES = "\0".join((
         "160000 commit 3f3429661187e4c24a490a0f148fc6bc89042b3d\thnswlib",
         "160000 commit fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f\tlibmdbx",
@@ -35,6 +84,42 @@ class DependencyAuditTest(unittest.TestCase):
     ))
     NEW_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, NEW_CONTAINERS)
     MERGED_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, MERGED_CONTAINERS)
+    BACKUP_ENTRIES = MERGED_ENTRIES.replace("fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f", PROVIDER)
+
+    def test_exact_backup_provider_audit(self) -> None:
+        self.assertEqual(UPGRADE.audit_dependency_transition(
+            self.OLD_TREE, self.BACKUP_TREE, self.OLD_ENTRIES, self.BACKUP_ENTRIES
+        ), "libmdbx-0.14.4-copy-2026-12-15")
+
+    def test_backup_provider_audit_remains_directional(self) -> None:
+        old, new = self.OLD_ENTRIES, self.BACKUP_ENTRIES
+        extra = "160000 commit " + "3" * 40 + "\tunaudited\0"
+        controls = {
+            "reverse": (self.BACKUP_TREE, self.OLD_TREE, new, old),
+            "incremental": (self.MERGED_TREE, self.BACKUP_TREE, self.MERGED_ENTRIES, new),
+            "wrong_containers": (
+                self.OLD_TREE, self.BACKUP_TREE, old,
+                new.replace(self.MERGED_CONTAINERS, self.NEW_CONTAINERS),
+            ),
+            "substituted_old_pin": (
+                self.OLD_TREE, self.BACKUP_TREE,
+                old.replace("fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f", self.PROVIDER), new,
+            ),
+            "previous_pin": (self.OLD_TREE, self.BACKUP_TREE, old, self.MERGED_ENTRIES),
+            "previous_tree": (self.OLD_TREE, self.MERGED_TREE, old, new),
+            "wrong_origin": (self.NEW_TREE, self.BACKUP_TREE, old, new),
+            "extra_entry": (self.OLD_TREE, self.BACKUP_TREE, old, new + extra),
+            "mode": (self.OLD_TREE, self.BACKUP_TREE, old, new.replace("160000", "100644", 1)),
+            "changed_provider": (
+                self.OLD_TREE, self.BACKUP_TREE, old,
+                new.replace(self.PROVIDER, "2" * 40)
+            ),
+        }
+        for name, values in controls.items():
+            with self.subTest(control=name), self.assertRaisesRegex(
+                RuntimeError, "no explicit audit admits"
+            ):
+                UPGRADE.audit_dependency_transition(*values)
 
     def test_exact_directional_audit(self) -> None:
         self.assertEqual(UPGRADE.audit_dependency_transition(
