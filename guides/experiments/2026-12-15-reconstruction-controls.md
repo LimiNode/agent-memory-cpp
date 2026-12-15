@@ -144,3 +144,17 @@ Compare to FP32 on that window, not corpus truth. This is a feasibility
 test with retained originals, not a way to qualify a compact-only
 profile, a bound for unverified input vectors, or a change to any gate.
 Leave both independent splits sealed.
+
+## Wider K1 sensitivity
+
+After seeing the 18-bit spherical FP32 sweep recover 1520/1520 teacher
+occurrences at 8192 cells, run a **separate retrospective control**.
+Repeat the 16-bit K1 and FF32 matrix on both 18-bit memberships,
+same three seeds, same coarse depth, six targets and whole posting
+rule. Score all occupied cells (including the partial last stripe)
+before choosing the top addresses; no independent top-K per stripe.
+Verify every score against the same inverse. Report total K1 bytes
+and fine visits; compare the fixed 5000-unique and 5000-raw budgets.
+Compare final order on those whole postings using the same direct
+and THQ-filtered C++ scorers. Do not select or qualify a profile on
+this evidence or open either independent split.
