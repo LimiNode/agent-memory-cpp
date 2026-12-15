@@ -5,11 +5,27 @@ It is a release contract and a capability gap list, not evidence that every
 listed feature is already implemented. The implementation inventory remains
 the source of truth for release readiness.
 
+## Release program and profile boundaries (2026-12-15)
+
+The owner-approved program also requires **full-text, vector, hybrid and
+compact retrieval**. A separately selected profile can be opt-in without
+being deferred. The program includes BM25, BM25+, BM25L, opt-in field-aware
+BM25F, exact vector controls, bounded fusion, Modern R4, PR-IVF, THQ/ADC,
+compact codes, physical layout and incremental lifecycle qualification.
+They require the same scope, provenance, admission and budget discipline.
+Removing a family requires a separate owner decision. No profile is enabled
+by this scheduling decision.
+
+Keep the historical Markdown preview, the normalized-first guarantees
+below, and the cross-profile [qualification gates](storage-release-qualification.md)
+distinct. The [search plan at the reviewed cut](https://github.com/LimiNode/agent-memory-cpp/blob/93802f4a5bfaa8dd8e4226b7ec4ed18445be87c9/guides/compact-search-release-plan.md)
+is the #772 design and standalone execution check, not an installed API.
+
 The evidence-backed status of the current bounded preview is recorded in
 [`technical-preview-preflight.md`](technical-preview-preflight.md). That
 preflight is narrower than this normalized-first target and does not promote
 the remaining contract-only source profiles to implemented capabilities.
-The latest exact-commit release decision is recorded separately in
+The earlier exact-commit preview decision is recorded separately in
 [`experiments/2026-11-16-release-decision-report.md`](experiments/2026-11-16-release-decision-report.md);
 this profile remains the broader target rather than evidence that all listed
 guarantees are currently available.
@@ -20,7 +36,7 @@ connectors. HTML, video and other acquisition artifacts may be retained or
 discarded according to the selected retention policy; they are not silently
 replaced by a synthetic search projection.
 
-The [Early Opt-in Runtime Core proposal](early-runtime-core.md#dependency-dag-and-release-profiles)
+The [Early Opt-in Runtime Core](early-runtime-core.md#dependency-dag-and-release-profiles)
 has its own development and acceptance gates. It is not required by this
 Normalized-First profile or the Raw Markdown Technical Preview.
 
@@ -135,6 +151,6 @@ and retrieval path. DTO round-trips, image references without retained bytes,
 or a summary that replaces the canonical representation do not satisfy the
 profile.
 
-ANN, graph traversal, embedded LLM inference, OCR/ASR connectors, late
+General-purpose ANN, graph traversal, embedded LLM inference, OCR/ASR connectors, late
 chunking, complex rerankers and a universal agent coordinator are not required
 for this profile.

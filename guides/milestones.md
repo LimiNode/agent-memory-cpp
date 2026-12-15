@@ -69,18 +69,20 @@ OCR/ASR, or claim original page/frame/media citations. An externally extracted
 UTF-8 text may be imported only as explicitly derived text. Non-text connectors
 must use the M2 artifact provenance profile.
 
-### Early opt-in Conversation Core (Planned)
+<a id="early-opt-in-conversation-core-planned"></a>
+
+### Early opt-in Conversation Core (implemented subset; release gated)
 
 The [Foundation Closure Gate](audits/2026-11-foundation-closure.md) is a
 pre-P4-1 review step, not a new capability or permission to deploy a journal.
 
 Priority: the first practically useful **chat profile** for chat importers and
 Efi dialogue memory must retain real conversations before expanding
-experimental search algorithms. This is a planned, separately selected profile
-over the minimal canonical-storage substrate; it is **not implemented**. This
-adds no factory/capability flag, release authorization or declaration that M2
-is complete. M0 remains the default lexical document profile. The Conversation
-Core name assigns no persistent capability number or DBI schema.
+experimental search algorithms. The separately selected canonical profile
+and its public importer are implemented; the full chat profile is not.
+This grants no release authorization and does not complete M2. M0 remains
+the default lexical document profile. The Conversation Core name assigns
+no persistent capability number or DBI schema.
 
 The [Conversation/Event proposal](conversation-event-contract.md) owns the
 proposed domain invariants and small-PR plan; its
@@ -94,9 +96,9 @@ immutable exact history, deterministic current views, CAS correction and bounded
 snapshot paging. The dependent [Phase 3B source importer](conversation-source-import.md)
 adds authored source-shaped normalization, instance-local idempotence and
 coordinated key/ID admission, not upstream SDK or durable recovery qualification.
-Durable ID allocation/persistence (4) has private P4-1/P4-2/P4-3 implementation
-and qualification integrated through #703 at `main@8a092d51`; full Phase 4, Core
-qualification (5) and the derived bridge (6) remain Planned. The separate
+Durable ID allocation, persistence and admission reached the functional
+witness2 cut (#715), public opt-in factories (#732) and the bounded
+ConversationEpisode bridge (#785). Full Core qualification is open. The
 [Phase 4 implementation brief](conversation-durable-store-phase4-plan.md)
 defines durable slices and gates. The owner authorized guarded #702/#703
 integration on 2026-11-26; the
@@ -105,7 +107,7 @@ preserves exact source/main trees and post-main CI/Packaging. Historical
 local/independent evidence remains in the
 [P4-2 note](experiments/2026-11-25-conversation-durable-p4-2.md) and
 [P4-3 correction/frontier slice](experiments/2026-11-26-conversation-durable-p4-3.md)
-note. Full P4-5 and public durable activation remain open.
+note. Full P4-5 and deployment remain open.
 The [P4-4 admission audit](audits/2026-11-26-conversation-p4-4-admission-gate.md)
 records the resolved contract gate: coordinated Edit/Tombstone/Restore requires
 the [exact DTO/witness2/read-only delta](conversation-durable-admission-v2-proposal.md).
@@ -123,9 +125,8 @@ exceeds the unchanged gate and the full screen is incomplete. This does not
 close full P4-5. The public API separately integrated through #732; deployment
 and release remain gated, with no activation against existing data.
 Its concrete [P4-0 physical contract](conversation-durable-physical-contract.md)
-and optional three-DBI manifest delta have a private P4-1 implementation, not a
-deployed schema or complete installed API; the full profile remains Planned.
-Review and qualify
+and optional three-DBI manifest delta document an experimental profile, not
+a deployed schema. Review and qualify
 each slice before advertising the complete profile. The revised
 [AMCE envelope](conversation-event-contract.md#42-event-codec-v1-phase-2-review-contract)
 supports independently versioned payloads, bounded default/extended consumer
@@ -317,17 +318,21 @@ ADELIA integration is a reference adapter, not a core dependency. Core stores
 durable cognitive records; the external runtime owns live cognition,
 scheduling, authority and execution.
 
-### Early Opt-in Runtime Core (proposed 2026-12-10)
+<a id="early-opt-in-runtime-core-proposed-2026-12-10"></a>
+
+### Early Opt-in Runtime Core (implemented experimental subset)
 
 The [Runtime R0 proposal](early-runtime-core.md#dependency-dag-and-release-profiles)
 defines a separate development path for neutral immutable records, expected-head
-CAS, atomic batches and bounded exact/frontier reads. Binary, scoped identity
-and digest primitives suffice to start a reference conformance implementation.
+CAS, atomic batches and bounded exact/frontier reads. R1 reference conformance
+and [R2 experimental MDBX records](durable-record-mdbx-profile.md) including
+`AMDR0002` and Verified Recovery are integrated through #799.
 It does not depend on Conversation Core, BM25, ANN, graph, bi-temporal reasoning,
 or the full A-lane. A0/A1/A2/W0's original projections and runtime-readiness
 claims retain their own prerequisites. Raw Markdown and Normalized-First
 release profiles retain their existing scope. A production physical profile
-or release requires independent acceptance; no implementation is claimed here.
+or release requires independent acceptance; no R3 consumer is activated.
+See the [qualification matrix](storage-release-qualification.md).
 
 ## Cross-Cutting Invariants
 
