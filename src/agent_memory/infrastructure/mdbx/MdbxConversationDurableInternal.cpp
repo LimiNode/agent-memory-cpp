@@ -315,6 +315,9 @@ struct MdbxConversationDurable::Impl final {
     QualificationHooks hooks;
     std::array<std::string, 3> names;
     Profile identity;
+    // The marker, namespace, incarnation and table are invariant for this
+    // open store. load() checks the identity before these prefixes are used.
+    Sha256Accumulator metadata_prefix, events_prefix;
     ByteBuffer descriptor;
     const std::shared_ptr<const int> instance = std::make_shared<const int>(0);
     mutable std::mutex current_cache_mutex;
@@ -364,6 +367,8 @@ struct MdbxConversationDurable::Impl final {
             })) unsupported();
             compatible(identity);
         }
+        metadata_prefix = value_digest_prefix(identity, TableKind::Metadata);
+        events_prefix = value_digest_prefix(identity, TableKind::Events);
         if(missing) {
             step(WriteStep::BeforeSchemaCommit);
             step(WriteStep::BeforeCommit);
@@ -412,8 +417,9 @@ struct MdbxConversationDurable::Impl final {
         const auto found = read_row(txn, 0, view(key), work,
             profile.descriptor.codec.max_frame_bytes + kConversationValueOverheadBytes, [&](ByteView raw) {
                 work.prepare(raw.size);
-                result = stored([&profile, &key, &raw] {
-                    return decode_conversation_row(unwrap_value(profile, TableKind::Metadata, view(key), raw));
+                result = stored([&] {
+                    return decode_conversation_row(unwrap_value(profile, TableKind::Metadata, view(key), raw,
+                        kMaxPhysicalBytes, work.phase_profile, &metadata_prefix));
                 });
             });
         if(!found) return std::nullopt;
@@ -489,12 +495,12 @@ struct MdbxConversationDurable::Impl final {
     // from a view, while exact/history retain their existing owning rows.
     template<typename Visitor>
     std::uint64_t inspect_revision(const Profile& profile, const EntryRef& ref, ByteView key, ByteView raw,
-        Work& work, const Sha256Accumulator* prefix, Visitor&& visitor) const {
+        Work& work, Visitor&& visitor) const {
         const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::RowValidation);
         work.prepare(sum(sum(raw.size, sum(raw.size, raw.size)), object_reserve(profile.descriptor.codec)));
         const auto row = stored([&] {
             const auto body = unwrap_value(profile, TableKind::Events, key, raw,
-                kMaxPhysicalBytes, work.phase_profile, prefix);
+                kMaxPhysicalBytes, work.phase_profile, &events_prefix);
             const CurrentPhaseScope framing(work.phase_profile, CurrentReadPhase::RevisionFraming);
             return decode_revision_row_view(body);
         });
@@ -508,18 +514,29 @@ struct MdbxConversationDurable::Impl final {
     }
 
     void verify_generation(const JournalTxn& txn, const Profile& profile, const EntryRef& ref,
-        std::uint64_t ordinal, Work& work, const Sha256Accumulator* prefix = nullptr) const {
+        std::uint64_t ordinal, Work& work) const {
         const auto key = generation_key_bytes(ordinal);
         if(!read_row(txn, 1, view(key), work, kMaxGenerationValueBytes, [&](ByteView bytes) {
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::GenerationValidation);
             const auto generation = stored([&] {
                 return decode_generation_row(unwrap_value(profile, TableKind::Events, view(key), bytes,
-                    kMaxPhysicalBytes, work.phase_profile, prefix));
+                    kMaxPhysicalBytes, work.phase_profile, &events_prefix));
             });
             const auto operation = ref.revision.value() == 1 ? GenerationKind::Import : GenerationKind::Correction;
             if(generation.kind != operation || generation.conversation != ref.conversation || !generation.entry ||
                 generation.entry->first != ref.entry || generation.entry->second != ref.revision) corrupt();
         }, CurrentReadPhase::GenerationLookup)) corrupt();
+    }
+
+    RevisionRow own_revision(const Profile& profile, const EntryRef& ref, ByteView key, ByteView bytes,
+        Work& work) const {
+        RevisionRow row;
+        inspect_revision(profile, ref, key, bytes, work, [&](const RevisionRowView& input) {
+            row.generation = input.generation;
+            row.receipt = input.receipt;
+            row.frame.assign(input.frame.data, input.frame.data + input.frame.size);
+        });
+        return row;
     }
 
     std::optional<RevisionRow> revision(const JournalTxn& txn, const Profile& profile, const EntryRef& ref,
@@ -528,12 +545,7 @@ struct MdbxConversationDurable::Impl final {
         std::optional<RevisionRow> row;
         if(!read_row(txn, 1, view(key), work,
             profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes, [&](ByteView bytes) {
-                inspect_revision(profile, ref, view(key), bytes, work, nullptr, [&](const RevisionRowView& input) {
-                    row.emplace();
-                    row->generation = input.generation;
-                    row->receipt = input.receipt;
-                    row->frame.assign(input.frame.data, input.frame.data + input.frame.size);
-                });
+                row.emplace(own_revision(profile, ref, view(key), bytes, work));
             }, CurrentReadPhase::RevisionGet)) return std::nullopt;
         verify_generation(txn, profile, ref, row->generation, work);
         return row;
@@ -1083,20 +1095,27 @@ ConversationReadResult MdbxConversationDurable::Impl::history(const Conversation
                 WorkPhase row_work(work);
                 try {
                     std::optional<RevisionKey> position;
+                    std::optional<RevisionRow> row;
                     mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, 1, SIZE_MAX, 1});
                     completed(txn.tables[1].for_each_from_view(mapped(view(start)), budget, [&](auto key, auto raw) {
                         if(key.size >= 10 && std::memcmp(key.data, start.data(), 10) == 0) {
                             work.visit(view(key), view(raw),
                                 profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
                             position = decode_revision_key(view(key));
+                            // Keep the historical two-visit admission charge without
+                            // fetching the identical row twice. Validate the ordinal
+                            // outside the visitor: it needs a separate lookup.
+                            work.visit(view(key), view(raw),
+                                profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
+                            const EntryRef exact{ref, position->entry, position->revision};
+                            row.emplace(own_revision(profile, exact, view(key), view(raw), work));
                         }
                         return false;
                     }, txn.guard, false, seek_entry != 0));
                     if(!position) break;
                     const auto& physical = *position;
                     const EntryRef exact{ref, physical.entry, physical.revision};
-                    const auto row = revision(txn, profile, exact, access.scope, work);
-                    if(!row) corrupt();
+                    verify_generation(txn, profile, exact, row->generation, work);
                     if(row->generation > frontier) {
                         // Physical key order is not generation order across
                         // Entries. Advancing this checked pair also avoids an
@@ -1267,7 +1286,6 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         try {
             // No mapped value escapes a callback. Resolve the generation in
             // the same transaction after releasing the borrowed frame.
-            const auto digest_prefix = value_digest_prefix(profile, TableKind::Events);
             struct SelectedFrame final {
                 std::optional<ConversationEnvelope> envelope;
                 std::optional<CodecCode> decode_failure;
@@ -1276,7 +1294,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             };
             const auto inspect = [&](const EntryRef& exact, ByteView key, ByteView raw) {
                 SelectedFrame frame;
-                frame.generation = inspect_revision(profile, exact, key, raw, work, &digest_prefix,
+                frame.generation = inspect_revision(profile, exact, key, raw, work,
                     [&](const RevisionRowView& input) {
                         if(input.generation > frontier) return;
                         // A missing generation must still be diagnosed when
@@ -1292,7 +1310,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 return frame;
             };
             const auto verify = [&](const EntryRef& exact, const SelectedFrame& frame) {
-                verify_generation(txn, profile, exact, frame.generation, work, &digest_prefix);
+                verify_generation(txn, profile, exact, frame.generation, work);
                 if(frame.decode_failure) throw CodecError(*frame.decode_failure);
             };
             const auto exact_frame = [&](const EntryRef& exact) {
