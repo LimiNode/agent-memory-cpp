@@ -30,6 +30,10 @@ DEPENDENCY_AUDIT_ID = "mdbxc-db-load-private-template-2026-11-20"
 AUDITED_MERGED_EXTERNAL_TREE = "f5679c6faf286af65e637301aed320c4e433f918"
 AUDITED_MERGED_CONTAINERS = "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
 MERGED_DEPENDENCY_AUDIT_ID = "mdbxc-335-336-merged-corrections-2026-11-27"
+AUDITED_BACKUP_EXTERNAL_TREE = "825d3249fd5574ffac5138ef2c5515ef76f098d0"
+AUDITED_OLD_PROVIDER = "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f"
+AUDITED_BACKUP_PROVIDER = "a032e40c1c06eaf695a163cfc32d4a01ffb8b26c"
+BACKUP_DEPENDENCY_AUDIT_ID = "libmdbx-0.14.4-copy-2026-12-15"
 
 
 def git(source: Path, *args: str) -> str:
@@ -40,6 +44,55 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def check_container_install(source: Path, prefix: Path) -> str:
+    """Reject stale or mixed header-only dependencies before linking a consumer."""
+    def inventory(root: Path) -> dict[str, str]:
+        headers = root / "include/mdbx_containers"
+        return {
+            item.relative_to(headers).as_posix(): sha(item)
+            for item in headers.rglob("*")
+            if item.is_file() and item.suffix in {".hpp", ".ipp", ".h"}
+        }
+
+    expected = inventory(source)
+    if not expected or inventory(prefix) != expected:
+        raise RuntimeError("installed mdbx-containers headers differ from the selected source")
+    return hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+
+
+def check_provider_install(source: Path, prefix: Path) -> str:
+    """Reject mixed libmdbx headers before linking the consumer."""
+    result = {}
+    for name in ("mdbx.h", "mdbx.h++"):
+        installed = prefix / "include" / name
+        if not installed.is_file() or sha(source / name) != sha(installed):
+            raise RuntimeError(f"installed libmdbx header differs: {name}")
+        result[name] = sha(installed)
+    return hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+
+
+def check_package_selection(build: Path, name: str, prefix: Path) -> None:
+    # mdbx-containers tries MDBX first, then mdbx. A case-insensitive
+    # filesystem can resolve mdbxConfig.cmake on that first attempt.
+    names = ("MDBX", "mdbx") if name == "mdbx" else (name,)
+    lines = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+    selected = None
+    error = f"consumer did not select its own installed {name} package"
+    for package in names:
+        key = f"{package}_DIR:PATH="
+        values = [line[len(key):] for line in lines if line.startswith(key)]
+        if not values or values == [f"{package}_DIR-NOTFOUND"]:
+            continue
+        if len(values) != 1 or not Path(values[0]).is_absolute():
+            raise RuntimeError(error)
+        directory = Path(values[0]).resolve()
+        if selected is not None and selected != directory:
+            raise RuntimeError(error)
+        selected = directory
+    if selected is None or prefix.resolve() not in selected.parents:
+        raise RuntimeError(error)
+
+
 def audit_dependency_transition(
     old_tree: str, new_tree: str, old_entries: str, new_entries: str
 ) -> str:
@@ -47,21 +100,32 @@ def audit_dependency_transition(
     if old_tree == new_tree and old_entries == new_entries:
         return "identical-external-trees"
     audited_destinations = {
-        AUDITED_NEW_EXTERNAL_TREE: (AUDITED_NEW_CONTAINERS, DEPENDENCY_AUDIT_ID),
+        AUDITED_NEW_EXTERNAL_TREE: (
+            AUDITED_NEW_CONTAINERS, AUDITED_OLD_PROVIDER, DEPENDENCY_AUDIT_ID
+        ),
         AUDITED_MERGED_EXTERNAL_TREE: (
-            AUDITED_MERGED_CONTAINERS, MERGED_DEPENDENCY_AUDIT_ID
+            AUDITED_MERGED_CONTAINERS, AUDITED_OLD_PROVIDER, MERGED_DEPENDENCY_AUDIT_ID
+        ),
+        AUDITED_BACKUP_EXTERNAL_TREE: (
+            AUDITED_MERGED_CONTAINERS, AUDITED_BACKUP_PROVIDER, BACKUP_DEPENDENCY_AUDIT_ID
         ),
     }
     if old_tree == AUDITED_OLD_EXTERNAL_TREE and new_tree in audited_destinations:
-        containers, audit_id = audited_destinations[new_tree]
-        old_entry = f"160000 commit {AUDITED_OLD_CONTAINERS}\tmdbx-containers\0"
-        new_entry = f"160000 commit {containers}\tmdbx-containers\0"
-        # Preserve every other serialized entry, including its mode and path.
-        # The exact tree pair also rejects additions shared by both inputs.
-        if old_entries.count(old_entry) == 1 and new_entries == old_entries.replace(
-            old_entry, new_entry, 1
+        containers, provider, audit_id = audited_destinations[new_tree]
+        # Replace exactly the audited gitlinks. Keep all other entries, order,
+        # file modes and paths byte-for-byte identical.
+        expected = old_entries
+        for path, before, after in (
+            ("mdbx-containers", AUDITED_OLD_CONTAINERS, containers),
+            ("libmdbx", AUDITED_OLD_PROVIDER, provider),
         ):
-            return audit_id
+            original = f"160000 commit {before}\t{path}\0"
+            if old_entries.count(original) != 1:
+                break
+            expected = expected.replace(original, f"160000 commit {after}\t{path}\0", 1)
+        else:
+            if expected == new_entries:
+                return audit_id
     raise RuntimeError(
         "dependency pins differ; no explicit audit admits this exact external-tree transition"
     )
@@ -177,7 +241,8 @@ def main() -> None:
             print("RUN", subprocess.list2cmdline(command), flush=True)
             log.write("\n$ " + subprocess.list2cmdline(command) + "\n"); log.flush()
             result = subprocess.run(command, stdout=subprocess.PIPE if capture else log,
-                                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+                                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                    timeout=120 if capture else None)
             output = result.stdout or ""
             if capture:
                 log.write(output); print(output, end="", flush=True)
@@ -193,27 +258,54 @@ def main() -> None:
             run(["cmake", "--build", build, "--config", "Release", "--parallel", "4", *(["--target", target] if target else [])])
             run(["cmake", "--install", build, "--config", "Release", "--prefix", prefix])
 
-        dep_prefix, containers_prefix = root / "provider-prefix", root / "containers-prefix"
-        configure(new / "packaging/test-dependencies/mdbx-provider", root / "provider",
-                  [f"-DMDBX_SOURCE_DIR={new / 'external/libmdbx'}"])
-        build_install(root / "provider", dep_prefix, "mdbx-static")
-        configure(new / "external/mdbx-containers", root / "containers",
-                  [f"-DCMAKE_PREFIX_PATH={dep_prefix}", "-DMDBXC_DEPS_MODE=SYSTEM", "-DMDBXC_BUILD_TESTS=OFF",
-                   "-DMDBXC_BUILD_EXAMPLES=OFF", "-DMDBXC_BUILD_BENCHMARKS=OFF", "-DMDBXC_USE_ASAN=OFF"])
-        build_install(root / "containers", containers_prefix)
         executables = {}
         for label, source in (("old", old), ("new", new)):
+            # Use this side's exact headers and static provider. Cross the
+            # version boundary only on disk, never within one executable.
+            provider = source / "external/libmdbx"
+            provider_pin = git(source, "rev-parse", "HEAD:external/libmdbx")
+            if git(provider, "rev-parse", "HEAD") != provider_pin or git(provider, "status", "--porcelain"):
+                raise RuntimeError(f"unmatched libmdbx checkout: {label}")
+            receipt[f"{label}_libmdbx_commit"] = provider_pin
+            provider_build = root / f"{label}-provider"
+            dep_prefix = root / f"{label}-provider-prefix"
+            configure(new / "packaging/test-dependencies/mdbx-provider", provider_build,
+                      [f"-DMDBX_SOURCE_DIR={provider}"])
+            build_install(provider_build, dep_prefix, "mdbx-static")
+            receipt[f"{label}_libmdbx_headers_sha256"] = check_provider_install(provider, dep_prefix)
+
+            containers = source / "external/mdbx-containers"
+            pin = git(source, "rev-parse", "HEAD:external/mdbx-containers")
+            if git(containers, "rev-parse", "HEAD") != pin or git(containers, "status", "--porcelain"):
+                raise RuntimeError(f"unmatched mdbx-containers checkout: {label}")
+            containers_build = root / f"{label}-containers"
+            containers_prefix = root / f"{label}-containers-prefix"
+            configure(containers, containers_build,
+                      [f"-DCMAKE_PREFIX_PATH={dep_prefix}", "-DMDBXC_DEPS_MODE=SYSTEM",
+                       "-DMDBXC_BUILD_TESTS=OFF", "-DMDBXC_BUILD_EXAMPLES=OFF",
+                       "-DMDBXC_BUILD_BENCHMARKS=OFF", "-DMDBXC_USE_ASAN=OFF"])
+            check_package_selection(containers_build, "mdbx", dep_prefix)
+            build_install(containers_build, containers_prefix)
+            receipt[f"{label}_containers_commit"] = pin
+            receipt[f"{label}_containers_headers_sha256"] = check_container_install(
+                containers, containers_prefix
+            )
             prefix, build = root / f"{label}-prefix", root / f"{label}-library"
             configure(source, build,
                       ["-DAGENT_MEMORY_ENABLE_MDBX=ON", "-DAGENT_MEMORY_ENABLE_JSON=OFF",
                        "-DAGENT_MEMORY_BUILD_TESTS=OFF", "-DAGENT_MEMORY_BUILD_EXAMPLES=OFF",
                        "-DAGENT_MEMORY_BUILD_BENCHMARKS=OFF", "-DAGENT_MEMORY_BUILD_RESEARCH_TESTS=OFF",
+                       f"-DAGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR={containers}",
                        "-DAGENT_MEMORY_MDBX_DEPS_MODE=SYSTEM", f"-DCMAKE_PREFIX_PATH={dep_prefix}"])
+            check_package_selection(build, "mdbx", dep_prefix)
             build_install(build, prefix)
             consumer = root / f"{label}-consumer"
             configure(new / "tests/installed-exact-generation", consumer,
                       [f"-DCMAKE_PREFIX_PATH={prefix};{containers_prefix};{dep_prefix}",
                        f"-DUPGRADE_NEW={'ON' if label == 'new' else 'OFF'}"])
+            check_package_selection(consumer, "agent_memory", prefix)
+            check_package_selection(consumer, "mdbx_containers", containers_prefix)
+            check_package_selection(consumer, "mdbx", dep_prefix)
             run(["cmake", "--build", consumer, "--config", "Release", "--parallel", "4"])
             executable = consumer / ("exact_generation_upgrade.exe" if os.name == "nt" else "exact_generation_upgrade")
             if os.name == "nt" and not args.mingw:
