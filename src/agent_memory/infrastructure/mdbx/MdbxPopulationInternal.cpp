@@ -443,7 +443,7 @@ Metrics Population::bootstrap(Seq incarnation, const std::vector<ScopeId>& scope
     mdbxc::ReadBudget index_budget(limits);
     const auto prefix = "B" + number(incarnation);
     Seq seen = 0;
-    const auto status = proof.for_each_range_view(prefix, prefix + std::string(41, char(255)),
+    const auto status = proof.for_each_range_view(prefix, prefix + std::string(41, '\xff'),
         index_budget, [&](auto k, auto v) {
             const auto payload = mapped(v);
             const auto unit = Store::decode_envelope_payload(payload);
@@ -529,6 +529,8 @@ std::optional<Unit> Population::member(const Stamp& approved, const ScopeId& sco
 
 bool single_original(const KnowledgeUnitEnvelope& member) noexcept {
     return visible(&member) && !member.derived_from && member.sources.size() == 1 &&
+           member.sources.front().resource_revision &&
+           member.sources.front().resource_revision->generation != 0 &&
            member.sources.front().text_origin == SourceTextOrigin::OriginalText;
 }
 

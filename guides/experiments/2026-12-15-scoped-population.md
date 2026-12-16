@@ -128,6 +128,12 @@ rows and the fence is outside this integrity boundary.
   also fails; a matching content hash does not convey these facts.
   The store's M0 decoder separately enforces a revision-bound source,
   recipe 2 and a valid content digest.
+  However, a correctly rehashed envelope with **generation zero** can
+  still round-trip. The [root reader](../../src/agent_memory/infrastructure/mdbx/MdbxResourceFrontierSnapshot.cpp)
+  treats that generation as unassigned. The old single-source eligibility
+  check admitted the row for scoring. Restore such a row without a parent,
+  repeat the two-member census, and require it to count but fail eligibility
+  and exact opening before hydration. This does not change primary decoding.
 
 ### Substrate gate and reproduction
 

@@ -411,6 +411,11 @@ void selective_open() {
     auto child = units.find(id).value();
     require(parent && parent->scope_id == a && parent->id != id, "missing other owner");
     require(single_original(child), "original not admitted");
+    auto unresolved = child;
+    unresolved.sources.front().resource_revision->generation = 0;
+    unresolved.content_hash = compute_chunk_content_hash(
+        unresolved.scope_id, unresolved.primary_text, unresolved.sources, 2);
+    require(!single_original(unresolved), "missing generation admitted for scoring");
     child.sources.front().text_origin = SourceTextOrigin::DerivedExtraction;
     require(!single_original(child), "extraction admitted as original");
     child.sources.front().text_origin = SourceTextOrigin::OriginalText;
@@ -433,12 +438,35 @@ void selective_open() {
                 !single_original(*covered),
                 "dependent record disappeared from coverage");
     }
-    try { (void)load(); }
-    catch(const std::runtime_error& e) {
-        require(std::string(e.what()) == "not a single original" && grants == 1, "wrong refusal");
-        return;
+    const auto refuse_source = [&] {
+        try { (void)load(); }
+        catch(const std::runtime_error& e) {
+            require(std::string(e.what()) == "not a single original" && grants == 1, "wrong refusal");
+            return;
+        }
+        throw std::runtime_error("one grant disclosed an unsupported chunk");
+    };
+    refuse_source();
+
+    // The M0 decoder accepts this hash-consistent row. Keep it in the
+    // census, but do not score or hydrate an unassigned generation.
+    primary.insert_or_assign(std::to_string(id.value()),
+                             MdbxKnowledgeUnitStore::encode_envelope_payload(unresolved));
+    auto other = units.find(*child.derived_from);
+    restored = units.find(id);
+    pop.bootstrap(3, {a}, [&] {
+        return restored ? std::exchange(restored, std::nullopt) : std::exchange(other, std::nullopt);
+    });
+    {
+        auto tx = context->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        approved = pop.current(a, 3, tx, budget);
+        const auto covered = pop.member(approved, a, id, tx, budget);
+        require(approved.count == 2 && covered && !covered->derived_from &&
+                covered->sources.front().resource_revision->generation == 0 &&
+                !single_original(*covered), "unresolved row not counted or admitted for scoring");
     }
-    throw std::runtime_error("one grant disclosed a dependent chunk");
+    refuse_source();
 }
 
 void reservation_conflict() {
