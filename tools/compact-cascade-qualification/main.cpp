@@ -316,6 +316,87 @@ Seal verify_copy(const std::shared_ptr<MdbxStorageContext>& ctx, Directory& stor
     return candidate;
 }
 
+// Destructive operations are confined to a fresh copy. These are storage
+// substitutions, not new embeddings or an authorized semantic publication.
+Seal maintenance(const Input& data, const Physical& order, const Layout& shape, Directory& store,
+                 Seal current, const std::shared_ptr<MdbxStorageContext>& ctx, const std::string& tag) {
+    constexpr Id target = count - 1;
+    const auto row = [&](Id layer, Id slot) { return data.code(layer, order.ids.at(slot)); };
+    std::size_t path = 0, tree = 0, path_bytes = 0, tree_bytes = 0;
+    for(const auto& layer : shape.layers) {
+        path_bytes += ((count - 1) % layer.group + 1) * layer.width;
+        tree_bytes += count * layer.width;
+        for(Id n = (count + layer.group - 1) / layer.group; ; n = (n + 7) / 8) {
+            ++path;
+            tree += n;
+            if(n == 1) break;
+            // Each child has one 36-byte reference. Visit the rightmost
+            // parent on this path, even when it is only partially filled.
+            path_bytes += ((n - 1) % 8 + 1) * 36;
+            tree_bytes += n * 36;
+        }
+    }
+    const auto report = [&](const char* op, const Work& work, double elapsed) {
+        std::cout << tag << ',' << op << ',' << current.generation << ',' << current.publication
+                  << ',' << work.reads << ',' << work.values << ',' << work.writes
+                  << ',' << elapsed << std::endl;
+    };
+    const auto refresh = [&](const char* op) {
+        Work work;
+        const auto start = Clock::now();
+        const auto prior = current;
+        current = store.revalidate(prior, work);
+        const auto elapsed = ms(start);
+        require(work.reads == tree && work.values == tree_bytes && work.writes == 1 &&
+                current.generation == prior.generation && current.publication > prior.publication,
+                "wrong refresh extent");
+        report(op, work, elapsed);
+    };
+    const auto replace = [&](Id source, const char* op) {
+        Work work;
+        const auto base = row(0, source), side = row(1, source);
+        const auto prior = current;
+        const auto start = Clock::now();
+        current = store.replace(prior, target, {base, side}, work);
+        const auto elapsed = ms(start);
+        require(work.reads == path && work.values == path_bytes && work.writes == path + 1 &&
+                current.generation == prior.generation + 1 &&
+                current.publication == prior.publication + 1, "wrong edit extent");
+        report(op, work, elapsed);
+        auto tx = ctx->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        Work point;
+        for(Id l = 0; l != 2; ++l)
+            require(store.read(tx, current, l, {target - 1, target}, budget, point) ==
+                    row(l, target - 1) + row(l, source), "wrong edited pair or neighbor");
+    };
+
+    std::cout << "layout,operation,generation,publication,blocks,value_bytes,writes,elapsed_ms\n";
+    refresh("post_open");
+    replace(0, "edit");
+    using Kv = mdbxc::KeyValueTable<std::string, std::string>;
+    Kv other(ctx->connection(), "qualification_only");
+    other.insert_or_assign("unrelated", "gap");
+    const auto refuse = [&](Id source, const char* reason) {
+        Work work;
+        const auto start = Clock::now();
+        try {
+            (void)store.replace(current, target, {row(0, source), row(1, source)}, work);
+        } catch(const std::runtime_error& e) {
+            require(std::string_view(e.what()).find(reason) == 0 && !work.reads && !work.writes,
+                    "wrong refusal");
+            report(reason, work, ms(start));
+            return;
+        }
+        throw std::runtime_error("invalid edit accepted");
+    };
+    refuse(target, "intervening commit");
+    refresh("post_gap");
+    replace(target, "restore");
+    refuse(0, "invalid mutation or retention limit");
+    return current;
+}
+
 void replay(const Input& data, const Physical& order, Directory& store, const Seal& root,
             const std::shared_ptr<MdbxStorageContext>& ctx, const FinalModel& model,
             const Thq& thq, const Digest& transform, const std::string& tag) {
@@ -337,11 +418,20 @@ int main(int argc, char** argv) try {
     constexpr int fresh = 4;
 #endif
     const bool reopen = argc == fresh + 2 && std::string_view(argv[fresh]) == "--verify-copy";
-    require(argc == fresh || reopen, "expected artifacts db layout [side64.bin] [--verify-copy sha256]");
-    const Path path = argv[2];
-    if(reopen) {
+    const bool edit = argc == fresh + 3 && std::string_view(argv[fresh]) == "--edit-copy";
+    require(argc == fresh || reopen || edit,
+            "expected artifacts db layout [side64.bin] [--verify-copy sha256 | --edit-copy sha256 fresh-dir]");
+    Path path = argv[2];
+    if(reopen || edit) {
         const auto size = std::filesystem::file_size(path);
         require(size && size <= 512 * 1024 * 1024, "invalid image size");
+        if(edit) {
+            const Path dir = argv[fresh + 2];
+            require(dir.is_absolute() && std::filesystem::create_directory(dir), "fresh directory required");
+            const auto copy = dir / "maintenance.mdbx";
+            require(std::filesystem::copy_file(path, copy), "cannot copy image");
+            path = copy;
+        }
         (void)load(path, static_cast<std::size_t>(size), argv[fresh + 1]);
     } else require(!std::filesystem::exists(path), "fresh db required");
     const std::string variant = argv[3];
@@ -373,6 +463,33 @@ int main(int argc, char** argv) try {
     config.pathname = path.string();
     config.max_dbs = kDefaultMdbxMaxDbs;
     config.read_only = reopen;
+    if(edit) {
+        Seal initial{}, restored{};
+        {
+            auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
+            Directory store(ctx, "research", shape);
+            initial = verify_copy(ctx, store, shape, data, order);
+            restored = maintenance(data, order, shape, store, initial, ctx, tag);
+        }
+        config.read_only = true;
+        auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        Directory store(ctx, "research", shape);
+        auto tx = ctx->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        Work check;
+        for(Id l = 0; l != 2; ++l)
+            require(store.read(tx, restored, l, {0, count - 1}, budget, check) ==
+                    data.code(l, order.ids.front()) + data.code(l, order.ids.back()),
+                    "reopen mismatch");
+        try {
+            (void)store.read(tx, initial, 0, {0}, budget, check);
+        } catch(const std::runtime_error& e) {
+            require(std::string_view(e.what()) == "selector mismatch", "wrong stale refusal");
+            std::cout << "# reopened," << tag << ',' << restored.publication << std::endl;
+            return 0;
+        }
+        throw std::runtime_error("reopened stale generation");
+    }
     auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
     Directory store(ctx, "research", shape);
     if(reopen) {

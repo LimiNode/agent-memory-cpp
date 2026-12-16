@@ -127,6 +127,40 @@ class Receipt(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "split q32"):
             compare(rows, {(32, 128, 0): ref}, "split")
 
+    def test_maintenance_receipt(self):
+        import csv
+        import math
+        import numpy as np
+        receipt = Path(__file__).resolve().parents[2] / "guides/experiments/managed-compact-maintenance.receipt.csv"
+        with receipt.open(encoding="ascii", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 72)
+        ops = ["post_open", "edit", "intervening commit", "post_gap",
+               "restore", "invalid mutation or retention limit"]
+        slots = np.arange(1_000_000)
+        for prefix, width in [("", 36), ("tq1-", 64)]:
+            for scheme, group in [("paired", 2), ("split", 8), ("packed", 8)]:
+                layout = prefix + scheme
+                def expected(ids):
+                    one = proof_cost(ids, 96, 2, None)
+                    two = proof_cost(ids, width, group, None)
+                    return one[0] + two[0], one[1] + two[1]
+                full = expected(slots)
+                path = expected(slots[-1:])
+                for compiler in ("MinGW", "MSVC"):
+                    cuts = [r for r in rows if r["layout"] == layout and r["compiler"] == compiler]
+                    self.assertEqual([r["operation"] for r in cuts], ops)
+                    self.assertEqual([int(r["generation"]) for r in cuts], [1, 2, 2, 2, 3, 3])
+                    pub = [int(r["publication"]) for r in cuts]
+                    self.assertTrue(0 < pub[0] and pub[3] > pub[1] + 1 and pub[5] < 2**64)
+                    for i, row in enumerate(cuts):
+                        self.assertTrue(0 < float(row["elapsed_ms"]) < math.inf)
+                        actual = tuple(int(row[x]) for x in ("blocks", "value_bytes", "writes"))
+                        cost = [(*full, 1), (*path, path[0]+1), (0, 0, 0)][i % 3]
+                        self.assertEqual(actual, cost, (compiler, layout, ops[i]))
+                        if i % 3:
+                            self.assertEqual(pub[i], pub[i-1] + (i % 3 == 1))
+
     def test_independent_proof(self):
         import numpy as np
         # Two sibling ordinals have one shared leaf. Repeat with

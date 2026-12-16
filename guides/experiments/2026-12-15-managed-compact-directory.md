@@ -299,3 +299,71 @@ measurements still pass, with all 66 summaries unchanged.
 | tq1-paired | 504 | `475931f29289b22ba1462726e91b783ad103bc824d10869b807c3404a187fc05` | `41ce867427a315752aef9666ec10c65801a4e99168a0d69643c367cd6b6c30d9` | `2c7216b2cfe43919596f08f5980068949d6f4175f73380764f7acbb58efbf707` |
 | tq1-split | 432 | `b2a8b4955c02473f5fa8a98478760d6da99b19e6bab89c96551890fe0c0c49fc` | `294217368a3018ce80cef8fd3b5e70aa3849a10899669cf7501d5e915acfc150` | `f4e7f652835d8dfb188a5a5461f66f0b9ccb81ebfab6b5708f21c14ddb6afc4d` |
 | tq1-packed | 432 | `d3169e73521f1ac4a562aee7684248b164ae8c7db27f983a6f15d64305617a03` | `87e06b15a80d719a26b5624b4fe410ebd84f209e1bcbfc0cbaf14227b2497d83` | `220a52e2d563a3e86483acf7ce8b561e801a70f60192d5912de4e40cd9be6497` |
+
+### 2026-12-16: maintenance on the six 1M images
+
+The cost of a **point edit** is not the cost of making a stale
+publication usable again. On a consecutive writer, changing both
+representations required **15 or 16 block reads** plus the selector
+check. After a gap, explicit revalidation visited **714,292 or
+1,142,864 blocks**. That is a full pass over the live directory, not
+over retained history. These are counts of verified *values*, not
+physical IO, latency predictions or bytes of returned evidence.
+
+[All 72 operations](managed-compact-maintenance.receipt.csv) (MinGW 15.2
+and MSVC 19.44 Release, SYSTEM libmdbx 0.14.4, local #348 + #350,
+tree `cd364c7f`, #817 `4cf469c9`, #823 `070e0d6d`, #819 `e7ef8d1b`).
+Six fresh copies per compiler. Use the same command as the read-only
+check above but replace `--verify-copy SHA256` with
+`--edit-copy SHA256 ABSOLUTE_NEW_DIRECTORY`. The source must be closed.
+The consumer creates a new directory, copies the image, checks the
+copy's digest **before** opening it for writes, and verifies all 2M
+input rows. The geometry can change on writable open. Hash the source
+again after exit. Only runs with exit zero and a final `# reopened`
+record count. No archived DB, defaults or provider pins are updated.
+
+1. Revalidate the reopened copy. Replace both rows at the last physical
+   slot by the rows from slot zero. This artificial substitution tests
+   path copying; it is **not** a valid document update for search.
+2. Commit an unrelated KV change. The next edit must fail at the writer
+   fence, before any block read or write. Revalidate explicitly, then
+   restore the original payloads. Check both edited rows and their
+   unchanged neighbors after each edit.
+3. At generation three, refuse another edit even with valid inputs.
+   Close, reopen read-only and use the externally retained final seal.
+   Check the first and last slots on each layer. The initial approval
+   must fail even though all logical content is back to its initial value.
+
+| Codec / grouping | Edited blocks | Edited B | Full blocks | Full B |
+| --- | ---: | ---: | ---: | ---: |
+| LSQ32 2/2 | 16 | 2,496 | 1,142,864 | 173,143,032 |
+| LSQ32 2/8, split or packed | 15 | 2,568 | 714,292 | 157,714,440 |
+| TQ1+PQ8 2/2 | 16 | 2,552 | 1,142,864 | 201,143,032 |
+| TQ1+PQ8 2/8, split or packed | 15 | 2,792 | 714,292 | 185,714,440 |
+
+Count leaves per layer by ceiling division, repeat with fanout 8,
+and add one 36-byte reference per nonroot node to the leaf bytes.
+For the right edge, account for the actual last child count, not eight
+at every level. The selector is separate: an edit writes one block
+per path level plus one selector. Revalidation writes just the selector;
+previously that KV write was missing from `Work.writes`. The new
+assertion failed before correction. Both builds agreed on every field
+except timing. An interrupted or refused operation is not a publication.
+
+Across all 24 successful edits, 3.07–73.84 ms; the 12 explicit post-gap
+refreshes took 2.18–4.77 s. The wall clock includes the library call,
+not initial certification, copying or neighbor checks. This single
+pass per copy shared the HDD with the population writer. These are
+neither percentiles nor a measurement of how often real workloads
+encounter a gap. Do not elide the revalidation to improve this result.
+
+Separate diagnostic only (MinGW, another LSQ32 split copy). In a
+pinned reader use `inspect_environment` and `inspect_table` on
+`research_compact_directory_exp1` before and after the unrelated
+commit. After the first edit, snapshot / catalog / table modification
+IDs were 383 / 383 / 383. After the gap they were 385 / 385 / 383
+with 714,308 named entries in both cases. Opening had already given
+381 / 378 / 378. These values can help explain conservative refusals.
+The #350 inspection scans the catalog; the named stamp is not approval,
+a comparator proof, a count of commits or a restore barrier. No
+fast-forward based on this observation.

@@ -248,7 +248,10 @@ void visibility_controls() {
     Kv other(ctx->connection(), "other");
     other.insert_or_assign("unrelated", "gap");
     refuse([&] { store.replace(updated, 3, {code(0, 9), code(1, 9)}, w); });
-    const auto admitted = store.revalidate(updated, w);
+    Work refresh;
+    const auto admitted = store.revalidate(updated, refresh);
+    require(refresh.writes == 1 && refresh.reads > 0 && admitted.generation == updated.generation &&
+            admitted.publication > updated.publication, "revalidation must publish exactly one selector");
     refuse([&] { store.replace(admitted, 3, {code(0, 9)}, w); });
     Work aborted;
     refuse([&] { store.replace(admitted, 3, {code(0, 9), ""}, aborted); });

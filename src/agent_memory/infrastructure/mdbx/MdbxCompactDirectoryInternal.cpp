@@ -299,6 +299,7 @@ Seal Directory::revalidate(const Seal& approved, Work& w) {
     pin(tx, approved, current);
     table.insert_or_assign(active, selector(next), tx);
     tx.commit();
+    ++w.writes;
     return next;
 }
 
