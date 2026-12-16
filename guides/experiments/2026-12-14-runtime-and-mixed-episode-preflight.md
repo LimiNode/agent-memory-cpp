@@ -224,3 +224,48 @@ directions. The independent pre-v3 executable and the corrected reader
 preserved all nine body/manifest/marker hashes through old seed, v3 append,
 old refusal and new reopen. No persisted migration or simultaneous mixed
 writer claim.
+
+## 2026-12-15 — Three extension probes on the corrected destination
+
+Question: can an independent recipe, heterogeneous sources and a nested
+relation reuse the same publisher without a new unit kind or store? On
+`0b434484`, the test-only answer is yes for these bounded cases.
+
+| Probe | Existing components exercised | Refusals / distinctions |
+| --- | --- | --- |
+| A: two UTF-8 notes | Two exact R2 historical batches, guard-only head, structural segment validation, Summary and v3 direct evidence | Cyrillic, CJK and emoji preserved; reject malformed UTF-8, reversed frontiers and exact byte limit minus one. Later appends do not change the pinned output. |
+| B: mixed historical summary | Exact Conversation message, ResourceRevisionRef resolved through a reopened MDBX binding and verified CAS, and both real R2 notes; four ordered inputs in one manifest | Recompute all four inputs and body after reopen. Reject missing sender, wrong document binding or foreign R2 incarnation. |
+| C: optional Approval(Transfer) | Same four sources, with role paths and occurrence id in recipe-local bindings; shared bounded binding reader and EpisodeDestination | Swapped actor/recipient preserve distinct IDs; reject duplicate targets, mixed occurrences, trailing binding bytes, wrong digest or derived text. |
+
+No public interface or persisted format changed. Only the fixture adapters
+produce these new recipe and binding identifiers. Existing units, indexes
+and manifests need no rewrite. Producing a new recipe would require
+republishing its own derived units from retained inputs; decoding arbitrary
+roles without that recipe is not supported. The example is not an ontology,
+a cross-environment atomic snapshot, a new authoritative workflow record or
+a change to the printable-ASCII RuntimeEpisode profile.
+
+Reproduce with CTest `exact_source_publication_fixture` (MDBX ON).
+Release: Windows MinGW 15.2 SYSTEM 1/1; MSVC 19.44 BUNDLED fixture 1/1
+against the unmodified #832 static library. Linux GCC BUNDLED 4/4 including
+the unchanged Conversation, Runtime and destination process tests. MinGW
+MDBX OFF 1/1 exercises the existing non-MDBX fallback only, **not** A–C.
+The separate search representation probe is not part of this fixture.
+
+### Search-owner boundary follow-up
+
+Use the [agreed existing seam](https://github.com/LimiNode/agent-memory-cpp/pull/770)
+rather than a second retrieval engine. The same episode search window
+deduplicates input IDs, reopens the versioned manifest, projection and unit,
+and checks the ordered role bindings against all four freshly resolved
+sources. The caller supplies four independent grants; an actor role selects
+a candidate and cannot grant disclosure. Truncation to one hit follows
+admission of the entire bounded window. The first matching result must
+not escape if CAS verification for the second candidate is one byte short.
+
+The added assertions pass on MinGW GCC 15.2 Release, MDBX ON (1/1);
+the OFF fallback still passes (1/1). This is a fixed fixture policy and
+bounded candidate window, not a new general authorization layer, atomic
+snapshot across stores, or approval of Compact Generation. The companion
+[representation test](https://github.com/LimiNode/agent-memory-cpp/pull/836)
+exercises the public query and index contract separately.
