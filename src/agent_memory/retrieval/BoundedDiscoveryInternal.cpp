@@ -29,6 +29,10 @@ bool same_digest(const BlobDigest& left, const BlobDigest& right) {
     return left.algorithm == right.algorithm && left.value == right.value;
 }
 
+bool same_source(const std::optional<BlobDigest>& a, const std::optional<BlobDigest>& b) {
+    return bool(a) == bool(b) && (!a || same_digest(*a, *b));
+}
+
 bool same_space(const Space& a, const Space& b) {
     return a.model.model_id == b.model.model_id && a.model.dimension == b.model.dimension &&
            a.model.max_tokens == b.model.max_tokens && a.model.normalized == b.model.normalized &&
@@ -141,9 +145,14 @@ bool same_profile(const ConfiguredProfile& a, const ConfiguredProfile& b) {
     };
     const auto layout = [](const LayerStorage& x, const LayerStorage& y) {
         return x.layer == y.layer && x.layout == y.layout && x.rows_per_value == y.rows_per_value &&
-               x.wire_version == y.wire_version;
+               x.wire_version == y.wire_version && same_source(x.exact_source, y.exact_source);
+    };
+    const auto group = [](const FusionGroup& x, const FusionGroup& y) {
+        return x.arms == y.arms && x.fusion == y.fusion && x.candidates == y.candidates;
     };
     return a.fusion == b.fusion && a.rerank_window == b.rerank_window &&
+           a.fused_limit == b.fused_limit &&
+           std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(), b.groups.end(), group) &&
            a.hydration_limit == b.hydration_limit &&
            a.external_reranker_limit == b.external_reranker_limit &&
            std::equal(a.arms.begin(), a.arms.end(), b.arms.begin(), b.arms.end(), arm) &&
@@ -334,20 +343,72 @@ Order ranked(const Scores& scores) {
     return ids;
 }
 
+// Only the clipped order votes at the next level. The exact numerators
+// and arm-local scores never become the weights of another family.
+bool fuse_groups(const ConfiguredProfile& p, Discovery& result, OperationBudget& budget,
+                 std::size_t& retained) {
+    using Scores = std::map<Unit, Numerator>;
+    const auto finish = [&](const Scores& scores, std::size_t cap, Order& out, bool votes) {
+        const auto count = std::min(cap, scores.size());
+        WorkVector trace{};
+        trace[OutputBytes] = count * sizeof(Unit);
+        if(votes) trace[FusionVotes] = count;
+        if(!budget.charge(trace, scores.size() * sizeof(Unit), retained * sizeof(Unit))) return false;
+        out = ranked(scores);
+        if(count < out.size()) {
+            out.resize(count);
+            result.coverage = Coverage::Approximate;
+        }
+        retained += count;
+        return true;
+    };
+    Scores merged;
+    for(const auto& group : p.groups) {
+        Scores local;
+        for(auto pos : group.arms)
+            for(const auto& hit : result.ranks[pos]) add_rank(local[hit.id], hit.rank);
+        auto& order = result.groups.emplace_back();
+        if(!finish(local, group.candidates, order, true)) return false;
+        for(std::size_t i = 0; i != order.size(); ++i) add_rank(merged[order[i]], i + 1);
+    }
+    return finish(merged, p.fused_limit, p.rerank_window ? result.before_rerank : result.order, false);
+}
+
 } // namespace
 
 bool valid_layer_map(const ConfiguredProfile& p) {
     if(p.build.layers.size() > 32 || p.build.layers.size() != p.build.storage.size() || p.arms.empty() ||
        p.arms.size() > 16) return false;
     const auto sources = p.arms.size() - (p.rerank_window != 0);
-    if(!sources || (sources > 1 ? p.fusion != Fusion::Rrf60 : p.fusion != Fusion::None) ||
+    const auto valid_fusion = [](std::size_t n, Fusion fusion) {
+        return n && fusion == (n > 1 ? Fusion::Rrf60 : Fusion::None);
+    };
+    if(!sources || !valid_fusion(p.groups.empty() ? sources : p.groups.size(), p.fusion) ||
        (p.rerank_window && (p.arms.back().route != Route::Flat ||
                             p.arms.back().candidates != p.rerank_window))) return false;
+    if(p.groups.empty()) {
+        if(p.fused_limit) return false;
+    } else {
+        if(p.groups.size() > sources || !p.fused_limit || p.fused_limit > window_limit ||
+           p.rerank_window > p.fused_limit) return false;
+        std::array<bool, 16> assigned{};
+        std::size_t used = 0;
+        for(const auto& group : p.groups) {
+            if(!valid_fusion(group.arms.size(), group.fusion) || !group.candidates ||
+               group.candidates > window_limit) return false;
+            for(auto pos : group.arms) {
+                if(pos >= sources || std::exchange(assigned[pos], true)) return false;
+                ++used;
+            }
+        }
+        if(used != sources) return false;
+    }
     for(const auto& l : p.build.layers) {
         if(find_layer(p, l.id) != &l || l.id == LayerId{} ||
            !present(l.producer) || !valid_space(l.space)) return false;
         if(std::count_if(p.build.storage.begin(), p.build.storage.end(), [&](const LayerStorage& layout) {
                return layout.layer == l.id && layout.rows_per_value && layout.wire_version &&
+                      (!layout.exact_source || (l.codec == Codec::Fp32 && present(*layout.exact_source))) &&
                       (layout.layout == Layout::Blocks || layout.layout == Layout::DocMajor ||
                        (layout.layout == Layout::RowKv && layout.rows_per_value == 1));
            }) != 1) return false;
@@ -602,7 +663,11 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
     for(const auto& layer : p.build.layers) {
         if(layer.codec != Codec::Fp32) continue;
         const auto binding = window.bindings.find(layer.id);
+        const auto placement = std::find_if(p.build.storage.begin(), p.build.storage.end(),
+            [&](const LayerStorage& layout) { return layout.layer == layer.id; });
         if(binding == window.bindings.end() ||
+           placement == p.build.storage.end() ||
+           !same_source(placement->exact_source, binding->second.exact_source) ||
            !same_digest(binding->second.producer, layer.producer) ||
            !installed_by(layer.id, binding->second.owners, live.indexes))
             return Failure::InconsistentSnapshot;
@@ -627,14 +692,20 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         // window is sorted before clipping. Ranking may then retain a
         // second ID for every input, including at a cutoff tie. Prior
         // ranks stay live for provenance (16 arms of at most 256 IDs).
-        const auto available = downstream ? fused.size() : allowed.size();
+        const auto upstream = p.groups.empty() ? fused.size() : result.before_rerank.size();
+        const auto available = downstream ? upstream : allowed.size();
         const auto count = downstream ? std::min(available, p.rerank_window) : available;
-        if(!budget.charge({}, std::max(available, count * 2) * sizeof(Unit),
+        const auto scratch = downstream && p.groups.empty() ? std::max(available, count * 2) : count * 2;
+        if(!budget.charge({}, scratch * sizeof(Unit),
                           retained * sizeof(Unit))) return Failure::BudgetExceeded;
         Order ids;
         if(downstream) {
-            ids = ranked(fused);
-            if(ids.size() > p.rerank_window) ids.resize(p.rerank_window);
+            if(p.groups.empty()) {
+                ids = ranked(fused);
+                ids.resize(count);
+            } else {
+                ids.assign(result.before_rerank.begin(), result.before_rerank.begin() + count);
+            }
             // Exhausting an upstream positive-only lexical list does
             // not imply full coverage for a different downstream scorer.
             if(ids.size() != allowed.size()) result.coverage = Coverage::Approximate;
@@ -677,23 +748,33 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             for(auto id : ids) identity.emplace(ChunkId(std::to_string(id)), id);
             const auto& space = *arm.input_space;
             const auto layer = *arm.final_layer;
-            const auto& bindings = window.bindings.at(layer).rows;
+            const auto& bindings = window.bindings.at(layer);
+            const auto detached = window.detached.find(layer);
             ExactVectorIndex index({space.model.dimension, space.model.similarity_metric, false});
             const auto embedding = std::find_if(request.external_embeddings.begin(), request.external_embeddings.end(),
                 [&](const QualifiedEmbedding& e) {
                     return e.branch == arm.branch && e.source_text == branch.text && same_space(e.space, space);
                 });
             for(const auto& item : identity) {
-                const auto& row = *allowed.at(item.second);
-                const auto found = row.vectors.find(layer);
-                const auto& expected = bindings.at(item.second).bytes;
-                if(found == row.vectors.end()) return Failure::InconsistentSnapshot;
-                const auto& values = found->second.values;
+                const Embedding* vector;
+                if(bindings.exact_source) {
+                    if(detached == window.detached.end()) return Failure::SourceUnavailable;
+                    const auto found = detached->second.find(item.second);
+                    if(found == detached->second.end()) return Failure::SourceUnavailable;
+                    vector = &found->second;
+                } else {
+                    const auto& row = *allowed.at(item.second);
+                    const auto found = row.vectors.find(layer);
+                    if(found == row.vectors.end()) return Failure::InconsistentSnapshot;
+                    vector = &found->second;
+                }
+                const auto& expected = bindings.rows.at(item.second).bytes;
+                const auto& values = vector->values;
                 if(values.size() != space.model.dimension) return Failure::UnsupportedInput;
                 const auto* data = reinterpret_cast<const char*>(values.data());
                 if(sha256({data, values.size() * sizeof(float)}) != expected.value)
                     return Failure::InconsistentSnapshot;
-                index.upsert({item.first, found->second, {}});
+                index.upsert({item.first, *vector, {}});
             }
             for(const auto& hit : index.search({embedding->value, ids.size(), {}}))
                 local.emplace(identity.at(hit.chunk_id), hit.score);
@@ -709,6 +790,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         WorkVector trace{};
         trace[OutputBytes] = order.size() * (sizeof(Unit) + sizeof(float) + sizeof(std::uint32_t));
         if(downstream) trace[OutputBytes] += order.size() * sizeof(Unit);
+        else trace[FusionVotes] = order.size();
         if(!budget.charge(trace, 0, 0)) return Failure::BudgetExceeded;
         retained += order.size();
         auto& ranks = result.ranks.emplace_back();
@@ -716,11 +798,15 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         for(const auto id : order) {
             const auto rank = static_cast<std::uint32_t>(ranks.size() + 1);
             ranks.push_back({id, local.at(id), rank});
-            if(!downstream) add_rank(fused[id], rank);
+            if(!downstream && p.groups.empty()) add_rank(fused[id], rank);
         }
         if(downstream) {
             result.order = std::move(order);
             return result;
+        }
+        if(!p.groups.empty() && result.ranks.size() == p.arms.size() - (p.rerank_window != 0)) {
+            if(!fuse_groups(p, result, budget, retained)) return Failure::BudgetExceeded;
+            if(!p.rerank_window) return result;
         }
     }
     WorkVector output{};

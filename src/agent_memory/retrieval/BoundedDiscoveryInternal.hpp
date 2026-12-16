@@ -86,6 +86,8 @@ struct LayerStorage {
     LayerId layer;
     Layout layout;
     std::uint32_t rows_per_value, wire_version;
+    // Absent: resident layer. Present: require this independent FP32 snapshot.
+    std::optional<BlobDigest> exact_source = {};
 };
 // Only the specific addressing controls in the paired routing study.
 // Changing address representation never silently changes the final layer.
@@ -121,6 +123,11 @@ struct IndexBuild {
     std::vector<EncodedLayer> layers;
     std::vector<LayerStorage> storage;
 };
+struct FusionGroup {
+    std::vector<std::size_t> arms; // positions in the selected profile
+    Fusion fusion;
+    std::size_t candidates;
+};
 struct ConfiguredProfile {
     std::vector<Arm> arms;
     Fusion fusion;
@@ -129,6 +136,9 @@ struct ConfiguredProfile {
     std::optional<std::size_t> external_reranker_limit;
     // Last arm consumes the bounded fused window; it cannot add a candidate.
     std::size_t rerank_window = 0;
+    // Empty groups and zero fused_limit preserve the flat control.
+    std::vector<FusionGroup> groups = {};
+    std::size_t fused_limit = 0;
 };
 
 struct Generation {
@@ -143,7 +153,7 @@ struct Generation {
 // previous stages. Work is cumulative; stage peaks are not summed over time.
 enum Work : std::size_t {
     Postings, Addresses, Representatives, UniqueCandidates, ScoredRows, ScoreCoordinates, CodeBytes,
-    DecodedBytes, MetadataBytes, CasOpens, OutputBytes, WorkCount
+    DecodedBytes, MetadataBytes, CasOpens, OutputBytes, FusionVotes, WorkCount
 };
 using WorkVector = std::array<std::size_t, WorkCount>;
 struct OperationBudget {
@@ -203,6 +213,7 @@ struct LayerBindings {
     BlobDigest producer;
     std::vector<Generation> owners; // independent publication, one per installing index
     std::map<Unit, VectorBinding> rows;
+    std::optional<BlobDigest> exact_source = {};
 };
 struct Population {
     std::uint64_t frontier;
@@ -210,6 +221,7 @@ struct Population {
     std::vector<InputRow> rows;
     std::map<Unit, Grant> grants;
     std::map<LayerId, LayerBindings> bindings;
+    std::map<LayerId, std::map<Unit, Embedding>> detached = {};
 };
 // In live.profile.arms order, including a downstream reranker. Never
 // forward these local floats as a public or cross-route relevance score.
@@ -218,6 +230,8 @@ struct Discovery {
     Order order;
     Coverage coverage;
     std::vector<std::vector<RankedUnit>> ranks;
+    std::vector<Order> groups = {}; // clipped, in profile order
+    Order before_rerank = {}; // retained for a grouped downstream pass only
 };
 using Attempt = std::variant<Discovery, Failure>;
 

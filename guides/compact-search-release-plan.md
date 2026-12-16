@@ -837,6 +837,46 @@ missing grants (166). MinGW and MSVC Release: 7/7 research, 6/6
 ordinary and 1/1 standalone checks each, 159 identical installed
 headers across all four root builds.
 
+### Two-level candidate fusion (2026-12-17, private experiment)
+
+Keep the original flat, one-vote-per-arm control. Optionally partition all
+discovery arms exactly once by zero-based profile position. No nested plans,
+empty groups, downstream arm, gaps, or reused positions. At each level use
+identity for one input and equal-weight RRF60 otherwise. Resolve ties by
+numeric ID **before** clipping. A group contributes one new one-based rank
+per retained ID at the outer level, not every local vote. Bind membership,
+order, both policies and all caps to the one-shot selection. Group output and
+the merged candidate window have independent limits (1..256). An optional
+last exact arm sees only a bounded prefix of that window. Never cut to K
+here: source checks, deduplication and final K remain downstream.
+
+Keep local scores and ranks, each clipped group order, the merged order
+before reranking and the final discovery order. Charge each input rank at
+both levels, all retained IDs and the uncut order scratch to the same
+operation. No budget or grant resets. Any truncation makes coverage at most
+approximate; refusal returns no identities. An independently selected
+FP32 source must be pinned and verified even when its model, index, codec
+and route match another source. No implicit fallback to a resident copy.
+
+Regression: for lexical [2,3,1] and dense [1,2,3], a second identical
+dense arm changes flat [2,1,3] to [1,2,3]. Grouping the dense family
+must preserve [2,1,3] via the real discovery call with either arm count.
+This only controls family vote multiplicity, not statistical independence.
+
+The three-arm grouped example charges nine scoring visits, 9 + 6 fusion
+votes (the flat version charges nine), 216 logical output bytes and a
+peak of 144 ID bytes. Each bound minus one refuses. Single-input identity
+also charges one visit per row. The original implementation failed the
+group test (exit 204); a grouped-only vote ledger still missed the flat
+charge (223). With both group quotas set to one the two leaders 1 and 2
+tie, so a merged quota of one must retain 1. A separate two-ID rerank
+sees [2,1] and returns [1,2], preserving the earlier [2,1,3] order.
+The source control selects a detached layer by digest, cross-checks its
+independently published identity and verifies the selected FP32 bytes
+for every scored row. This is a second in-memory input, not a provider
+API, an authorization decision, or permission to serve persisted scores.
+BM25F and routed ANN remain shape-only here.
+
 ### Admitted flat formulas (2026-12-16, private experiment)
 
 Use the existing in-memory flat posting and statistics store for Classic,

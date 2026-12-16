@@ -434,6 +434,182 @@ int run_controls() {
             population.bindings.emplace(layer.id, std::move(expected));
         }
     };
+    // Independent vote fixture: one lexical arm and two identical dense rankings.
+    {
+        const auto old_window = population;
+        const auto old_request = request;
+        request.plan.total_candidates = request.plan.branches.front().candidates = 9;
+        request.external_embeddings = {input(small_a, "q", "search", 1)};
+        for (const bool twice : {false, true}) {
+            auto p = profile({bm25, {"q", "channel-a", Route::Flat, small_a, {}, fp, Scorer::Dot}},
+                             {{fp, Codec::Fp32, small_a, 8, d(9), {}, {}}});
+            if (twice) {
+                auto other = p.arms.back();
+                other.index = "channel-b";
+                other.final_layer = fp_b;
+                p.arms.push_back(other);
+                p.build.layers.push_back({fp_b, Codec::Fp32, small_a, 8, d(10), {}, {}});
+                p.build.storage.push_back({fp_b, Layout::RowKv, 1, 1});
+            }
+            for (auto& arm : p.arms) arm.candidates = 3;
+            if (!valid_layer_map(p)) return 201;
+            const auto live = resolve(p);
+            population = {15, live.indexes,
+                {row(1, "search x x", 3, {3,0}), row(2, "search search search", 2, {2,0}),
+                 row(3, "search search x", 1, {1,0})}, {}, {}};
+            for (auto& item : population.rows) {
+                if (!twice) item.vectors.erase(fp_b);
+                population.grants.emplace(item.unit.id.value(),
+                    Grant{item.projection.version, item.unit.content_hash, true});
+            }
+            publish(p);
+            SelectionEvidence once(live);
+            OperationBudget limit{{},65536};
+            limit.remaining.fill(65536);
+            const auto result = discover(request, live, once, population, limit);
+            const auto* hits = std::get_if<Discovery>(&result);
+            if(!hits || hits->coverage != Coverage::Exhaustive ||
+               hits->order != (twice ? Order{1,2,3} : Order{2,1,3})) return 203;
+            if(limit.remaining[FusionVotes] != 65536 - 3 * p.arms.size()) return 223;
+
+            p.groups = {{{0}, Fusion::None, 3}, {{1}, Fusion::None, 3}};
+            if(twice) p.groups.back() = {{2, 1}, Fusion::Rrf60, 3};
+            p.fused_limit = 3;
+            const auto group_plan = resolve(p);
+            const auto grouped = [&](const ConfiguredProfile& current, OperationBudget& budget) {
+                SelectionEvidence chosen(group_plan);
+                return discover(request, resolve(current), chosen, population, budget);
+            };
+            const auto allowance = [&] {
+                OperationBudget budget{{}, (p.arms.size() * 3 + 9) * sizeof(Unit)};
+                budget.remaining.fill(65536);
+                budget.remaining[FusionVotes] = p.arms.size() * 3 + 6;
+                budget.remaining[OutputBytes] = p.arms.size() * 3 * 16 + 9 * sizeof(Unit);
+                return budget;
+            };
+            auto exact = allowance();
+            const auto attempt = grouped(p, exact);
+            const auto* family = std::get_if<Discovery>(&attempt);
+            if(!family || family->order != Order{2,1,3} || family->coverage != Coverage::Exhaustive ||
+               family->groups != std::vector<Order>{{2,3,1}, {1,2,3}} || !family->before_rerank.empty() ||
+               family->ranks.size() != p.arms.size() || exact.remaining[OutputBytes] ||
+               exact.remaining[FusionVotes] || exact.peak != exact.capacity) return 204;
+            for(std::size_t i = 0; i != family->ranks.size(); ++i) {
+                const auto& ranks = family->ranks[i];
+                if(ranks.size() != 3) return 205;
+                for(std::size_t r = 0; r != 3; ++r)
+                    if(ranks[r].id != family->groups[i != 0][r] || ranks[r].rank != r + 1 ||
+                       ranks[r].score != hits->ranks[i][r].score) return 206;
+            }
+            for(auto axis : {FusionVotes, OutputBytes, ScoredRows, WorkCount}) {
+                auto short_by_one = allowance();
+                if(axis == WorkCount) --short_by_one.capacity;
+                else if(axis == ScoredRows) short_by_one.remaining[axis] = p.arms.size() * 3 - 1;
+                else --short_by_one.remaining[axis];
+                const auto refused = grouped(p, short_by_one);
+                const auto* failure = std::get_if<Failure>(&refused);
+                if(!failure || *failure != Failure::BudgetExceeded) return 207;
+            }
+            std::cout << "dense arms=" << 1 + twice << " flat winner=" << hits->order.front()
+                      << " grouped order=2,1,3\n";
+            if(!twice) continue;
+            // Even another valid partition of the same installed layers needs new evidence.
+            const auto stale = [&](ConfiguredProfile probe_profile) {
+                auto budget = allowance();
+                auto before = budget.remaining;
+                const auto attempt = grouped(probe_profile, budget);
+                const auto* error = std::get_if<Failure>(&attempt);
+                return error && *error == Failure::InconsistentSnapshot && budget.remaining == before;
+            };
+            auto probe_profile = p;
+            std::swap(probe_profile.groups.front().arms.front(), probe_profile.groups.back().arms.front());
+            if(!stale(probe_profile)) return 208;
+            probe_profile = p;
+            --probe_profile.groups.back().candidates;
+            if(!stale(probe_profile)) return 209;
+            probe_profile = p;
+            --probe_profile.fused_limit;
+            if(!stale(probe_profile)) return 210;
+            probe_profile = p;
+            probe_profile.build.storage.front().exact_source = d(77);
+            if(!stale(probe_profile)) return 211;
+            probe_profile = p;
+            for(const auto& bad : std::vector<FusionGroup>{
+                    {{}, Fusion::None, 1}, {{1}, Fusion::None, 1}, {{0,2}, Fusion::Rrf60, 1},
+                    {{1,1}, Fusion::Rrf60, 1}, {{2,3}, Fusion::Rrf60, 1}, {{1,2}, Fusion::None, 1},
+                    {{1,2}, Fusion::Rrf60, 0}, {{1,2}, Fusion::Rrf60, 257}}) {
+                probe_profile.groups.back() = bad;
+                if(valid_layer_map(probe_profile)) return 212;
+            }
+            probe_profile = p;
+            probe_profile.fused_limit = 0;
+            if(valid_layer_map(probe_profile)) return 213;
+            const auto execute = [&](const ConfiguredProfile& current) {
+                const auto active = resolve(current);
+                SelectionEvidence chosen(active);
+                OperationBudget budget{{}, 65536};
+                budget.remaining.fill(65536);
+                return discover(request, active, chosen, population, budget);
+            };
+            // Group quotas discard the second and third ranks. The remaining
+            // two rank-one votes tie. Break the tie before the outer cutoff.
+            probe_profile = p;
+            for(auto& g : probe_profile.groups) g.candidates = 1;
+            probe_profile.fused_limit = 1;
+            const auto clipped = std::get<Discovery>(execute(probe_profile));
+            if(clipped.coverage != Coverage::Approximate || clipped.order != Order{1} ||
+               clipped.groups != std::vector<Order>{{2}, {1}}) return 214;
+            probe_profile = p;
+            probe_profile.groups = {{{2, 0, 1}, Fusion::Rrf60, 3}};
+            probe_profile.fusion = Fusion::None;
+            if(std::get<Discovery>(execute(probe_profile)).order != hits->order) return 215;
+            // Keep the entire outer order for the trace. Dot only sees [2,1].
+            request.plan.total_candidates = request.plan.branches.front().candidates = 11;
+            probe_profile = p;
+            probe_profile.arms.push_back(p.arms[1]);
+            probe_profile.rerank_window = probe_profile.arms.back().candidates = 2;
+            auto bad_partition = probe_profile;
+            bad_partition.groups.back().arms.push_back(3);
+            if(valid_layer_map(bad_partition)) return 216;
+            bad_partition = probe_profile;
+            bad_partition.fused_limit = 1;
+            if(valid_layer_map(bad_partition)) return 217;
+            const auto reranked = std::get<Discovery>(execute(probe_profile));
+            if(reranked.before_rerank != Order{2,1,3} || reranked.order != Order{1,2} ||
+               reranked.coverage != Coverage::Approximate || reranked.ranks.size() != 4 ||
+               reranked.ranks.back().size() != 2 || reranked.groups != family->groups) return 218;
+            population.grants.at(1).allowed = false;
+            const auto admitted = std::get<Discovery>(execute(probe_profile));
+            if(admitted.before_rerank != Order{2,3} || admitted.order != Order{2,3} ||
+               admitted.coverage != Coverage::Exhaustive ||
+               admitted.groups != std::vector<Order>{{2,3},{2,3}}) return 224;
+            population.grants.at(1).allowed = true;
+            request.query.limit = 0;
+            const auto empty = resolve(probe_profile);
+            SelectionEvidence none(empty);
+            OperationBudget zero{{}, 0};
+            const auto skipped = std::get<Discovery>(discover(request, empty, none, {}, zero));
+            if(skipped.coverage != Coverage::Unknown || !skipped.ranks.empty() ||
+               !skipped.groups.empty() || !skipped.before_rerank.empty() || !skipped.order.empty()) return 225;
+            request.query.limit = 1;
+            // Hold the model, representation and index fixed. An unrelated
+            // resident row must not satisfy the selected detached source.
+            probe_profile = p;
+            probe_profile.build.storage.front().exact_source = d(77);
+            if(std::get<Failure>(execute(probe_profile)) != Failure::InconsistentSnapshot) return 219;
+            population.bindings.at(fp).exact_source = d(77);
+            if(std::get<Failure>(execute(probe_profile)) != Failure::SourceUnavailable) return 220;
+            for(auto& item : population.rows) {
+                population.detached[fp].emplace(item.unit.id.value(), item.vectors.at(fp));
+                item.vectors.erase(fp);
+            }
+            if(std::get<Discovery>(execute(probe_profile)).order != family->order) return 221;
+            population.detached.at(fp).at(2).values.front() = 4;
+            if(std::get<Failure>(execute(probe_profile)) != Failure::InconsistentSnapshot) return 222;
+        }
+        request = old_request;
+        population = old_window;
+    }
     publish(slice);
     for(const auto& item : population.rows) {
         const auto& p = item.projection;
