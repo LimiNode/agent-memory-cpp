@@ -92,7 +92,7 @@ jobs:
                 core=true
                 storage=true
                 ;;
-              src/agent_memory/embedding/*|src/agent_memory/index/*|src/agent_memory/lexical/*|src/agent_memory/retrieval/*|src/agent_memory/eval/*|tests/embedding/*|tests/index/*|tests/lexical/*|tests/retrieval/*|tests/eval/*)
+              src/agent_memory/embedding/*|src/agent_memory/index/*|src/agent_memory/lexical/*|src/agent_memory/retrieval/*|src/agent_memory/eval/*|tests/embedding/*|tests/index/*|tests/lexical/*|tests/retrieval/*|tests/eval/*|tools/compact-generation-probe/*.cpp)
                 core=true
                 research=true
                 ;;
@@ -174,6 +174,7 @@ jobs:
           assert_route "src/agent_memory/lexical/Lexical.cpp" true false true false false
           assert_route "tests/lexical/lexical_value_types_test.cpp" true false true false false
           assert_route "tests/index/binary_signature_test.cpp" true false true false false
+          assert_route "tools/compact-generation-probe/main.cpp" true false true false false
           assert_route "tools/agent-memory-bench/run-native-mdbx-batch-sweep.py" false false true false false
           assert_route "tools/lexical-research/run_cpp_lexical_parity.py" false false true false false
           assert_route "tools/bge-m3/run_bge_m3_sparse_pilot.py" false false true false false
@@ -551,6 +552,12 @@ jobs:
 
       - name: Init flat MDBX submodules
         run: git submodule update --init external/libmdbx external/mdbx-containers
+
+      - name: Check compact publication, reopening and process recovery
+        run: |
+          cmake -S tools/compact-generation-probe -B build-compact-probe -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-compact-probe --parallel 2 --target compact_generation_probe
+          ctest --test-dir build-compact-probe --no-tests=error --verbose
 
       - name: Configure benchmark harness
         run: >
