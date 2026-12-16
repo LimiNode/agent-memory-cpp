@@ -361,3 +361,55 @@ though publication later failed. Removing `integer(state, 0) == incarnation`
 from `pin` admitted an invalid operation: retained prior roots must
 not be accepted under the new fence. Both controls failed the test
 (exit 1) on both copy types. No changes to the store or provider.
+
+### 2026-12-16: two-scope scale receipt protocol
+
+Separate **durable WRITEMAP** lab mode. With the population option
+alone, run `agent_memory_mdbx_population_test --scale-writemap` and
+save the process's stdout as a new ASCII file. Check exit status
+separately. Do not mix with the ordinary `--scale` mode. Build
+artifacts and temporary database storage: a shared Windows HDD.
+Both builds use MinGW 15.2 Release, Ninja, tests and research tests
+on, JSON, Zstd and examples off, and the same #348 + #350 containers.
+Use SYSTEM libmdbx 0.14.2 at `e00c692040051f9388c1bc197d41159cf9e1b157`
+and 0.14.4 at `4961d8362cac6f30ce28560b6c1dbc15db48b976`. Executable
+SHA-256, respectively:
+
+```text
+770f69844ad0336483702960340d8bbd681eed0e59821e87eb583005567f8ed0
+03f9ecb35ca8ef18bb46dade4b236543371430244a349cd16b24d15ee47f6f6d
+```
+
+The [scale function](../../tests/infrastructure/mdbx/mdbx_population_test.cpp)
+is identical; the library and preparatory tests are not. Only the
+later cut has opening identity and rejects dependent single-source
+opens. The first three sizes of the earlier run were visible before
+writing this [independent checker](../../tools/compact-cascade-qualification/verify_population_scale.py).
+The million-row figures **below are predictions** from geometry, not
+timing estimates or evidence that either run completed.
+
+```text
+python -B tools/compact-cascade-qualification/verify_population_scale.py --self-test OUTPUT
+```
+
+Expect `2N + 3` primary records (unit, used-ID marker, three metadata
+rows). Every full 16-ID group contains both scopes. For each of the
+16 levels count occupied groups through N-1 for alpha and N for beta;
+double for independent origins. Simulate packing the varying decimal
+ID and two text fields, then the node rows and four descriptors.
+Reserve and activate are not staged batches. Expected at 1M:
+2,000,003 physical primary records, 266,722 nodes, 1,086 batches,
+largest 524,256 key/value bytes. Require 3 probes / 234 bytes for
+all 257 descriptor checks per size. The executable verifies this on
+every read; stdout shows the last observed counters. The checker
+cannot prove execution, durability or authenticity from text alone.
+
+Create includes opening and primary insertion. Audit includes the
+physical census, producer, staged readback, both reductions and
+publication. Scope includes opening a fresh read transaction; member
+rechecks that stamp and verifies the path and primary on that guard.
+Write is the owning mutation, delta its separate catch-up; compaction
+is required but not timed. No discarded warmups, no cache control.
+Use sorted observation at zero-based index `floor((samples-1)*p/100)`,
+not nearest-rank p99. One run per cut, with different contention;
+do not infer a provider speedup or a service-level guarantee.
