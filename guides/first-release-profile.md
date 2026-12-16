@@ -138,3 +138,10 @@ profile.
 ANN, graph traversal, embedded LLM inference, OCR/ASR connectors, late
 chunking, complex rerankers and a universal agent coordinator are not required
 for this profile.
+
+The first release also requires zero direct production MDBX bypass sites:
+run `python tools/validate-mdbx-substrate.py --release` on the exact release
+tree. The temporary CI inventory is an integration ratchet, not a release
+exception. Only the qualified sync-OFF MDBX profile is currently admitted;
+`mdbx-containers` upstream replication tests do not qualify Agent Memory
+replication. See the [substrate audit](audits/mdbx-substrate/README.md).
