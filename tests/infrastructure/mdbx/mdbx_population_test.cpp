@@ -785,6 +785,32 @@ void direct_and_guarded() {
     refuse([&] { (void)read(old, fresh.id); });
     require(pop.compact(a, 1, 5) == 5 && read(now(a), fresh.id).value().observed_at_ms == 9 &&
             !read(now(a), first.id), "compaction lost same-revision replacement");
+
+    // The fold frontier may trail replay, which may itself trail canonical.
+    // Only the replayed prefix may be folded; that cannot make it current.
+    patch.display_text = "revised";
+    const auto revision = units.update_mutable_fields(fresh.id, patch).revision;
+    patch.display_text.reset();
+    for(auto time : {10, 11}) {
+        patch.observed_at_ms = time;
+        require(units.update_mutable_fields(fresh.id, patch).revision == revision, "revision drift");
+    }
+    require(pop.advance(a, 1, 1) == 1 && pop.compact(a, 1, 3) == 1 &&
+            pop.compact(a, 1, 1) == 0, "fold crossed or stalled behind replay");
+    refuse([&] { (void)now(a); });
+    require(pop.advance(a, 1, 3) == 2, "lost suffix");
+    const auto latest = now(a);
+    require(pop.compact(a, 1, 1) == 1, "older event was not retired");
+    const auto folded = now(a);
+    require(folded.generation == latest.generation + 1 && folded.sequence == latest.sequence &&
+            folded.root == latest.root && read(folded, fresh.id).value().observed_at_ms == 11,
+            "older event masked latest metadata");
+    refuse([&] { (void)read(latest, fresh.id); });
+    require(units.erase(fresh.id) && pop.advance(a, 1, 1) == 1, "missing final tombstone");
+    for(int i = 0; i != 2; ++i) {
+        require(pop.compact(a, 1, 1) == 1 && !read(now(a), fresh.id), "resurrected compacted row");
+    }
+    require(!pop.compact(a, 1, 1) && now(a).count == 1 && now(b).count == 1, "fold tail");
 }
 
 void limits_and_backpressure() {

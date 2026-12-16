@@ -451,6 +451,22 @@ and open attempts, not the physical IO of the hydrator, which has
 separate verified/range limits. This does not change strict CAS-before-K,
 qualify a joint writer, or establish millisecond performance at scale.
 
+### 2026-12-16: partial compaction under replay lag
+
+One guarded ID receives a visible revision and then two metadata writes.
+Replay one entry, request a fold of three: only one may retire, the next
+fold is empty, and a fresh reader must still refuse coverage. Catch up
+both same-revision changes, fold just the older one, and require the
+latest payload. The sequence and root stay fixed but the generation
+changes, so the prior approval is stale. Delete the ID, catch up and
+fold the two remaining events separately. Neither may resurrect it.
+
+In a local MinGW build, return zero from `compact` whenever the canonical
+sequence exceeds the replayed one. The prior core suite passed this
+incorrect stall; the new test rejects it at the first fold. Unmodified
+implementation: core CTest passed on MinGW and MSVC (SYSTEM 0.14.4).
+This test-only follow-up is separate from the scale measurement cuts.
+
 ### 2026-12-16: two-scope scale receipt protocol
 
 Separate **durable WRITEMAP** lab mode. With the population option
