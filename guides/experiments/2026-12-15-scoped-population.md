@@ -529,6 +529,46 @@ incorrect stall; the new test rejects it at the first fold. Unmodified
 implementation: core CTest passed on MinGW and MSVC (SYSTEM 0.14.4).
 This test-only follow-up is separate from the scale measurement cuts.
 
+### 2026-12-16: unseen primary edits and rollback before commit
+
+The core test changes the observation time of another active primary
+through a separate table handle. Its ID, unit revision, scope and count
+are unchanged. Even the unmodified selected member must refuse. A
+subsequent covered write in beta cannot repair this gap. A rebuild
+with the old payload fails and consumes its incarnation. Rebuild with
+the actual payload under a new incarnation, then check both members.
+In a disposable copy replace `current` inside `member` with the same
+descriptor comparison but check only fence length and incarnation,
+not the last catalog modification. The former MinGW core suite passed,
+the new suite rejects this mutation. Unmodified core: 1/1 per compiler.
+
+With tests, research tests and the population experiment on, explicitly
+build `agent_memory_population_rollback` (excluded from all). The
+[test generator](../../tools/compact-cascade-qualification/make_population_rollback.py)
+requires a unique match for each site in the actual implementation.
+Only the resulting build-directory test object defines the fault switch;
+the ordinary static library has no such symbol (nm and dumpbin). Run
+that executable twice, first without arguments and then with
+`--premature`. Do not use any existing database.
+
+| Exception inside the second operation of a pair | Proof / primary / content / kind rows before |
+| --- | ---: |
+| Canonical root written in the owning create batch | 3 / 0 / 0 / 0 |
+| Replay overlay written and read back | 21 / 7 / 2 / 2 |
+| Replay radix path and intermediate root checked | 21 / 7 / 2 / 2 |
+| Fold overlay removed after base replacement | 39 / 7 / 2 / 2 |
+| Fold journal entry removed | 39 / 7 / 2 / 2 |
+
+Require the exact injected exception, then compare **all keys and
+values** in all four tables via fresh readers. Retry each phase; check
+ID allocation, replay lag, fold generation, two payloads, and that no
+pending event remains. The second invocation commits prematurely at
+the second site before raising that same exception: require exit 1
+with `storage changed`, not just any failure. MinGW and MSVC Release,
+SYSTEM 0.14.4: each 5/5 plus retries, each premature commit detected.
+These are exception and transaction rollback tests, not power loss.
+The separate child termination and restored-backup controls still apply.
+
 ### 2026-12-16: two-scope scale receipt protocol
 
 Separate **durable WRITEMAP** lab mode. With the population option

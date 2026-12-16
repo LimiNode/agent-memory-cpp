@@ -1000,7 +1000,89 @@ void scale(Seq n, bool mapped) {
 
 } // namespace
 
+#ifdef AGENT_MEMORY_TEST_POPULATION_FAULTS
+extern int population_fault;
+
+static int rollback(bool premature) {
+    Scratch disk;
+    const auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    Table proof(ctx->connection(), "trial_population_exp1");
+    Table primary(ctx->connection(), "trial_knowledge_units");
+    Table content(ctx->connection(), "trial_content_key_to_unit_id");
+    Table kinds(ctx->connection(), "trial_knowledge_units_by_kind");
+    const auto dump = [&](Table& table) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({256, 4096, 64, 65536, 64});
+        std::vector<std::pair<std::string, std::string>> rows;
+        const auto status = table.for_each_prefix_view({}, budget, [&](auto key, auto data) {
+            rows.emplace_back(std::string(reinterpret_cast<const char*>(key.data), key.size),
+                              std::string(reinterpret_cast<const char*>(data.data), data.size));
+            return true;
+        }, tx);
+        require(status == mdbxc::ReadStatus::Complete && table.count(tx) == rows.size(), "partial dump");
+        return rows;
+    };
+    const auto fail = [&](int phase, auto action) {
+        const auto before = dump(proof), rows = dump(primary);
+        const auto ids = dump(content), kinds_before = dump(kinds);
+        require(before.size() == (phase == 1 ? 3U : phase <= 3 ? 21U : 39U) &&
+                rows.size() == (phase == 1 ? 0U : 7U) && ids.size() == (phase == 1 ? 0U : 2U) &&
+                kinds_before.size() == ids.size(), "wrong rollback fixture");
+        population_fault = premature && phase == 2 ? -2 : phase;
+        bool rejected = false;
+        try { action(); } catch(const std::runtime_error& e) {
+            if(e.what() != std::string("injected ") + std::to_string(phase)) throw;
+            rejected = true;
+        }
+        population_fault = 0;
+        require(rejected, "missed fault");
+        require(before == dump(proof) && rows == dump(primary) &&
+                ids == dump(content) && kinds_before == dump(kinds), "storage changed");
+        std::cout << phase << ": rollback " << before.size() << " proof rows, "
+                  << rows.size() << " primary rows\n";
+    };
+    pop.bootstrap(1, {a}, [] { return std::optional<KnowledgeUnitEnvelope>{}; });
+    const auto write = [&] { return units.create_or_get_units({request(a, 1), request(a, 2)}); };
+    const auto read = [&] {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        return pop.current(a, 1, tx, budget);
+    };
+    fail(1, write);
+    require(!read().count && !read().sequence && !units.find(KnowledgeUnitId{1}), "partial batch");
+    const auto created = write();
+    require(created.size() == 2 && created[0].id.value() == 1 && created[1].id.value() == 2,
+            "consumed ID");
+    const auto replay = [&] { return pop.advance(a, 1, 2); };
+    fail(2, replay);
+    fail(3, replay);
+    refuse(read);
+    require(replay() == 2, "retry replay");
+    const auto fresh = read();
+    const auto fold = [&] { return pop.compact(a, 1, 2); };
+    fail(4, fold);
+    fail(5, fold);
+    require(fold() == 2 && !fold() && !replay(), "retry fold");
+    const auto next = read();
+    require(next.count == 2 && next.sequence == 2 && next.root == fresh.root &&
+            next.generation == fresh.generation + 1, "invalid fold");
+    auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget budget({});
+    for(const auto& u : created)
+        require(pop.member(next, a, u.id, tx, budget).value().primary_text == u.primary_text, "payload");
+    std::cout << "retries: PASS\n";
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) try {
+#ifdef AGENT_MEMORY_TEST_POPULATION_FAULTS
+    const bool premature = argc == 2 && std::string(argv[1]) == "--premature";
+    require(premature || argc == 1, "invalid rollback mode");
+    return rollback(premature);
+#else
     if(argc == 3) {
         crash_case(argv[1], argv[2]);
         return 0;
@@ -1034,6 +1116,7 @@ int main(int argc, char** argv) try {
     }
     std::cout << "population proofs: PASS\n";
     return 0;
+#endif
 } catch(const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

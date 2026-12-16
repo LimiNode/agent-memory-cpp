@@ -888,6 +888,24 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             infrastructure/mdbx/mdbx_population_test.cpp)
         target_link_libraries(agent_memory_mdbx_population_test
             PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+            # Pull the instrumented definitions into this executable only.
+            # The normal archive, its tests and the installed API are unchanged.
+            set(population_dir "${PROJECT_SOURCE_DIR}/src/agent_memory/infrastructure/mdbx")
+            set(population_generator "${PROJECT_SOURCE_DIR}/tools/compact-cascade-qualification/make_population_rollback.py")
+            set(population_copy "${CMAKE_CURRENT_BINARY_DIR}/population_faults.cpp")
+            add_custom_command(OUTPUT "${population_copy}"
+                COMMAND ${Python3_EXECUTABLE} -B "${population_generator}"
+                    "${population_dir}/MdbxPopulationInternal.cpp" "${population_copy}"
+                DEPENDS "${population_generator}" "${population_dir}/MdbxPopulationInternal.cpp"
+                VERBATIM)
+            add_executable(agent_memory_population_rollback EXCLUDE_FROM_ALL
+                infrastructure/mdbx/mdbx_population_test.cpp "${population_copy}")
+            target_include_directories(agent_memory_population_rollback PRIVATE "${population_dir}")
+            target_compile_definitions(agent_memory_population_rollback PRIVATE AGENT_MEMORY_TEST_POPULATION_FAULTS=1)
+            target_link_libraries(agent_memory_population_rollback
+                PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        endif()
         # Run the cross-owner refusal only when both private readers are built.
         if(AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY AND
            EXISTS "${PROJECT_SOURCE_DIR}/src/agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp")
