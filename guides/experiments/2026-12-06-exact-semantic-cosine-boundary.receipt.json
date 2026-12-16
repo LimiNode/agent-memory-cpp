@@ -1,0 +1,99 @@
+{
+  "protocol": "exact-semantic-cosine-boundary-v1",
+  "evidence": "EXECUTED_SYNTHETIC_COMPONENT_COMPOSITION",
+  "date": "2026-12-06",
+  "baseline": "459244a44775453c73842c03fbe57db192a02b84",
+  "executed_source": "90471d814d06e14993b79f481a9ba268c0128b8b",
+  "clean_source_before_configure": true,
+  "git_input_blobs": {
+    "tools/exact-semantic-cosine-boundary/CMakeLists.txt": "ec8414f843165afd06f72db525bd4f63007eee49",
+    "tools/exact-semantic-cosine-boundary/cosine_boundary.cpp": "8b75cc3e43abe6a7dacb34ae0626b2ed74d53398",
+    "tests/infrastructure/mdbx/exact_generation_fixture.hpp": "b666d7cfb8b1f171dc286eff43edf97b1e7b23a0"
+  },
+  "dependency_gitlinks": {
+    "external/libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "external/mdbx-containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "build": {
+    "compiler": "GNU/MinGW-Builds 15.2.0 x86_64-posix-seh-rev0",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "mode": "Release, C++17 / __cplusplus=201703, MDBX ON, JSON OFF, bundled dependencies",
+    "path": "E:/_repoz/agent-memory-cpp/.build/exact-semantic-cosine-boundary",
+    "linked_archives": {
+      "agent-memory/libagent_memory.a": {
+        "bytes": 8542656,
+        "sha256": "f5c8c91d454d8c2b3ead0373d878ab7fc793f710b3e597c74dfa2ccd1462cf09"
+      },
+      "_deps/libmdbx/libmdbx.a": {
+        "bytes": 1218972,
+        "sha256": "3852464de2aebe7241d52300c31407a5186e2778139c11a9eaf5a87c9c376e8d"
+      }
+    }
+  },
+  "outputs": {
+    "path": "E:/_repoz/agent-memory-workspaces/exact-semantic-cosine-boundary-v1",
+    "artifacts": {
+      "gnu-repeat-controls.stderr": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "gnu-controls.stderr": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "CMakeCache.txt": {
+        "bytes": 31961,
+        "sha256": "74865d009bffced01d049c9f784bc8f1cb3d2d0c91146378d1c58ee03997ee34"
+      },
+      "gnu-controls.tsv": {
+        "bytes": 4878,
+        "sha256": "422b842ef25e3e19754f38f2c3cdda4b431823e2b6c40b70db4064040039cf78"
+      },
+      "gnu-repeat-controls.tsv": {
+        "bytes": 4878,
+        "sha256": "422b842ef25e3e19754f38f2c3cdda4b431823e2b6c40b70db4064040039cf78"
+      },
+      "exact-semantic-cosine-boundary.exe": {
+        "bytes": 2356792,
+        "sha256": "1f4e7740cb6440461ba3919197fe2f4c8ac95606e4cf2dc4480695baad34f0e3"
+      }
+    },
+    "fresh_fixture_runs": 2,
+    "exit_codes": [
+      0,
+      0
+    ],
+    "passed_controls": [
+      "durable-cosine-descriptor-rejected",
+      "durable-normalization-descriptor-rejected",
+      "compatible-dot-generation-selected",
+      "pinned-model-mismatch-rejected",
+      "pinned-dimension-mismatch-rejected",
+      "query-dimension-mismatch-rejected",
+      "explicit-retained-vector-canonical-binding",
+      "cosine-analytic-order-and-scores",
+      "cosine-k1-tie",
+      "cosine-zero-query",
+      "dot-analytic-contrasting-order",
+      "durable-dot-winner-not-cosine",
+      "projection-only-change-excluded",
+      "new-source-generation-excluded-from-old-pinned-generation"
+    ],
+    "canonical_binding_rows_per_run": 6,
+    "analytic_score_rows_per_run": 19,
+    "byte_identical_transcripts": true
+  },
+  "logical_disk_usage": {
+    "worktree_bytes": 345390389,
+    "build_bytes": 23259488,
+    "outputs_bytes": 2530283
+  },
+  "qualification": {
+    "fixture_mechanics": "GO",
+    "current_durable_cosine_descriptor": "NO-GO",
+    "shared_frontier_product_integration": "HOLD",
+    "quality_qualified": false,
+    "release_eligible": false
+  }
+}
