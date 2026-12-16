@@ -235,6 +235,14 @@ publication and the subsequent audit have a cost. This
 conservative refusal is an availability limitation, not an atomic joint
 publisher or a scalable Product activation.
 
+An additional control keeps the code bytes, root and generation fixed.
+After recovery, run only directory revalidation on a second thread.
+The old pinned reader must retain both approvals. A new one must see
+the replacement selector and refuse population coverage. A subsequent
+primary write to an unrelated, untracked scope must neither heal the gap
+nor permit catch-up. Only a new independent census restores coverage.
+This is a test of the two existing fences; no joint writer is authorized.
+
 ### Opt-in packed discovery and exact opening across both components
 
 The separate [consumer](../../tools/compact-cascade-qualification/covered_rows.cpp)

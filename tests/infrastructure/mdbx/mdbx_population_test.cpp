@@ -606,8 +606,41 @@ void independent_publication() {
     next.commit();
     bootstrap(2);
     auto recovered = ctx->connection()->transaction(Mode::READ_ONLY);
-    require(pop.current(a, 2, recovered, budget).count == 1, "failed to recover after writer gap");
+    const auto t2 = pop.current(a, 2, recovered, budget);
+    require(t2.count == 1, "failed to recover after writer gap");
     refuse([&] { (void)pop.member(t0, a, old.id, recovered, budget); });
+
+    // Revalidation alone publishes a new selector, even without a code edit.
+    dir::Seal refreshed;
+    while_pinned(recovered, [&] { refreshed = directory.revalidate(updated, work); });
+    require(refreshed.publication > updated.publication &&
+            refreshed.generation == updated.generation &&
+            refreshed.roots.at(0).epoch == updated.roots.at(0).epoch &&
+            refreshed.roots.at(0).digest == updated.roots.at(0).digest &&
+            directory.read(recovered, updated, 0, {0}, budget, work) == "row2" &&
+            pop.member(t2, a, old.id, recovered, budget), "mixed revalidation snapshot");
+    recovered.commit();
+    const auto gap = [&] {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        require(directory.read(tx, refreshed, 0, {0}, budget, work) == "row2", "lost revalidation");
+        refuse([&] { (void)directory.read(tx, updated, 0, {0}, budget, work); });
+        try { (void)pop.current(a, 2, tx, budget); }
+        catch(const std::runtime_error& e) {
+            if(std::string(e.what()) == "unknown writer or stale incarnation") return;
+            throw;
+        }
+        throw std::runtime_error("revalidation gap was silently bridged");
+    };
+    gap();
+    const auto unrelated = units.create_or_get_unit(request(b, 2));
+    require(units.find(unrelated.id).value().scope_id == b, "missing unrelated commit");
+    gap();
+    refuse([&] { (void)pop.advance(a, 2, 1); });
+    bootstrap(3);
+    auto fresh = ctx->connection()->transaction(Mode::READ_ONLY);
+    const auto t3 = pop.current(a, 3, fresh, budget);
+    require(t3.count == 1 && pop.member(t3, a, old.id, fresh, budget) &&
+            directory.read(fresh, refreshed, 0, {0}, budget, work) == "row2", "audit after revalidation");
 }
 #endif
 
