@@ -529,6 +529,30 @@ incorrect stall; the new test rejects it at the first fold. Unmodified
 implementation: core CTest passed on MinGW and MSVC (SYSTEM 0.14.4).
 This test-only follow-up is separate from the scale measurement cuts.
 
+### 2026-12-16: build dependency control
+
+On the same provider and containers tree, combine #843 `33dbe701`,
+#844 `9d9f7639`, #819 `e7ef8d1b` and #772 `f6f31a34` in that order:
+tree `58d5425f8309e58ed6447abeecdb428eebeff085`. MinGW and MSVC
+each passed the two packed/discovery CTests and the two positive
+checks of the external replay (packed and hybrid). Rejecting a wrong
+fixture and a wrong side extent did not create an output directory.
+159 installed headers, no internal headers, DBI validator and self-test
+passed.
+
+One incremental MSVC build is **excluded**. The CMake target linked
+the current library but Ninja did not rebuild the consumer after
+`BoundedDiscoveryInternal.hpp` changed. Its object predated that header,
+`ninja -t deps` showed zero dependencies and the hybrid check failed.
+The CMake detection of the localized `/showIncludes` prefix was garbled.
+Use a fresh build directory. Here MSVC 19.44 had only the Russian
+language pack. Set code page 65001 and VSLANG 1049 for configure and
+build in the same shell. Check that the generated prefix matches the
+compiler and that the header is in the recorded dependencies of **both**
+translation units. The new MSVC replay object recorded 67 dependencies,
+MinGW 597. Counts are machine-specific; no project flag was changed.
+Link the target, not a path inferred from a prior CMake configuration.
+
 ### 2026-12-16: unseen primary edits and rollback before commit
 
 The core test changes the observation time of another active primary
