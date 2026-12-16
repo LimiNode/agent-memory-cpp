@@ -21,6 +21,10 @@
 
 namespace agent_memory {
 
+namespace mdbx_detail {
+struct PersistentLexicalReadAccess;
+}
+
 /// \brief Deterministic interruption point used by MDBX rollback tests.
 enum class MdbxPersistentLexicalIndexFaultPoint : std::uint8_t {
     None,
@@ -130,6 +134,7 @@ public:
     ) noexcept;
 
 private:
+    friend struct mdbx_detail::PersistentLexicalReadAccess;
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };
