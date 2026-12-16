@@ -391,6 +391,14 @@ attest a current source; a successful short run does not establish a host
 p99. Require host-approved limits for reader/writer latency, peak live
 memory, mapped file and retention before enabling a Product profile.
 
+## Integration after the substrate gate (2026-12-16)
+
+Use the [post-#831 review](experiments/2026-12-16-search-promotion.md)
+for the latest frozen queue, paired workflow checks and the distinction
+between independent components, managed local builds and Product.
+The earlier cuts below are retained for audit. The executable evidence
+does not authorize a new dependency, release, format or search default.
+
 ## Integration cut (2026-12-15 15:49 UTC)
 
 [All 137 open proposals](experiments/search-queue-2026-12-15.tsv) after #799
@@ -570,6 +578,29 @@ A PR that supplies an experiment need not be the PR to promote.
   51,875 logical bytes vs 3,019,395 eager in the *separate* reference
   navigation task. Keep role hints separate from grants. Neither a
   mandatory graph store nor qualification of a live LLM path follows.
+
+### Evidence without the Product stack
+
+A green stack does not authorize promoting its base. In a clone containing
+the commits below, run `python -B tools/compact-search-api-sketch/verify_queue.py --evidence-tree`.
+The optional check writes Git **tree objects only** via a temporary index.
+It must reproduce `395d4f5f2b254a9081988ea85993a42dce81a23d` over
+`906923e8870083828b3739e4f6640633530f7d3e` with 97 distinct paths.
+No checkout, real-index edit, ref update, network access or merge. Use
+`git diff --stat 906923e8 395d4f5f` to review it. The normal queue check
+does not reconstruct any trees.
+
+| Source | Select | Paths |
+| --- | --- | ---: |
+| #830 `36b82d7a` (includes #818 and #829) | experiments and tools since merge base | 64 |
+| #824 `aa15519b` | same | 16 |
+| #825 `9a2bb61a` | same | 7 |
+| #833 `2f05062d` | only added experiments and lexical Python controls vs #821 `f311eb2d` | 10 |
+
+No CI, root CMake, public or private library sources, tests, owner guide
+or gitlink edits. The #825 standalone probe is a historical control, not
+the managed directory. Full #833 would bring in Product code and has
+five conflicting paths. Do not use that merge as an evidence import.
 
 ## Internal execution check (2026-12-15)
 

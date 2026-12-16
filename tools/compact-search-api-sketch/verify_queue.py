@@ -4,9 +4,11 @@ from collections import Counter
 import csv
 from functools import lru_cache
 import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 BASE = Path(__file__).resolve().parents[2]
 CUTS = {
@@ -23,6 +25,18 @@ CUTS = {
         "1ef153cfd97ba0531467940bd75bd5c61fb3ac1453c9cd7b039dab981a695c37",
         "77bd53ecec10228d252b8a307b717fd851ba97f014a8714fd2925e2be232b909",
     ),
+    "2026-12-16-post831": (
+        "906923e8870083828b3739e4f6640633530f7d3e",
+        "906923e8870083828b3739e4f6640633530f7d3e",
+        "1ef153cfd97ba0531467940bd75bd5c61fb3ac1453c9cd7b039dab981a695c37",
+        "bc035c21bb5fd0f1b778854f2717f10f40ae0e2e8bbfbc7f711c14d409fbe170",
+    ),
+}
+RUNS = {
+    # Normalized workflow digest and additional heads checked for this cut.
+    "2026-12-16": ("8bbf4d5e95fe5fc7a0accd7f5f45b6379d214b8bd227705fc5ad00af39c3d03d", ()),
+    "2026-12-16-post831": (
+        "055c453e2bc48efaa85d8587bc28d0e89f40e797f97a89f42605c828195308e4", (784, 839, 840, 846)),
 }
 CATEGORIES = {"independently promotable component", "dependency blocked",
               "Product profile blocked", "release blocked", "evidence-only", "superseded"}
@@ -35,6 +49,37 @@ def require(ok, message):
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=BASE)
+
+
+def evidence_tree():
+    main = "906923e8870083828b3739e4f6640633530f7d3e"
+    product = "f311eb2d187def6b64be119ad253bbcb8a539314"
+    sources = (
+        ("36b82d7ab8e548d7762405acf2ecf03bcee0125a", 64),
+        ("aa15519b248cf51d2cfaf567f81cf57c86f17e94", 16),
+        ("9a2bb61aeed7baf3186a13b1990c728d21ae5973", 7),
+    )
+    lexical = "2f05062dfc629cbb35809b13d3825f40a4ab3993"
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp).resolve() / "index"))
+
+        def stage(*args):
+            return subprocess.check_output(["git", "-c", "core.splitIndex=false", *args],
+                                           cwd=BASE, env=env)
+
+        stage("read-tree", main)
+        seen = set()
+        for tip, count in (*sources, (lexical, 10)):
+            select = (["--diff-filter=A", product, tip, "--", "guides/experiments",
+                       "tools/lexical-research/*.py"] if tip == lexical else
+                      [main + "..." + tip, "--", "guides/experiments", "tools"])
+            paths = git("diff", "--name-only", *select).decode().splitlines()
+            require(len(paths) == count and seen.isdisjoint(paths), "wrong evidence slice")
+            stage("restore", "--source=" + tip, "--staged", "--", *paths)
+            seen.update(paths)
+        tree = stage("write-tree").decode().strip()
+    require(tree == "395d4f5f2b254a9081988ea85993a42dce81a23d", "unexpected evidence tree")
+    print(f"Evidence only: {tree}, {len(seen)} paths")
 
 
 def ids(raw):
@@ -100,7 +145,9 @@ def inventory(rows, base, owner, digest):
     print("Verified statement fingerprints")
 
 
-def workflows(rows, evidence):
+def workflows(rows, evidence, extra=()):
+    sample = {734, 755, 769, 770, 771, 772, 788, 789, 790, 792, 795, 802, 817, 818,
+              819, 823, 824, 825, 826, 827, 829, 830, 833, 843, 844}.union(extra)
     seen = set()
     grouped = {}
     for r in evidence:
@@ -110,18 +157,37 @@ def workflows(rows, evidence):
                 r["conclusion"] == "success" and int(r["attempt"]) > 0, f"bad workflow #{n}")
         grouped.setdefault(n, {})[run_id] = r["workflow"]
         seen.add(run_id)
-    require(len(grouped) == 25 and len(seen) == 52, "incomplete workflow sample")
+    require(set(grouped) == sample, "incomplete workflow sample")
     for n, row in rows.items():
         if row["disposition"] == "independently promotable component":
             require(n in grouped and row["unresolved"] == "0", f"missing review evidence #{n}")
         if n in grouped:
             runs = row["exact_runs"].split(";")
-            require(set(grouped[n].values()) == {"ci", "cmake packaging"} and
+            # PR 770 was checked twice. Do not accept 3 Packaging + 1 CI.
+            pairs = 2 if n == 770 else 1
+            require(Counter(grouped[n].values()) == {"ci": pairs, "cmake packaging": pairs} and
                     set(grouped[n]) == {run.partition(":")[0] for run in runs} and
                     len(grouped[n]) == len(runs) and row["rollup"] == "SUCCESS" and
                     all(re.fullmatch(r"[1-9]\d*:(?:SKIPPED=[1-9]\d*,)?SUCCESS=[1-9]\d*", run)
                         for run in runs), f"non-green or incomplete snapshot #{n}")
     print(f"Matched {len(seen)} workflow records on {len(grouped)} heads")
+
+
+def check_refusals(rows, evidence, extra):
+    pair = [i for i, record in enumerate(evidence)
+            if record["pr"] == "770" and record["workflow"] == "ci"]
+    first, second = pair
+    for changed in ({"workflow": "cmake packaging"}, {"head": "0" * 40},
+                    {"run_id": evidence[second]["run_id"]}, {"conclusion": "cancelled"},
+                    {"status": "in_progress"}, {"event": "push"}, {"attempt": "0"}):
+        broken = evidence.copy()
+        broken[first] = {**evidence[first], **changed}
+        try:
+            workflows(rows, broken, extra)
+        except ValueError:
+            continue
+        raise ValueError(f"accepted invalid workflow: {changed}")
+    print("Workflow negative controls passed")
 
 
 def run(date, history, substrate):
@@ -144,10 +210,14 @@ def run(date, history, substrate):
         820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832, 833, 834, 835, 836, 837, 838,
         839, 840, 841, 842
     }
-    if date == "2026-12-16":
+    if date in RUNS:
         expected.update({843, 844})
+    if date == "2026-12-16-post831":
+        expected.remove(831)
+        expected.update({846, 847})
     require(set(rows) == expected, "different queue")
-    require(rows[831]["head"] == owner, "inventory checker disagrees with owner")
+    require((rows[831]["head"] if 831 in rows else base) == owner,
+            "inventory checker disagrees with owner")
     for n, row in rows.items():
         require(row["disposition"] in CATEGORIES and row["reason"], f"class #{n}")
         for key in ("current_base", "recorded_base", "head"):
@@ -158,14 +228,15 @@ def run(date, history, substrate):
             require(int(row["new_markers"]) == 0, f"new production markers #{n}")
             require(not row["extra_ancestors"], f"extra preflight ancestry #{n}")
             require(row["exact_runs"], f"missing workflow evidence #{n}")
-    if date == "2026-12-16":
+    if date in RUNS:
+        digest, extra = RUNS[date]
         runs_path = path.with_name(f"search-runs-{date}.tsv")
         raw_runs = runs_path.read_text(encoding="utf-8").encode("utf-8")
-        require(hashlib.sha256(raw_runs).hexdigest() ==
-                "8bbf4d5e95fe5fc7a0accd7f5f45b6379d214b8bd227705fc5ad00af39c3d03d",
-                "changed workflow sample")
+        require(hashlib.sha256(raw_runs).hexdigest() == digest, "changed workflow sample")
         with runs_path.open(encoding="utf-8", newline="") as stream:
-            workflows(rows, csv.DictReader(stream, delimiter="\t"))
+            evidence = list(csv.DictReader(stream, delimiter="\t"))
+        workflows(rows, evidence, extra)
+        check_refusals(rows, evidence, extra)
     if history:
         graph(rows, base)
     if substrate:
@@ -178,6 +249,10 @@ if __name__ == "__main__":
     cli.add_argument("--cut", choices=sorted(CUTS), help="only check one snapshot (default: all)")
     cli.add_argument("--history", action="store_true")
     cli.add_argument("--substrate", action="store_true")
+    cli.add_argument("--evidence-tree", action="store_true",
+                     help="rebuild the 97-path evidence tree in a temporary Git index")
     args = cli.parse_args()
     for selected in ([args.cut] if args.cut else sorted(CUTS)):
         run(selected, args.history, args.substrate)
+    if args.evidence_tree:
+        evidence_tree()
