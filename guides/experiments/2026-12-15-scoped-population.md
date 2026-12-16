@@ -812,4 +812,27 @@ to 64 and left beta at zero after compaction. Read cost here is the
 descriptor plus a separate positive membership check, **not** ranking,
 grant resolution or CAS. High write tails at small N are retained.
 This executable predates the opening-identity and single-source
-admission corrections. A separate 0.14.4 run is pending.
+admission corrections.
+
+### Two-scope results, SYSTEM 0.14.4 before the order change
+
+[Full receipt](scoped-population-0.14.4.receipt.csv), LF SHA-256
+`90dd963f3b64266ba8d0d2dc61ffab7e303ab6cdf4d19c7bedf217c4367e5662`.
+Same columns, units and selection of observations as above. The
+captured stdout ends in `population proofs: PASS`, after all four
+sizes. The original process handle was no longer available for an
+independent exit-code check. Both the raw capture and its LF copy
+passed the checker and 66 rejection controls. Treat this as a
+completed measurement, not an exit-verified release gate.
+
+| N | Create s | Audit s | File MiB before / after | Scope | Member | Write | Catch-up |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1000 | 0.747666 | 0.794456 | 16 / 16 | 15.8/28.7/42 | 118.9/160.6/183.8 | 4.0413/6.5829/14.1407 | 3.2155/4.1673/10.3575 |
+| 10000 | 10.7658 | 6.90819 | 16 / 32 | 15.1/29.4/41 | 113.1/185.3/264.8 | 4.2558/5.7145/21.4061 | 3.7411/4.9447/12.4991 |
+| 100000 | 485.491 | 72.1458 | 80 / 192 | 16.4/29.9/32.8 | 122.9/167.2/180.9 | 4.9589/14.0599/23.7063 | 4.0863/28.5409/38.9261 |
+| 1000000 | 17477.2 | 749.039 | 784 / 1808 | 17.8/40.1/51.3 | 139.7/269.8/303 | 5.9206/31.5041/41.2656 | 6.1159/40.1569/57.8814 |
+
+This is `4961d836`, **not** the linear ordering implementation. All
+four counts, batch ceilings, file sizes and descriptor charges agree
+with the 0.14.2 run. The same 1,028 descriptor checks and 256 paired
+mutations do not establish equal clock costs across providers.
