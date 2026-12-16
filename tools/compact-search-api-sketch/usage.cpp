@@ -225,6 +225,41 @@ int run_controls() {
     invalid = compact;
     invalid.arms.front().prefilter->scorer = static_cast<Prefilter>(99);
     if(valid_layer_map(invalid)) return 152;
+    for(bool metric : {false, true}) {
+        auto space = a;
+        if(metric) space.model.similarity_metric = static_cast<am::SimilarityMetric>(99);
+        else space.model.pooling_mode = static_cast<am::PoolingMode>(99);
+        auto malformed = profile({cosine}, {plain});
+        malformed.arms.front().input_space = malformed.build.layers.front().space = space;
+        if(valid_layer_map(malformed)) return metric ? 155 : 154;
+    }
+    // The branch can select postings alone, leaving a supplied dense
+    // embedding unused. Matching copies are not validation of the input.
+    const auto check_unused = [&](QualifiedEmbedding extra) {
+        auto lexical = profile({bm25}, {});
+        auto selected = resolve(lexical);
+        selected.bound_request.external_embeddings = {std::move(extra)};
+        SelectionEvidence once(selected);
+        return check_shape(lexical, selected.bound_request, selected, once);
+    };
+    auto surplus = input(a, "q", "search", 1);
+    surplus.space.model.dimension = 65537;
+    surplus.value.values.resize(65537);
+    if(check_unused(surplus) != Failure::UnsupportedInput) return 156;
+    surplus.space.model.dimension = 65536;
+    surplus.value.values.resize(65536);
+    if(check_unused(surplus)) return 160;
+    surplus.space.model.dimension = 0;
+    surplus.value.values.clear();
+    if(check_unused(surplus) != Failure::UnsupportedInput) return 161;
+    if(check_unused(input(a, "orphan", "search", 1)) != Failure::UnsupportedInput) return 157;
+    if(check_unused(input(a, "q", "replacement", 1)) != Failure::UnsupportedInput) return 158;
+    surplus = input(a, "q", "search", 1);
+    surplus.space.model_digest = {};
+    if(check_unused(surplus) != Failure::UnsupportedInput) return 159;
+    surplus = input(a, "q", "search", 1);
+    surplus.space.model.pooling_mode = static_cast<am::PoolingMode>(99);
+    if(check_unused(surplus) != Failure::UnsupportedInput) return 162;
 
     auto reused = resolve(compact);
     reused.indexes.back().ordinal_map = d(83);

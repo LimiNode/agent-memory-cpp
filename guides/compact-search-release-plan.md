@@ -382,7 +382,8 @@ to install the probes, adopt a new on-disk format or merge a synthetic base.
   additional verified closures or a material cost win under equal work,
   authority and source evidence to justify a dedicated graph index.
   Documents, composite elements and n-ary facts need no mandatory triples.
-  Real generative model behavior remains unmeasured.
+  At this cut no generative model had been measured; see the later
+  [component handoff](#component-handoff-2026-12-16).
 
 Contingencies stay independent: an approved private numerical kernel
 does not qualify persisted search; a complete immutable directory cannot
@@ -527,6 +528,48 @@ child process, verified artifact and authoritative article hydration.
 159 installed headers byte-identical across compilers, none internal.
 This tests no new access grants. Leave the managed conversion unpublished
 until the dependency is accepted. Repeat with that pin and owner review.
+
+### Component handoff (2026-12-16)
+
+These are scoped decisions, not a change to the frozen queue above.
+A PR that supplies an experiment need not be the PR to promote.
+
+* **Internal scorers:** review #819 and #823 separately and THQ
+  #771 → #795 → #817 in order. A codec can be useful on a fixed
+  candidate set without proving recall, access or current source bytes.
+* **Discovery:** [the joined read](https://github.com/LimiNode/agent-memory-cpp/blob/2c75920ae7872d4f6c5bf2a0ae4338b14e5a4b24/guides/experiments/2026-12-15-scoped-population.md)
+  exercises 256 whole Raw Chunks (515 physical records), not one
+  million search results. The denied top document changes the winner
+  from DE ordinal 54 to 8006 on both packed and hybrid controls.
+  [The directory](https://github.com/LimiNode/agent-memory-cpp/blob/9d9f7639aefe9e389dfaa470db1d4fec5253bfd5/guides/experiments/2026-12-15-managed-compact-directory.md)
+  authenticates immutable codes, not this pairing. Its six 1M images
+  met the warm 5000 → 128 targets with verified cached parents on the
+  earlier provider. An intervening write still costs a full directory
+  revalidation before editing. Keep the two writers separate. Require
+  owner agreement, trusted incarnation/retention and an admitted
+  managed substrate before persistence or Product promotion.
+* **Lexical:** share arithmetic with [the Product comparison](https://github.com/LimiNode/agent-memory-cpp/blob/506a2c2b4b2dbc98f02d78bcf89162e4361c75e0/guides/experiments/2026-12-15-selected-walker-profile.md),
+  not permission to use global statistics. No consistent winner in the
+  full walk with source checks. Keep BM25F out of the flat execution
+  profile until versioned fields are independently bound. No change to
+  the strict physical census or CAS-before-K. Review BM25, Exact and
+  Hybrid independently of ANN.
+* **ANN and updates:** [reconstructed routing](https://github.com/LimiNode/agent-memory-cpp/blob/36b82d7ab8e548d7762405acf2ecf03bcee0125a/guides/experiments/2026-12-15-r4-matched-routing.md)
+  is not the lost #410 membership. At 8,192 addresses per stream and
+  5,000 unique candidates, learned/spherical emitted teacher survival
+  was .99868/.99671 on the retrospective DE screen. With matched FF
+  and raw posting caps it was .995395/.996053. Do not select by one
+  budget. Keep the [precision gates](https://github.com/LimiNode/agent-memory-cpp/blob/36b82d7ab8e548d7762405acf2ecf03bcee0125a/guides/experiments/2026-12-15-r4-matched-precision.md)
+  and confirmation sets unchanged. After [128 flushes](https://github.com/LimiNode/agent-memory-cpp/blob/36b82d7ab8e548d7762405acf2ecf03bcee0125a/guides/experiments/2026-12-15-r4-retention-drift.md),
+  R4 plus delta retained .88594 vs repaired .86719, but examined
+  more candidates. No automatic rebalancing.
+* **Related knowledge:** the [independent QA control](https://github.com/LimiNode/agent-memory-cpp/blob/aa15519b248cf51d2cfaf567f81cf57c86f17e94/guides/experiments/2026-12-15-bounded-derived-cost.md)
+  made 512 local generation calls on 64 questions. Title links
+  supplied all support sentences on 19 vs 12 for lexical and 11 for
+  follow-up, but each scored 5 joint successes. Lazy bridges used
+  51,875 logical bytes vs 3,019,395 eager in the *separate* reference
+  navigation task. Keep role hints separate from grants. Neither a
+  mandatory graph store nor qualification of a live LLM path follows.
 
 ## Internal execution check (2026-12-15)
 
@@ -733,6 +776,21 @@ even when the active profile and selection repeat the same value.
 An unrecognized route is not an alias for a flat scan. These are
 in-memory enum controls, not a persisted encoding.
 
+Validate embedding spaces even when the caller, active plan and
+selection agree. Require known metric and pooling values, the same
+1..65,536 dimension and model/recipe identity checks for layers and
+external inputs, and a real branch with the exact source text on each
+input. Bound dimensions before scanning coordinates. A request may
+carry a valid embedding unused by a lexical-only selection; it must
+not smuggle in an unbounded or unbound auxiliary vector.
+
+Controls: a repeated invalid pooling value passed before validation
+(exit 154); with only layers checked an unconsumed 65,537-element
+vector still passed (156). A valid 65,536-element control is accepted.
+Also reject dimension zero, unknown metric, a missing model digest,
+a non-existent branch and a mismatched text. These are input checks,
+not allocator limits or support for every metric in every scorer.
+
 ### Admitted flat formulas (2026-12-16, private experiment)
 
 Use the existing in-memory flat posting and statistics store for Classic,
@@ -869,3 +927,11 @@ and vector indexes. Inspect the installed archive with `nm -C` or
 function externally. Each research archive defines it once, each
 ordinary archive zero times; the four installs have 159 byte-identical
 headers each and no internal headers.
+
+On the embedding-space correction both Release compilers additionally
+run the lexical value types and flat lexical index tests (7/7 research,
+6/6 ordinary, 1/1 standalone each). All four header sets match the
+preceding build. Repeated the MSVC checks from fresh Ninja directories:
+31 dependencies on the implementation object and 24 on the usage
+object in the research and standalone builds. Exclude an incremental
+MSVC run with zero recorded dependencies from these counts.

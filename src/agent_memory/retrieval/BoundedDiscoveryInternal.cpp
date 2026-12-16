@@ -92,6 +92,18 @@ bool present(const BlobDigest& digest) {
            std::any_of(digest.value.begin(), digest.value.end(), [](auto byte) { return byte != 0; });
 }
 
+bool valid_space(const Space& space) {
+    const auto& m = space.model;
+    return m.dimension && m.dimension <= 65536 && !m.model_id.empty() && !space.recipe.empty() &&
+           present(space.model_digest) && present(space.preprocessing_digest) &&
+           (m.similarity_metric == SimilarityMetric::Cosine ||
+            m.similarity_metric == SimilarityMetric::DotProduct ||
+            m.similarity_metric == SimilarityMetric::Euclidean) &&
+           (m.pooling_mode == PoolingMode::ModelDefault || m.pooling_mode == PoolingMode::Mean ||
+            m.pooling_mode == PoolingMode::Cls || m.pooling_mode == PoolingMode::LastToken ||
+            m.pooling_mode == PoolingMode::Custom);
+}
+
 const EncodedLayer* find_layer(const ConfiguredProfile& p, LayerId id) {
     for(const auto& layer : p.build.layers) if(layer.id == id) return &layer;
     return nullptr;
@@ -160,8 +172,12 @@ bool same_inputs(const SearchRequest& request, const SearchRequest& bound_reques
     for(std::size_t i = 0; i != expected.size(); ++i) {
         const auto& input = request.external_embeddings[i];
         const auto& bound = expected[i];
-        if(input.request_id != request.request_id || input.request_id != bound.request_id ||
+        if(!valid_space(input.space) || input.request_id != request.request_id ||
+           input.request_id != bound.request_id ||
            input.branch != bound.branch || input.source_text != bound.source_text ||
+           std::none_of(branches.begin(), branches.end(), [&](const QueryBranch& b) {
+               return b.id == input.branch && b.text == input.source_text;
+           }) ||
            !same_space(input.space, bound.space) || input.value.values.size() != input.space.model.dimension ||
            input.value.values != bound.value.values ||
            !std::all_of(input.value.values.begin(), input.value.values.end(),
@@ -326,10 +342,8 @@ bool valid_layer_map(const ConfiguredProfile& p) {
        (p.rerank_window && (p.arms.back().route != Route::Flat ||
                             p.arms.back().candidates != p.rerank_window))) return false;
     for(const auto& l : p.build.layers) {
-        if(find_layer(p, l.id) != &l || l.id == LayerId{} || !present(l.producer) ||
-           !l.space.model.dimension || l.space.model.dimension > 65536 ||
-           l.space.model.model_id.empty() || l.space.recipe.empty() || !present(l.space.model_digest) ||
-           !present(l.space.preprocessing_digest)) return false;
+        if(find_layer(p, l.id) != &l || l.id == LayerId{} ||
+           !present(l.producer) || !valid_space(l.space)) return false;
         if(std::count_if(p.build.storage.begin(), p.build.storage.end(), [&](const LayerStorage& layout) {
                return layout.layer == l.id && layout.rows_per_value && layout.wire_version &&
                       (layout.layout == Layout::Blocks || layout.layout == Layout::DocMajor ||
