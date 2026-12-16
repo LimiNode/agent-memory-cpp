@@ -672,6 +672,35 @@ both orders independently; their **reported** batch count and largest
 batch must coincide at these four fixture sizes. Individual transaction
 boundaries need not coincide.
 
+At `4f11550e`, core, journal pressure, source, process reopen, backup,
+knowledge-unit store and resource frontier all passed in standalone
+0.14.4 Release builds (7/7 each; MinGW 577.51 s, MSVC 532.09 s).
+This includes sparse unsigned primary IDs through the sign boundary,
+erase and reopen. All five fault/retry cases per compiler matched their
+preimages; a premature commit failed with `storage changed` on both.
+
+Separate CPU-only differential, not a database timing. Use the actual
+SHA-256 implementation, the sorting reduction at `f39ee2ae` and the
+run reduction at `4f11550e`. Substitute an in-memory recording sink
+for the stage. Use family `c`, base 40 ASCII `A` bytes and leaf
+`SHA256(decimal(id))`. For i = 1..n take nonzero unsigned 64-bit
+IDs `seed + i * step` modulo 2^64. Compare every emitted key and
+payload **in order**, node count, root count and digest for each of:
+decimal key order partitioned by digit count and a single numeric run.
+
+* (step, seed) = (1, 0), n in 0, 1, 9, 10, 11, 15, 16, 17, 99, 100,
+  101, 255, 256, 257, 999, 1000, 10000, 100000, 1000000, 2000000.
+* n = 16384, step = S = 0x9e3779b97f4a7c15, seed = 0.
+  n = 4096, step = 1, seeds 2^63-2048 and 2^64-4097.
+* For seeds 1..64 set n = 31 × seed, step = S + 2 × seed.
+
+87/87 cases per compiler, 1,264,060 reference nodes per compiler
+checked against **both** orders. Rejected 18 followed by 7 or 18,
+both within and across runs (4/4 each). For 2M consecutive IDs:
+133,347 nodes, root
+`4c1c827d4996c320584ffa0982bb8486149d0966272e2130fbbf830b2653a6b7`.
+The 2M case is synthetic, not a measured 2M MDBX bootstrap.
+
 ### Reject a misdirected stamp before work
 
 On the same opened database, request beta using an approval for alpha.
@@ -684,6 +713,82 @@ probes for these refusals, then reuse the same guard and budget for
 an authorized positive check. No bypass of current-root comparison for
 the matching pair. This guard does not validate freshness of matching
 stamps without reading the descriptors.
+
+### Wider joined control
+
+Exercise the same single-source experiment at the 256-row internal
+window ceiling, past the 128-physical-record census of the strict
+Product reference. No changes to that limit, no activation. Take the
+first 256 distinct ascending #827 full ordinals in its pinned payload
+whose nonempty verbatim UTF-8 documents fit **one** 1,024-byte Raw
+Chunk. The historical union of 18,362 ordinals is itself query-derived;
+this is not a holdout. Within it, use no score, new query or grant to
+choose the prefix. Require matching external IDs, full primary bytes,
+the imported resource, revision, full range and body digest even for
+nonwinners, exact independently quantized THQ96
+and inverse-decoded final64 scores for all 256, not just the first K.
+Run the same first-document query and deny the winner. Compare every
+admitted score and the ordered winner; reopen its exact bytes. Require
+both root and directory checks before letting either arm rank. Omit a
+nonwinner, exchange two physical slots, change one revision, alter a
+final code, exhaust the exact budget, revoke a grant and change an
+unselected primary. Distinguish the zero-open refusal, a one-byte
+shortfall, successful exact budget and revocation explicitly. Require
+refusal at the applicable boundary, on
+both compilers. Keep the three-row input as a separate regression.
+This tests integration, not general search quality, throughput or
+authority to return scores.
+
+Use the [preparer](../../tools/compact-cascade-qualification/prepare_covered_window.py)
+with Python 3.11, NumPy 2.4.6 and SciPy 1.17.1. ARTIFACTS is the
+parent of the legacy and legacy-tmp directories. SIDE is the entire
+64,000,000-byte stream from the library-linked replay above. VERIFIER
+is the directory containing the pinned #829 inverse at `661ff3c7`.
+Use an absent output file and an absent workspace for each run.
+
+```text
+python -B tools/compact-cascade-qualification/prepare_covered_window.py ARTIFACTS SIDE VERIFIER WINDOW
+cmake --build BUILD --target agent_memory_covered_rows_replay
+BUILD/bin/agent_memory_covered_rows_replay WINDOW FRESH_DIRECTORY
+```
+
+Same bytes at BLAS thread limits 1 and 4: 938,740 bytes, SHA-256
+`599eab2b45b748979d3ba2cb6ab0e515e0678f3e944024280c27a07e410f5ab6`.
+The 256 bodies span 23..1,023 bytes, 101,108 bytes total, at zero-based
+ordinals 54 through 14,341 (not contiguous). No fixture text is shipped.
+The C++ consumer checks the size and hash before touching the database.
+Passing either input with the other invocation shape failed with
+`wrong fixture` before directory creation on both toolchains.
+
+First run: #843 `4f11550e`, #844 `9d9f7639`, #819 `e7ef8d1b` and
+#772 `cbfd3e1b` in order, tree `aa804d64487f1d7de6ae16465868ffeff3b7d3c3`,
+**plus** the updated consumer (SHA-256
+`d090bb426004f6f81218035c3a8529d6db46aa8dcd06ced97f771fb5618a48c7`).
+Same SYSTEM 0.14.4 setup as the three-row run. Release executable
+SHA-256: MinGW `df016b145155d17a01370c8f118fe74f12b5c206b2344d7ae6c5642dc4eb54ac`,
+MSVC `0cd9ce48198ba19aeddaaa623b771c89d6c4d5965452ed32592e8289a9c33fd4`.
+Both passed the following controls; winners are document ordinals, not
+primary IDs. The two profiles need not agree.
+
+| Rows / primary records | Deny 54 | Packed | Dense / positive lexical | Hybrid RRF60 | Ranking / source bytes |
+| ---: | :---: | ---: | ---: | ---: | ---: |
+| 3 / 9 | no | 54 | 3 / 3 | 54 | 120 / 123 |
+| 3 / 9 | yes | 138 | 2 / 2 | 137 | 80 / 690 |
+| 256 / 515 | no | 54 | 256 / 243 | 54 | 10,032 / 123 |
+| 256 / 515 | yes | 8,006 | 255 / 242 | 8,006 | 9,992 / 132 |
+
+All packed scores agreed with the independent inverse to 1e-12.
+On the FP32 control compare every admitted cosine to a binary64 dot
+and norm (absolute error below 1e-5), positive lexical support and
+BM25 to a separate TF/DF calculation using the same tokenizer (error
+below 1e-5 times max(1, reference)), then the entire rational RRF60
+order. No assumption of identical dense and lexical support. For the
+wide window the exact output allowance was 10,155 bytes. At 10,154,
+or zero permitted opens, no grant callback ran at the opening stage;
+under revocation the second grant check failed. The CAS lookup is
+for one winner, not a byte charge for the population audit, index,
+scratch or intermediate storage. After the unrelated primary edit
+even a matching winner cannot rescue the obsolete approval.
 
 ### Two-scope results, SYSTEM 0.14.2
 
