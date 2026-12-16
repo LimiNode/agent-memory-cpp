@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -108,6 +109,16 @@ void check(const Path& data, const Path& side_path, const Path& workspace) {
             "43879ba21cbcdda6e82a0eadf876c45ac6854ff656602c430d351e3edc324adf",
             "not the same side as the million-row build");
 
+    // Independent inverse decoding of the pinned bytes (not a second
+    // invocation of the same kernel). Catch errors common to both reads.
+    constexpr double inverse[] = {0.9926758328240051, 0.6870403388584156, 0.7345325519465886};
+    const auto prepared = model.prepare(query);
+    double expected[3]{};
+    prepared.score_batch(model.identity(), base[0]+base[1]+base[2],
+        residual[0]+residual[1]+residual[2], expected, 3, 3);
+    for(std::size_t i = 0; i != 3; ++i)
+        require(std::abs(expected[i] - inverse[i]) <= 1e-12, "packed inverse mismatch");
+
     require(std::filesystem::create_directory(workspace), "fresh directory required");
     auto ctx = MdbxStorageContext::open((workspace/"trial.db").string());
     MdbxKnowledgeUnitStoreOptions options;
@@ -194,12 +205,6 @@ void check(const Path& data, const Path& side_path, const Path& workspace) {
     snapshot.commit();
     require(approved.count == 3 && !approved.sequence, "bad bootstrap stamp");
 
-    const auto prepared = model.prepare(query);
-    double expected[3]{};
-    prepared.score_batch(model.identity(), base[0]+base[1]+base[2],
-        residual[0]+residual[1]+residual[2], expected, 3, 3);
-    require(expected[0] > expected[1] && expected[0] > expected[2], "expected self match");
-
     MdbxAuthoritativeArticleHydrationOptions source;
     source.context = ctx;
     source.table_prefix = config.table_prefix;
@@ -239,7 +244,7 @@ void check(const Path& data, const Path& side_path, const Path& workspace) {
         require(bytes == bodies[best] && (!deny_first || best != 0), "wrong verified result");
         return best;
     };
-    require(score_one(false) == 0 && score_one(true) != 0, "denied leader");
+    require(score_one(false) == 0 && score_one(true) == 2, "denied leader");
 #ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
     // Separate FP32 control on the same frozen E5 rows. The query is
     // self-retrieval, not a held-out query or a new inference result.
