@@ -260,7 +260,7 @@ void check(const Path& data, const Path& workspace) {
            Bm25Options{1.5F, 0.75F}},
           {"q", "e5", bd::Route::Flat, space, {}, layer, bd::Scorer::Cosine, {}, 3, cosine}},
          bd::Fusion::Rrf60, std::move(build), 3, {}}, request};
-    bd::LayerBindings published{manifest, ordinals, {}};
+    bd::LayerBindings published{manifest, {plan.indexes.back()}, {}};
     for(std::size_t i = 0; i != documents.size(); ++i) {
         const auto& u = documents[i];
         const auto& v = vectors[i].values;
