@@ -179,17 +179,18 @@ Do not infer a production dispatch rule from these cohorts.
 
 ### Reproduce
 
-Use the [original inputs](2026-11-06-lexical-quality-baseline.md) and
-its matching collection reader. First reproduce DIR in a clean checkout
+Use the [original inputs](https://github.com/LimiNode/agent-memory-cpp/blob/506a2c2b4b2dbc98f02d78bcf89162e4361c75e0/guides/experiments/2026-11-06-lexical-quality-baseline.md)
+and the matching collection reader. First reproduce DIR in a clean checkout
 of `14d24a80` (OLD = that MinGW Release build). T is the **absolute**
-path to this revision's `tools/lexical-research`. In the old checkout,
+path to [the checkers at the measured cut](https://github.com/LimiNode/agent-memory-cpp/tree/506a2c2b4b2dbc98f02d78bcf89162e4361c75e0/tools/lexical-research).
+In the old checkout,
 with the same SYSTEM dependencies, run:
 
 ```text
 python -B T/profile_selected_baseline.py --build OLD --input DIR --output PROBE --containers CONTAINERS --mdbx MDBX_PREFIX
 ```
 
-With MDBX, tests and research tests enabled in this checkout, build
+With MDBX, tests and research tests enabled at `506a2c2b`, build
 `agent_memory_selected_lexical_screen` (EXE), `agent_memory_selected_cost`
 (COST) and `agent_memory_product_walker_check` (GNU/MSVC). Use fresh
 WORK, PROBE and suffix. The collector adds allocation files to PROBE.
@@ -216,7 +217,7 @@ unchanged public path; they cannot select an experimental policy.
 The independent frequent-term fix in #790 (`e8b30c60`) predates the
 extraction here. Do **not** apply it to only one walker. In a separate
 build of `561c49fa`, replace only the Classic computation in
-[Bm25PreparedInternal.hpp](../../src/agent_memory/lexical/Bm25PreparedInternal.hpp):
+[Bm25PreparedInternal.hpp](https://github.com/LimiNode/agent-memory-cpp/blob/561c49fa458250629dafe0a078ce690f9d68d672/src/agent_memory/lexical/Bm25PreparedInternal.hpp):
 compute `N - df` as an integer, use double precision for
 `log1p((double(N - df) + 0.5) / (double(df) + 0.5))`, then round to
 float. Recompile both Lexical and MdbxPersistentLexicalCandidateAdapter
