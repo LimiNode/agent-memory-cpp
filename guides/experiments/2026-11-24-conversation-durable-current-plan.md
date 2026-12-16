@@ -542,3 +542,158 @@ invalidation/rebuild, reads, corruption checks, rollback/reopen and concurrent
 admission separately. A fourth DBI, persisted grammar/profile, migration or
 production adoption requires a separate explicit owner decision. Reducing the
 18,432 decodes is a hypothesis, not proof that this host will meet 100 ms.
+
+### 2026-12-16 — first-page attribution and bounded replay (research only)
+
+**HOLD.** On `906923e8870083828b3739e4f6640633530f7d3e` (tree
+`78debe120717c6d8cbcd803847eb628dc9420b9a`, bundled libmdbx v0.14.4,
+containers `b28ce3a9`) the 100 ms edit8 first-page gate still fails.
+Materializing 32 results is cheap; rebuilding and authenticating the
+inputs is not. Reducing the suffix helps **only with a usable prefix**.
+No new DBI, checkpoint on disk, trust policy, production reference to MDBX,
+profile, defaults, or release decision. This is not a new serving mode.
+
+#### Method and observations
+
+WSL Ubuntu, Xeon E5-2696 v3, GCC 15.2 C++17 Release. Authored single
+conversation, 32 items, extended read limits, opt-in 64 MiB Current cache
+on the reference path. Fresh process per trial, warm OS cache, no drop of
+filesystem caches. Open means store initialization inside the process,
+not process launch. Each fixture was checked against the existing oracle
+at four frontiers, with the same data-file SHA-256 before/after. Clock
+probes off for the baseline, 30 rotating trials per arm. Times in ms;
+p95 is sorted index floor(0.95 × (N−1)), computed on each complete trial
+before aggregation, **not** by summing component percentiles.
+
+| Fixture | Physical visits | AMCE decodes | Open p95 | First read p95 | Open + first p95 |
+|---|---:|---:|---:|---:|---:|
+| 256 × 8 edits | 4,610 | 2,304 | 7.04 | 20.02 | 25.78 |
+| 2,048 × 8 edits | 36,866 | 18,432 | 7.23 | 174.89 | **180.87** |
+| 8,192 plain | 16,386 | 8,192 | 6.51 | 79.13 | 84.82 |
+| 32,768 plain | 65,538 | 32,768 | 6.41 | 324.32 | **329.79** |
+| 2,048 mixed | 4,918 | 2,458 | 6.99 | 22.60 | 30.86 |
+
+For 2,048 × 8, even the minimum open + first is 149.78; nearest-rank
+p95 is 181.46. The warm repeat is 0.112 p95. A separate 40-sample
+CPU-affinity control also misses (202.77 open + first, 231.88 without
+cache, 192.04 open + first 64-page walk, 3.85 warm walk). Independent
+arms are noisy, not nested clocks. The 32,768-root run is a scale control,
+not a new gate. No cross-host speedup claim.
+
+The following **medians** are from a different, instrumented run (20
+trials). Exclusive scopes with nested work removed; instrumentation costs
+time. These are not additive p95s. The archive diagnostic patch splits
+snapshot, ordered insertion, chain walking and revision rewinds out of
+existing private phase counters; it is not part of the production tree.
+
+| Scope (ms) | 2,048 × 8 | 32,768 plain |
+|---|---:|---:|
+| Open / acquire snapshot | 5.902 / 0.0012 | 6.012 / 0.0013 |
+| Cursor seek / generation lookup / remaining row lookup | 17.48 / 12.82 / 2.08 | 33.92 / 23.21 / 3.64 |
+| Digest | 68.63 | 120.93 |
+| Physical / revision framing | 2.65 / 0.75 | 4.97 / 1.29 |
+| Generation / other row validation | 4.15 / 3.50 | 7.39 / 6.20 |
+| Frame decoding | 32.23 | 55.95 |
+| Chain resolution / remaining fold | 11.59 / 5.53 | 0 / 16.79 |
+| Ordered insertions, roots / events | 2.28 / 7.98 | 39.82 / 12.06 |
+| Cache promotion / output | 1.60 / 0.057 | 7.48 / 0.104 |
+
+There is no final full sort: order is paid during insertion. At edit8,
+two physical visits per entry plus two metadata visits yield 9,592,485
+raw bytes and 36,864 digest calls. The table's edit8 workload has source
+edits, **not** representation corrections. On a private copy after 32
+edits and 32 corrections, historical reads at 18,433 / 18,465 / 18,497
+rewound 32 / 16 / 0 revisions. Additional revision gets took 0.032 /
+0.019 / 0 ms; framing, hash and decode costs stay in their own buckets.
+
+#### Bounded replay falsification test
+
+The private `conversation-current-interval` target replays the **existing**
+generation → exact revision records. One RAM prefix (algorithm version 1)
+retains event membership, ordered roots and exact retained references.
+Bind it to the store lifetime, incarnation, single authored stream/scope,
+policy and native snapshot. Reject an unknown write, a future or wrong
+prefix, or more than 64 changes. Replay a sparse overlay, not a copy of
+the prefix. The disposable probe compares pages; it does not mint public
+continuations. No trust after reopen.
+
+Separate interleaved comparison, 30 fresh runs per fixture and distance
+(0, 8, 64). Within each interval process the order is build + page,
+reuse, then rebuild-and-compare + page. The latter two **exclude** open
+and the original build. They benefit from warm memory. Below, p95 at
+distance 64, in ms, with a contemporary full-fold comparator.
+
+| Fixture | Reference open + first | Open + prefix + page | Reuse + tail + page | Revalidate prefix + tail + page |
+|---|---:|---:|---:|---:|
+| 256 × 8 | 27.33 | 27.03 | 1.175 | 18.93 |
+| 2,048 × 8 | 166.82 | 162.44 | 1.193 | 168.49 |
+| 8,192 plain | 83.94 | 73.82 | 0.881 | 65.74 |
+| 32,768 plain | 352.37 | 276.40 | 0.898 | 272.56 |
+| 2,048 mixed | 29.71 | 28.63 | 0.833 | 20.18 |
+
+For 2,048 × 8, reuse costs 130 / 146 / 258 row visits as distance
+increases. The audited arm uses 36,995 at all three distances. The
+ready-prefix result is **not** a strict speedup. Injecting a missing or
+changed off-page historical row leaves selected reads blind to it;
+replaying and comparing the journal catches it. Both detect damaged
+selected inputs. The audit covers expected generations and revisions,
+not a complete physical database or independent verification of every
+source witness. The two paths are not interchangeable.
+
+- Compared every page at prefix / midpoint / tip with the durable reader
+  on all five fixtures. Eight small oracle frontiers include exact
+  Restore across a correction, branching, tombstone, edit after tombstone,
+  corrected history at construction, pinned continuation, and rejection
+  of wrong version/incarnation/policy, lost root and stale inputs.
+- On closed disposable copies, alternated 32 edits and 32 corrections per
+  scale, checking the first page after each commit, final journal audit,
+  and original pinned second page. Single writer, pre-reserved space,
+  contiguous observed snapshot only. Post-commit RAM maintenance touches
+  4 / 6 rows, p95 0.092 / 0.142 ms (2,048 × 8), 0.113 / 0.082 ms
+  (32,768). **Including** synchronous write: 40.46 / 13.71 and
+  58.77 / 7.18 ms respectively. No crash-atomic publication is implied.
+- Archive-only negative control: after checking an identical snapshot,
+  byte-compare a framed RAM image of all three tables, then serve the
+  suffix. Twenty fresh trials: 26.24 / 47.97 ms p95 with an image, but
+  481.59 / 903.62 ms including open, construction and first page.
+  Prefix + image vector capacities 21,391,566 / 38,032,048 bytes, **not**
+  RSS. Three changed offsets and truncation were refused on each of four
+  fixtures. This remains a linear scan; it is not a trusted persisted root.
+
+The narrower question is answered: maintaining a small suffix is cheap
+under these conditions, but building or revalidating the prefix still
+misses. Do not silently relax the integrity contract. A persisted index,
+multiwriter publication, crash/reopen recovery, cross-stream use, physical
+write amplification and production memory qualification of such an
+index are **NOT RUN**. They require a separate design decision. No
+migration, sync enablement or deployment.
+
+#### Reproduction
+
+Probe and runners: `9290618ffebb3b2cfe07d36af697705c0a06c15d` under
+`tools/conversation-qualification/`. Use the separate Release CMake project
+with the above immutable source and its flat libmdbx checkout, BUNDLED
+mode and all three private qualification switches enabled. Build
+`conversation-current-screen`, `conversation-current-phase-probe` and
+`conversation-current-interval` explicitly. In a **fresh disposable Linux
+directory**, link the three executables as `screen`, `phases` and `interval`
+respectively. With `Q` the absolute path to the qualification tools:
+
+```sh
+python3 -B "$Q/measure_current.py" --build --trials 30
+python3 -B "$Q/run_interval.py" --trials 30 --history 10
+python3 -B "$Q/analyze_current.py" baseline.jsonl 30
+python3 -B "$Q/analyze_interval.py"
+```
+
+Local review bundle `2026-12-16-integration-pair` contains exact compilation
+commands, extra instrumentation, controls and raw JSONL. These SHA-256
+values identify the original **measurements**, not expected new timings:
+
+```text
+002a43176c604b2b131da263f6189a95e57fd42ed1e9f29e7872b206f039ac01  baseline.jsonl
+65c0442cc1d027b603d62ffd2b43e11007a36c0950ec3e814ef4f38227a89d7a  interval.jsonl
+94b2a553032ab026bc1de6c180868da6e5891911c83afc776ff75f3a261e893d  deep.jsonl
+416a072bfb6ee82f742273e4493a63c9954c40c1c27278d6be8fe04db9ad4269  affinity.jsonl
+e39946def65d39f6cf1a9c7f68a55484a3dbb3d8f55262f5783c97eb2d20904f  mirror.jsonl
+```
