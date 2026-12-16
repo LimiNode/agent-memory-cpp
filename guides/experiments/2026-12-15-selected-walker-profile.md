@@ -210,3 +210,86 @@ each exported 157 headers, excluding the private prepared and MDBX read
 headers. A standalone C++17 package consumer per install passed reopen,
 exact Markdown source and denied access. Those consumers use the
 unchanged public path; they cannot select an experimental policy.
+
+## Classic IDF integration check (2026-12-16)
+
+The independent frequent-term fix in #790 (`e8b30c60`) predates the
+extraction here. Do **not** apply it to only one walker. In a separate
+build of `561c49fa`, replace only the Classic computation in
+[Bm25PreparedInternal.hpp](../../src/agent_memory/lexical/Bm25PreparedInternal.hpp):
+compute `N - df` as an integer, use double precision for
+`log1p((double(N - df) + 0.5) / (double(df) + 0.5))`, then round to
+float. Recompile both Lexical and MdbxPersistentLexicalCandidateAdapter
+and relink. No scorer change is included here.
+
+The original arithmetic failed the common-term test from #790; the
+substitution passed on MinGW and MSVC. It also exposed a weakness in
+the DAAT test: sorting the contributions could give the same leading
+score. Swap the fourth and eighth terms without changing frequencies
+(51 logical / 18 physical visits). Now both builds pass on both IDFs.
+On MinGW, forcing Classic occurrences into sorted slot order failed
+the exact-score comparison with **each** IDF. Both substituted Product
+binaries passed `agent_memory_product_walker_check compare` (576 calls
+each across six walkers). Treat these as correctness runs only.
+
+Repeat the prepared MinGW screen above for each NAME in tech, cran, arg,
+with the substituted executable (NEW) and a fresh output directory:
+
+```text
+NEW DIR/NAME.input CHANGED/NAME.rows CHANGED/NAME.words 1.2 0.5 --prepared
+python -B T/check_classic_idf_delta.py --self-test DIR WORK CHANGED
+```
+
+[Audit](../../tools/lexical-research/check_classic_idf_delta.py) fixes the
+original prepared records, including the work ledgers but excluding four
+clocks. It independently reconstructs Classic from tokenizer output and
+DF, adding FP32 contributions in **query order**, and requires the same
+nine significant digits, order, count and visits. All other policies must
+match the reference exactly. Across 8,170 rows, the ordered top ten
+agree with both the prior run and the FP64 calculation. Six in-memory
+controls corrupt scores, capacity, physical charge, input or tokens.
+
+| Corpus | Classic hits compared | Changed scores | Max absolute change | Reordered lists |
+| --- | ---: | ---: | ---: | ---: |
+| Technical | 15 | 0 | 0 | 0 |
+| Cranfield | 22,500 | 4,971 | 0.0000076 | 0 |
+| ArguAna | 140,100 | 29,137 | 0.000305 | 1 |
+
+The top-100 **sets** did not change. At ArguAna query 899, ranks 21–22
+(one-based query and document ordinals), 3187 and 7607 tied at
+72.4124832. Only 7607 rose to 72.4124908, moving ahead of 3187. FP64
+also favors 7607 (72.4124854 vs 72.4124593). This is not deep-rank or
+score parity. The audit checks this specific reversal. Maxima above
+compare serialized scores for the same document. SHA-256 of changed
+records without clocks (in table order):
+
+```text
+8dc6e70d64fb037daa7e7070a5dc83074e71d302cab9c635e7e75a4a12deee6c
+62ccf19d5c59ddb5f1c6983b733be6b01175143033ef961d26b643b30fd06969
+b698685a826fc4603339592a7bd0070722b4aca8569af884be823efc3a0148cf
+```
+
+## Statistics are not an eligibility mask
+
+Use three bodies (`alpha alpha alpha`, `alpha`, `beta`), no titles,
+query `alpha alpha beta`, k1=1.2 and b=.75. With the full population
+Classic ranks 1,3,2. Suppressing 1 leaves 3,2 with the same scores
+(1.17273045 and 1.12392163). The walk still charges 5 visits. Instead
+rebuild with only documents 2 and 3 and the order is **2,3**: now N=2,
+both DFs are 1, and the scores are 2 ln 2 and ln 2. Only 3 postings
+are visited. K=1 distinguishes the contracts even when the candidate
+IDs are identical.
+
+[Native control](../../tools/lexical-research/test_selected_lexical_screen.py):
+TAAT and DAAT, Classic, Plus, L and body-only F, MinGW and MSVC Release.
+In the prepared repeat, PlusLogN differs: the full-population eligible
+pair ties at 3.04382014 and is ordered by ID. Do not generalize the
+reversal to all choices of IDF.
+
+The Product path here **requires** permission for the ranking
+population and environment influence separately from grants for hits.
+The small #772 exact control instead rebuilds statistics over just the
+admitted window. This comparison does not authorize either path to
+substitute for the other. Keep statistics population, epoch, formula
+and permission together in any future selector. No change to grants
+or authority semantics.

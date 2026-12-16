@@ -72,6 +72,23 @@ def test_prepared(work, binary):
     require(len(seen) == 10, "missing prepared rows")
 
 
+def test_statistics_population(work, binary):
+    # Suppression removes a candidate, not its contribution to authorized
+    # index statistics. Rebuilding using eligible documents reverses top-1.
+    docs = [("1", "", "alpha alpha alpha"), ("2", "", "alpha"), ("3", "", "beta")]
+    query = ("q", "alpha alpha beta")
+    send(work, "full", (docs, [query, query], None, [set(), {0}]), binary, 1.2, 0.5)
+    send(work, "subset", (docs[1:], [query], None, [set()]), binary, 1.2, 0.5)
+    all_rows, denied = ranks(work / "full.rows", 3, 2)
+    rebuilt, = ranks(work / "subset.rows", 2, 1)
+    for arm in range(4):
+        require(all_rows[arm][0] == [0, 2, 1] and denied[arm][:4] ==
+                ([2, 1], all_rows[arm][1][1:], 2, 5), "eligibility changed statistics")
+        # Ordinals in the two-row input restart at zero.
+        require(rebuilt[arm][0] == [0, 1] and rebuilt[arm][2:4] == (2, 3), "subset order")
+    require(abs(rebuilt[0][1][0] - 2 * math.log(2)) < 2e-6, "subset IDF")
+
+
 def test_rows():
     good = "0 0 1 1 2 3 1:2 2:2"
     other = ["0 " + str(i) + " 1 1 0 0" for i in range(1, 4)]
@@ -97,6 +114,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         test_native(Path(temp), Path(sys.argv[1]).resolve())
         test_prepared(Path(temp), Path(sys.argv[1]).resolve())
+        test_statistics_population(Path(temp), Path(sys.argv[1]).resolve())
     test_rows()
     original = {"scope": "internal", "binary": "old", "reader": "parser", "runner": "a" * 64,
                 "controls": 44, "collections": {"tech": {"n": 8}}, "manual": {"hits": 1}}
@@ -119,4 +137,5 @@ if __name__ == "__main__":
                            (b', "x": 1}', "receipt fields"), (b', "verified_against": null}', "receipt fields")):
         with patch.object(Path, "read_bytes", return_value=data[:-1] + suffix):
             rejected(lambda: compare_run(original.copy(), path), reason)
-    print("44 oracle comparisons, 10 prepared controls, 4 manual policies and 24 negative controls passed")
+    print("44 oracle comparisons, 10 prepared controls, 4 population pairs, "
+          "4 manual policies and 24 negative controls passed")

@@ -789,8 +789,10 @@ void test_authorized_daat_window(const std::filesystem::path& path) {
         if(row.unit_id != denied) eligible.insert(row.unit_id);
     }
     StandardTokenizer tokenizer;
+    // Keep the leader sensitive to sorting repeated FP32 contributions
+    // with both the original and the log1p IDF.
     const auto query = tokenizer.tokenize(
-        "gamma alpha beta alpha beta rare alpha gamma alpha retired unknown rare rare").tokens;
+        "gamma alpha beta gamma beta rare alpha alpha alpha retired unknown rare rare").tokens;
     constexpr auto payload_cap = 16'384;
     constexpr std::size_t visited = 51;
     constexpr std::size_t scored = 7;
