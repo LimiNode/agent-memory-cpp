@@ -1286,6 +1286,22 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_mdbx_incremental_segmented_lexical_index_test
     )
 
+    add_executable(agent_memory_logical_ownership_test
+        infrastructure/mdbx/logical_ownership_test.cpp)
+    target_compile_features(agent_memory_logical_ownership_test PRIVATE cxx_std_17)
+    if(MSVC)
+        # This fixture links directly to the pinned table library, not the
+        # Agent Memory target that normally provides NOMINMAX to consumers.
+        target_compile_definitions(agent_memory_logical_ownership_test PRIVATE NOMINMAX)
+    endif()
+    target_link_libraries(agent_memory_logical_ownership_test
+        PRIVATE ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_logical_ownership_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_logical_ownership.py
+            $<TARGET_FILE:agent_memory_logical_ownership_test>)
+    set_tests_properties(agent_memory_logical_ownership_test PROPERTIES TIMEOUT 60)
+
     add_executable(agent_memory_mdbx_resource_importer_test
         infrastructure/mdbx/mdbx_resource_importer_test.cpp
     )
