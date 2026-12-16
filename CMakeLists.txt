@@ -169,6 +169,9 @@ if(AGENT_MEMORY_ENABLE_WARNINGS)
 endif()
 
 if(AGENT_MEMORY_ENABLE_MDBX)
+    if(MDBXC_SYNC_ENABLED)
+        message(FATAL_ERROR "Agent Memory MDBX currently requires MDBXC_SYNC_ENABLED=0")
+    endif()
     target_sources(agent_memory
         PRIVATE
             src/agent_memory/infrastructure/mdbx/MdbxDocumentStorage.cpp
