@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 project(compact_search_api_sketch LANGUAGES CXX)
 
 option(AGENT_MEMORY_ENABLE_JSON "Build optional dataset readers" OFF)
+# Opt in for this standalone research consumer only, not for normal builds.
+set(AGENT_MEMORY_BUILD_RESEARCH_TESTS ON)
 add_subdirectory(../.. agent-memory EXCLUDE_FROM_ALL)
 add_executable(compact_search_api_sketch usage.cpp)
 set_target_properties(compact_search_api_sketch PROPERTIES

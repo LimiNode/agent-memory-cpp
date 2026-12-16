@@ -477,7 +477,24 @@ rerank. No arbitrary graph, raw score fusion, persisted state, external
 model invocation or source disclosure. Refuse unsupported profiles. Keep
 the wider shape controls; do not infer Product qualification from them.
 
-The static library now executes this slice in the standalone target.
+The [execution owner](retrieval-execution-roadmap.md#fusion-contract)
+defines one-based rank fusion over independently admitted pools. This
+research control implements that narrow discovery step, not the full
+H0 evaluation, evidence opening or a production trace. Leave Hybrid
+and RRF in the [coverage table](retrieval-roadmap-coverage.md) at
+contract-only for Product. The two plan names in this experiment
+lower roadmap vocabulary; there are no public C++ types to replace.
+
+Boundary check: build the execution code into the static library only
+with research tests enabled. Link the same small consumer separately,
+both from the repository and as a standalone subproject. Require an
+undefined discovery reference in the consumer object, its definition
+in the research archive, no definition in the ordinary archive, and
+no private header installed. Earlier the indexes lived in the archive
+but discovery itself had local linkage in the usage example.
+Keep fixture digests, example result shapes and assertions out of the
+library. No storage or provider dependency.
+
 Fixture grants represent an independently selected small window (up to
 256 rows); no caller selects access through the request. Match scope,
 Original, all projection version fields, grant, generation and frontier
@@ -490,6 +507,12 @@ logical vector/text, lexical term probes, identity and ID-buffer counters
 are exercised, not allocator capacity or deadlines. Discovery returns a
 ranked window, never verified hits; final K still belongs after evidence
 opening.
+
+For a supported query with limit zero, consume and validate the selection
+once, then return an empty order and no branch ranks without probing the
+population. Coverage is Unknown, not Exhaustive. The previous code failed
+on a zero work budget (exit 84). Positive limits still apply only after
+source opening: they must not restrict the discovery order prematurely.
 
 For the four-row control, ID 1 is denied. Original BM25 [2,3] and D=2 Dot
 [3,2] tie under RRF60; D=3 Cosine ranks [3,2], **not** global winner 4.
@@ -564,6 +587,11 @@ the host grant. This covers the resource generation even if the caller
 keeps the unit revision and rehashes the replacement. Previously the
 extra source and replaced generation were admitted (exits 67 and 69).
 These checks do **not** read CAS or verify the source independently.
+Also reject a zero resource generation before scoring, matching the
+[root input check](../src/agent_memory/infrastructure/mdbx/MdbxResourceFrontierSnapshot.cpp).
+Recompute both the Chunk hash and the matching grant with generation
+zero on the winning document. The prior control still returned an
+order (exit 83); the new one refuses without charging a scored row.
 
 The variable-length identity material (scope, primary, resource ID,
 preview, superseded IDs, projection fingerprint) consumes the operation's metadata
@@ -601,8 +629,16 @@ the episode owner; the private run is not an upstream pass.
 
 ## Compile the review fixture
 
+The [implementation](../src/agent_memory/retrieval/BoundedDiscoveryInternal.cpp)
+and [private DTOs](../src/agent_memory/retrieval/BoundedDiscoveryInternal.hpp)
+are separate from the [example and controls](../tools/compact-search-api-sketch/usage.cpp).
+From a repository build, enable both `AGENT_MEMORY_BUILD_TESTS` and
+`AGENT_MEMORY_BUILD_RESEARCH_TESTS`, build the target
+`agent_memory_bounded_discovery_test` and run the matching CTest.
+The standalone project below opts in locally:
+
 ```text
-cmake -S tools/compact-search-api-sketch -B <fresh-build-dir>
+cmake -S tools/compact-search-api-sketch -B <fresh-build-dir> -DCMAKE_BUILD_TYPE=Release
 cmake --build <fresh-build-dir> --config Release
 ctest --test-dir <fresh-build-dir> -C Release --output-on-failure
 ```
@@ -612,3 +648,14 @@ consumer shapes, exact-vs-approximate discrimination, optional diagnostics,
 numeric ID separation, representation dependencies, exact generation binding
 and a shared operation allowance. It installs nothing and emits no Product
 retrieval or quality claim.
+
+Boundary results (2026-12-16): MinGW and MSVC, Release, JSON/Zstd/MDBX
+and examples off. On each compiler 1/1 standalone, 5/5 research and
+4/4 ordinary focused CTests passed. The four common controls are
+retrieval contracts, hybrid reranker admission and the exact lexical
+and vector indexes. Inspect the installed archive with `nm -C` or
+`dumpbin /linkermember:1` and the usage object with `nm -C` or
+`dumpbin /symbols`. Both research objects reference the discovery
+function externally. Each research archive defines it once, each
+ordinary archive zero times; the four installs have 159 byte-identical
+headers each and no internal headers.
