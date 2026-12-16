@@ -350,10 +350,14 @@ int run_controls() {
     Population population{15, selected.indexes,
         {row(4, "other", -3, {1,1,1}), row(3, "search other", 2, {1,1,0}),
          row(2, "search search", 1, {1,0,0}), row(1, "search search search", 99, {1,1,1})}, {}, {}};
-    // Freeze the publisher's evidence once, before mutating the read window.
+    // Freeze the publisher's evidence once per generation, before mutating the read window.
     const auto publish = [&](const ConfiguredProfile& p) {
+        population.bindings.clear();
         for(const auto& layer : p.build.layers) {
-            LayerBindings expected{layer.producer, d(82), {}};
+            LayerBindings expected{layer.producer, {}, {}};
+            for(const auto& owner : population.indexes)
+                if(std::find(owner.installed.begin(), owner.installed.end(), layer.id) != owner.installed.end())
+                    expected.owners.push_back(owner);
             for(const auto& item : population.rows) {
                 const auto& v = item.vectors.at(layer.id).values;
                 BlobDigest digest;
@@ -396,6 +400,53 @@ int run_controls() {
     if(std::abs(discovery.ranks[0][0].score - idf * 5 / 3.725) > 1e-6 ||
        std::abs(discovery.ranks[0][1].score - idf * 2.5 / 2.725) > 1e-6) return 100;
     if(std::get<Failure>(run(selected, 7)) != Failure::BudgetExceeded) return 40;
+    // Fresh approved descriptors, same producer and ordinal map. This
+    // window still holds the old reader's independent vector evidence.
+    const auto rejects_old_vectors = [&](auto change) {
+        auto renewed = selected;
+        change(renewed.indexes.back());
+        auto previous = population;
+        previous.indexes = renewed.indexes;
+        SelectionEvidence once(renewed);
+        OperationBudget limit{{}, 65536};
+        limit.remaining.fill(65536);
+        const auto attempt = discover(request, renewed, once, previous, limit);
+        const auto* error = std::get_if<Failure>(&attempt);
+        return error && *error == Failure::InconsistentSnapshot && limit.remaining[ScoredRows] == 65536;
+    };
+    if(!rejects_old_vectors([](Generation& g) { ++g.number; })) return 110;
+    if(!rejects_old_vectors([](Generation& g) { g.incarnation += "-new"; })) return 111;
+    if(!rejects_old_vectors([&](Generation& g) { g.manifest = d(96); })) return 112;
+    if(!rejects_old_vectors([&](Generation& g) { g.profile = d(97); })) return 113;
+    {
+        const auto original = population;
+        auto pair = profile({slice.arms[1], slice.arms[1]}, {slice.build.layers.front()});
+        pair.arms.back().index = "also-uses-a";
+        const auto live = resolve(pair);
+        population.indexes = live.indexes;
+        publish(pair);
+        auto& owners = population.bindings.at(fp).owners;
+        const auto shared_result = [&](std::size_t scores = 6) {
+            SelectionEvidence once(live);
+            OperationBudget limit{{}, 65536};
+            limit.remaining.fill(65536);
+            limit.remaining[ScoredRows] = scores;
+            return discover(request, live, once, population, limit);
+        };
+        std::reverse(owners.begin(), owners.end());
+        const auto hits = std::get<Discovery>(shared_result());
+        if(hits.order != Order{3, 2} || hits.ranks.size() != 2 || owners.size() != 2) return 114;
+        if(std::get<Failure>(shared_result(5)) != Failure::BudgetExceeded) return 118;
+        const auto both = owners;
+        owners[1] = owners[0];
+        if(std::get<Failure>(shared_result()) != Failure::InconsistentSnapshot) return 115;
+        owners.pop_back();
+        if(std::get<Failure>(shared_result()) != Failure::InconsistentSnapshot) return 116;
+        owners = both;
+        owners.push_back(both.front());
+        if(std::get<Failure>(shared_result()) != Failure::InconsistentSnapshot) return 117;
+        population = original;
+    }
     // Six (unit, score, rank) entries and two final IDs. A failure at
     // the last byte must not return any of the earlier rankings.
     for(std::size_t bytes : {111, 112}) {
@@ -471,11 +522,11 @@ int run_controls() {
             population.grants.emplace(id, Grant{item.projection.version, item.unit.content_hash, true});
             population.rows.push_back(std::move(item));
         }
-        publish(tied);
         const auto arm_order = [](const Arm& x, const Arm& y) { return x.index < y.index; };
         do {
             const auto live = resolve(tied);
             population.indexes = live.indexes;
+            publish(tied);
             SelectionEvidence once(live);
             OperationBudget limit{{}, 65536};
             limit.remaining.fill(65536);
@@ -562,7 +613,7 @@ int run_controls() {
         return error && *error == Failure::InconsistentSnapshot;
     };
     if(!rejects_binding([&](auto& b) { b.producer = d(9); })) return 87;
-    if(!rejects_binding([&](auto& b) { b.ordinal_map = d(83); })) return 88;
+    if(!rejects_binding([&](auto& b) { b.owners.front().ordinal_map = d(83); })) return 88;
     if(!rejects_binding([](auto& b) { ++b.rows.at(2).version.projection_revision; })) return 89;
     if(!rejects_binding([](auto& b) { b.rows.at(2).content = b.rows.at(3).content; })) return 90;
     if(!rejects_binding([](auto& b) { b.rows.erase(2); })) return 91;
@@ -684,6 +735,7 @@ int run_controls() {
     narrowed.build.storage.erase(narrowed.build.storage.begin());
     const auto rerank = resolve(narrowed);
     population.indexes = rerank.indexes;
+    publish(narrowed);
     SelectionEvidence proof(rerank);
     OperationBudget budget{{}, 65536};
     budget.remaining.fill(65536);
@@ -708,7 +760,6 @@ int run_controls() {
         bind_source(item.unit);
         population.grants.at(item.unit.id.value()).content = item.unit.content_hash;
     }
-    population.bindings.clear();
     publish(narrowed);
     SelectionEvidence no_hits(rerank);
     budget.remaining[ScoredRows] = 6;

@@ -538,6 +538,20 @@ vector bytes. A new no-match corpus gets new bindings. This is bounded
 metadata comparison, not another corpus walk or an authentication of
 the host. A postings-only fixture has no independent FP32 manifest.
 
+Generation handoff: a new approved generation number and a new window
+header used to admit the **previous** vector bindings (exit 110).
+A producer and an unchanged ordinal map do not identify a publication.
+Require each FP32 layer's independent evidence to name the exact set
+of installing generations before any score reservation. Reuse the
+same generation comparison as for selection, including incarnation,
+profile, manifest, mapping and installed layer IDs. Refuse each stale
+variant (110–113). The same D=2 layer can back two Dot indexes even
+with the owner set reversed. Refuse a duplicate replacing an owner,
+a missing owner or an extra duplicate (114–117). Two arms still pay
+for two scoring passes: six rows, not five (118). This binds the
+consumer's independently
+retained evidence, not the authenticity of host-supplied descriptors.
+
 For a supported query with limit zero, consume and validate the selection
 once, then return an empty order and no branch ranks without probing the
 population. Coverage is Unknown, not Exhaustive. The previous code failed

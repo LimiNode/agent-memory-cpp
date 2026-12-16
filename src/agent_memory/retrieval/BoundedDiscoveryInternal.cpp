@@ -49,6 +49,20 @@ bool same_generation(const Generation& a, const Generation& b) {
            bool(a.topology) == bool(b.topology) && (!a.topology || same_digest(*a.topology, *b.topology));
 }
 
+bool installed_by(LayerId layer, const std::vector<Generation>& owners,
+                  const std::vector<Generation>& indexes) {
+    if(owners.empty() || owners.size() > indexes.size()) return false;
+    std::size_t installs = 0;
+    for(const auto& g : indexes) {
+        if(std::find(g.installed.begin(), g.installed.end(), layer) == g.installed.end()) continue;
+        if(std::none_of(owners.begin(), owners.end(), [&](const Generation& owner) {
+            return same_generation(owner, g);
+        })) return false;
+        ++installs;
+    }
+    return installs == owners.size();
+}
+
 bool valid_plan(const SearchRequest& request) {
     const auto& plan = request.plan;
     if(request.request_id.empty() || request.query.embedding || plan.branches.empty() ||
@@ -469,15 +483,12 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
     // A grant map and payload can omit the same row. Match every flat
     // manifest against the whole authorized/denied partition before
     // scoring, but fetch bytes only for actual candidates below.
-    for(const auto& arm : p.arms) {
-        if(!dense_control(arm)) continue;
-        const auto layer = *arm.final_layer;
-        const auto binding = window.bindings.find(layer);
-        const auto gen = std::find_if(live.indexes.begin(), live.indexes.end(),
-            [&](const Generation& g) { return g.index == arm.index; });
+    for(const auto& layer : p.build.layers) {
+        if(layer.codec != Codec::Fp32) continue;
+        const auto binding = window.bindings.find(layer.id);
         if(binding == window.bindings.end() ||
-           !same_digest(binding->second.producer, find_layer(p, layer)->producer) ||
-           !same_digest(binding->second.ordinal_map, gen->ordinal_map))
+           !same_digest(binding->second.producer, layer.producer) ||
+           !installed_by(layer.id, binding->second.owners, live.indexes))
             return Failure::InconsistentSnapshot;
         const auto& rows = binding->second.rows;
         if(rows.size() != window.grants.size() ||

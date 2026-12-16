@@ -189,7 +189,8 @@ struct VectorBinding {
     BlobDigest bytes;
 };
 struct LayerBindings {
-    BlobDigest producer, ordinal_map;
+    BlobDigest producer;
+    std::vector<Generation> owners; // independent publication, one per installing index
     std::map<Unit, VectorBinding> rows;
 };
 struct Population {
