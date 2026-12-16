@@ -516,6 +516,45 @@ std::optional<Failure> check_shape(const ConfiguredProfile& p, const SearchReque
 using Unit = std::uint64_t;
 using Order = std::vector<Unit>;
 using Ranks = std::vector<Order>;
+constexpr std::size_t window_limit = 256;
+
+// Exact, equal-weight RRF60 for this bounded control only. Every divisor
+// fits in nine bits. The common product fits in 9*256 bits and even
+// sixteen rank-one contributions sum to less than that product. Words
+// are most significant first so ordinary array comparison orders scores.
+using Numerator = std::array<std::uint32_t, 9 * window_limit / 32>;
+
+void add_rank(Numerator& score, std::size_t rank) {
+    static const auto terms = [] {
+        Numerator product{};
+        product.back() = 1;
+        for(std::uint32_t d = 61; d <= 60 + window_limit; ++d) {
+            std::uint64_t carry = 0;
+            for(auto i = product.size(); i-- > 0;) {
+                carry += std::uint64_t(product[i]) * d;
+                product[i] = std::uint32_t(carry);
+                carry >>= 32;
+            }
+        }
+        std::array<Numerator, window_limit> values{};
+        for(std::size_t r = 0; r != values.size(); ++r) {
+            std::uint64_t rest = 0;
+            for(std::size_t i = 0; i != product.size(); ++i) {
+                rest = (rest << 32) + product[i];
+                values[r][i] = std::uint32_t(rest / (61 + r));
+                rest %= 61 + r;
+            }
+        }
+        return values;
+    }();
+    const auto& term = terms.at(rank - 1);
+    std::uint64_t carry = 0;
+    for(auto i = score.size(); i-- > 0;) {
+        carry += std::uint64_t(score[i]) + term[i];
+        score[i] = std::uint32_t(carry);
+        carry >>= 32;
+    }
+}
 struct InputRow {
     am::KnowledgeUnitEnvelope unit;
     am::SearchProjection projection;
@@ -543,7 +582,8 @@ Order ranked(const Scores& scores) {
     Order ids;
     for(const auto& item : scores) ids.push_back(item.first);
     std::sort(ids.begin(), ids.end(), [&](Unit a, Unit b) {
-        const auto x = scores.at(a), y = scores.at(b);
+        const auto& x = scores.at(a);
+        const auto& y = scores.at(b);
         return x != y ? x > y : a < b;
     });
     return ids;
@@ -558,7 +598,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
        !std::equal(live.indexes.begin(), live.indexes.end(), window.indexes.begin(), window.indexes.end(),
                    same_generation)) return Failure::InconsistentSnapshot;
     // Explicit small-window bound; this is not a memory admission policy for Product.
-    if(window.rows.size() > 256) return Failure::BudgetExceeded;
+    if(window.rows.size() > window_limit) return Failure::BudgetExceeded;
     std::map<Unit, const InputRow*> allowed;
     std::set<Unit> seen;
     for(const auto& row : window.rows) {
@@ -599,7 +639,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         if(grant->second.allowed) allowed.emplace(id, &row);
     }
 
-    std::map<Unit, double> fused;
+    std::map<Unit, Numerator> fused;
     Discovery result{{}, Coverage::Exhaustive, {}};
     am::StandardTokenizer tokenizer;
     std::size_t retained = 0;
@@ -705,7 +745,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         }
         const auto& ranks = result.ranks.back();
         for(std::size_t rank = 0; rank != ranks.size(); ++rank)
-            fused[ranks[rank]] += 1.0 / (61 + rank);
+            add_rank(fused[ranks[rank]], rank + 1);
     }
     if(!budget.charge({}, fused.size() * sizeof(Unit), retained * sizeof(Unit)))
         return Failure::BudgetExceeded;
@@ -1059,6 +1099,52 @@ int main() {
     if(discovery.order != std::vector<Unit>{3, 2} || discovery.coverage != Coverage::Approximate ||
        discovery.ranks != Ranks{{2,3}, {3,2}, {3,2}}) return 39;
     if(std::get<Failure>(run(selected, 7)) != Failure::BudgetExceeded) return 40;
+    {
+        // Same exact RRF, but binary64 addition favors 10 over 2 in
+        // this arm order. Both totals are 1/61 + 1/62 + 1/67.
+        const auto save = request;
+        const auto original_window = population;
+        request.plan.total_candidates = request.plan.branches.front().candidates = 21;
+        request.external_embeddings = {input(small_a, "q", "search", 1)};
+        auto tied = profile({}, {});
+        tied.fusion = Fusion::Rrf60;
+        for(unsigned i = 0; i != 3; ++i) {
+            const auto layer = LayerId(20+i);
+            Arm arm{"q", "flat-" + std::to_string(i), Route::Flat, small_a, {}, layer, Scorer::Dot};
+            arm.candidates = 7;
+            arm.parameters = d(91);
+            tied.arms.push_back(arm);
+            tied.build.layers.push_back({layer, Codec::Fp32, small_a, 8,
+                                         d(static_cast<std::uint8_t>(21+i)), {}, {}});
+            tied.build.storage.push_back({layer, Layout::RowKv, 1, 1});
+        }
+        population = {15, {}, {}, {}};
+        const Ranks pools{{2,10,3,4,5,6,7}, {10,7,6,5,4,3,2}, {7,2,4,3,6,5,10}};
+        for(const auto id : pools.front()) {
+            auto item = row(unsigned(id), "body", 1, {});
+            item.vectors.clear();
+            for(unsigned i = 0; i != 3; ++i) {
+                const auto& pool = pools[i];
+                const auto position = std::find(pool.begin(), pool.end(), id);
+                item.vectors.emplace(LayerId(20+i), am::Embedding{{float(pool.end()-position), 0}});
+            }
+            population.grants.emplace(id, Grant{item.projection.version, item.unit.content_hash, true});
+            population.rows.push_back(std::move(item));
+        }
+        const auto arm_order = [](const Arm& x, const Arm& y) { return x.index < y.index; };
+        do {
+            const auto live = resolve(tied);
+            population.indexes = live.indexes;
+            SelectionEvidence once(live);
+            OperationBudget limit{{}, 65536};
+            limit.remaining.fill(65536);
+            const auto result = std::get<Discovery>(discover(request, live, once, population, limit));
+            if(result.order != Order{2,7,10,4,3,6,5} || result.coverage != Coverage::Exhaustive)
+                return 79;
+        } while(std::next_permutation(tied.arms.begin(), tied.arms.end(), arm_order));
+        request = save;
+        population = original_window;
+    }
     // Three serial stages keep all prior ranks. Dot has two retained IDs
     // and up to three input plus three output IDs. Cosine finishes with
     // six rank IDs and a two-ID output. A per-stage-only cap admits 63.

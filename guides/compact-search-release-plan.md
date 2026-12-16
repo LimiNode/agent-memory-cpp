@@ -520,6 +520,24 @@ documents a two-probe limit used to pass (exit 76). The two identical
 lexical arms require six probes in total; with five, the second is
 refused before scoring. Not a claim about a persistent posting walk.
 
+RRF60 here is equal weight and **bounded** to the admitted per-arm
+lists. With three genuine Dot rankings, IDs 2, 7 and 10 receive the same
+multiset of one-based ranks (1, 2, 7). Binary64 addition formerly put
+10 ahead of 2 (exit 79). All six arm permutations must yield
+`2,7,10,4,3,6,5` in the fixture. Use a common denominator equal to the
+product of 61 through 316 and compare unsigned numerators before the
+numeric ID tie break. Each factor is below 512 and 16/61 < 1, so 72
+32-bit words suffice. The reference table costs 72 KiB once plus 288 B
+per distinct fused score, outside the ID-only metric. This is a small
+offline control, not a proposed production accumulator.
+
+Independent MinGW check: interpret the words most significant first,
+divide by that product and compare with Python `Fraction(1, 60 + r)`
+sums. Every rank 1..256 alone and repeated 16 times, plus 8,192
+lists from `Random(161226)` (draw length with `randrange(1,17)`, then
+that many `randrange(1,257)` ranks), matched exactly: 8,704/8,704.
+An exact sum of clipped lists is still not full-pool fusion.
+
 In the shape checks a named index has one route, embedding space and
 topology identity in the selected generation. A different permitted
 R4 address recipe (TQ1+PQ8 raw dot and shared FP16 FF32 instead of THQ
