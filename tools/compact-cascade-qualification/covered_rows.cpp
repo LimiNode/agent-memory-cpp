@@ -1,4 +1,4 @@
-// Standalone, opt-in #843 + #844 consumer. Add #772 for the FP32 control.
+// Opt-in #843 + #844 + #819 consumer. Add #772 for the FP32 control.
 // No Product API or implicit grant.
 #include <agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxPopulationInternal.hpp>
@@ -11,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -56,7 +57,7 @@ std::string binding(const Unit& unit) {
     return {reinterpret_cast<const char*>(digest.data()), digest.size()};
 }
 
-void check(const Path& data, const Path& workspace) {
+void check(const Path& data, const Path& side_path, const Path& workspace) {
     // #827: frozen E5 ordinals 54, 137 and 138. Read once; hash the bytes
     // we actually decode. Never trust a second read of the path.
     std::ifstream file(data, std::ios::binary);
@@ -79,6 +80,11 @@ void check(const Path& data, const Path& workspace) {
 #ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
     std::vector<Embedding> vectors;
 #endif
+    // #819 is a scorer, not an encoder. Pin the exact bytes used here
+    // against the separate #827 encoding, before creating any workspace.
+    constexpr std::array<int, 3> ordinals_in_file{54, 137, 138};
+    std::ifstream side_stream(side_path, std::ios::binary | std::ios::ate);
+    require(side_stream && side_stream.tellg() == 64'000'000, "wrong final64 extent");
     std::vector<std::string> bodies, base, residual;
     for(auto length : {123, 690, 263}) {
         std::vector<float> v(384);
@@ -86,12 +92,14 @@ void check(const Path& data, const Path& workspace) {
         take(v);
         take(thq);
         if(query.empty()) query = v;
-        const auto side = model.encode_side(v, thq);
+        std::string side(64, '\0');
+        const auto slot = ordinals_in_file.at(residual.size());
+        require(bool(side_stream.seekg(slot * 64).read(side.data(), 64)), "short final64 row");
 #ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
         vectors.push_back({std::move(v)});
 #endif
         base.emplace_back(reinterpret_cast<const char*>(thq.data()), thq.size());
-        residual.emplace_back(reinterpret_cast<const char*>(side.data()), side.size());
+        residual.push_back(std::move(side));
         offset += 4; // fixed lengths in the pinned file
         bodies.emplace_back(length, '\0');
         take(bodies.back());
@@ -370,8 +378,8 @@ void check(const Path& data, const Path& workspace) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    require(argc == 3, "expected #827 fixture and new directory");
-    check(argv[1], argv[2]);
+    require(argc == 4, "expected #827 fixture, side64.bin and new directory");
+    check(argv[1], argv[2], argv[3]);
     std::cout << "covered rows: PASS\n";
     return 0;
 } catch(const std::exception& e) {

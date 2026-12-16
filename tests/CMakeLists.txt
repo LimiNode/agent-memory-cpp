@@ -893,6 +893,18 @@ if(AGENT_MEMORY_ENABLE_MDBX)
            EXISTS "${PROJECT_SOURCE_DIR}/src/agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp")
             target_compile_definitions(agent_memory_mdbx_population_test
                 PRIVATE AGENT_MEMORY_TEST_COMPACT_DIRECTORY=1)
+            # External-data replay only on a joint tree. Link the same archive
+            # as the tests; a leftover standalone archive can have a different ABI.
+            if(AGENT_MEMORY_BUILD_RESEARCH_TESTS AND TARGET agent_memory_packed_tq1_pq8_scorer_test)
+                add_executable(agent_memory_covered_rows_replay EXCLUDE_FROM_ALL
+                    ../tools/compact-cascade-qualification/covered_rows.cpp)
+                target_link_libraries(agent_memory_covered_rows_replay
+                    PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+                if(TARGET agent_memory_bounded_discovery_test)
+                    target_compile_definitions(agent_memory_covered_rows_replay
+                        PRIVATE AGENT_MEMORY_TEST_BOUNDED_DISCOVERY=1)
+                endif()
+            endif()
         endif()
         add_test(NAME agent_memory_mdbx_population_test
             COMMAND agent_memory_mdbx_population_test --core)
