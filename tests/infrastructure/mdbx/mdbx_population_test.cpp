@@ -189,6 +189,31 @@ void controls() {
     refuse([&] { init(5, rows); });
     init(6, {rows[0], rows[2], unrelated, sixth});
     require(stamp(a, 6).count == 1, "recovery");
+
+    // A nonparticipating writer changes an unselected active primary
+    // without changing its ID, scope, revision or the population count.
+    // A later cooperating writer in beta cannot certify the old alpha.
+    const auto second = store.create_or_get_unit(request(a, 7));
+    require(pop.advance(a, 6, 1) == 1, "other member missing");
+    const auto approved = stamp(a, 6);
+    require(approved.count == 2 && member(approved, rows[0].id), "selected member missing");
+    Table primary(ctx->connection(), "trial_knowledge_units");
+    auto replacement = second;
+    replacement.observed_at_ms = 9;
+    primary.insert_or_assign(std::to_string(second.id.value()),
+                             MdbxKnowledgeUnitStore::encode_envelope_payload(replacement));
+    require(store.find(second.id).value().observed_at_ms == 9, "primary did not change");
+    refuse([&] { (void)member(approved, rows[0].id); });
+    const auto eighth = store.create_or_get_unit(request(b, 8));
+    refuse([&] { (void)stamp(a, 6); });
+    refuse([&] { (void)pop.advance(b, 6, 1); });
+    refuse([&] { init(7, {rows[0], second, rows[2], unrelated, sixth, eighth}); });
+    refuse([&] { init(7, {rows[0], replacement, rows[2], unrelated, sixth, eighth}); });
+    init(8, {rows[0], replacement, rows[2], unrelated, sixth, eighth});
+    const auto recovered = stamp(a, 8);
+    require(recovered.count == approved.count && member(recovered, rows[0].id) &&
+            member(recovered, second.id).value().observed_at_ms == 9, "wrong audited payload");
+    refuse([&] { (void)member(approved, rows[0].id); });
 }
 
 void batch_predecessor() {
