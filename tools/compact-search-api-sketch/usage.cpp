@@ -649,6 +649,22 @@ int run_controls() {
     population.grants[3].allowed = false;
     const auto revised = std::get<Discovery>(run(selected, 6));
     if(revised.order != Order{4, 2} || revised.coverage != Coverage::Exhaustive) return 50;
+    // Absence of both row and grant is not equivalent to a denial.
+    // The independently selected flat generation still names unit 3.
+    population.rows.erase(population.rows.begin() + 1);
+    population.grants.erase(3);
+    const auto omitted = run(selected, 0); // refuse before the first score reservation
+    if(!std::holds_alternative<Failure>(omitted) ||
+       std::get<Failure>(omitted) != Failure::InconsistentSnapshot) return 104;
+    // Even a denied or downstream-unselected key needs its manifest
+    // identity, without having to read the corresponding vector.
+    if(!rejects_binding([](auto& b) {
+        b.rows.emplace(5, b.rows.at(1));
+        b.rows.erase(1);
+    })) return 105;
+    if(!rejects_binding([](auto& b) { ++b.rows.at(4).version.projection_revision; })) return 106;
+    if(!rejects_binding([](auto& b) { b.rows.at(1).bytes = {}; })) return 107;
+    population = stale;
     request.plan.total_candidates += 4;
     ++request.plan.max_branches;
     request.plan.branches.push_back({"r", "rewrite", Derivation::Rewrite, "q", 4});
@@ -692,6 +708,8 @@ int run_controls() {
         bind_source(item.unit);
         population.grants.at(item.unit.id.value()).content = item.unit.content_hash;
     }
+    population.bindings.clear();
+    publish(narrowed);
     SelectionEvidence no_hits(rerank);
     budget.remaining[ScoredRows] = 6;
     const auto none = std::get<Discovery>(discover(request, rerank, no_hits, population, budget));

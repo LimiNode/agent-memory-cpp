@@ -526,6 +526,18 @@ The host still owns its immutable snapshot: the digest is process-local
 the producer or evidence of correct model inference. This example does
 not detect a coordinated replacement of payload and trusted evidence.
 
+Flat generation membership (2026-12-16): removing unit 3 **and**
+its grant used to return the same exhaustive order as an explicit
+denial, despite a four-row independent manifest (exit 104). Before
+reserving the first score, require the full ordered key set of every
+selected FP32 layer to match the grant partition, including denials.
+Compare projection version and content, and require a nonempty digest.
+Check a same-count ID substitution, a stale unselected revision and a
+missing denied digest (105–107). Only actual candidates must supply
+vector bytes. A new no-match corpus gets new bindings. This is bounded
+metadata comparison, not another corpus walk or an authentication of
+the host. A postings-only fixture has no independent FP32 manifest.
+
 For a supported query with limit zero, consume and validate the selection
 once, then return an empty order and no branch ranks without probing the
 population. Coverage is Unknown, not Exhaustive. The previous code failed

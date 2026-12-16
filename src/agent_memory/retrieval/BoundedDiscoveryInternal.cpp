@@ -211,6 +211,11 @@ bool same_revision(const ProjectionVersionRef& a, const ProjectionVersionRef& b)
            a.derivation_fingerprint == b.derivation_fingerprint;
 }
 
+bool dense_control(const Arm& arm) {
+    return arm.route == Route::Flat && !arm.prefilter &&
+           (arm.final_scorer == Scorer::Dot || arm.final_scorer == Scorer::Cosine);
+}
+
 template<class Scores>
 Order ranked(const Scores& scores) {
     Order ids;
@@ -461,15 +466,34 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         if(grant->second.allowed) allowed.emplace(id, &row);
     }
 
+    // A grant map and payload can omit the same row. Match every flat
+    // manifest against the whole authorized/denied partition before
+    // scoring, but fetch bytes only for actual candidates below.
+    for(const auto& arm : p.arms) {
+        if(!dense_control(arm)) continue;
+        const auto layer = *arm.final_layer;
+        const auto binding = window.bindings.find(layer);
+        const auto gen = std::find_if(live.indexes.begin(), live.indexes.end(),
+            [&](const Generation& g) { return g.index == arm.index; });
+        if(binding == window.bindings.end() ||
+           !same_digest(binding->second.producer, find_layer(p, layer)->producer) ||
+           !same_digest(binding->second.ordinal_map, gen->ordinal_map))
+            return Failure::InconsistentSnapshot;
+        const auto& rows = binding->second.rows;
+        if(rows.size() != window.grants.size() ||
+           !std::equal(rows.begin(), rows.end(), window.grants.begin(), [](const auto& a, const auto& b) {
+               return a.first == b.first && present(a.second.bytes) && a.second.content == b.second.content &&
+                      same_revision(a.second.version, b.second.version);
+           })) return Failure::InconsistentSnapshot;
+    }
+
     std::map<Unit, Numerator> fused;
     Discovery result{{}, Coverage::Exhaustive, {}};
     StandardTokenizer tokenizer;
     std::size_t retained = 0;
     for(const auto& arm : p.arms) {
         const bool lexical = arm.route == Route::Postings && arm.final_scorer == Scorer::Bm25;
-        const bool dense = arm.route == Route::Flat && !arm.prefilter &&
-                           (arm.final_scorer == Scorer::Dot || arm.final_scorer == Scorer::Cosine);
-        if(!lexical && !dense) return Failure::UnsupportedProfile;
+        if(!lexical && !dense_control(arm)) return Failure::UnsupportedProfile;
         const auto& branch = *std::find_if(request.plan.branches.begin(), request.plan.branches.end(),
             [&](const QueryBranch& b) { return b.id == arm.branch; });
         const bool downstream = p.rerank_window && &arm == &p.arms.back();
@@ -540,13 +564,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
                 SimilarityMetric::DotProduct : SimilarityMetric::Cosine;
             if(space.model.similarity_metric != metric) return Failure::UnsupportedProfile;
             const auto layer = *arm.final_layer;
-            const auto binding = window.bindings.find(layer);
-            const auto generation = std::find_if(live.indexes.begin(), live.indexes.end(),
-                [&](const Generation& g) { return g.index == arm.index; });
-            if(binding == window.bindings.end() || binding->second.rows.size() > window_limit ||
-               !same_digest(binding->second.producer, find_layer(p, layer)->producer) ||
-               !same_digest(binding->second.ordinal_map, generation->ordinal_map))
-                return Failure::InconsistentSnapshot;
+            const auto& bindings = window.bindings.at(layer).rows;
             ExactVectorIndex index({space.model.dimension, metric, false});
             const auto embedding = std::find_if(request.external_embeddings.begin(), request.external_embeddings.end(),
                 [&](const QualifiedEmbedding& e) {
@@ -555,15 +573,12 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             for(const auto& item : identity) {
                 const auto& row = *allowed.at(item.second);
                 const auto found = row.vectors.find(layer);
-                const auto expected = binding->second.rows.find(item.second);
-                if(found == row.vectors.end() || expected == binding->second.rows.end() ||
-                   !same_revision(expected->second.version, row.projection.version) ||
-                   expected->second.content != row.unit.content_hash ||
-                   !present(expected->second.bytes)) return Failure::InconsistentSnapshot;
+                const auto& expected = bindings.at(item.second).bytes;
+                if(found == row.vectors.end()) return Failure::InconsistentSnapshot;
                 const auto& values = found->second.values;
                 if(values.size() != space.model.dimension) return Failure::UnsupportedInput;
                 const auto* data = reinterpret_cast<const char*>(values.data());
-                if(sha256({data, values.size() * sizeof(float)}) != expected->second.bytes.value)
+                if(sha256({data, values.size() * sizeof(float)}) != expected.value)
                     return Failure::InconsistentSnapshot;
                 index.upsert({item.first, found->second, {}});
             }
