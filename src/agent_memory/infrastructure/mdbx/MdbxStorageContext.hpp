@@ -15,6 +15,10 @@
 #include <string>
 
 #if AGENT_MEMORY_HAS_MDBX
+#if defined(MDBXC_SYNC_ENABLED) && MDBXC_SYNC_ENABLED
+#error "Agent Memory MDBX currently requires MDBXC_SYNC_ENABLED=0: not all durable writes participate in capture"
+#endif
+
 namespace mdbxc {
 class Connection;
 }
