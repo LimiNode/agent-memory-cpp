@@ -198,7 +198,9 @@ MdbxKb0ProductResponse MdbxKb0RetrievalFacade::execute_bm25(
         std::size_t remaining_terms = kMaxReferenceTerms;
         for(const auto& unit : census.units) {
             if(unit.lifecycle_state != KnowledgeUnitLifecycleState::Active) continue;
-            if(unit.sources.size() != 1) return {ProductStatus::InconsistentSnapshot, {}};
+            // A grant for one original range cannot cover an additional input.
+            if(unit.derived_from || unit.sources.size() != 1)
+                return {ProductStatus::InconsistentSnapshot, {}};
             const auto& source = unit.sources.front();
             if(!is_valid_source_ref_summary(source) ||
                source.reference_mode != SourceReferenceMode::RevisionBoundQuote ||

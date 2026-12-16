@@ -29,6 +29,31 @@ construction and admission budgets, source verification and T1 checks.
 No separate persisted lists. In particular a query K of 1 **does not**
 turn 18 eligible candidates into a complete result when the budget is 16.
 
+### Single-source eligibility (follow-up, 2026-12-16)
+
+The strict Raw Markdown profile can represent one original source per
+active Chunk. A valid quote with an additional `derived_from` dependency
+is outside that profile. Neither a grant for the child nor permission for
+population influence proves access to its dependency. Reject the entire
+snapshot at T0 (`InconsistentSnapshot`, no hits), even for an unselected
+member: silently skipping it would change the ranking population.
+
+Change **only** that field on either of two real imports, leaving text,
+revision, projection, statistics, CAS and grants intact. Require no scoring
+visits or final observation hook. Restore the exact row and recover the
+allowed second hit at K=1. This is a profile boundary, not a general
+prohibition on derived knowledge or a new multi-source grant contract.
+Historical timings below predate this control.
+
+On `2c372283`, the permitted child was returned with its original
+bytes and the final hook ran. This does not demonstrate disclosure of
+the parent's bytes. The ingestion CTest failed with `single-source
+profile admitted a derived Chunk`. After the guard, 17/17 CTests on
+each of MinGW 15.2 and MSVC 19.44 Release: header, lexical value,
+flat and exact index, persistent index and candidate adapter, selected
+controls, ingestion and all nine Product walk modes. The separate
+two-import probe refused before the hook on both compilers.
+
 ### Where time went
 
 MinGW 15.2 Release, shared Windows machine. Fixed pre-change
