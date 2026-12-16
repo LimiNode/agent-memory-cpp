@@ -534,8 +534,10 @@ static bool same(const Stamp& now, const Stamp& approved) {
 
 std::optional<Unit> Population::member(const Stamp& approved, const ScopeId& scope,
         KnowledgeUnitId id, const Tx& tx, mdbxc::ReadBudget& budget) const {
+    require(!id.empty() && approved.origin == table_prefix && approved.scope == scope_id(scope),
+            "misdirected scope approval");
     const auto now = current(scope, approved.incarnation, tx, budget);
-    require(!id.empty() && same(now, approved), "stale scope approval");
+    require(same(now, approved), "stale scope approval");
     const auto base = domain(now.incarnation, now.scope);
     auto payload = effective(proof, tx, base, id.value(), budget);
     const auto hash = payload_hash(base, id.value(), payload);
@@ -556,7 +558,7 @@ std::string Population::open_original(Stamp approved, ScopeId scope,
         KnowledgeUnitId id, Seq revision, MdbxAuthoritativeArticleHydrationOptions source,
         const std::function<bool(const ScopeId&, KnowledgeUnitId, Seq)>& allowed,
         mdbxc::ReadBudget& budget) const {
-    require(approved.origin == table_prefix && source.context &&
+    require(approved.origin == table_prefix && approved.scope == scope_id(scope) && source.context &&
             source.context->connection() == connection &&
             source.table_prefix == *table_prefix && revision && !id.empty() &&
             source.expected_manifest_schema_version == 1 &&

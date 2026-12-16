@@ -113,8 +113,9 @@ rows and the fence is outside this integrity boundary.
   counters and root formerly accepted each other's stamp. A retained,
   immutable prefix object now binds the identity of this opening (not
   merely the prefix text); it holds neither the database nor a reader.
-  Obtain a new stamp on reopen. A foreign stamp must not reach the
-  exact opener's grant callback, even on the same connection. This
+  Obtain a new stamp on reopen. A foreign stamp or a different requested
+  scope must reach neither a membership probe nor the exact opener's
+  grant callback, even on the same connection. This
   detects accidental crossing, not intentional forgery by the host;
   the external restore barrier is still mandatory.
   Separate `open_original` takes an operation-stable host grant for
@@ -670,6 +671,19 @@ index and descriptors. Do not mix the builds. The checker simulates
 both orders independently; their **reported** batch count and largest
 batch must coincide at these four fixture sizes. Individual transaction
 boundaries need not coincide.
+
+### Reject a misdirected stamp before work
+
+On the same opened database, request beta using an approval for alpha.
+Before the fix the exact opener reached the host callback. With only
+that guard fixed, the direct membership API still spent descriptor
+probes for a different opening or scope. The source test failed in
+turn with `wrong scope reached policy or discovery` and `misdirected
+stamp charged a read`. Require zero callback invocations and zero
+probes for these refusals, then reuse the same guard and budget for
+an authorized positive check. No bypass of current-root comparison for
+the matching pair. This guard does not validate freshness of matching
+stamps without reading the descriptors.
 
 ### Two-scope results, SYSTEM 0.14.2
 

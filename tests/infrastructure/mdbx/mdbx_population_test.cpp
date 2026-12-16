@@ -389,6 +389,13 @@ void selective_open() {
         mdbxc::ReadBudget budget({});
         refuse([&] { (void)reopened.open_original(approved, a, id, revision, source, access, budget); });
         require(!grants && !budget.usage().probes, "foreign approval reached policy or discovery");
+        refuse([&] { (void)pop.open_original(approved, b, id, revision, source, access, budget); });
+        require(!grants && !budget.usage().probes, "wrong scope reached policy or discovery");
+        auto tx = context->connection()->transaction(Mode::READ_ONLY);
+        refuse([&] { (void)reopened.member(approved, a, id, tx, budget); });
+        refuse([&] { (void)pop.member(approved, b, id, tx, budget); });
+        require(!budget.usage().probes, "misdirected stamp charged a read");
+        require(pop.member(approved, a, id, tx, budget).has_value(), "valid stamp was consumed");
     }
     require(load() == body && grants == 2, "wrong selective source");
     deny = true;
