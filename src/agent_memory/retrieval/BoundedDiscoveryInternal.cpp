@@ -246,8 +246,10 @@ bool same_revision(const ProjectionVersionRef& a, const ProjectionVersionRef& b)
 }
 
 bool dense_control(const Arm& arm) {
-    return arm.route == Route::Flat && !arm.prefilter &&
-           (arm.final_scorer == Scorer::Dot || arm.final_scorer == Scorer::Cosine);
+    if(arm.route != Route::Flat || arm.prefilter || !arm.input_space) return false;
+    const auto metric = arm.input_space->model.similarity_metric;
+    return (arm.final_scorer == Scorer::Dot && metric == SimilarityMetric::DotProduct) ||
+           (arm.final_scorer == Scorer::Cosine && metric == SimilarityMetric::Cosine);
 }
 
 // Each lexical arm sees exactly the admitted Original bodies. The
@@ -674,12 +676,9 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             std::map<ChunkId, Unit> identity;
             for(auto id : ids) identity.emplace(ChunkId(std::to_string(id)), id);
             const auto& space = *arm.input_space;
-            const auto metric = arm.final_scorer == Scorer::Dot ?
-                SimilarityMetric::DotProduct : SimilarityMetric::Cosine;
-            if(space.model.similarity_metric != metric) return Failure::UnsupportedProfile;
             const auto layer = *arm.final_layer;
             const auto& bindings = window.bindings.at(layer).rows;
-            ExactVectorIndex index({space.model.dimension, metric, false});
+            ExactVectorIndex index({space.model.dimension, space.model.similarity_metric, false});
             const auto embedding = std::find_if(request.external_embeddings.begin(), request.external_embeddings.end(),
                 [&](const QualifiedEmbedding& e) {
                     return e.branch == arm.branch && e.source_text == branch.text && same_space(e.space, space);

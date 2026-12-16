@@ -540,6 +540,20 @@ int run_controls() {
         request.query.limit = 1;
     }
     {
+        // Check the reverse mismatch in a first-stage arm, before
+        // inspecting even the first missing grant.
+        auto wrong = slice;
+        wrong.arms[1].final_scorer = Scorer::Cosine;
+        const auto live = resolve(wrong);
+        auto unavailable = population;
+        unavailable.grants.clear();
+        SelectionEvidence once(live);
+        OperationBudget limit{{}, 0};
+        const auto attempt = discover(request, live, once, unavailable, limit);
+        const auto* error = std::get_if<Failure>(&attempt);
+        if(!error || *error != Failure::UnsupportedProfile) return 166;
+    }
+    {
         // A self-consistent envelope and a matching grant do not turn
         // the unassigned generation into a revision of a real resource.
         auto unresolved = population;
@@ -837,6 +851,19 @@ int run_controls() {
     // authorize a different scoring operation or an extra source.
     auto incompatible = narrowed;
     incompatible.arms.back().final_scorer = Scorer::Dot;
+    for(const std::size_t allowance : {0U, 65536U}) {
+        const auto live = resolve(incompatible);
+        SelectionEvidence once(live);
+        OperationBudget untouched{{}, allowance};
+        untouched.remaining.fill(allowance);
+        const auto before = untouched.remaining;
+        const auto result = discover(request, live, once, population, untouched);
+        const auto* error = std::get_if<Failure>(&result);
+        if(!error || *error != Failure::UnsupportedProfile) return 163;
+        if(untouched.remaining != before || untouched.peak) return 164;
+        if(std::get<Failure>(discover(request, live, once, population, untouched)) !=
+           Failure::AuthorityUnavailable) return 165;
+    }
     const auto refuses = [&](const ConfiguredProfile& p, Failure expected) {
         const auto live = resolve(p);
         SelectionEvidence one(live);

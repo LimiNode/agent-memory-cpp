@@ -791,6 +791,21 @@ Also reject dimension zero, unknown metric, a missing model digest,
 a non-existent branch and a mismatched text. These are input checks,
 not allocator limits or support for every metric in every scorer.
 
+For a positive limit, check **every** executable FP32 arm against its
+space before inspecting member grants or charging any work. A Dot
+reranker in a Cosine space must refuse as an unsupported profile even
+when earlier lexical arms would find nothing or lack budget. Consume
+the one-shot selection on refusal. This is an execution rule, not a
+restriction on the wider shape-only routing study.
+
+The old late check consumed work with a full allowance (control 164)
+and reported a budget failure with zero allowance (163). Both cases
+now reject before charging, and the same selection cannot be reused
+(165). A Cosine first-stage arm in a Dot space is refused even with
+missing grants (166). MinGW and MSVC Release: 7/7 research, 6/6
+ordinary and 1/1 standalone checks each, 159 identical installed
+headers across all four root builds.
+
 ### Admitted flat formulas (2026-12-16, private experiment)
 
 Use the existing in-memory flat posting and statistics store for Classic,
