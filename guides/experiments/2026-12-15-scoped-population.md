@@ -368,6 +368,89 @@ from `pin` admitted an invalid operation: retained prior roots must
 not be accepted under the new fence. Both controls failed the test
 (exit 1) on both copy types. No changes to the store or provider.
 
+### 2026-12-16: owner regression and grant boundaries
+
+SYSTEM 0.14.4, same experimental containers tree. Build the standalone
+population variant. Run these CTest names with prefix
+`agent_memory_mdbx_` and suffix `_test`, one at a time:
+
+```text
+resource_manifest_storage
+resource_importer
+knowledge_unit_store
+knowledge_unit_typed_store
+article_to_citation_vertical
+raw_markdown_product_ingestion
+projection_store
+conversation_episode_memory
+derived_publication_store
+derived_publication_admission
+resource_frontier_fencing
+resource_frontier_snapshot
+projection_aware_lexical_retriever
+snapshot_revision_bound_retriever
+artifact_catalog
+artifact_catalog_process
+verified_artifact_hydration
+authoritative_article_hydration
+shared_unit_projections_conformance
+unit_projections_coownership
+```
+
+On `7bec5569` while a scale writer shared the HDD, MinGW passed
+18/20 (495.88 s), MSVC 19/20 (539.82 s). Importer timed out at
+120.15 s on both; the MinGW derived publication store returned 124
+(17.87 s; internal writer wait). Retrying the latter alone passed
+(14.22 s). Importer timed out again under load. Between scale runs
+the same importer binaries passed unchanged (MinGW 5.09 s, MSVC
+5.12 s). No timeout or durability setting changed. This does not
+isolate the cause or establish a latency target.
+
+After the generation-zero admission fix `7b43c206`, rebuild and repeat
+between scale runs. MinGW **20/20** (32.59 s), MSVC **20/20** (31.13 s).
+Importer 5.43/5.38 s, derived publication store 0.94/0.94 s. These
+are regression checks, not grants to score episodes or mixed sources.
+Also repeat the nine-test combined qualification with #844 `1256e384`,
+tree `08313f1a492406f22d347a28d5eed5e867a8d6fe`: **9/9** per
+compiler (61.31/61.26 s), both packed consumers passed.
+
+### 2026-12-16: optional hybrid discovery with selective opening
+
+Use #843 `b046c4e1` and #844 `1256e384` (tree
+`39d00e0c8fca88ac5c2640fa97b42e15f916b396`). Add
+[#772](https://github.com/LimiNode/agent-memory-cpp/pull/772)
+`d27a4b13707bfea4c8ac03e8c28e57cdd0282ece`; expected joint tree
+`8445f5593d894ed57edcf530b0055d36b5edc413`. In the joint build
+above also build and run `agent_memory_bounded_discovery_test`.
+Compile the [same consumer](../../tools/compact-cascade-qualification/covered_rows.cpp)
+against that archive, adding `-DAGENT_MEMORY_TEST_BOUNDED_DISCOVERY=1`
+(MSVC: `/DAGENT_MEMORY_TEST_BOUNDED_DISCOVERY=1`). Use fresh work
+directories. Both C++17 Release compilers passed the discovery test
+and printed **both** success lines. The consumer without this define
+also passed against the preceding two-component libraries.
+
+This separate FP32 control uses the three **same** E5 document rows
+and a self query (first body and first stored vector). It is not a
+model replay or a comparison of PQ and FP32 ranking. Check all owners
+in one read transaction under the approved scope. Retain the full
+independent FP32 manifest even when a denied vector is withheld. Execute
+BM25 and Cosine with equal-weight RRF60 via the private library.
+K=1 must still leave all three discovery IDs (six scored rows), or
+two (four rows) when denying the leader. The first is a self match;
+the third wins Cosine after denial. Only an admitted ID can be
+opened. Compare the returned bytes with the original input.
+
+Charge one logical CAS opening and the selected excerpt **before**
+calling the opener. Without denial the two rank lists and fused IDs
+consume 120 bytes, plus 123 source bytes. Zero opens or 242 bytes
+must refuse before the first exact grant callback, without partial
+charge. One open and 243 bytes pass. Revoke at the second callback
+and require refusal. Change an unselected member and catch up;
+the old approval must still fail. The caller budgets logical outputs
+and open attempts, not the physical IO of the hydrator, which has
+separate verified/range limits. This does not change strict CAS-before-K,
+qualify a joint writer, or establish millisecond performance at scale.
+
 ### 2026-12-16: two-scope scale receipt protocol
 
 Separate **durable WRITEMAP** lab mode. With the population option
@@ -391,8 +474,8 @@ is identical; the library and preparatory tests are not. Only the
 later cut has opening identity and rejects dependent single-source
 opens. The first three sizes of the earlier run were visible before
 writing this [independent checker](../../tools/compact-cascade-qualification/verify_population_scale.py).
-The million-row figures **below are predictions** from geometry, not
-timing estimates or evidence that either run completed.
+The predicted counts below were fixed from geometry before the
+million-row results. Only the separate receipts report measured runs.
 
 ```text
 python -B tools/compact-cascade-qualification/verify_population_scale.py --self-test OUTPUT
@@ -419,3 +502,27 @@ is required but not timed. No discarded warmups, no cache control.
 Use sorted observation at zero-based index `floor((samples-1)*p/100)`,
 not nearest-rank p99. One run per cut, with different contention;
 do not infer a provider speedup or a service-level guarantee.
+
+### Two-scope results, SYSTEM 0.14.2
+
+[Full receipt](scoped-population-0.14.2.receipt.csv), LF SHA-256
+`d188c1fadc7d1f483faf92bf457d449d85f586e063f33341a8d4927478d3767f`.
+Exit 0. Checker and 66 rejection controls passed. Scope and member are
+in µs; write and catch-up in ms. Each triple is p50/p95/p99.
+
+| N | Create s | Audit s | File MiB before / after | Scope | Member | Write | Catch-up |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1000 | 16.9948 | 10.6751 | 16 / 16 | 41.4/284.7/6215.9 | 274.3/6312.1/12080.6 | 927.274/2736.18/2859.5 | 896.844/2728.95/2993.72 |
+| 10000 | 112.229 | 19.1797 | 16 / 32 | 34.3/49.9/69.9 | 242.4/322.1/409.9 | 542.21/747.73/888.744 | 564.648/721.155/772.223 |
+| 100000 | 832.823 | 149.366 | 80 / 192 | 19.4/40.8/48.6 | 146/253.1/276 | 8.4232/108.726/284.069 | 8.564/74.043/120.134 |
+| 1000000 | 19020.7 | 737.808 | 784 / 1808 | 16.1/28.2/31.5 | 128.6/176.5/187.2 | 5.7627/34.8944/44.0263 | 5.059/53.3966/62.1922 |
+
+All 1,028 fresh descriptor checks used **3 probes, 234 bytes**.
+At 1M the physical counts, staged batches and largest batch matched the
+predictions. The file grew by 1,024 MiB (2.31× final vs primary), not
+a measure of live page utilization. 64 edits per size advanced alpha
+to 64 and left beta at zero after compaction. Read cost here is the
+descriptor plus a separate positive membership check, **not** ranking,
+grant resolution or CAS. High write tails at small N are retained.
+This executable predates the opening-identity and single-source
+admission corrections. A separate 0.14.4 run is pending.
