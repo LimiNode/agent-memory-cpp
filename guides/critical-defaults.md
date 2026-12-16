@@ -16,6 +16,10 @@ Mandatory rules for AI coding agents working in `agent-memory-cpp`.
   `external/`; do not hide them as nested dependency checkouts.
 - Keep embedding contracts backend-independent. Add concrete embedding backends
   as optional adapters, not as forks of chat/generation wrappers.
+- Use `mdbx-containers` for generic production MDBX mechanics. A missing
+  capability is an upstream gap, not a new local C API path. Independent native
+  controls belong under tests or benchmark tools. Follow the
+  [temporary debt and release gates](audits/mdbx-substrate/README.md).
 - Separate storage, embedding, indexing, retrieval, memory strategies, ingestion,
   and context assembly. Do not collapse behavior into a single facade.
 - Keep derived records traceable to their source resource when adding ingestion,
