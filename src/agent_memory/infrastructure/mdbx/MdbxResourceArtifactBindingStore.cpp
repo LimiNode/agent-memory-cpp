@@ -3,6 +3,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxArtifactMetadataReadInternal.hpp"
+
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <cctype>
@@ -198,6 +200,34 @@ MdbxResourceArtifactBindingStore::find_in_transaction(
     const auto value = m_impl->table.find(key_for(revision), transaction);
     if(!value) return std::nullopt;
     return decode(revision, *value);
+}
+
+mdbx_detail::ArtifactMetadataReadResult<ResourceArtifactBinding>
+mdbx_detail::TypedArtifactJoinReadAccess::find(
+    const MdbxResourceArtifactBindingStore& store,
+    const ResourceRevisionRef& revision,
+    const mdbxc::Transaction& transaction,
+    ArtifactMetadataReadLimits limits
+) {
+    const auto& impl = *store.m_impl;
+    ArtifactMetadataReadResult<ResourceArtifactBinding> result;
+    ArtifactMetadataReader reader(*impl.context, transaction, limits, result.charge);
+    if(revision.resource_id.value().size() > limits.max_total_bytes) {
+        result.status = ArtifactMetadataReadStatus::BudgetExceeded;
+        return result;
+    }
+    const auto key = key_for(revision);
+    try {
+        const auto value = reader.find(impl.table.dbi_name(), key);
+        if(value) result.record = decode(revision, *value);
+        result.status = result.record ? ArtifactMetadataReadStatus::Found
+                                      : ArtifactMetadataReadStatus::Missing;
+    } catch(const ArtifactMetadataReadFailure& error) {
+        result.status = error.status;
+    } catch(const MdbxPersistedMetadataError&) {
+        result.status = ArtifactMetadataReadStatus::Malformed;
+    }
+    return result;
 }
 
 } // namespace agent_memory
