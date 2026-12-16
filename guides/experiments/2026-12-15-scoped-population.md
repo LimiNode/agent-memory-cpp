@@ -741,6 +741,45 @@ The scale runs include the core checks before their CSV header. Keep
 window diagnostics on stderr: stdout in core mode must contain only
 `population proofs: PASS`, and the scale checker must reject a preamble.
 
+### Pinned membership window results (2026-12-16)
+
+The point loop failed the window bound with `repeated path reads`.
+The shared walk checks the stamp and descriptors once, decodes a
+payload once, and retains only one path for this call: at most 16
+groups of 512 child bytes, plus IDs and string overhead. A hit must
+still authenticate the incoming digest against that particular slot.
+Each positive slot still requires a byte-for-byte primary match.
+There is no cross-query cache. Only ascending, nonzero, distinct IDs
+are accepted. The cap bounds membership work, not the population or
+the caller's total query budget.
+
+| 256 consecutive base members | KV probes | Logical key/value bytes |
+| --- | ---: | ---: |
+| 256 independent `member` calls | 5,632 | 2,559,244 |
+| one `members` call | 804 | 216,168 |
+
+These are synthetic payloads, not the imported document lengths below.
+The counters exclude the separate environment inspection at each
+`current`, decoding, grant evaluation, physical IO and CAS. They do
+not predict the saving for sparse IDs. 803 probes or one byte short
+refused the batch. Invalid windows and a mismatched scope spent zero
+probes. Reading just the first two IDs again cost 25 probes, not a
+reuse of the preceding call. Base, replacement, tombstone, compaction,
+pinned-old versus fresh and sparse reopened point comparisons passed.
+
+On both MinGW and MSVC, the standalone Release runs passed 7/7
+(core, pressure, source, reopen, backup, primary store, frontier;
+184.49 and 219.94 s respectively). The five rollback checks and the
+premature-commit negative control still distinguished a changed store.
+Two additional test-only injections on the **second** member, next to a
+verified sibling, gave `member proof mismatch` and `source changed`
+respectively. Clean retries passed. Extended core reruns on both
+compilers also confirmed the untracked beta case: alpha remained
+readable after all three changes, while beta could neither read nor
+advance. Adding the first diagnostic to stdout broke the exact-output
+control; moving it to stderr restored the single expected core line.
+No scale receipt includes the window diagnostics.
+
 ### Wider joined control
 
 Exercise the same single-source experiment at the 256-row internal
@@ -816,6 +855,51 @@ under revocation the second grant check failed. The CAS lookup is
 for one winner, not a byte charge for the population audit, index,
 scratch or intermediate storage. After the unrelated primary edit
 even a matching winner cannot rescue the obsolete approval.
+
+### Joined window differential (2026-12-16)
+
+Repeat the two invocations with the frozen inputs above on SYSTEM
+0.14.4. Local compositions in the order #843, #844, #819, #772:
+
+* Point: `2c75920a`, `9d9f7639`, `e7ef8d1b`, `196d152a`,
+  tree `a4b406bf4b71fb4f73b561b34231454db320be8b`.
+* Window: replace just the first cut with `f5ca2fb7`,
+  tree `a5ede269e06128733f5205b3f8247ce58c8a1d7c`.
+* Window after #831: `d0de67a7`, `af5d5d03`, `8e5fe6e4`, `b7e2b3dd`,
+  tree `adcc5f32ba3be24965d41ca360e3cddc630c1902`.
+
+| Consumer | MinGW Release SHA-256 | MSVC Release SHA-256 |
+| --- | --- | --- |
+| Point | `ea19ff2734c459050105f13686fd6a4d484735792aa7e87895dbdadbcedb60da` | `963948201bae8ed6b9c85b8b0b2881ff5e5372b83259a6c6d698c5acd8884a56` |
+| Window | `fd9c68e15c15b2081b92163c5d7b25798d2b9fd8c21a7ea4500bbc60a109490a` | `7953563c993ba764de445168789738cc5c0169348800add56fb575897cf5a5db` |
+| Window after #831 | `15772247fd1d0c630d1b4db5ce9cda17fcd5fb40939594549938ae341fe363af` | `c017dc181b02c380ce3e0996f5590295249e4ce63e08c13bf68f7d6b4766f541` |
+
+All six executables reproduced the four rows above, including the
+different fallback winners in the small case. Both swapped invocation
+shapes failed before workspace creation. The window builds require
+exactly 28 and 804 membership probes for the three- and 256-document
+hybrid checks respectively, even when 54 is denied. These checks cover
+all manifest members. Packed scoring still uses the allowed subset.
+They do not make directory maintenance and canonical mutation a single
+writer. No permanent cache or CAS access for every verified member.
+
+Each cut passed the eight focused discovery / scorer tests and five
+population, opener, directory and child-reopen checks on both compilers.
+For the last cut, 159 installed headers matched the ordinary post-#831
+control byte-for-byte, with no private headers. DBI manifest, its
+negative controls and the extension budget passed. Production inventory
+unchanged (322 native tokens); strict release still refuses.
+
+On that cut MinGW also passed 7/7 owner and allocation controls. With
+MSVC, 5/6 passed in the first group. The durable correction allocation
+test timed out twice at 120 s on the shared HDD. A direct run exited 0
+(59 allocation and six rollback cases); running just that CTest again
+passed in 106.01 s with no timeout or binary change. The seventh control
+is separate: #831's standalone ownership target on SYSTEM MSVC does not
+inherit the C++17 overload flag. Adding only [#846](https://github.com/LimiNode/agent-memory-cpp/pull/846)
+at `4ed52d8c` (tree `9cad1b089be69075eea66ff6c3fce1a22822660b`)
+gave 1/1 on MSVC. No pin change. These are selected tests, not the
+full suite or a latency qualification.
 
 ### Two-scope results, SYSTEM 0.14.2
 
