@@ -2640,6 +2640,7 @@ install(TARGETS agent_memory
 install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
+        PATTERN "Bm25VariantsInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE

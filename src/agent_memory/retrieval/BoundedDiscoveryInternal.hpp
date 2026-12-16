@@ -115,6 +115,7 @@ struct Arm {
     BlobDigest parameters = {}; // scorer-specific identity, not a row codec
     std::optional<RoutingScores> routing = {};
     std::optional<Bm25Options> bm25 = {};
+    std::optional<double> delta = {}; // Required for Plus or L only.
 };
 struct IndexBuild {
     std::vector<EncodedLayer> layers;

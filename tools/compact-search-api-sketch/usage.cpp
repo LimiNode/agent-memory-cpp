@@ -3,11 +3,14 @@
 #include <agent_memory/domain/ByteView.hpp>
 #include <agent_memory/domain/ExternalObjectRef.hpp>
 #include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/lexical/ExactLexicalIndex.hpp>
+#include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <agent_memory/storage/IDerivedPublicationStore.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <type_traits>
 
 // Review-only consumer. The result sketches below are not installed.
@@ -77,7 +80,10 @@ int run_controls() {
         const auto fusion = arms.size() > 1 ? Fusion::Rrf60 : Fusion::None;
         for(auto& arm : arms) {
             arm.parameters = fixture_digest(static_cast<std::uint8_t>(100 + int(arm.final_scorer)));
-            if(arm.final_scorer == Scorer::Bm25) arm.bm25 = am::Bm25Options{};
+            if(arm.final_scorer == Scorer::Bm25 || arm.final_scorer == Scorer::Bm25Plus ||
+               arm.final_scorer == Scorer::Bm25L) arm.bm25 = am::Bm25Options{};
+            if(arm.final_scorer == Scorer::Bm25Plus || arm.final_scorer == Scorer::Bm25L)
+                arm.delta = 0.5;
             if(arm.route == Route::ModernR4)
                 arm.routing = RoutingScores{fixture_digest(46), fixture_digest(47),
                     Coarse::ThqInterval, Fine::SharedInt8Dot, fixture_digest(48)};
@@ -870,7 +876,155 @@ int run_controls() {
        subset.ranks.size() != 1 || subset.ranks[0].size() != 2 ||
        std::abs(subset.ranks[0][0].score - 2 * std::log(2.0)) > 2e-6 ||
        std::abs(subset.ranks[0][1].score - std::log(2.0)) > 2e-6) return 109;
-    std::cout << "C++17 profile controls + BM25 / Dot RRF -> constrained Cosine, 2 spaces, 8 scored rows\n";
+    for(auto scorer : {Scorer::Bm25Plus, Scorer::Bm25L}) {
+        auto variant = full;
+        auto& arm = variant.profile.arms.front();
+        arm.final_scorer = scorer;
+        arm.parameters = d(170);
+        arm.bm25.reset();
+        if(valid_layer_map(variant.profile)) return 126;
+        arm.bm25 = am::Bm25Options{1.2F, 0.75F};
+        if(valid_layer_map(variant.profile)) return 127;
+        arm.delta = 0.5;
+        if(!valid_layer_map(variant.profile)) return 128;
+        SelectionEvidence once(variant, members);
+        OperationBudget allowance{{}, 65536};
+        allowance.remaining.fill(65536);
+        const auto attempt = discover(request, variant, once, population, allowance);
+        const auto* hits = std::get_if<Discovery>(&attempt);
+        if(!hits || hits->order != Order{2, 3} || hits->coverage != Coverage::Exhaustive) return 129;
+        const double k = arm.bm25->k1;
+        const auto expected = std::log(2.) * (scorer == Scorer::Bm25Plus ? 1.5 : 1.5*(k+1)/(k+1.5));
+        if(std::abs(hits->ranks.at(0).at(0).score - 2*expected) > 2e-6 ||
+           std::abs(hits->ranks.at(0).at(1).score - expected) > 2e-6) return 130;
+        for(double bad_delta : {-1., std::numeric_limits<double>::quiet_NaN(),
+                                std::numeric_limits<double>::infinity()}) {
+            arm.delta = bad_delta;
+            if(valid_layer_map(variant.profile)) return 131;
+        }
+        arm.delta = 0.;
+        SelectionEvidence unshifted(variant, members);
+        arm.delta = 1.;
+        if(check_shape(variant.profile, request, variant, unshifted) != Failure::InconsistentSnapshot)
+            return 132;
+    }
+    // All three arms share one publication. A missed term consumes
+    // budget but never earns a delta. L switches the top two at delta=2.
+    population = complete;
+    request.query.text = request.plan.branches.front().text = "alpha absent alpha beta";
+    request.plan.total_candidates = request.plan.branches.front().candidates = 9;
+    auto family = postings;
+    for(const auto scorer : {Scorer::Bm25Plus, Scorer::Bm25L}) {
+        auto shifted = postings.arms[0];
+        shifted.final_scorer = scorer;
+        shifted.parameters = d(scorer == Scorer::Bm25L ? 181 : 182);
+        shifted.delta = 2.;
+        family.arms.push_back(shifted);
+    }
+    family.fusion = Fusion::Rrf60;
+    const auto flat_attempt = [&](const ConfiguredProfile& config, std::size_t visits) {
+        const auto live = resolve(config);
+        SelectionEvidence once(live, members);
+        OperationBudget allowance{{}, 65536};
+        allowance.remaining.fill(65536);
+        allowance.remaining[Postings] = visits;
+        auto result = discover(request, live, once, population, allowance);
+        return std::make_pair(std::move(result), allowance);
+    };
+    const auto shortfall = flat_attempt(family, 35);
+    if(std::get<Failure>(shortfall.first) != Failure::BudgetExceeded ||
+       shortfall.second.remaining[Postings] != 11 ||
+       shortfall.second.remaining[ScoredRows] != 65536-6) return 133;
+    const auto enough = flat_attempt(family, 36);
+    const auto& combined = std::get<Discovery>(enough.first);
+    if(enough.second.remaining[Postings] || enough.second.remaining[ScoredRows] != 65536-9 ||
+       combined.order != Order{1,3,2} || combined.coverage != Coverage::Exhaustive ||
+       combined.ranks.size() != 3) return 134;
+    const auto exact_classic = [&] {
+        am::ExactLexicalIndex exact;
+        am::StandardTokenizer tokenizer;
+        for(const auto& item : population.rows) {
+            const auto& doc = item.unit;
+            if(!population.grants.at(doc.id.value()).allowed) continue;
+            const auto& source = *doc.sources.front().resource_revision;
+            am::ResourceRevision revision;
+            revision.resource_id = source.resource_id;
+            revision.generation = source.generation;
+            revision.body_digest = source.body_digest;
+            exact.upsert({am::ChunkId(std::to_string(doc.id.value())), revision,
+                          tokenizer.tokenize(doc.primary_text).tokens, {}});
+        }
+        am::LexicalSearchQuery query{{}, population.rows.size(), {}, postings.arms[0].bm25};
+        for(const auto& term : tokenizer.tokenize(request.query.text).tokens)
+            query.terms.push_back(term.text);
+        return exact.search(query);
+    };
+    const auto oracle = exact_classic();
+    if(oracle.size() != 3) return 135;
+    for(std::size_t p = 0; p < 3; ++p) {
+        const auto& ranks = combined.ranks[p];
+        const Order expected = p == 2 ? Order{3,1,2} : Order{1,3,2};
+        if(ranks.size() != expected.size()) return 136;
+        for(std::size_t j = 0; j < ranks.size(); ++j) {
+            const auto& hit = ranks[j];
+            if(hit.id != expected[j] || hit.rank != j+1) return 137;
+            if(!p && (oracle[j].chunk_id.value() != std::to_string(hit.id) ||
+                      oracle[j].score != hit.score)) return 138;
+            const double weight = std::log(4. / (hit.id == 3 ? 1.5 : 2.5));
+            const double tf = hit.id == 1 ? 3 : 1;
+            const double shifted_tf = tf / (.25 + .75 * tf * 3 / 5) + (p == 2 ? 2 : 0);
+            const double value = 2.2 * shifted_tf / (1.2 + shifted_tf) + (p == 1 ? 2 : 0);
+            if(std::abs(hit.score - (hit.id == 3 ? 1 : 2) * weight * value) > 2e-6) return 139;
+        }
+    }
+    auto bad_shift = family;
+    bad_shift.arms.front().delta = 0.;
+    if(valid_layer_map(bad_shift)) return 140;
+    bad_shift = family;
+    bad_shift.arms[1].delta = std::numeric_limits<double>::max();
+    if(std::get<Failure>(flat_attempt(bad_shift, 36).first) != Failure::UnsupportedInput) return 141;
+    auto fields = bm25;
+    fields.final_scorer = Scorer::Bm25F;
+    fields.field_schema = d(99);
+    fields.candidates = 3;
+    if(std::get<Failure>(flat_attempt(profile({fields}, {}), 36).first) != Failure::UnsupportedProfile)
+        return 142;
+    const auto empty_lists = [&](std::size_t visits) {
+        const auto result = flat_attempt(family, visits);
+        const auto& lists = std::get<Discovery>(result.first);
+        return lists.order.empty() && lists.coverage == Coverage::Exhaustive &&
+            lists.ranks.size() == 3 && !result.second.remaining[Postings] &&
+            std::all_of(lists.ranks.begin(), lists.ranks.end(), [](const auto& arm) { return arm.empty(); });
+    };
+    for(auto& item : population.grants) item.second.allowed = false;
+    if(!empty_lists(0)) return 143;
+    population = complete;
+    request.query.text = request.plan.branches.front().text = "absent";
+    if(!empty_lists(9)) return 144;
+    request.query.text = request.plan.branches.front().text =
+        "alpha beta alpha beta alpha beta alpha beta alpha beta";
+    population.rows = {row(10, "alpha beta beta", 0, {}), row(2, "alpha beta beta", 0, {}),
+                       row(1, "alpha", 0, {})};
+    members.rows.clear();
+    population.grants.clear();
+    for(auto& item : population.rows) {
+        item.vectors.clear();
+        const auto& u = item.unit;
+        members.rows.emplace(u.id.value(), PostingBinding{item.projection.version, u.content_hash});
+        population.grants.emplace(u.id.value(), Grant{item.projection.version, u.content_hash, true});
+    }
+    const auto reference = exact_classic();
+    const auto replay = std::get<Discovery>(flat_attempt(family, 90).first);
+    if(reference.size() != 3 || replay.order != Order{2,10,1} ||
+       replay.ranks[0][0].score != reference[0].score) return 145;
+    for(const auto& list : replay.ranks)
+        if(list.size() != 3 || list[0].id != 2 || list[1].id != 10 ||
+           list[0].score != list[1].score) return 146;
+    for(auto& arm : family.arms) arm.candidates = 1;
+    const auto clipped = std::get<Discovery>(flat_attempt(family, 90).first);
+    if(clipped.coverage != Coverage::Approximate || clipped.order != Order{2}) return 147;
+    std::cout << "C++17 profile controls + BM25 / Dot RRF -> constrained Cosine, 2 spaces, 8 scored rows\n"
+              << "Classic / Plus / L: one admitted posting view, three arms, 36 logical probes\n";
     return 0;
 }
 

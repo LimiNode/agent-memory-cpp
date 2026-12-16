@@ -727,6 +727,53 @@ an absent fine-stage parameter identity or two models under the same
 index name. PR-IVF has no FF32 stage. These are binding checks, not
 execution of ANN by this sample.
 
+### Admitted flat formulas (2026-12-16, private experiment)
+
+Use the existing in-memory flat posting and statistics store for Classic,
+BM25+ (positive Lucene IDF) and BM25L on the admitted Original bodies
+only. Bind k1, b and the explicit nonnegative finite delta for Plus and
+L, in addition to the scorer identity. No fields inferred from text,
+no global-statistics permission, no new public API or persisted index.
+Keep the independent Classic exact index as an oracle. Reuse a single
+operation-local flat view across these arms. All arms must pay the same
+conservative row, term-probe and body allowances as before, even for
+misses, repeated terms and reuse. No new physical posting charge claim.
+
+Require actual execution at K=1 of all three over the same snapshot,
+including multiple arms on the same index, unequal lengths, denial,
+unknown and repeated terms, all-denied and no-match responses. Compare
+Classic with the exact implementation (same floats), Plus/L with
+independent formulas, and check the whole ordered positive lists before
+fusion. Refuse parameter substitution, invalid deltas, insufficient
+shared budgets, overflow and field-aware execution. No fallback to
+Classic if a requested scorer is unavailable.
+
+Within one arm compute one list of contributions per **distinct**
+present term. Replay those values in query order (not a weighted or
+grouped sum). For IDs 10 and 2 use identical bodies `alpha beta beta`;
+ID 1 supplies `alpha`. Five interleaved repetitions of `alpha beta`
+must retain all matches, the numeric ID tie break and the Classic
+reference score. Test also with a one-hit candidate allowance.
+
+The original validator accepted a Plus arm without the options (exit
+126); validation alone left the real call unsupported (129). Now all
+three execute. For `alpha absent alpha beta` with k1=1.2, b=.75 and
+delta 2 over the three admitted bodies above, the lists before fusion
+are 1,3,2 (Classic and Plus) and 3,1,2 (L). A budget of 36 logical
+probes succeeds, 35 fails before the last arm. In disposable MinGW
+builds sorting the terms before accumulation failed the interleaved
+test (145); dropping repeats failed the earlier baseline (108).
+
+MinGW and MSVC Release: 7/7 research and 6/6 ordinary focused CTests
+each (the boundary set below plus the flat index and lexical value
+types), plus 1/1 standalone each. The 159 installed headers matched
+the preceding install byte for byte per build. Neither private header
+is installed. The discovery symbol appears only in the two research
+archives. The [variant arithmetic](../src/agent_memory/lexical/Bm25VariantsInternal.hpp)
+is shared with #833, **not** its ranking population, grants, or field
+layout. The per-arm contribution lists are scratch, not retained
+between calls and not counted as logical ID buffers. No latency claim.
+
 ### Episode and mixed-source boundary
 
 The window additionally pairs the Original projection with an active

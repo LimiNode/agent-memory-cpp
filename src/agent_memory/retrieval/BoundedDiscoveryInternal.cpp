@@ -2,7 +2,8 @@
 
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/index/ExactVectorIndex.hpp>
-#include <agent_memory/lexical/ExactLexicalIndex.hpp>
+#include <agent_memory/lexical/Bm25VariantsInternal.hpp>
+#include <agent_memory/lexical/FlatLexicalIndex.hpp>
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <agent_memory/retrieval/RevisionBoundRetrieval.hpp>
 
@@ -100,7 +101,7 @@ bool same_profile(const ConfiguredProfile& a, const ConfiguredProfile& b) {
         return x.branch == y.branch && x.index == y.index && x.route == y.route &&
                x.final_scorer == y.final_scorer && x.final_layer == y.final_layer &&
                same_digest(x.parameters, y.parameters) && x.candidates == y.candidates &&
-               bool(x.bm25) == bool(y.bm25) &&
+               x.delta == y.delta && bool(x.bm25) == bool(y.bm25) &&
                (!x.bm25 || (x.bm25->k1 == y.bm25->k1 && x.bm25->b == y.bm25->b)) &&
                bool(x.routing) == bool(y.routing) &&
                (!x.routing || (same_digest(x.routing->topology, y.routing->topology) &&
@@ -230,6 +231,76 @@ bool dense_control(const Arm& arm) {
            (arm.final_scorer == Scorer::Dot || arm.final_scorer == Scorer::Cosine);
 }
 
+// Each lexical arm sees exactly the admitted Original bodies. The
+// descriptor is local to this call, never a persisted statistics epoch.
+FlatLexicalIndex make_postings(const ResolvedRetrievalPlan& live,
+                              const std::map<Unit, const InputRow*>& allowed,
+                              StandardTokenizer& tokenizer) {
+    std::array<std::uint8_t, 16> epoch{};
+    for(unsigned i = 0; i < 8; ++i) {
+        epoch[i] = static_cast<std::uint8_t>(live.operation >> (i * 8));
+        epoch[i + 8] = static_cast<std::uint8_t>(live.frontier >> (i * 8));
+    }
+    FlatLexicalIndex index({{ScopeId(live.scope), ProjectionKind::Original, LexicalStatisticsEpoch(epoch)},
+                            "agent_memory.search_projection.original", 1,
+                            "standard-tokenizer-v1", "lowercase-ascii-v1", {1}});
+    for(const auto& item : allowed) {
+        const auto& row = *item.second;
+        const auto& source = *row.unit.sources.front().resource_revision;
+        FlatLexicalUnitInput input{row.unit.scope_id, row.unit.id, row.projection.kind,
+                                   source.resource_id, source.generation, row.unit.revision,
+                                   row.projection.version, {}};
+        for(auto& token : tokenizer.tokenize(row.projection.body).tokens)
+            input.normalized_tokens.push_back(std::move(token.text));
+        index.upsert(std::move(input));
+    }
+    return index;
+}
+
+std::map<Unit, float> score_postings(const FlatLexicalIndex& index, const Arm& arm,
+                                     const std::vector<std::string>& terms) {
+    const auto stats = index.collection_stats();
+    const auto& options = *arm.bm25;
+    using Contributions = std::vector<std::pair<Unit, float>>;
+    std::map<TokenId, Contributions> cache;
+    const auto compute = [&](TokenId token, Contributions& out) {
+        const auto term = index.find_token_stats(token);
+        const auto postings = index.postings(token);
+        if(!term || !is_consistent_flat_lexical_posting_count(term->document_frequency, postings.size()))
+            throw std::invalid_argument("inconsistent admitted postings");
+        const auto df = term->document_frequency;
+        const auto idf = arm.delta ? lexical_detail::matched_idf(stats.unit_count, df) : 0.;
+        out.reserve(postings.size());
+        for(const auto& posting : postings) {
+            const auto unit = index.find_unit_stats(posting.unit_id);
+            if(!unit) throw std::invalid_argument("missing admitted posting owner");
+            float value;
+            if(!arm.delta) {
+                value = bm25_term_score(posting.term_frequency, df, unit->token_count, stats.unit_count,
+                                        stats.total_token_count, options);
+            } else {
+                const double tf = lexical_detail::normalized_tf(posting.term_frequency, unit->token_count,
+                    stats.total_token_count, stats.unit_count, options.b);
+                value = lexical_detail::matched_contribution(tf, idf, options.k1,
+                    arm.final_scorer == Scorer::Bm25L ? *arm.delta : 0,
+                    arm.final_scorer == Scorer::Bm25Plus ? *arm.delta : 0);
+            }
+            if(value > 0) out.emplace_back(posting.unit_id.value(), value);
+        }
+    };
+    std::map<Unit, float> scores;
+    // Reuse contributions, not sums: preserve the query's FP32 addition
+    // order. A miss cannot become a positive hit via either delta.
+    for(const auto& term : terms) {
+        const auto token = index.find_token_id(term);
+        if(!token) continue;
+        const auto [it, fresh] = cache.try_emplace(*token);
+        if(fresh) compute(*token, it->second);
+        for(const auto& hit : it->second) scores[hit.first] += hit.second;
+    }
+    return scores;
+}
+
 template<class Scores>
 Order ranked(const Scores& scores) {
     Order ids;
@@ -294,9 +365,12 @@ bool valid_layer_map(const ConfiguredProfile& p) {
     }
     for(const auto& arm : p.arms) {
         const bool ann = arm.route == Route::PrIvf || arm.route == Route::ModernR4;
+        const bool shifted = arm.final_scorer == Scorer::Bm25Plus || arm.final_scorer == Scorer::Bm25L;
         if(arm.index.empty() || !arm.candidates || !present(arm.parameters) ||
            ann != bool(arm.routing) ||
-           (arm.final_scorer == Scorer::Bm25) != bool(arm.bm25) ||
+           (arm.final_scorer == Scorer::Bm25 || shifted) != bool(arm.bm25) ||
+           shifted != bool(arm.delta) ||
+           (arm.delta && (!std::isfinite(*arm.delta) || *arm.delta < 0)) ||
            (arm.bm25 && !is_valid(*arm.bm25))) return false;
         if(arm.routing) {
             const auto& r = *arm.routing;
@@ -431,7 +505,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
     // evidence of coverage or spend a candidate budget for a zero limit.
     if(!request.query.limit) return Discovery{{}, Coverage::Unknown, {}};
     for(const auto& arm : p.arms)
-        if(!dense_control(arm) && !(arm.route == Route::Postings && arm.final_scorer == Scorer::Bm25))
+        if(!dense_control(arm) && !(arm.route == Route::Postings && arm.bm25))
             return Failure::UnsupportedProfile;
     if(window.frontier != live.frontier || window.grants.size() > window.rows.size() ||
        !std::equal(live.indexes.begin(), live.indexes.end(), window.indexes.begin(), window.indexes.end(),
@@ -516,6 +590,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
     std::map<Unit, Numerator> fused;
     Discovery result{{}, Coverage::Exhaustive, {}};
     StandardTokenizer tokenizer;
+    std::optional<FlatLexicalIndex> postings;
     std::size_t retained = 0;
     for(const auto& arm : p.arms) {
         const bool lexical = arm.route == Route::Postings;
@@ -544,7 +619,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         WorkVector work{};
         work[ScoredRows] = ids.size();
         work[UniqueCandidates] = ids.size();
-        LexicalSearchQuery query{{}, ids.size(), {}, arm.bm25};
+        std::vector<std::string> terms;
         if(lexical) {
             if(branch.text.size() > 4096) return Failure::BudgetExceeded;
             work[DecodedBytes] = branch.text.size();
@@ -554,11 +629,11 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
                 work[DecodedBytes] += bytes;
             }
             if(work[DecodedBytes] > budget.remaining[DecodedBytes]) return Failure::BudgetExceeded;
-            for(const auto& token : tokenizer.tokenize(branch.text).tokens) query.terms.push_back(token.text);
-            if(query.terms.empty()) return Failure::UnsupportedInput;
-            // ExactLexicalIndex::score_record probes each query term in
-            // each admitted record, including repeats and absent terms.
-            work[Postings] = ids.size() * query.terms.size();
+            for(auto& token : tokenizer.tokenize(branch.text).tokens) terms.push_back(std::move(token.text));
+            if(terms.empty()) return Failure::UnsupportedInput;
+            // Same conservative charge as the exact reference, including
+            // repeats and absent terms, even if a prior arm built the view.
+            work[Postings] = ids.size() * terms.size();
         } else {
             work[ScoreCoordinates] = ids.size() * arm.input_space->model.dimension;
             // Read the selected FP32 rows for verification and for the
@@ -567,23 +642,13 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         }
         if(!budget.charge(work, 0, 0)) return Failure::BudgetExceeded;
         std::map<Unit, float> local;
-        std::map<ChunkId, Unit> identity;
-        for(auto id : ids) identity.emplace(ChunkId(std::to_string(id)), id);
         // Keep all arm scores until the numeric tie break, including at the boundary.
         if(lexical) {
-            ExactLexicalIndex index;
-            for(const auto& item : identity) {
-                const auto& row = allowed.at(item.second)->projection;
-                ResourceRevision revision;
-                revision.resource_id = ResourceId(item.first.value());
-                revision.generation = row.version.unit_revision_at_build;
-                revision.content_hash = revision.pipeline_config_hash = 1;
-                auto tokens = tokenizer.tokenize(row.body);
-                if(tokens.empty()) return Failure::UnsupportedInput;
-                index.upsert({item.first, revision, std::move(tokens.tokens), {}});
-            }
-            for(const auto& hit : index.search(query)) local.emplace(identity.at(hit.chunk_id), hit.score);
+            if(!postings) postings.emplace(make_postings(live, allowed, tokenizer));
+            local = score_postings(*postings, arm, terms);
         } else {
+            std::map<ChunkId, Unit> identity;
+            for(auto id : ids) identity.emplace(ChunkId(std::to_string(id)), id);
             const auto& space = *arm.input_space;
             const auto metric = arm.final_scorer == Scorer::Dot ?
                 SimilarityMetric::DotProduct : SimilarityMetric::Cosine;
