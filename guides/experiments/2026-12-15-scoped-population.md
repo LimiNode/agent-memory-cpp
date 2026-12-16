@@ -262,6 +262,8 @@ catch-up. Rebootstrapping the old codes also fails. This is direct
 scoring on three rows, **not** release of a selective-verification
 profile, proof of ANN completeness or end-to-end million-row search.
 
+Historical replay only (at #843 `49d62147`; for current HEAD see
+[library-linked replay](#library-linked-replay-current-instructions)).
 Build the joint library as above; use #827 at `e715b727` only for
 its independent encoder translation unit. INPUT is `model-and-rows.bin`
 from its `check-product-packed-artifacts.py`, SHA-256
@@ -422,7 +424,7 @@ Use #843 `b046c4e1` and #844 `1256e384` (tree
 `d27a4b13707bfea4c8ac03e8c28e57cdd0282ece`; expected joint tree
 `8445f5593d894ed57edcf530b0055d36b5edc413`. In the joint build
 above also build and run `agent_memory_bounded_discovery_test`.
-Compile the [same consumer](../../tools/compact-cascade-qualification/covered_rows.cpp)
+Compile the [historical consumer](https://github.com/LimiNode/agent-memory-cpp/blob/b046c4e1ed422a03a2329b206aa22f52257c7fab/tools/compact-cascade-qualification/covered_rows.cpp)
 against that archive, adding `-DAGENT_MEMORY_TEST_BOUNDED_DISCOVERY=1`
 (MSVC: `/DAGENT_MEMORY_TEST_BOUNDED_DISCOVERY=1`). Use fresh work
 directories. Both C++17 Release compilers passed the discovery test
@@ -450,6 +452,66 @@ the old approval must still fail. The caller budgets logical outputs
 and open attempts, not the physical IO of the hydrator, which has
 separate verified/range limits. This does not change strict CAS-before-K,
 qualify a joint writer, or establish millisecond performance at scale.
+
+### Library-linked replay (current instructions)
+
+The standalone encoder commands above describe **historical cuts**.
+After the CMake output directory changed, manually linking a stale
+archive from the build root again produced `incomplete hybrid window`
+on both compilers. Discard those hand-linked runs. At `559b4d55` the
+corrected manual runs on tree `54e5df25` passed using the actual
+`lib/` link inputs. The updated consumer links the build target,
+not an inferred archive path. No code from a Product preflight
+checkout or an alternative encoder goes into the executable.
+
+Compose in this order on the same base with ordinary local merges:
+
+| Add | Expected tree |
+| --- | --- |
+| #843 `88a27e14` and #844 `9d9f7639` | `4b1ccbc323e671ee4266d454466f6b80eb5d8038` |
+| [#819](https://github.com/LimiNode/agent-memory-cpp/pull/819) `e7ef8d1b` | `4e07e2f5903797bdada90d851010d15360a213ae` |
+| Optional #772 `20e9c576` | `7246963daf014a88551062cc83e40b41b046d665` |
+
+Use the same SYSTEM 0.14.4 provider, #348 + #350, both experimental
+switches and research tests. The external-data consumer is excluded
+from the default build. INPUT is the pinned 409,952-byte file above.
+SIDE is the [independently materialized stream](https://github.com/LimiNode/agent-memory-cpp/blob/9d9f7639aefe9e389dfaa470db1d4fec5253bfd5/guides/experiments/2026-12-15-managed-compact-directory.md#independent-replay-and-inputs)
+`side64.bin` (64,000,000 bytes). Check the full digest separately.
+The consumer checks the extent and **only the three rows it reads**:
+zero-based 54,137,138; SHA-256 of their concatenation
+`43879ba21cbcdda6e82a0eadf876c45ac6854ff656602c430d351e3edc324adf`.
+Use the output location from CMake and a fresh direct workspace.
+
+```text
+cmake --build BUILD --target agent_memory_covered_rows_replay
+BUILD/bin/agent_memory_covered_rows_replay INPUT SIDE FRESH_DIRECTORY
+```
+
+The score check does not use a second kernel call as its only
+oracle. Reconstruct the three vectors with
+[#829's matrix inverse](https://github.com/LimiNode/agent-memory-cpp/blob/661ff3c7f8ea5a4ec4120fbc2cfcaf998537f30f/tools/agent-memory-bench/r4_screen_verify_codecs.py):
+unpack the 2-bit THQ values in little-endian order, look up their
+centroids, add the inverse of `sign * 0.7978846` times the FP32
+scale, then add all eight PQ subvectors. Each computed norm rounds
+to exactly its stored FP32 norm. Divide by the stored norm, then dot
+with the first document normalized in binary64. Expected scores:
+`0.9926758328240051, 0.6870403388584156, 0.7345325519465886`,
+absolute tolerance 1e-12. First document wins, third wins after
+denying the first. Also compare stored and direct results exactly.
+
+Add 0.0001 to every returned score in a disposable #819 copy. The
+previous MinGW consumer passed both checks with that mutation. The
+new consumer rejects it on both compilers before creating the database.
+Likewise, substitute INPUT for SIDE or SIDE for INPUT. These four
+bad invocations create no directory. The opt-in hybrid additionally
+uses the installing index generation in the E5 binding. Neither
+fixture establishes source permission or million-row search quality
+for arbitrary compact data.
+
+MinGW and MSVC Release, separately: on `4e07e2f5` the packed CTest
+(1/1) and covered rows passed. On `7246963d` packed and discovery
+CTest (2/2) passed, as did covered rows and the bounded hybrid checks.
+The source is common to both builds. No all-components merge intended.
 
 ### 2026-12-16: partial compaction under replay lag
 
