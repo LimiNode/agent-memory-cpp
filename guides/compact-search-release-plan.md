@@ -568,6 +568,18 @@ seven-ID lists without reranking need 392. One byte less refuses
 the whole operation in both cases. This counter measures logical
 output only, independent of temporary ID peaks and allocator overhead.
 
+Statistics population is part of the scoring contract. A paired
+control uses bodies 1=`alpha alpha alpha`, 2=`alpha`, 3=`beta`,
+query `alpha alpha beta`, k1=1.2, b=.75. With all grants Classic
+returns 1,3,2. Deny 1 and this admitted-only index must return **2,3**
+(2 ln 2, ln 2), even at request K=1. Reusing the original N, DF
+and lengths would put **3** ahead of 2. That second behavior is
+intentional in #833 only with separate population and environment
+permission. There the same reversal between filtering and rebuilding
+also holds for Plus and L. Pin both population authority and the
+statistics epoch before composing the walkers. This fixture has no
+authority for a global-statistics mode.
+
 The second control runs two lexical branches with identical positive
 sets before Cosine. Neither is truncated, but neither visits ID 4 at
 the Cosine stage. The previous fixture incorrectly reported exhaustive

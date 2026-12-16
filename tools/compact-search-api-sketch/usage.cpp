@@ -741,6 +741,34 @@ int run_controls() {
     population.rows[1].unit.sources.push_back(population.rows[0].unit.sources.front());
     if(!am::is_valid_knowledge_unit_envelope(population.rows[1].unit)) return 66;
     if(!refuses(narrowed, Failure::UnsupportedProfile)) return 67;
+    // Same three documents as #833. This in-memory profile is granted-only:
+    // it has no authority for denied documents to influence N, DF or lengths.
+    request = {"id", {"alpha alpha beta", {}, 1, {}},
+               {{{"q", "alpha alpha beta", Derivation::Original, "", 3}}, 1, 3}, {}};
+    auto postings = profile({bm25}, {});
+    postings.arms[0].candidates = 3;
+    postings.arms[0].bm25 = am::Bm25Options{1.2F, 0.75F};
+    const auto full = resolve(postings);
+    population = {15, full.indexes,
+        {row(1, "alpha alpha alpha", 0, {}), row(2, "alpha", 0, {}), row(3, "beta", 0, {})}, {}, {}};
+    for(auto& item : population.rows) {
+        item.vectors.clear();
+        population.grants.emplace(item.unit.id.value(),
+            Grant{item.projection.version, item.unit.content_hash, true});
+    }
+    const auto rank_window = [&] {
+        SelectionEvidence once(full);
+        OperationBudget allowance{{}, 65536};
+        allowance.remaining.fill(65536);
+        return std::get<Discovery>(discover(request, full, once, population, allowance));
+    };
+    if(rank_window().order != Order{1, 3, 2}) return 108;
+    population.grants.at(1).allowed = false;
+    const auto subset = rank_window();
+    if(subset.order != Order{2, 3} || subset.coverage != Coverage::Exhaustive ||
+       subset.ranks.size() != 1 || subset.ranks[0].size() != 2 ||
+       std::abs(subset.ranks[0][0].score - 2 * std::log(2.0)) > 2e-6 ||
+       std::abs(subset.ranks[0][1].score - std::log(2.0)) > 2e-6) return 109;
     std::cout << "C++17 profile controls + BM25 / Dot RRF -> constrained Cosine, 2 spaces, 8 scored rows\n";
     return 0;
 }
