@@ -590,9 +590,45 @@ void pinned_overlay() {
 }
 
 void crash_case(const std::string& phase, const std::string& path) {
+    require(phase == "recover" || phase == "catchup" || phase == "read" ||
+            phase == "bootstrap" || phase == "canonical" || phase == "advanced" ||
+            phase == "fold" || phase == "backup" || phase == "restore" || phase == "rebuilt",
+            "unknown population process phase");
     auto ctx = MdbxStorageContext::open(path);
     MdbxKnowledgeUnitStore units(options(ctx));
     Population pop(ctx, "trial");
+    if(phase == "restore" || phase == "rebuilt") {
+        const auto first = units.find(KnowledgeUnitId{1});
+        require(first && first->primary_text == "qualified source 1" &&
+                !units.find(KnowledgeUnitId{2}), "backup did not preserve the earlier cut");
+        if(phase == "restore") {
+            // A rolled-back catalog can agree with its own rolled-back
+            // fence. A restore-aware host requires a fresh incarnation.
+            {
+                auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+                mdbxc::ReadBudget budget({});
+                refuse([&] { (void)pop.current(a, 2, tx, budget); });
+            }
+            refuse([&] { (void)pop.advance(a, 2, 1); });
+            bool sent = false;
+            const auto rebuild = [&](Seq incarnation) {
+                pop.bootstrap(incarnation, {a}, [&] {
+                    return std::exchange(sent, true) ? std::nullopt : first;
+                });
+            };
+            refuse([&] { rebuild(1); });
+            require(!sent, "reused incarnation reached the producer");
+            rebuild(2);
+        }
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        refuse([&] { (void)pop.current(a, 1, tx, budget); });
+        const auto now = pop.current(a, 2, tx, budget);
+        require(now.sequence == 0 && now.count == 1 &&
+                pop.member(now, a, first->id, tx, budget).value().primary_text == first->primary_text &&
+                !pop.member(now, a, KnowledgeUnitId{2}, tx, budget), "wrong restored population");
+        return;
+    }
     if(phase == "recover") {
         require(units.find(KnowledgeUnitId{1}).has_value(), "lost durable canonical owner");
         auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
@@ -624,9 +660,17 @@ void crash_case(const std::string& phase, const std::string& path) {
         if(std::exchange(sent, true)) return std::nullopt;
         return unit;
     });
+    if(phase == "backup") {
+        mdbxc::BackupOptions backup;
+        backup.mode = mdbxc::BackupMode::Normal;
+        ctx->connection()->backup_to(path + ".normal", backup);
+        backup.mode = mdbxc::BackupMode::Compact;
+        ctx->connection()->backup_to(path + ".compact", backup);
+    }
     require(units.create_or_get_unit(request(a, 2)).id == KnowledgeUnitId{2}, "canonical append");
     if(phase == "canonical") std::_Exit(42);
     require(pop.advance(a, 1, 1) == 1, "lost update");
+    if(phase == "backup") return;
     if(phase == "fold") require(pop.compact(a, 1, 1) == 1, "fold");
     std::_Exit(42);
 }

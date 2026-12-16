@@ -307,3 +307,57 @@ Do not infer latency on an idle disk. Both re-linked three-source
 consumers passed against these exact archives, including denial of
 the leader, rejected old and incomplete codes, and T1. The provider
 upgrade **does not** promote the two containers branches.
+
+### 2026-12-16: current source and joined readers
+
+Compose #843 `4961d8362cac6f30ce28560b6c1dbc15db48b976` with
+#844 `17ccbacb07317d1a45a481a2ccd67a42c6d41d96`, tree
+`96b72f7b9ab46c6d4a65b1ed11b21e6a3cbe3c53`. Use the same
+#348 + #350 upstream tree and SYSTEM 0.14.4 above. Start fresh Ninja
+Release builds and enable both private options. Add
+`agent_memory_mdbx_compact_directory_test` and
+`agent_memory_mdbx_compact_directory_reopen` to the seven focused
+tests. Check `AGENT_MEMORY_TEST_COMPACT_DIRECTORY=1` on the population
+test compile line. Run one toolchain at a time; the scale run shared
+the HDD. All 159 installed headers matched each other **and** the
+source bytes, with no Internal headers. DBI validator and self-test
+passed for each branch and for the combined manifest.
+
+| C++17 Release | CTest | Core s | Pressure s | Source s | Process reopen s | Directory / reopen s | #827 join |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| MSVC 19.44 | 9/9 | 73.47 | 361.94 | 10.75 | 21.40 | 242.34 / 110.72 | PASS |
+| MinGW 15.2 | 9/9 | 66.48 | 379.99 | 13.35 | 15.13 | 258.57 / 103.65 | PASS |
+
+Includes backup provider, knowledge-unit store and resource frontier.
+The #827 join above was compiled separately from the tests and linked
+to those same archives. The MinGW command with pedantic warnings also
+reported upstream `__int128` and unused variable diagnostics. The
+process timings here precede the additional rollback test below.
+
+### 2026-12-16: recovery is not a trusted restore
+
+Run `agent_memory_mdbx_population_reopen` and
+`agent_memory_mdbx_provider_backup_test` in the standalone build
+described above (SYSTEM 0.14.4). Both passed on both compilers:
+MinGW 44.32 / 5.76 s, MSVC 50.59 / 6.68 s. In addition to the four
+interruption phases the first test uses the real managed `backup_to`
+in normal and compact modes. Back up at incarnation 1, sequence 0,
+then append, catch up and reopen the source at sequence 1 with two
+members. Both copies contain only the original member.
+
+The host knows about the restore and **requires incarnation 2**.
+Refuse its reads and catch-up before the new audit. Trying to reissue
+incarnation 1 must not reach the row producer. After a successful
+rebuild with 2, check both membership and absence, reject the old
+incarnation and recheck in another process. This does not discover
+a rollback from database contents or reconstruct the missing append.
+
+Two single-edit controls were compiled from the MinGW implementation
+on standard input and linked before the unmodified static archive with
+the same test object. Run the unmodified `backup` and `read` phases,
+then the modified `restore` against each private copy. Changing
+`incarnation > integer(*old, 0)` to `>=` reached the producer even
+though publication later failed. Removing `integer(state, 0) == incarnation`
+from `pin` admitted an invalid operation: retained prior roots must
+not be accepted under the new fence. Both controls failed the test
+(exit 1) on both copy types. No changes to the store or provider.

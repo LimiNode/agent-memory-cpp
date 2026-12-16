@@ -1,4 +1,4 @@
-"""Stop immediately at each committed boundary. Reopen using a fresh process."""
+"""Exercise committed boundaries and old backup images in separate processes."""
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +15,18 @@ def main(exe):
                 raise RuntimeError(f"{phase} did not reach the interruption")
             subprocess.run([exe, expected, path], timeout=120, check=True)
             print(phase, expected)
+
+        # Both backup images predate a committed append in the source.
+        source = Path(folder) / "source.db"
+        subprocess.run([exe, "backup", source], timeout=120, check=True)
+        subprocess.run([exe, "read", source], timeout=120, check=True)
+        for mode in ("normal", "compact"):
+            copy = source.with_suffix(".db." + mode)
+            if not copy.is_file():
+                raise RuntimeError(f"missing {mode} backup")
+            subprocess.run([exe, "restore", copy], timeout=120, check=True)
+            subprocess.run([exe, "rebuilt", copy], timeout=120, check=True)
+            print(mode, "restore and rebuild")
 
 
 if __name__ == "__main__":
