@@ -180,16 +180,30 @@ Digest node_hash(const std::string& loc, View data) {
     return h.finish();
 }
 
+// Retain just the preceding authenticated path in one read call. Its
+// parent group can never be UINT64_MAX after shifting the ID by four.
+struct Ancestor {
+    Seq group = last;
+    std::string children;
+};
+using ReadPath = std::array<Ancestor, depth>;
+
 // Each stored node is a complete array of 16 child digests. Both origins
 // use the same domain but never the same physical family of node rows.
 template<class T>
 Digest path(T& table, const Tx& tx, char family, const std::string& base, Seq id,
             Digest previous, const Digest* next, const Digest& expected,
-            mdbxc::ReadBudget& budget) {
+            mdbxc::ReadBudget& budget, ReadPath* verified = nullptr) {
     Digest changed = next ? *next : previous;
     for(Seq level = 0; level < depth; ++level) {
         const auto offset = static_cast<std::size_t>(id & 15) * 32;
         id >>= 4;
+        if constexpr(std::is_const_v<T>) {
+            if(verified && (*verified)[level].group == id) {
+                require(digest((*verified)[level].children, offset) == previous, "member proof mismatch");
+                return changed;
+            }
+        }
         const auto loc = location(base, level, id);
         const auto key = family + loc;
         auto raw = get(table, tx, key, budget);
@@ -201,6 +215,8 @@ Digest path(T& table, const Tx& tx, char family, const std::string& base, Seq id
             changed = node_hash(loc, data);
             if(changed != blank) table.insert_or_assign(key, data, tx);
             else if(raw) require(table.erase(key, tx), "node removal failed");
+        } else if(verified) {
+            (*verified)[level] = {id, std::move(data)};
         }
     }
     require(previous == expected, "path does not authenticate");
@@ -516,11 +532,26 @@ std::optional<std::string> effective(const Table& table, const Tx& tx, const std
     return entry->substr(8);
 }
 
-Digest payload_hash(const std::string& base, Seq id, const std::optional<std::string>& payload) {
+Digest payload_hash(const std::string& base, Seq id, const std::optional<std::string>& payload,
+                    std::optional<Unit>* result = nullptr) {
     if(!payload) return blank;
-    const auto unit = Store::decode_envelope_payload(*payload);
+    auto unit = Store::decode_envelope_payload(*payload);
     require(unit.id.value() == id && scope_id(unit.scope_id) == digest(base, 8), "wrong index row");
-    return leaf(base, unit, *payload);
+    const auto hash = leaf(base, unit, *payload);
+    if(result) *result = std::move(unit);
+    return hash;
+}
+
+std::optional<Unit> read_member(const Table& proof, const Table& primary, const Tx& tx,
+        const std::string& base, const Digest& root, Seq id, mdbxc::ReadBudget& budget,
+        ReadPath* verified = nullptr) {
+    std::optional<Unit> result;
+    const auto payload = effective(proof, tx, base, id, budget);
+    const auto hash = payload_hash(base, id, payload, &result);
+    path(proof, tx, 'i', base, id, hash, nullptr, root, budget, verified);
+    if(payload)
+        require(must(primary, tx, std::to_string(id), budget) == *payload, "source changed");
+    return result;
 }
 
 } // namespace
@@ -538,13 +569,28 @@ std::optional<Unit> Population::member(const Stamp& approved, const ScopeId& sco
             "misdirected scope approval");
     const auto now = current(scope, approved.incarnation, tx, budget);
     require(same(now, approved), "stale scope approval");
+    return read_member(proof, primary, tx, domain(now.incarnation, now.scope), now.root, id.value(), budget);
+}
+
+std::vector<std::optional<Unit>> Population::members(const Stamp& approved, const ScopeId& scope,
+        const std::vector<KnowledgeUnitId>& ids, const Tx& tx, mdbxc::ReadBudget& budget) const {
+    require(approved.origin == table_prefix && approved.scope == scope_id(scope),
+            "misdirected scope approval");
+    require(!ids.empty() && ids.size() <= 256, "invalid member window");
+    Seq prior = 0;
+    for(auto id : ids) {
+        require(id.value() > prior, "expected ascending member ids");
+        prior = id.value();
+    }
+    const auto now = current(scope, approved.incarnation, tx, budget);
+    require(same(now, approved), "stale scope approval");
     const auto base = domain(now.incarnation, now.scope);
-    auto payload = effective(proof, tx, base, id.value(), budget);
-    const auto hash = payload_hash(base, id.value(), payload);
-    path(proof, tx, 'i', base, id.value(), hash, nullptr, now.root, budget);
-    if(!payload) return std::nullopt;
-    require(must(primary, tx, std::to_string(id.value()), budget) == *payload, "source changed");
-    return Store::decode_envelope_payload(*payload);
+    ReadPath verified{};
+    std::vector<std::optional<Unit>> result;
+    result.reserve(ids.size());
+    for(auto id : ids)
+        result.push_back(read_member(proof, primary, tx, base, now.root, id.value(), budget, &verified));
+    return result;
 }
 
 bool single_original(const KnowledgeUnitEnvelope& member) noexcept {

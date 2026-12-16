@@ -301,13 +301,19 @@ void check(const Path& data, const Path& side_path, const Path& workspace) {
         };
         auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
         std::vector<dir::Id> slots;
+        std::vector<KnowledgeUnitId> owners;
         for(dir::Id i = 0; i != n; ++i) {
             const auto& u = documents[i];
             if(!grant(scope, u.id, u.revision)) continue;
-            const auto found = pop.member(approved, scope, u.id, tx, budget);
+            owners.push_back(u.id);
+            slots.push_back(i);
+        }
+        const auto verified = pop.members(approved, scope, owners, tx, budget);
+        for(std::size_t j = 0; j != slots.size(); ++j) {
+            const auto& u = documents[slots[j]];
+            const auto& found = verified.at(j);
             require(found && binding(*found) == binding(u), "stale document");
             require(population::single_original(*found), "unsupported source profile");
-            slots.push_back(i);
         }
         const auto rows = good.read(tx, seal, 0, slots, budget, work);
         const auto sides = good.read(tx, seal, 1, slots, budget, work);
@@ -378,15 +384,19 @@ void check(const Path& data, const Path& side_path, const Path& workspace) {
         // from the latest transaction cannot replace the approved pair.
         Read reads({256, 65536, 8192, 8 * 1024 * 1024, 8192});
         auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        std::vector<KnowledgeUnitId> owners;
+        for(const auto& u : documents) owners.push_back(u.id);
+        auto verified = pop.members(approved, scope, owners, tx, reads);
+        require(reads.usage().probes == (wide ? 804u : 28u), "unexpected membership reads");
         for(std::size_t i = 0; i != documents.size(); ++i) {
             const auto& u = documents[i];
-            const auto found = pop.member(approved, scope, u.id, tx, reads);
+            auto& found = verified.at(i);
             require(found && binding(*found) == binding(u), "stale hybrid owner");
             require(population::single_original(*found), "unsupported hybrid owner");
             auto projection = make_original_projection(*found, found->revision);
             const bool allowed = !deny || i != 0;
             window.grants.emplace(u.id.value(), bd::Grant{projection.version, u.content_hash, allowed});
-            window.rows.push_back({*found, std::move(projection), {}});
+            window.rows.push_back({std::move(*found), std::move(projection), {}});
             if(allowed) window.rows.back().vectors.emplace(layer, vectors[i]);
         }
         tx.commit();

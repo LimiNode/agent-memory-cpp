@@ -21,6 +21,19 @@ def instrument(source):
             # Negative control: the same exception AFTER a partial commit.
             hook += '\nif (population_fault == -2 && i == 1) { tx.commit(); throw std::runtime_error("injected 2"); }'
         source = source.replace(anchor, anchor + "\n" + hook)
+    # Challenge both the cached sibling comparison and the independent
+    # primary comparison. Keep the first ID valid and the root unchanged.
+    for anchor, replacement in (
+        ("const auto hash = payload_hash(base, id, payload, &result);",
+         "auto hash = payload_hash(base, id, payload, &result);\n"
+         "if (population_fault == 6 && verified && id == 2) hash[0] ^= 1;"),
+        ("must(primary, tx, std::to_string(id), budget) == *payload",
+         "must(primary, tx, std::to_string(id), budget) == "
+         "((population_fault == 7 && verified && id == 2) ? *payload + 'x' : *payload)"),
+    ):
+        if source.count(anchor) != 1:
+            raise ValueError(f"expected a unique read site: {anchor}")
+        source = source.replace(anchor, replacement)
     return "int population_fault = 0;\n" + source
 
 

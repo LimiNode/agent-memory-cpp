@@ -714,6 +714,33 @@ an authorized positive check. No bypass of current-root comparison for
 the matching pair. This guard does not validate freshness of matching
 stamps without reading the descriptors.
 
+### One pinned window, bounded membership work
+
+Before changing the point walk, use the same read guard to verify all
+256 ascending IDs in a new alpha-only population. Keep the point
+lookup as the reference. Each positive base member needs an overlay
+miss, the base and the primary, plus 16 node probes and 3 descriptor
+probes. Expect 5,632 probes for the loop. A shared walk must cost
+**804**: three descriptor probes, 3 per ID, and 17 + 2 + 14 distinct
+radix nodes for IDs 1..256. Require exact payloads, authenticated
+absence and agreement after tombstones, edits, catch-up and folding.
+Check insufficient budgets, invalid or repeated IDs, stale stamps
+and snapshot isolation. No partial result. Reject an incorrect leaf
+even beside an already checked sibling. No state survives the call.
+Do not charge a cache hit as a mapped read, or infer storage latency
+from the probe count. No change to grants, coverage or namespace.
+
+Distinguish a covered owner from an audited scope. Create, edit and
+erase an active beta unit through that owner after an alpha-only
+bootstrap. Alpha's original approval must still verify the edited
+alpha unit and an empty slot for the beta ID in each new snapshot.
+Beta must lack evidence even when its count returns to zero: neither
+reading nor advancing it can manufacture a descriptor.
+
+The scale runs include the core checks before their CSV header. Keep
+window diagnostics on stderr: stdout in core mode must contain only
+`population proofs: PASS`, and the scale checker must reject a preamble.
+
 ### Wider joined control
 
 Exercise the same single-source experiment at the 256-row internal

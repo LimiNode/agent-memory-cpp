@@ -635,6 +635,9 @@ void pinned_overlay() {
         require(pop.compact(a, 1, 3) == 3, "base fold");
     });
     require(pop.member(t0, a, old.id, pinned, budget).has_value(), "pinned base was rewritten");
+    const std::vector<KnowledgeUnitId> ids{old.id, KnowledgeUnitId{2}, KnowledgeUnitId{3}};
+    const auto prior = pop.members(t0, a, ids, pinned, budget);
+    require(prior.at(0) && !prior.at(1) && !prior.at(2), "mixed pinned window");
     require(!pop.member(t0, a, KnowledgeUnitId{2}, pinned, budget), "future batch visible at T0");
     pinned.commit();
     refuse([&] { (void)pop.current(a, 1, pinned, budget); });
@@ -644,6 +647,9 @@ void pinned_overlay() {
             !pop.member(t1, a, old.id, current, budget) &&
             pop.member(t1, a, KnowledgeUnitId{3}, current, budget), "new base");
     refuse([&] { (void)pop.member(t0, a, old.id, current, budget); });
+    refuse([&] { (void)pop.members(t0, a, ids, current, budget); });
+    const auto rows = pop.members(t1, a, ids, current, budget);
+    require(!rows.at(0) && rows.at(1) && rows.at(2), "mixed current window");
     auto mixed = t1;
     mixed.generation = t0.generation;
     refuse([&] { (void)pop.member(mixed, a, KnowledgeUnitId{2}, current, budget); });
@@ -758,6 +764,100 @@ KnowledgeUnitEnvelope indexed(Seq i, const ScopeId& scope) {
     return unit;
 }
 
+void window_proofs() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore store(options(ctx));
+    Population pop(ctx, "trial");
+    std::vector<KnowledgeUnitId> ids;
+    for(Seq first : {1, 129}) {
+        std::vector<KnowledgeUnitCreateRequest> inputs;
+        for(Seq i = first; i != first + 128; ++i) inputs.push_back(request(a, i));
+        for(const auto& row : store.create_or_get_units(std::move(inputs))) ids.push_back(row.id);
+    }
+    Seq i = 0;
+    pop.bootstrap(1, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+        if(i == ids.size()) return std::nullopt;
+        return indexed(++i, a);
+    });
+    auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget setup({});
+    const auto now = pop.current(a, 1, tx, setup);
+    mdbxc::ReadBudget work({256, 4096, 6000, 4*1024*1024, 6000});
+    for(auto id : ids) require(bool(pop.member(now, a, id, tx, work)), "missing member");
+    require(work.usage().probes == 5632, "wrong point cost");
+    mdbxc::ReadBudget batch({256, 4096, 804, 4*1024*1024, 804});
+    const auto checked = pop.members(now, a, ids, tx, batch);
+    require(batch.usage().probes == 804 && checked.size() == ids.size(), "repeated path reads");
+    for(std::size_t j = 0; j < ids.size(); ++j)
+        require(checked[j] && MdbxKnowledgeUnitStore::encode_envelope_payload(*checked[j]) ==
+                MdbxKnowledgeUnitStore::encode_envelope_payload(indexed(j+1, a)), "wrong slot");
+    std::cerr << "window probes " << work.usage().probes << " -> " << batch.usage().probes
+              << ", bytes " << work.usage().bytes << " -> " << batch.usage().bytes << '\n';
+    for(bool short_bytes : {false, true}) {
+        mdbxc::ReadBudget shortfall({256, 4096, 804, batch.usage().bytes - short_bytes,
+                                     short_bytes ? 804U : 803U});
+        refuse([&] { (void)pop.members(now, a, ids, tx, shortfall); });
+        require(shortfall.exhausted(), "missed final admission");
+    }
+    const auto one = ids.front(), two = ids[1];
+    mdbxc::ReadBudget invalid({});
+    for(const std::vector<KnowledgeUnitId>& bad :
+            std::vector<std::vector<KnowledgeUnitId>>{{}, {KnowledgeUnitId{}}, {two, one}, {one, one}})
+        refuse([&] { (void)pop.members(now, a, bad, tx, invalid); });
+    ids.emplace_back(257);
+    refuse([&] { (void)pop.members(now, a, ids, tx, invalid); });
+    ids.pop_back();
+    refuse([&] { (void)pop.members(now, b, ids, tx, invalid); });
+    require(!invalid.usage().probes, "bad window spent probes");
+    const auto adjacent = pop.members(now, a, {one, two}, tx, invalid);
+    require(adjacent.at(1) && adjacent.at(1)->id == two && invalid.usage().probes == 25, "reused a previous call");
+    tx.commit();
+    KnowledgeUnitMutablePatch patch;
+    patch.display_text = "new";
+    const auto edited = store.update_mutable_fields(two, patch);
+    require(store.erase(one) && pop.advance(a, 1, 2) == 2, "missing window edits");
+    for(bool folded : {false, true}) {
+        if(folded) require(pop.compact(a, 1, 2) == 2, "missing window fold");
+        auto fresh = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget reads({});
+        refuse([&] { (void)pop.members(now, a, ids, fresh, reads); });
+        const auto live = pop.current(a, 1, fresh, reads);
+        const auto slots = pop.members(live, a, {one, two, ids.back(), KnowledgeUnitId{257}}, fresh, reads);
+        require(slots.size() == 4 && !slots[0] && slots[1] && slots[1]->display_text == "new" &&
+                slots[1]->revision == edited.revision && slots[2] && slots[2]->id == ids.back() &&
+                !slots[3], "overlay window mismatch");
+    }
+
+    auto before = ctx->connection()->transaction(Mode::READ_ONLY);
+    const auto alpha = pop.current(a, 1, before, setup);
+    before.commit();
+    const auto other = store.create_or_get_unit(request(b, 257));
+    const auto absent = [](auto check) {
+        try { check(); } catch(const std::runtime_error& error) {
+            if(std::string(error.what()) == "missing population evidence") return;
+            throw;
+        }
+        throw std::runtime_error("untracked scope acquired evidence");
+    };
+    const auto isolated = [&] {
+        auto fresh = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget reads({});
+        const auto slots = pop.members(alpha, a, {two, other.id}, fresh, reads);
+        require(slots.size() == 2 && slots[0] && slots[0]->id == two &&
+                slots[0]->revision == edited.revision && !slots[1], "cross-scope window");
+        absent([&] { (void)pop.current(b, 1, fresh, reads); });
+        fresh.commit();
+        absent([&] { (void)pop.advance(b, 1, 1); });
+    };
+    require(store.find(other.id).value().scope_id == b, "missing beta");
+    isolated();
+    require(store.update_mutable_fields(other.id, patch).revision > other.revision, "beta edit");
+    isolated();
+    require(store.erase(other.id) && !store.find(other.id), "beta erase");
+    isolated();
+}
+
 void decimal_primary_order() {
     Scratch initial, replay;
     const std::vector<Seq> ids{99, 10, 9, 100, 19, 2, 16, 15, 255, 256, 1000,
@@ -792,6 +892,18 @@ void decimal_primary_order() {
         for(const auto id : ids)
             require(pop.member(now, a, KnowledgeUnitId{id}, tx, budget).has_value() == (id != 100),
                     "sparse path after reopen");
+        std::vector<KnowledgeUnitId> ordered;
+        for(auto id : ids) ordered.emplace_back(id);
+        for(Seq absent : {Seq{11}, Seq{98}, Seq{254}, Seq{257}, Seq{1} << 62, ~Seq{0}})
+            ordered.emplace_back(absent);
+        std::sort(ordered.begin(), ordered.end());
+        const auto batch = pop.members(now, a, ordered, tx, budget);
+        for(std::size_t j = 0; j < ordered.size(); ++j) {
+            const auto one = pop.member(now, a, ordered[j], tx, budget);
+            require(bool(batch.at(j)) == bool(one), "sparse membership mismatch");
+            if(one) require(MdbxKnowledgeUnitStore::encode_envelope_payload(*one) ==
+                            MdbxKnowledgeUnitStore::encode_envelope_payload(*batch[j]), "sparse data mismatch");
+        }
         std::vector<std::pair<std::string, std::string>> nodes;
         const auto status = proof.for_each_prefix_view({}, budget, [&](auto key, auto data) {
             if(key.size && (key.data[0] == 'c' || key.data[0] == 'i'))
@@ -1127,6 +1239,22 @@ static int rollback(bool premature) {
     mdbxc::ReadBudget budget({});
     for(const auto& u : created)
         require(pop.member(next, a, u.id, tx, budget).value().primary_text == u.primary_text, "payload");
+    const std::vector<KnowledgeUnitId> ids{created[0].id, created[1].id};
+    for(int phase : {6, 7}) {
+        population_fault = phase;
+        bool rejected = false;
+        try { (void)pop.members(next, a, ids, tx, budget); }
+        catch(const std::runtime_error& e) {
+            if(std::string(e.what()) != (phase == 6 ? "member proof mismatch" : "source changed"))
+                throw;
+            rejected = true;
+        }
+        population_fault = 0;
+        require(rejected, "corrupt second member accepted");
+        const auto retried = pop.members(next, a, ids, tx, budget);
+        require(retried.at(0) && retried.at(1) && retried.at(1)->id == ids[1], "window retry");
+        std::cout << phase << ": rejected second member; clean retry passed\n";
+    }
     std::cout << "retries: PASS\n";
     return 0;
 }
@@ -1153,6 +1281,7 @@ int main(int argc, char** argv) try {
         controls();
         reservation_conflict();
         pinned_overlay();
+        window_proofs();
 #ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
         independent_publication();
 #endif

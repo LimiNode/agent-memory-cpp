@@ -66,6 +66,12 @@ public:
         const ScopeId& scope, KnowledgeUnitId id, const mdbxc::Transaction& read,
         mdbxc::ReadBudget& budget) const;
 
+    // One ascending window, 1..256 distinct IDs. An empty slot proves
+    // absence from this scope. An incomplete read refuses the whole window.
+    [[nodiscard]] std::vector<std::optional<KnowledgeUnitEnvelope>> members(
+        const Stamp& approved, const ScopeId& scope, const std::vector<KnowledgeUnitId>& ids,
+        const mdbxc::Transaction& read, mdbxc::ReadBudget& budget) const;
+
     // Separate one-evidence profile, never a search result or a K shortcut.
     // The host binds an access decision over the operation, before discovery
     // and after the authoritative read. No live-revocation guarantee.
