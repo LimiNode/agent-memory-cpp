@@ -25,6 +25,7 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/retrieval/BoundedDiscoveryInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -32,7 +33,6 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
     "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
-    "agent_memory/retrieval/BoundedDiscoveryInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
