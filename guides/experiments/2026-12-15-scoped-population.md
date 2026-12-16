@@ -243,6 +243,19 @@ primary write to an unrelated, untracked scope must neither heal the gap
 nor permit catch-up. Only a new independent census restores coverage.
 This is a test of the two existing fences; no joint writer is authorized.
 
+At #843 `f7c5037a` plus #844 `af5d5d03` (joint tree `2a1a49da`),
+enable both experiments. The population CTest passed on MinGW and
+MSVC. Each also passed the five rollback sites and two member failures,
+and rejected the premature commit. To isolate the regression, run just
+`independent_publication` in the joint fixture. It passed on both
+compilers with both the 319- and zero-token private builds described
+in #772. In a disposable MinGW zero-token copy remove only
+`|| (writer != prior && predecessor != prior)` from `changed` and
+link that object ahead of the unmodified archive. The previous
+**isolated case** still passed; the new one exited 1 with
+`revalidation gap was silently bridged`. No claim that the entire
+previous suite would accept that mutation.
+
 ### Opt-in packed discovery and exact opening across both components
 
 The separate [consumer](../../tools/compact-cascade-qualification/covered_rows.cpp)
@@ -955,3 +968,35 @@ This is `4961d836`, **not** the linear ordering implementation. All
 four counts, batch ceilings, file sizes and descriptor charges agree
 with the 0.14.2 run. The same 1,028 descriptor checks and 256 paired
 mutations do not establish equal clock costs across providers.
+
+### Two-scope results, SYSTEM 0.14.4 with linear bootstrap ordering
+
+[Full receipt](scoped-population-0.14.4-linear.receipt.csv), LF SHA-256
+`bdbbab437049c2760e3f5d753fb3dc18f286c8c39f948d6b9479d15b42e6cc21`.
+Same protocol and flags at `4f11550e5893a6eb8640d8e1166bc8d14f7feb89`,
+after linear ordering and stamp checks, **before** the pinned batch API.
+Executable SHA-256
+`022c16ebd474c1a25e0253c218e236bb17072b407c9df9df9c5496681a1e95ae`.
+Exit 0. The independent checker and 66 negative controls passed on
+the capture and its LF copy. Triples: p50/p95/p99, scope and member
+in µs, write and catch-up in ms.
+
+| N | Create s | Audit s | File MiB before / after | Scope | Member | Write | Catch-up |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1000 | 0.696033 | 0.634056 | 16 / 16 | 16.3/28/30.2 | 124/148.7/166 | 3.9648/6.3882/16.3757 | 3.1598/3.9573/4.2081 |
+| 10000 | 11.8778 | 7.05667 | 16 / 32 | 17.7/32.2/47 | 130.5/248.5/264 | 4.5284/5.9355/12.1428 | 3.9972/4.668/6.287 |
+| 100000 | 545.799 | 104.505 | 80 / 192 | 17.9/37.4/47.4 | 134.9/256.3/288 | 4.9575/22.3409/37.784 | 4.1984/47.4891/370.085 |
+| 1000000 | 17654.1 | 1254.85 | 784 / 1808 | 18.7/38.9/48.7 | 145.6/214.2/274.1 | 6.9784/33.7434/46.1906 | 10.3839/39.4099/49.7869 |
+
+All four sizes matched the earlier counts, descriptor charges, batch
+ceilings and file sizes. At 1M the two scopes required a full audit
+of 2,000,003 physical primary rows; 266,722 proof nodes, 1,086 staged
+batches, at most 524,256 bytes each. A fresh scope check still used
+three probes / 234 bytes. This is not a constant-cost search, proof
+of a complete Product publication or permission to skip CAS.
+
+No measured end-to-end speedup: audit wall time at 1M was 1,254.85 s
+vs 749.039 s above. Keep the 100k catch-up p99 of 370.085 ms as well.
+Different competing builds and database writers shared the HDD. The
+linear claim applies only to the ordering algorithm, not storage I/O
+or the time to stage, certify and activate.
