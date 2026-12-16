@@ -578,17 +578,26 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             result.coverage = Coverage::Approximate;
         }
         ids.clear();
+        WorkVector trace{};
+        trace[OutputBytes] = order.size() * (sizeof(Unit) + sizeof(float) + sizeof(std::uint32_t));
+        if(downstream) trace[OutputBytes] += order.size() * sizeof(Unit);
+        if(!budget.charge(trace, 0, 0)) return Failure::BudgetExceeded;
         retained += order.size();
-        result.ranks.push_back(std::move(order));
+        auto& ranks = result.ranks.emplace_back();
+        ranks.reserve(order.size());
+        for(const auto id : order) {
+            const auto rank = static_cast<std::uint32_t>(ranks.size() + 1);
+            ranks.push_back({id, local.at(id), rank});
+            if(!downstream) add_rank(fused[id], rank);
+        }
         if(downstream) {
-            result.order = result.ranks.back();
+            result.order = std::move(order);
             return result;
         }
-        const auto& ranks = result.ranks.back();
-        for(std::size_t rank = 0; rank != ranks.size(); ++rank)
-            add_rank(fused[ranks[rank]], rank + 1);
     }
-    if(!budget.charge({}, fused.size() * sizeof(Unit), retained * sizeof(Unit)))
+    WorkVector output{};
+    output[OutputBytes] = fused.size() * sizeof(Unit);
+    if(!budget.charge(output, output[OutputBytes], retained * sizeof(Unit)))
         return Failure::BudgetExceeded;
     result.order = ranked(fused);
     return result;

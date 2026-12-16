@@ -175,7 +175,6 @@ private:
 // Positions and float scores never cross an index boundary as identities.
 using Unit = std::uint64_t;
 using Order = std::vector<Unit>;
-using Ranks = std::vector<Order>;
 struct InputRow {
     KnowledgeUnitEnvelope unit;
     SearchProjection projection;
@@ -200,7 +199,14 @@ struct Population {
     std::map<Unit, Grant> grants;
     std::map<LayerId, LayerBindings> bindings;
 };
-struct Discovery { Order order; Coverage coverage; Ranks ranks; };
+// In live.profile.arms order, including a downstream reranker. Never
+// forward these local floats as a public or cross-route relevance score.
+struct RankedUnit { Unit id; float score; std::uint32_t rank; };
+struct Discovery {
+    Order order;
+    Coverage coverage;
+    std::vector<std::vector<RankedUnit>> ranks;
+};
 using Attempt = std::variant<Discovery, Failure>;
 
 [[nodiscard]] bool valid_layer_map(const ConfiguredProfile& p);

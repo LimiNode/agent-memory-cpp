@@ -6,6 +6,7 @@
 #include <agent_memory/storage/IDerivedPublicationStore.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <type_traits>
 
@@ -315,6 +316,7 @@ int run_controls() {
                          {{fp, Codec::Fp32, small_a, 8, d(9), {}, {}},
                           {fp_b, Codec::Fp32, small_b, 12, d(10), {}, {}}});
     for(auto& arm : slice.arms) arm.candidates = 2;
+    slice.arms.front().bm25 = am::Bm25Options{1.5F, 0.75F};
     slice.rerank_window = 2;
     const auto selected = resolve(slice);
     const auto bind_source = [](am::KnowledgeUnitEnvelope& unit) {
@@ -377,8 +379,36 @@ int run_controls() {
     };
     const auto discovery = std::get<Discovery>(run(selected, 8));
     if(discovery.order != std::vector<Unit>{3, 2} || discovery.coverage != Coverage::Approximate ||
-       discovery.ranks != Ranks{{2,3}, {3,2}, {3,2}}) return 39;
+       discovery.ranks.size() != 3) return 39;
+    const std::vector<Order> expected_ids{{2,3}, {3,2}, {3,2}};
+    for(std::size_t i = 0; i != discovery.ranks.size(); ++i) {
+        const auto& arm = discovery.ranks[i];
+        if(arm.size() != 2 || !(arm[0].score > arm[1].score)) return 97;
+        for(std::size_t j = 0; j != arm.size(); ++j)
+            if(arm[j].id != expected_ids[i][j] || arm[j].rank != j + 1) return 98;
+    }
+    if(discovery.ranks[1][0].score != 2 || discovery.ranks[1][1].score != 1 ||
+       std::abs(discovery.ranks[2][0].score - std::sqrt(2.0 / 3)) > 1e-6 ||
+       std::abs(discovery.ranks[2][1].score - std::sqrt(1.0 / 3)) > 1e-6) return 99;
+    // Eligible corpus: N=3, DF=2, 5 tokens. Both matching rows have
+    // length 2. Accidentally counting denied ID 1 changes both scores.
+    const auto idf = std::log(1.6);
+    if(std::abs(discovery.ranks[0][0].score - idf * 5 / 3.725) > 1e-6 ||
+       std::abs(discovery.ranks[0][1].score - idf * 2.5 / 2.725) > 1e-6) return 100;
     if(std::get<Failure>(run(selected, 7)) != Failure::BudgetExceeded) return 40;
+    // Six (unit, score, rank) entries and two final IDs. A failure at
+    // the last byte must not return any of the earlier rankings.
+    for(std::size_t bytes : {111, 112}) {
+        SelectionEvidence once(selected);
+        OperationBudget limit{{}, 65536};
+        limit.remaining.fill(65536);
+        limit.remaining[OutputBytes] = bytes;
+        const auto attempt = discover(request, selected, once, population, limit);
+        if(bytes == 111) {
+            const auto* error = std::get_if<Failure>(&attempt);
+            if(!error || *error != Failure::BudgetExceeded) return 95;
+        } else if(!std::holds_alternative<Discovery>(attempt) || limit.remaining[OutputBytes]) return 96;
+    }
     {
         request.query.limit = 0;
         const auto empty = resolve(slice);
@@ -429,7 +459,7 @@ int run_controls() {
             tied.build.storage.push_back({layer, Layout::RowKv, 1, 1});
         }
         population = {15, {}, {}, {}, {}};
-        const Ranks pools{{2,10,3,4,5,6,7}, {10,7,6,5,4,3,2}, {7,2,4,3,6,5,10}};
+        const std::vector<Order> pools{{2,10,3,4,5,6,7}, {10,7,6,5,4,3,2}, {7,2,4,3,6,5,10}};
         for(const auto id : pools.front()) {
             auto item = row(unsigned(id), "body", 1, {});
             item.vectors.clear();
@@ -449,9 +479,17 @@ int run_controls() {
             SelectionEvidence once(live);
             OperationBudget limit{{}, 65536};
             limit.remaining.fill(65536);
+            limit.remaining[OutputBytes] = 3 * 7 * 16 + 7 * 8;
             const auto result = std::get<Discovery>(discover(request, live, once, population, limit));
             if(result.order != Order{2,7,10,4,3,6,5} || result.coverage != Coverage::Exhaustive)
                 return 79;
+            if(limit.remaining[OutputBytes]) return 101;
+            SelectionEvidence second(live);
+            limit.remaining[OutputBytes] = 391;
+            const auto short_result = discover(request, live, second, population, limit);
+            const auto* error = std::get_if<Failure>(&short_result);
+            if(!error || *error != Failure::BudgetExceeded || limit.remaining[OutputBytes] != 55)
+                return 102;
         } while(std::next_permutation(tied.arms.begin(), tied.arms.end(), arm_order));
         request = save;
         population = original_window;
@@ -658,6 +696,8 @@ int run_controls() {
     budget.remaining[ScoredRows] = 6;
     const auto none = std::get<Discovery>(discover(request, rerank, no_hits, population, budget));
     if(none.coverage != Coverage::Approximate || !none.order.empty()) return 60;
+    if(none.ranks.size() != 3 || !std::all_of(none.ranks.begin(), none.ranks.end(),
+       [](const auto& arm) { return arm.empty(); })) return 103;
     // Neither an empty candidate window nor a matching unit revision can
     // authorize a different scoring operation or an extra source.
     auto incompatible = narrowed;

@@ -503,7 +503,7 @@ statistics only on admitted bodies. The decimal chunk key is local to
 these legacy exact controls: map all scores back to numeric IDs before
 truncation. Do not equate this with the persistent Product BM25 corpus.
 Refuse metadata filters and unimplemented arms. Only candidate/scored-row,
-logical vector/text, lexical term probes, identity and ID-buffer counters
+logical vector/text, lexical term probes, identity, trace and ID-buffer counters
 are exercised, not allocator capacity or deadlines. Discovery returns a
 ranked window, never verified hits; final K still belongs after evidence
 opening.
@@ -539,6 +539,22 @@ reach Cosine, which ranks [4,2] exhaustively in that window. Seven scored
 rows cannot fund the former 3+3+2 work. Both MinGW and MSVC Release pass.
 Model parameters, grant values, source revisions and ordinals here are
 fixture inputs, not cryptographic or persistent proofs.
+
+The internal discovery result retains every clipped list, in the
+resolved arm order, even after Cosine. Its one-based ranks are the
+actual inputs to RRF, not a second ranking inferred from the final
+order. For the example check the original floats independently:
+BM25 `log(1.6) × (5/3.725, 2.5/2.725)` for the *admitted* N=3,
+DF=2, length sum 5; Dot (2,1); Cosine (√(2/3), √(1/3)).
+Empty stages keep their positions. Never expose a score, grant or
+diagnostic to an external caller on that basis.
+
+Charge 16 logical output bytes per (ID, score, rank) and 8 per final
+ID. The previous code returned an order even with a short allowance
+(exit 95). Six trace entries plus two IDs need 112 bytes; three
+seven-ID lists without reranking need 392. One byte less refuses
+the whole operation in both cases. This counter measures logical
+output only, independent of temporary ID peaks and allocator overhead.
 
 The second control runs two lexical branches with identical positive
 sets before Cosine. Neither is truncated, but neither visits ID 4 at
