@@ -616,9 +616,13 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         // Logical variable-length identity material, once per checked row.
         // Scoring a body below is a separate visit.
         const auto& source = row.unit.sources.front();
+        // Match the M0 decoder ceiling before the quadratic duplicate
+        // check in is_valid_knowledge_unit_envelope, even for denied rows.
+        if(row.unit.supersedes.size() > 1024) return Failure::BudgetExceeded;
         WorkVector binding{};
         for(const auto bytes : {row.unit.scope_id.value().size(), row.unit.primary_text.size(),
                                 source.resource_id.value().size(), source.preview.size(),
+                                row.unit.supersedes.size() * sizeof(Unit),
                                 projection.version.derivation_fingerprint.size()}) {
             if(bytes > budget.remaining[MetadataBytes] - binding[MetadataBytes])
                 return Failure::BudgetExceeded;
@@ -1176,19 +1180,28 @@ int main() {
     // The local reader validates each owner binding, including denied rows.
     // Four "scope", four "article:N", four "original" and both text
     // and preview of the 5, 12, 13 and 20 byte bodies: 188 logical bytes.
-    for(std::size_t bytes : {187, 188}) {
+    const auto metadata_boundary = [&](std::size_t bytes, bool enough) {
         SelectionEvidence once(selected);
         OperationBudget limit{{}, 65536};
         limit.remaining.fill(65536);
         limit.remaining[MetadataBytes] = bytes;
         const auto attempt = discover(request, selected, once, population, limit);
-        if(bytes == 187) {
-            const auto* refused = std::get_if<Failure>(&attempt);
-            if(!refused || *refused != Failure::BudgetExceeded ||
-               limit.remaining[ScoredRows] != 65536) return 72;
-        } else if(!std::holds_alternative<Discovery>(attempt) ||
-                  limit.remaining[MetadataBytes] != 0) return 73;
-    }
+        if(enough) return std::holds_alternative<Discovery>(attempt) &&
+                          limit.remaining[MetadataBytes] == 0;
+        const auto* refused = std::get_if<Failure>(&attempt);
+        return refused && *refused == Failure::BudgetExceeded && limit.remaining[ScoredRows] == 65536;
+    };
+    if(!metadata_boundary(187, false)) return 72;
+    if(!metadata_boundary(188, true)) return 73;
+    // Denied owner 1 still pays for validating its supersession list.
+    auto& history = population.rows.back().unit.supersedes;
+    history.emplace_back(5);
+    if(!metadata_boundary(195, false) || !metadata_boundary(196, true)) return 80;
+    while(history.size() < 1024) history.emplace_back(history.size() + 5);
+    if(!metadata_boundary(8380, true)) return 81;
+    history.emplace_back(1029);
+    if(!metadata_boundary(8388, false)) return 82;
+    history.clear();
     auto stale = population;
     ++population.rows.front().projection.version.projection_revision;
     if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 41;

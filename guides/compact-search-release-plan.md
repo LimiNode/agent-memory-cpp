@@ -566,11 +566,17 @@ extra source and replaced generation were admitted (exits 67 and 69).
 These checks do **not** read CAS or verify the source independently.
 
 The variable-length identity material (scope, primary, resource ID,
-preview, projection fingerprint) consumes the operation's metadata
+preview, superseded IDs, projection fingerprint) consumes the operation's metadata
 allowance once per row, denied rows included. The fixture uses 188
 logical bytes. Using 187 previously reached scoring (exit 72); now it
 refuses before scoring. The subsequent lexical pass charges the body
-again. Neither number is an allocation bound. Empty-stage validation
+again. Neither number is an allocation bound. Adding one superseded
+ID on the denied row formerly allowed 195 bytes (exit 80); now it
+requires 196. Charge eight bytes per ID and check the M0 decoder's
+1,024-ID ceiling before validating duplicates. At 1,024 the fixture
+needs 8,380 bytes; at 1,025 it refuses even with 8,388.
+
+Empty-stage validation
 also matters: when neither lexical branch contributes a row, a Dot
 reranker on the Cosine space must still refuse. A valid empty shortlist
 retains approximate coverage over a non-empty admitted population.
