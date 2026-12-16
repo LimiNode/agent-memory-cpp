@@ -367,8 +367,8 @@ std::string Directory::read(const mdbxc::Transaction& txn, const Seal& approved,
             cache->root = approved_bytes;
         }
     }
+    // Ordinals alone do not fund output. Grow only from admitted leaves.
     std::string output;
-    output.reserve(ordinals.size() * spec.width);
     const auto visit = [&](const auto& self, Id level, Id index, const Ref& ref,
                            std::size_t first, std::size_t last) -> void {
         if(!level) {

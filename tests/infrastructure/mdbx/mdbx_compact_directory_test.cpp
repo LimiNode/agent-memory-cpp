@@ -1,5 +1,6 @@
 #include <agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp>
 #include <agent_memory/domain/Sha256.hpp>
+#include "../../support/allocation_failure.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -123,6 +124,43 @@ void tampering_controls() {
         return store.read(tx, approved, 0, {0, 1}, budget, w, &cache);
     };
     require(lookup() == code(0, 0) + code(0, 1) && cache.entries(), "cold cache");
+    {
+        std::vector<Id> slots;
+        std::string expected;
+        const auto capacity = layout().capacity;
+        for(Id i = 0; i < capacity; ++i) {
+            slots.push_back(i);
+            expected += code(0, i);
+        }
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        {
+            std::string probe;
+            {
+                ScopedGate count_only(0);
+                probe.reserve(expected.size());
+            }
+            require(probe.capacity() >= expected.size() && g_gate.largest >= expected.size(),
+                    "std::string allocation not observed");
+        }
+        for(const auto leaves : {0U, 1U}) {
+            mdbxc::ReadLimits limits;
+            limits.max_bytes = 124 + leaves * (52 + 192);
+            mdbxc::ReadBudget shortfall(limits);
+            Work attempt;
+            try {
+                ScopedGate count_only(0);
+                (void)store.read(tx, approved, 0, slots, shortfall, attempt, &cache);
+                throw std::logic_error("partial read returned");
+            } catch(const std::runtime_error&) {
+                require(shortfall.exhausted() && shortfall.usage().bytes == limits.max_bytes &&
+                        attempt.reads == leaves, "unexpected refusal");
+            }
+            std::cerr << "admitted leaves " << leaves << ", largest allocation " << g_gate.largest << '\n';
+            require(g_gate.largest && g_gate.largest < 65536, "reserved unverified output");
+        }
+        mdbxc::ReadBudget funded({});
+        require(store.read(tx, approved, 0, slots, funded, w) == expected, "full retry");
+    }
     {
         auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
         mdbxc::ReadBudget budget({});

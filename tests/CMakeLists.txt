@@ -914,6 +914,10 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             infrastructure/mdbx/mdbx_compact_directory_test.cpp)
         target_link_libraries(agent_memory_mdbx_compact_directory_test
             PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        if(MINGW)
+            # Include std::string growth in the executable's allocation probe.
+            target_link_options(agent_memory_mdbx_compact_directory_test PRIVATE -static-libstdc++ -static-libgcc)
+        endif()
         add_test(NAME agent_memory_mdbx_compact_directory_test
             COMMAND agent_memory_mdbx_compact_directory_test)
         add_test(NAME agent_memory_mdbx_compact_directory_reopen

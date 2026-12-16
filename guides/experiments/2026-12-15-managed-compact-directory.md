@@ -76,6 +76,15 @@ A damaged on-disk internal page can be bypassed by its valid cached copy;
 a successful selective read is not a full offline scrub. The cache limit
 is payload only, not allocator or hash-table RSS.
 
+Output growth control (2026-12-16): the physical KV budget is not an
+allocation limit. Do not reserve an entire output from requested slots
+before authenticating their leaves. For the 8,195-row fixture, warm the
+path to slots 0 and 1, then request all 786,720 B in order. Admit just
+the selector (124 B), then the selector and one 192 B leaf with its 52 B
+key. Require exhaustion, exactly zero or one leaf read, no partial result
+and no single C++ allocation as large as 64 KiB on either refusal. Check
+every output byte on a funded retry. No change to proof or cache policy.
+
 ## Reproduction
 
 Configure SYSTEM C++17 with `AGENT_MEMORY_ENABLE_MDBX`,
@@ -367,3 +376,52 @@ with 714,308 named entries in both cases. Opening had already given
 The #350 inspection scans the catalog; the named stamp is not approval,
 a comparator proof, a count of commits or a restore barrier. No
 fast-forward based on this observation.
+
+### 2026-12-16: partial reads and output allocation
+
+The selector alone used to trigger a 786,721 B allocation on MinGW
+and 786,775 B on MSVC, before a single leaf was admitted. Grow the
+result from verified leaves instead. In the control above, the largest
+single observed C++ allocation at zero / one funded leaves was **129 /
+193 B** on MinGW and **158 / 208 B** on MSVC. The 124 B and 368 B
+allowances both refused; a funded retry reproduced all 8,195 rows.
+This does not cap total RAM or eliminate geometric string growth.
+Calibrate the counter against an explicit reserve before testing;
+exclude a dynamic MinGW runtime that did not see string allocation.
+Only the MinGW test executable links its C++ runtime statically for
+this probe. No allocator change in the library.
+
+Both Release builds passed the two directory CTests and the existing
+external identity copy, conversation import and durable correction
+allocation-failure cases (5/5 each). Eight receipt tests passed.
+Repeated the read-only procedure above at `9d9f7639` plus directory
+blob `ec253474feac45cd8062a4b6aae44b702097f8f1`, SYSTEM 0.14.4,
+managed tree `cd364c7f`, same scorer objects from `6e708721`. Use
+the archive in the build's `lib/` subdirectory. Link MinGW with
+`-O3 -lntdll`, MSVC with `/O2 /MD /EHsc /permissive- /Zc:__cplusplus`
+and `ntdll.lib user32.lib advapi32.lib`. Executable SHA-256, LSQ32
+then TQ1+PQ8:
+
+* MinGW: `518dcadc918979c8dfb92b903fc115e8ddbd595d8ad85ca5f709c4b92fc0f9de`,
+  `ff40043a5a49a85bac7238743157645d89beeb8f996e4f9c9c4a8bfa3e08f551`.
+* MSVC: `e7828d73bbf5b1e503ee701362f89ebe4f0ae32fb03e0e13705b2c372ddf2fd7`,
+  `f8f72fbf50cab0df44c7ed7bd3cb8309bcde05f707a532ba89d0022f3fff5211`.
+
+Both builds matched **1,650/1,650** previously checked executions,
+including exact non-clock costs and order. The six closed image
+hashes and publication IDs are unchanged. Warm 5000 → 128, sample 1,
+16 observations per cell. All medians met the same 52 ms target; the
+largest mapped charge was 1,283,428 B. All uncached batch medians
+were above 52 ms (52.22–69.06 ms), with maximum charges of at least
+4,624,028 B. Do not infer a speedup or a tail bound: these replays
+shared the machine with a separate population build on the HDD and
+one warm read took 131.81 ms.
+
+| Layout | MinGW median / max ms | MSVC median / max ms | MinGW replay SHA-256 | MSVC replay SHA-256 |
+| --- | ---: | ---: | --- | --- |
+| split | 28.19 / 29.31 | 30.73 / 34.23 | `f343c15f260a0eb132ce8fb4908bfa37669897d97d74e97f8ab3d50aaf2e2b13` | `03137a3a7ae261eec2ca7263852fbd94ccabe93e1359069d771b18c078b3a99f` |
+| paired | 28.56 / 29.00 | 31.54 / 32.54 | `5019c3c4c05ba00d363ecd7b881c03c45ff8c022dfd004ab08eda2c196126d28` | `b13a0812f24252c3515fd594f5dcf15c1547bd62797413f3c7776e6309bbd59c` |
+| packed | 28.88 / 31.94 | 31.32 / 41.46 | `54a0dbe7d421ccc1f6e424c813d5824e8a6e4541eaffd0a1539ee8068d288750` | `d850f30fea338c5a07058e4a3f4864346c4c412163d7de001501d5313114c782` |
+| tq1-paired | 21.82 / 23.76 | 26.87 / 27.78 | `b00dc578fb84868b4cb8fd5f3d5a3ef71a0ed7fed209cf7dd9f6cfc9e275dd8b` | `27b670c134dfee2dfb287fe3c97e62b30340af77f5ed6b307f2c223dde876e46` |
+| tq1-split | 23.57 / 24.23 | 26.35 / 27.29 | `bf1fd66b04be3ff9dcc4e34882f63317e56c74db0f5e8360ab7fea27ce866d7a` | `b10b131ac6c65211c3a321aabf398b52b42c7b9c3c74133d3414fbb77bfd7349` |
+| tq1-packed | 22.80 / 27.22 | 26.62 / 131.81 | `ca7e98adb63ff24c420b08c0c830345e9c084a1d4b8dc153feb0c42fe65473e6` | `cb69822e470e5509f9fd1fae76fdabccaa9b3d064c8a9b0957754c6983d59fff` |
