@@ -536,7 +536,25 @@ Check a same-count ID substitution, a stale unselected revision and a
 missing denied digest (105–107). Only actual candidates must supply
 vector bytes. A new no-match corpus gets new bindings. This is bounded
 metadata comparison, not another corpus walk or an authentication of
-the host. A postings-only fixture has no independent FP32 manifest.
+the host.
+
+A postings-only request has no FP32 manifest. Dropping the highest
+scoring row and its grant used to give a false exhaustive result
+(exit 119). Require a separately published copy of the exact selected
+index generations and their common membership (ID, projection version,
+content hash). With matching rows but a newer selected index, a
+membership-only check still passed (exit 125). Check both. An explicit
+empty publication is different from a missing one; a replacement ID,
+stale version or changed content, even on a denied record, refuses
+before a score reservation (120–124). Changing only the grant is legal.
+For a hybrid, require all selected FP32 manifests as before; the same
+partition comparison applies if the host also supplies postings evidence.
+
+This is a **bounded window** held independently by the selection owner
+for the example. It is not a new persisted postings format, a work
+estimate for transferring the window, or evidence that the publisher
+did not omit a canonical record. That requires an independent physical
+census or a separately qualified owner such as the #843 experiment.
 
 Generation handoff: a new approved generation number and a new window
 header used to admit the **previous** vector bindings (exit 110).

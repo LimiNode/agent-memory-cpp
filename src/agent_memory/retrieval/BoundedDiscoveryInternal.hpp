@@ -161,10 +161,21 @@ struct ResolvedRetrievalPlan {
     SearchRequest bound_request;
 };
 
+using Unit = std::uint64_t;
+// Published separately from the grant partition. An explicitly empty
+// postings population is different from not providing its membership.
+struct PostingBinding { ProjectionVersionRef version; ContentHash content; };
+struct PostingMembers {
+    std::vector<Generation> indexes;
+    std::map<Unit, PostingBinding> rows;
+};
+
 struct SelectionEvidence {
     const ResolvedRetrievalPlan approved;
+    const std::optional<PostingMembers> postings;
     bool consume() { return !std::exchange(m_consumed, true); }
-    explicit SelectionEvidence(ResolvedRetrievalPlan proof) : approved(std::move(proof)) {}
+    explicit SelectionEvidence(ResolvedRetrievalPlan proof, std::optional<PostingMembers> members = {})
+        : approved(std::move(proof)), postings(std::move(members)) {}
     SelectionEvidence(const SelectionEvidence&) = delete;
     SelectionEvidence& operator=(const SelectionEvidence&) = delete;
 private:
@@ -173,7 +184,6 @@ private:
 
 // Window owned by a trusted read fixture, not user-supplied access flags.
 // Positions and float scores never cross an index boundary as identities.
-using Unit = std::uint64_t;
 using Order = std::vector<Unit>;
 struct InputRow {
     KnowledgeUnitEnvelope unit;

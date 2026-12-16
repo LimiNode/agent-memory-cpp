@@ -807,14 +807,64 @@ int run_controls() {
         population.grants.emplace(item.unit.id.value(),
             Grant{item.projection.version, item.unit.content_hash, true});
     }
+    PostingMembers members{full.indexes, {}};
+    for(const auto& item : population.rows)
+        members.rows.emplace(item.unit.id.value(), PostingBinding{item.projection.version, item.unit.content_hash});
     const auto rank_window = [&] {
-        SelectionEvidence once(full);
+        SelectionEvidence once(full, members);
         OperationBudget allowance{{}, 65536};
         allowance.remaining.fill(65536);
         return std::get<Discovery>(discover(request, full, once, population, allowance));
     };
     if(rank_window().order != Order{1, 3, 2}) return 108;
+    {
+        auto newer = full;
+        ++newer.indexes.front().number;
+        auto updated = population;
+        updated.indexes = newer.indexes;
+        SelectionEvidence once(newer, members);
+        OperationBudget allowance{{}, 65536};
+        allowance.remaining.fill(65536);
+        const auto attempt = discover(request, newer, once, updated, allowance);
+        const auto* failure = std::get_if<Failure>(&attempt);
+        if(!failure || *failure != Failure::InconsistentSnapshot ||
+           allowance.remaining[ScoredRows] != 65536) return 125;
+    }
+    const auto rejects_window = [&](std::optional<PostingMembers> published) {
+        SelectionEvidence once(full, std::move(published));
+        OperationBudget allowance{{}, 65536};
+        allowance.remaining.fill(65536);
+        const auto attempt = discover(request, full, once, population, allowance);
+        const auto* failure = std::get_if<Failure>(&attempt);
+        return failure && *failure == Failure::InconsistentSnapshot && allowance.remaining[ScoredRows] == 65536;
+    };
+    const auto complete = population;
+    population.rows.erase(population.rows.begin());
+    population.grants.erase(1);
+    if(!rejects_window(members)) return 119;
+    auto other = row(4, "alpha alpha alpha", 0, {});
+    population.grants.emplace(4, Grant{other.projection.version, other.unit.content_hash, true});
+    population.rows.push_back(std::move(other));
+    if(!rejects_window(members)) return 120;
+    population.rows.clear();
+    population.grants.clear();
+    if(!rejects_window(std::nullopt) || !rejects_window(members)) return 121;
+    {
+        SelectionEvidence empty(full, PostingMembers{full.indexes, {}});
+        OperationBudget allowance{{}, 65536};
+        allowance.remaining.fill(65536);
+        const auto result = std::get<Discovery>(discover(request, full, empty, population, allowance));
+        if(!result.order.empty() || result.coverage != Coverage::Exhaustive ||
+           result.ranks.size() != 1 || !result.ranks.front().empty()) return 122;
+    }
+    population = complete;
     population.grants.at(1).allowed = false;
+    auto stale_member = members;
+    ++stale_member.rows.at(1).version.projection_revision;
+    if(!rejects_window(stale_member)) return 123;
+    stale_member = members;
+    stale_member.rows.at(1).content = members.rows.at(2).content;
+    if(!rejects_window(stale_member) || !rejects_window(std::nullopt)) return 124;
     const auto subset = rank_window();
     if(subset.order != Order{2, 3} || subset.coverage != Coverage::Exhaustive ||
        subset.ranks.size() != 1 || subset.ranks[0].size() != 2 ||

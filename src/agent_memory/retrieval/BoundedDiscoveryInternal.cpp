@@ -430,6 +430,9 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
     // Nothing was searched. Consume the selection, but never manufacture
     // evidence of coverage or spend a candidate budget for a zero limit.
     if(!request.query.limit) return Discovery{{}, Coverage::Unknown, {}};
+    for(const auto& arm : p.arms)
+        if(!dense_control(arm) && !(arm.route == Route::Postings && arm.final_scorer == Scorer::Bm25))
+            return Failure::UnsupportedProfile;
     if(window.frontier != live.frontier || window.grants.size() > window.rows.size() ||
        !std::equal(live.indexes.begin(), live.indexes.end(), window.indexes.begin(), window.indexes.end(),
                    same_generation)) return Failure::InconsistentSnapshot;
@@ -480,9 +483,22 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         if(grant->second.allowed) allowed.emplace(id, &row);
     }
 
-    // A grant map and payload can omit the same row. Match every flat
-    // manifest against the whole authorized/denied partition before
-    // scoring, but fetch bytes only for actual candidates below.
+    // A grant map and payload can omit the same row. Match an independent
+    // publication against the whole partition, denials included. Only
+    // actual candidates need to supply vector bytes below.
+    const auto covers = [&](const auto& rows) {
+        return rows.size() == window.grants.size() &&
+               std::equal(rows.begin(), rows.end(), window.grants.begin(), [](const auto& a, const auto& b) {
+                   return a.first == b.first && a.second.content == b.second.content &&
+                          same_revision(a.second.version, b.second.version);
+               });
+    };
+    if(selected.postings) {
+        const auto& published = *selected.postings;
+        if(!covers(published.rows) || !std::equal(published.indexes.begin(), published.indexes.end(),
+                live.indexes.begin(), live.indexes.end(), same_generation))
+            return Failure::InconsistentSnapshot;
+    }
     for(const auto& layer : p.build.layers) {
         if(layer.codec != Codec::Fp32) continue;
         const auto binding = window.bindings.find(layer.id);
@@ -491,20 +507,18 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
            !installed_by(layer.id, binding->second.owners, live.indexes))
             return Failure::InconsistentSnapshot;
         const auto& rows = binding->second.rows;
-        if(rows.size() != window.grants.size() ||
-           !std::equal(rows.begin(), rows.end(), window.grants.begin(), [](const auto& a, const auto& b) {
-               return a.first == b.first && present(a.second.bytes) && a.second.content == b.second.content &&
-                      same_revision(a.second.version, b.second.version);
-           })) return Failure::InconsistentSnapshot;
+        if(!covers(rows) || std::any_of(rows.begin(), rows.end(), [](const auto& row) {
+            return !present(row.second.bytes);
+        })) return Failure::InconsistentSnapshot;
     }
+    if(p.build.layers.empty() && !selected.postings) return Failure::InconsistentSnapshot;
 
     std::map<Unit, Numerator> fused;
     Discovery result{{}, Coverage::Exhaustive, {}};
     StandardTokenizer tokenizer;
     std::size_t retained = 0;
     for(const auto& arm : p.arms) {
-        const bool lexical = arm.route == Route::Postings && arm.final_scorer == Scorer::Bm25;
-        if(!lexical && !dense_control(arm)) return Failure::UnsupportedProfile;
+        const bool lexical = arm.route == Route::Postings;
         const auto& branch = *std::find_if(request.plan.branches.begin(), request.plan.branches.end(),
             [&](const QueryBranch& b) { return b.id == arm.branch; });
         const bool downstream = p.rerank_window && &arm == &p.arms.back();
