@@ -1,4 +1,4 @@
-"""Recheck the frozen integration cut. No network, branch updates, or approvals."""
+"""Recheck frozen integration cuts. No network, branch updates, or approvals."""
 import argparse
 from collections import Counter
 import csv
@@ -9,9 +9,15 @@ import re
 import subprocess
 
 BASE = Path(__file__).resolve().parents[2]
-MAIN = "3a24d614cf53eeaacb8bce79210e02bdc2cbf91c"
-INPUT = BASE / "guides/experiments/search-queue-2026-12-15.tsv"
-OWNER = "8de3c9e203ca4f19d391bfaa8320ff6b30a664e3"
+CUTS = {
+    # Date: main, owner scanner SHA, scanner source digest, normalized TSV digest.
+    "2026-12-15": (
+        "3a24d614cf53eeaacb8bce79210e02bdc2cbf91c",
+        "8de3c9e203ca4f19d391bfaa8320ff6b30a664e3",
+        "840be7012e01304e1e3f6d896b0c1e42775fd11ecb6b3a104e7e43894c5b2268",
+        "d934c2cbcb259ea5eb22f61d8b871091cd264b8b92521e938a44175e76667f75",
+    ),
+}
 CATEGORIES = {"independently promotable component", "dependency blocked",
               "Product profile blocked", "release blocked", "evidence-only", "superseded"}
 
@@ -29,8 +35,8 @@ def ids(raw):
     return set(map(int, filter(None, raw.split(","))))
 
 
-def graph(rows):
-    tips = {r[k] for r in rows.values() for k in ("head", "current_base")} | {MAIN}
+def graph(rows, base):
+    tips = {r[k] for r in rows.values() for k in ("head", "current_base")} | {base}
     lines = git("rev-list", "--parents", *sorted(tips)).decode().splitlines()
     parents = {rev: links for rev, *links in (line.split() for line in lines)}
 
@@ -45,7 +51,7 @@ def graph(rows):
                 todo.extend(parents[node])
         return result
 
-    main = ancestors(MAIN)
+    main = ancestors(base)
     for n, row in rows.items():
         h, b = ancestors(row["head"]), ancestors(row["current_base"])
         require(list(map(int, [row[k] for k in ("ahead", "behind", "behind_main")])) ==
@@ -63,10 +69,10 @@ def graph(rows):
     print(f"Verified ancestry: {len(parents)} objects")
 
 
-def inventory(rows):
+def inventory(rows, base, owner, digest):
     # Use only the scanner pinned by this review. A new inventory is a new cut.
-    source = git("show", OWNER + ":tools/validate-mdbx-substrate.py")
-    require(hashlib.sha256(source).hexdigest() == "840be7012e01304e1e3f6d896b0c1e42775fd11ecb6b3a104e7e43894c5b2268", "unexpected inventory checker")
+    source = git("show", owner + ":tools/validate-mdbx-substrate.py")
+    require(hashlib.sha256(source).hexdigest() == digest, "unexpected inventory checker")
     unit = {"__file__": str(BASE / "tools/validate-mdbx-substrate.py"), "__name__": "inventory"}
     exec(compile(source, "pinned-substrate", "exec"), unit)
     unit["self_test"]()
@@ -76,7 +82,7 @@ def inventory(rows):
     def debt(rev):
         return unit["inventory"](unit["sources_at"](rev, ["src"], cache))
 
-    require(sum(debt(MAIN).values()) == 322, "wrong base inventory")
+    require(sum(debt(base).values()) == 322, "wrong base inventory")
     for n, row in rows.items():
         current = debt(row["head"])
         multi = "," in row["merge_bases"]
@@ -88,16 +94,17 @@ def inventory(rows):
     print("Verified statement fingerprints")
 
 
-def run(history, substrate):
-    contents = INPUT.read_text(encoding="utf-8").encode("utf-8")
-    require(hashlib.sha256(contents).hexdigest() ==
-            "d934c2cbcb259ea5eb22f61d8b871091cd264b8b92521e938a44175e76667f75",
-            "changed review snapshot")
-    with INPUT.open(encoding="utf-8", newline="") as stream:
+def run(date, history, substrate):
+    base, owner, scanner_digest, tsv_digest = CUTS[date]
+    path = BASE / f"guides/experiments/search-queue-{date}.tsv"
+    print(f"{date}: main {base}")
+    contents = path.read_text(encoding="utf-8").encode("utf-8")
+    require(hashlib.sha256(contents).hexdigest() == tsv_digest, "changed review snapshot")
+    with path.open(encoding="utf-8", newline="") as stream:
         raw = list(csv.DictReader(stream, delimiter="\t"))
     rows = {int(row["pr"]): row for row in raw}
-    require(len(rows) == len(raw) == 137, "incomplete cut or duplicate")
-    require(set(rows) == {
+    require(len(rows) == len(raw), "duplicate proposal")
+    expected = {
         518, 534, 544, 549, 550, 551, 552, 553, 554, 555, 556, 557, 558, 561, 618, 626, 629, 637, 644,
         648, 649, 650, 651, 674, 676, 677, 678, 679, 680, 681, 708, 711, 712, 713, 714, 716, 720, 722,
         723, 724, 725, 726, 727, 728, 731, 733, 734, 736, 737, 738, 739, 740, 741, 742, 743, 746, 747,
@@ -106,23 +113,30 @@ def run(history, substrate):
         798, 800, 802, 803, 805, 806, 807, 808, 809, 810, 811, 812, 813, 814, 815, 816, 817, 818, 819,
         820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832, 833, 834, 835, 836, 837, 838,
         839, 840, 841, 842
-    }, "different queue")
+    }
+    require(set(rows) == expected, "different queue")
     for n, row in rows.items():
         require(row["disposition"] in CATEGORIES and row["reason"], f"class #{n}")
         for key in ("current_base", "recorded_base", "head"):
             require(re.fullmatch("[0-9a-f]{40}", row[key]), "bad ref")
-        require(row["base"] != "main" or row["current_base"] == MAIN, "wrong base")
+        require(row["base"] != "main" or row["current_base"] == base, "wrong base")
         require(row["draft"] in ("true", "false") and int(row["unresolved"]) >= 0, "review")
+        if row["disposition"] == "independently promotable component":
+            require(int(row["new_markers"]) == 0, f"new production markers #{n}")
+            require(not row["extra_ancestors"], f"extra preflight ancestry #{n}")
+            require(row["exact_runs"], f"missing workflow evidence #{n}")
     if history:
-        graph(rows)
+        graph(rows, base)
     if substrate:
-        inventory(rows)
+        inventory(rows, base, owner, scanner_digest)
     print(Counter(r["disposition"] for r in raw))
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--cut", choices=sorted(CUTS), help="only check one snapshot (default: all)")
     cli.add_argument("--history", action="store_true")
     cli.add_argument("--substrate", action="store_true")
     args = cli.parse_args()
-    run(args.history, args.substrate)
+    for selected in ([args.cut] if args.cut else sorted(CUTS)):
+        run(selected, args.history, args.substrate)
