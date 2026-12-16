@@ -1,0 +1,184 @@
+{
+  "protocol": "exact-semantic-dot-verified-fixture-v1",
+  "date": "2026-12-10",
+  "baseline": "07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5",
+  "executed_source": "18fa3ddd54e722c02e8d86fbc5ba5676cedd2e30",
+  "clean_source_before_configure": true,
+  "git_input_blobs": {
+    "tools/exact-semantic-dot-verified/CMakeLists.txt": "c3028b7df60c54d33e158a58e124ced5ac3a8632",
+    "tools/exact-semantic-dot-verified/dot_verified.cpp": "ca699468c129f1f8dbc063c26eacef76d3794eb6",
+    "tests/infrastructure/mdbx/exact_generation_fixture.hpp": "b666d7cfb8b1f171dc286eff43edf97b1e7b23a0"
+  },
+  "dependency_gitlinks": {
+    "external/libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "external/mdbx-containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "build": {
+    "compiler": "GNU/MinGW-Builds 15.2.0 x86_64-posix-seh-rev0",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "mode": "Release, C++17 / __cplusplus=201703, MDBX ON, JSON OFF, bundled dependencies",
+    "path": "E:/_repoz/agent-memory-cpp/.build/exact-semantic-dot-verified",
+    "linked_archives": {
+      "agent-memory/libagent_memory.a": {
+        "bytes": 8542656,
+        "sha256": "9a5861667f60e7edaf7379c88a31dd41969e56e115330bfc7fa922bf2853c2ee"
+      },
+      "_deps/libmdbx/libmdbx.a": {
+        "bytes": 1218972,
+        "sha256": "43b141dec521d7a4b070572f092dce663169274c0daadb05f54bdd1af099c596"
+      }
+    }
+  },
+  "outputs": {
+    "path": "E:/_repoz/agent-memory-workspaces/exact-semantic-dot-verified-v1",
+    "artifacts": {
+      "exact-semantic-dot-verified.exe": {
+        "bytes": 2304412,
+        "sha256": "1a0e244794b26b3f738cd865d4fa4226ab582697916d903e369fac6cd8ba9573"
+      },
+      "CMakeCache.txt": {
+        "bytes": 31895,
+        "sha256": "86fc40c413b372e8c5ae4df7933447323ae89fbbfd5a2ab7aa093bd250137ecc"
+      },
+      "create.tsv": {
+        "bytes": 258,
+        "sha256": "3d94eb46e55a494e6d2cce494a39f6df2fa0a9620601d66aef260efb6171ebb1"
+      },
+      "create.stderr": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "reopen.tsv": {
+        "bytes": 258,
+        "sha256": "594a74b7738ec3d17f8c6dbcd4fa130ac23b866844788430686c476ff2836bac"
+      },
+      "reopen.stderr": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "controls.tsv": {
+        "bytes": 1120,
+        "sha256": "7917f0b30e002f5132d68b5e560a1023d8160c33c51cf00b2bd693c4b5c159ec"
+      },
+      "controls.stderr": {
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "exit_codes": {
+      "create": 0,
+      "reopen": 0,
+      "controls": 0
+    },
+    "checks": {
+      "create": [
+        {
+          "control": "create-dot-verified-bytes",
+          "generation": "selected-a",
+          "t0": 145,
+          "t1": 145,
+          "scored": 2,
+          "inner_hydrated": true,
+          "diagnostic": 0,
+          "returned_bytes": 31,
+          "returned_score": 4
+        }
+      ],
+      "reopen": [
+        {
+          "control": "reopen-dot-verified-bytes",
+          "generation": "selected-a",
+          "t0": 166,
+          "t1": 166,
+          "scored": 2,
+          "inner_hydrated": true,
+          "diagnostic": 0,
+          "returned_bytes": 31,
+          "returned_score": 4
+        }
+      ],
+      "controls": [
+        {
+          "control": "active-generation-changed-discard-verified-bytes",
+          "generation": "selected-a",
+          "t0": 145,
+          "t1": 146,
+          "scored": 2,
+          "inner_hydrated": true,
+          "diagnostic": 0,
+          "returned_bytes": 0,
+          "returned_score": 0
+        },
+        {
+          "control": "stable-replacement-generation-hydrates",
+          "generation": "selected-b",
+          "t0": 146,
+          "t1": 146,
+          "scored": 2,
+          "inner_hydrated": true,
+          "diagnostic": 0,
+          "returned_bytes": 29,
+          "returned_score": 4
+        },
+        {
+          "control": "stable-snapshot-incomplete-canonical-coverage",
+          "generation": "selected-b",
+          "t0": 202,
+          "t1": 202,
+          "scored": 2,
+          "inner_hydrated": false,
+          "diagnostic": 0,
+          "returned_bytes": 0,
+          "returned_score": 0
+        },
+        {
+          "control": "complete-coverage-restores-higher-scoring-new-leader",
+          "generation": "complete-with-new",
+          "t0": 206,
+          "t1": 206,
+          "scored": 3,
+          "inner_hydrated": true,
+          "diagnostic": 0,
+          "returned_bytes": 27,
+          "returned_score": 8
+        },
+        {
+          "control": "source-changed-between-dot-and-hydration",
+          "generation": "selected-a",
+          "t0": 145,
+          "t1": 201,
+          "scored": 2,
+          "inner_hydrated": false,
+          "diagnostic": 6,
+          "returned_bytes": 0,
+          "returned_score": 0
+        },
+        {
+          "control": "unchanged-mdbx-id-does-not-cover-corrupt-cas",
+          "generation": "selected-a",
+          "t0": 145,
+          "t1": 145,
+          "scored": 2,
+          "inner_hydrated": false,
+          "diagnostic": 14,
+          "returned_bytes": 0,
+          "returned_score": 0
+        }
+      ]
+    }
+  },
+  "disk": {
+    "worktree_build_outputs_logical_bytes": 371167028,
+    "volume_free_after_runs_bytes": 17925632000
+  },
+  "qualification": {
+    "fixture_mechanics": "GO",
+    "native_snapshot_id_same_open_fixture": "CONDITIONAL",
+    "product_dot_vertical": "HOLD",
+    "product_authorization_exercised": false,
+    "performance_measured": false,
+    "quality_qualified": false,
+    "release_eligible": false
+  }
+}
