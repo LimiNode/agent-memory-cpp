@@ -72,10 +72,11 @@ class Receipt(unittest.TestCase):
         for changed in (repeats[:-1], repeats[::-1], repeats + repeats[:1]):
             with self.assertRaises(ValueError):
                 verify(changed)
-        for pos, value in [(6, "nan"), (8, "inf"), (9, 1), (10, 124), (13, 1), (15, 42)]:
+        # A replay may have new timers but cannot spend 3 + 8 ms in 10 ms.
+        for pos, value in [(6, "nan"), (6, 3), (8, "inf"), (9, 1), (10, 124), (13, 1), (15, 42)]:
             row = self.rows[0].copy()
             row[pos] = value
-            with self.subTest(pos=pos), self.assertRaises(ValueError):
+            with self.subTest(pos=pos, value=value), self.assertRaises(ValueError):
                 verify([row] + self.rows[1:])
 
     def test_schedule(self):
@@ -86,11 +87,14 @@ class Receipt(unittest.TestCase):
                 audit(self.save(rows))
 
     def test_change(self):
-        for pos, value in [(0, "tq1-split"), (1, 50), (6, "nan"), (8, "inf"), (9, 1),
+        rounded = self.rows[0].copy()
+        rounded[6:9] = [1.00001, 9.0, 10.0]
+        audit(self.save([rounded] + self.rows[1:]))
+        for pos, value in [(0, "tq1-split"), (1, 50), (6, "nan"), (7, 9.5), (8, "inf"), (9, 1),
                            (10, 200), (11, 0), (12, 1), (13, 30), (15, 1), (16, 1000000)]:
             row = self.rows[0].copy()
             row[pos] = value
-            with self.subTest(pos=pos), self.assertRaises(ValueError):
+            with self.subTest(pos=pos, value=value), self.assertRaises(ValueError):
                 audit(self.save([row]+self.rows[1:]))
         self.rows[0][-2:] = [9, 8]
         with self.assertRaisesRegex(ValueError, "results change"):

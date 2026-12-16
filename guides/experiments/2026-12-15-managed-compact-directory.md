@@ -283,6 +283,14 @@ only the three timer fields can differ. The image hashes below still
 matched after close on each compiler. CSV hashes pin the replays here,
 not future elapsed times.
 
+2026-12-16 receipt check: setup and both storage calls are disjoint
+within one execution. Previously 1 + 9.5 ms on the initial run and
+3 + 8 ms on replay both passed with an elapsed time of 10 ms. Require
+their sum not to exceed elapsed time, allowing relative rounding of
+1e-5 for independently printed six-significant-digit fields. Both
+counterexamples now fail. All 1,650 initial and 3,300 reopened
+measurements still pass, with all 66 summaries unchanged.
+
 | Layout | Publication | Closed image SHA-256 | MinGW CSV SHA-256 | MSVC CSV SHA-256 |
 | --- | ---: | --- | --- | --- |
 | split | 378 | `e1597d87364c3425f11e8be51b75d0151207de9ea05fe3f5222c40e7f8b51b6e` | `3d56ea1c859ce2cff84e95a9cc2a26314e5aa9f8a7a54158655b3a32a0ce0bb6` | `0c42b15eb5f0f65f31d2d190bb1228b2aede60a2fbf04b112f2669bfb286770d` |

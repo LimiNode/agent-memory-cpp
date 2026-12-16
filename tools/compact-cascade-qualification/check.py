@@ -13,6 +13,16 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def timings(fields):
+    setup, storage, elapsed = map(float, fields[6:9])
+    # Query preparation and both reads are disjoint parts of one clock.
+    # Each duration is printed independently with six significant digits.
+    require(0 < setup < elapsed and 0 < storage < elapsed and math.isfinite(elapsed)
+            and (setup + storage <= elapsed or
+                 math.isclose(setup + storage, elapsed, rel_tol=1e-5)), "timings")
+    return setup, storage, elapsed
+
+
 def parse(file, expected):
     data = {}
     meta = {}
@@ -28,9 +38,8 @@ def parse(file, expected):
         require(kind == expected and len(fields) == 25, "layout/width")
         key = tuple(map(int, fields[1:6]))
         require(key not in data, "duplicate measurement")
-        setup, storage, elapsed = map(float, fields[6:9])
+        setup, storage, elapsed = timings(fields)
         values, mapped, reads, hits, entries, cached_bytes = map(int, fields[9:15])
-        require(0 < setup < elapsed and 0 < storage < elapsed and math.isfinite(elapsed), "timings")
         n = 1_000_000 if key[3] else 5000
         side = 64 if expected.startswith("tq1-") else 36
         minimum = n*96 + (key[1] or n)*side
@@ -125,8 +134,7 @@ def compare_copy(layout, original, reopened, image, publication):
             "invalid image, selector or row count")
     for row, prior in zip(copy[1:], fresh):
         require(row[:6] == prior[:6] and row[9:] == prior[9:], "different order or proof costs")
-        setup, storage, elapsed = map(float, row[6:9])
-        require(0 < setup < elapsed and 0 < storage < elapsed and math.isfinite(elapsed), "timings")
+        timings(row)
     return dict(measurements=len(fresh), original=expected["sha256"], image=image,
                 replay=hashlib.sha256(raw).hexdigest(), publication=publication)
 
