@@ -1535,7 +1535,7 @@ follows:
 
 #### 5.5.1 DBI budget checkpoint
 
-Conversation Phase 4 P4-4 implements an **internal, NOT DEPLOYED** optional
+Conversation Phase 4 P4-4 implements an **experimental, NOT DEPLOYED** optional
 `conversation_durable_v2` delta to the YAML inventory: three dedicated bytewise
 KV DBIs with typed rows, no default activation. Its
 [physical contract](conversation-durable-physical-contract.md) owns
@@ -1544,8 +1544,11 @@ repurpose `conversation_episode_payloads` or select Current/checkpoint tables.
 The unchanged expanded reference 76 plus this delta is 79 (17 free at 96).
 The expanded numeric composition 89 plus 3 is 92 and needs explicit 108 to
 retain 16 free slots; its existing 105 is insufficient. Two independent
-Conversation prefixes plus expanded reference need 98. The private vertical
-checks actual max_dbs, occupied rows and the host-declared complete environment
+Conversation prefixes plus expanded reference need 98. One Conversation
+prefix and one [R2 AMDR0002 journal](durable-record-mdbx-profile.md)
+also require 98 (76 + 3 + 3 + 16), or 111 with the numeric composition.
+The public opt-in Conversation factories (#732) retain the checks on
+actual max_dbs, occupied rows and the host-declared complete environment
 peak (excluding its own three DBIs), preserving 16 slots. An unaccounted host
 table refuses; no arbitrary-composition auto-discovery is claimed.
 
