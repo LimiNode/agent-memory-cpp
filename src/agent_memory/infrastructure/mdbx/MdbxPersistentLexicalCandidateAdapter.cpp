@@ -5,6 +5,7 @@
 #include "MdbxPersistentLexicalReadInternal.hpp"
 
 #include <agent_memory/lexical/Bm25PreparedInternal.hpp>
+#include <agent_memory/lexical/Bm25VariantsInternal.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -206,7 +207,7 @@ bool consistent_fields(
 double variant_idf(SelectedBm25 formula, std::uint64_t n, std::uint64_t df) {
     return formula == SelectedBm25::PlusLogN
         ? std::log((static_cast<double>(n) + 1.0) / static_cast<double>(df))
-        : std::log1p((static_cast<double>(n - df) + 0.5) / (static_cast<double>(df) + 0.5));
+        : lexical_detail::matched_idf(n, df);
 }
 
 float selected_score(
@@ -227,15 +228,9 @@ float selected_score(
     if(!n || !length || df > n || !df || !tf || tf > length || length > total || total < n) {
         throw std::invalid_argument("inconsistent selected statistics");
     }
-    const double count = static_cast<double>(n);
     const double idf = prepared_idf ? *prepared_idf : variant_idf(policy.formula, n, df);
-    const double k1 = options.k1;
-    const double b = options.b;
-    const auto normalize = [=](std::uint64_t freq, std::uint64_t size, std::uint64_t sum) {
-        if(freq > size || size > sum) throw std::invalid_argument("invalid field length");
-        if(freq == 0) return 0.0;
-        const double avg = static_cast<double>(sum) / count;
-        return static_cast<double>(freq) / (1.0 - b + b * static_cast<double>(size) / avg);
+    const auto normalize = [&](std::uint64_t freq, std::uint64_t size, std::uint64_t sum) {
+        return lexical_detail::normalized_tf(freq, size, sum, n, options.b);
     };
     double frequency;
     if(policy.fields) {
@@ -270,15 +265,10 @@ float selected_score(
         frequency += normalize(body_tf, body_size, body_sum);
     } else {
         frequency = normalize(tf, length, total);
-        if(policy.formula == SelectedBm25::L) frequency += policy.delta;
     }
-    const double factor = (k1 + 1.0) * frequency / (k1 + frequency);
     const bool plus = policy.formula == SelectedBm25::Plus || policy.formula == SelectedBm25::PlusLogN;
-    const double value = idf * (factor + (plus ? policy.delta : 0));
-    if(!std::isfinite(value) || value > std::numeric_limits<float>::max()) {
-        throw std::invalid_argument("invalid selected contribution");
-    }
-    return static_cast<float>(value);
+    return lexical_detail::matched_contribution(frequency, idf, options.k1,
+        policy.formula == SelectedBm25::L ? policy.delta : 0, plus ? policy.delta : 0);
 }
 
 template<bool StrictSelected = false, typename View>

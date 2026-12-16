@@ -293,3 +293,64 @@ admitted window. This comparison does not authorize either path to
 substitute for the other. Keep statistics population, epoch, formula
 and permission together in any future selector. No change to grants
 or authority semantics.
+
+### Shared arithmetic boundary (2026-12-16)
+
+Separate the private IDF, normalized term frequency and saturation
+operations for the variants from the MDBX walker. The same small
+non-installed source must be usable by #772 without a storage adapter.
+Do not move grant evaluation, field ownership, statistics selection
+or cursor traversal into this helper. Classic remains on its original
+FP32 path; do not absorb the #790 numerical change here. Require prior
+ordered results and charges, field checks, both compatibility modes
+of Plus, and preservation of the unchanged public interface. Do not
+relabel previously measured clocks as runs of the extracted code.
+
+Use the same inputs DIR, an empty output directory per compiler and
+the current `agent_memory_selected_lexical_screen`. For NAME in tech,
+cran and arg, run the first command for each binary with OUT set to
+G or M respectively, then the [paired check](../../tools/lexical-research/check_shared_variants.py):
+
+```text
+EXE DIR/NAME.input OUT/NAME.rows OUT/NAME.words 1.2 0.5 --prepared
+python -B T/check_shared_variants.py --self-test DIR G M
+```
+
+MinGW 15.2 and MSVC 19.44 Release, original Classic arithmetic. The
+extracted header is the same Git blob as in #772 at `ca111722`
+(`7f65cc13bba54b16d9f4d7254624b974a267bc70`). Screen SHA-256:
+
+```text
+MinGW 4207044f880c6387104ebac3eeff54c523fd31dd59e787c001e3c8a1823c20a2
+MSVC  5064deaa252c23b46f0f5cc59ff24c4204d1fef9a4aca5d12c12fdb6e6086ab1
+```
+
+Pin MinGW to the existing sorted-slot fingerprints above (original,
+not the #790 substitution). Rebuilt the preceding MSVC `f28b81ce` in
+a fresh tree: `7207a9e285f7888a204307aad411ab3795c7269731f2818f24858123dd6e7fdc`.
+Within each compiler all five policies matched the prior token streams
+and complete records except four elapsed times. Compare columns 0–6
+and 19 onward across compilers, including all retained scores at the
+writer's precision. Require finite nonnegative clocks, but compare
+capacity and scratch to the corresponding compiler, not each other.
+Twelve corruptions of counts, charges, capacity, scratch, hits and
+clocks were refused in memory.
+
+| Input | Query-policy rows | Ordered ID:score pairs | Rows with different capacity or scratch across compilers |
+| --- | ---: | ---: | ---: |
+| Technical | 40 | 75 | 10 |
+| Cranfield | 1,125 | 112,500 | 1,125 |
+| ArguAna | 7,005 | 700,500 | 7,005 |
+
+8,170/8,170 rows matched on work and ranked results; no ordering or
+score changes in 813,075 retained pairs. This is not a new held-out
+evaluation or proof of bit identity for unreported results.
+
+15/15 focused CTests per compiler: lexical values, flat and exact
+indexes, selected controls, persistent candidate adapter, Raw Markdown
+Product ingestion and all nine Product walk tests. Compare mode recorded
+96 calls for each of stock, TAAT, DAAT, linear, heap and dense per
+compiler. Each install matched all 157 headers of the fresh `f28b81ce`
+install; no private header is installed. Exclude an older install
+predating the private facade hook. The two statistics populations
+described above remain deliberately distinct.
