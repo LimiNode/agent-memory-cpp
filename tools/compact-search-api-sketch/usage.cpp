@@ -347,7 +347,22 @@ int run_controls() {
     };
     Population population{15, selected.indexes,
         {row(4, "other", -3, {1,1,1}), row(3, "search other", 2, {1,1,0}),
-         row(2, "search search", 1, {1,0,0}), row(1, "search search search", 99, {1,1,1})}, {}};
+         row(2, "search search", 1, {1,0,0}), row(1, "search search search", 99, {1,1,1})}, {}, {}};
+    // Freeze the publisher's evidence once, before mutating the read window.
+    const auto publish = [&](const ConfiguredProfile& p) {
+        for(const auto& layer : p.build.layers) {
+            LayerBindings expected{layer.producer, d(82), {}};
+            for(const auto& item : population.rows) {
+                const auto& v = item.vectors.at(layer.id).values;
+                BlobDigest digest;
+                digest.value = am::sha256({reinterpret_cast<const char*>(v.data()), v.size() * sizeof(float)});
+                expected.rows.emplace(item.unit.id.value(), VectorBinding{
+                    item.projection.version, item.unit.content_hash, digest});
+            }
+            population.bindings.emplace(layer.id, std::move(expected));
+        }
+    };
+    publish(slice);
     for(const auto& item : population.rows) {
         const auto& p = item.projection;
         population.grants.emplace(p.unit_id.value(),
@@ -413,7 +428,7 @@ int run_controls() {
                                          d(static_cast<std::uint8_t>(21+i)), {}, {}});
             tied.build.storage.push_back({layer, Layout::RowKv, 1, 1});
         }
-        population = {15, {}, {}, {}};
+        population = {15, {}, {}, {}, {}};
         const Ranks pools{{2,10,3,4,5,6,7}, {10,7,6,5,4,3,2}, {7,2,4,3,6,5,10}};
         for(const auto id : pools.front()) {
             auto item = row(unsigned(id), "body", 1, {});
@@ -426,6 +441,7 @@ int run_controls() {
             population.grants.emplace(id, Grant{item.projection.version, item.unit.content_hash, true});
             population.rows.push_back(std::move(item));
         }
+        publish(tied);
         const auto arm_order = [](const Arm& x, const Arm& y) { return x.index < y.index; };
         do {
             const auto live = resolve(tied);
@@ -494,6 +510,45 @@ int run_controls() {
     if(!metadata_boundary(8388, false)) return 82;
     history.clear();
     auto stale = population;
+    // Both rows are valid D=3 embeddings. A denied document must not
+    // supply the final Cosine vector for an admitted document.
+    std::swap(population.rows[2].vectors.at(fp_b), population.rows[3].vectors.at(fp_b));
+    const auto crossed = run(selected, 8);
+    if(!std::holds_alternative<Failure>(crossed) ||
+       std::get<Failure>(crossed) != Failure::InconsistentSnapshot) return 86;
+    const auto rejects_binding = [&](const auto& change) {
+        population = stale;
+        change(population.bindings.at(fp_b));
+        const auto attempt = run(selected, 8);
+        const auto* error = std::get_if<Failure>(&attempt);
+        return error && *error == Failure::InconsistentSnapshot;
+    };
+    if(!rejects_binding([&](auto& b) { b.producer = d(9); })) return 87;
+    if(!rejects_binding([&](auto& b) { b.ordinal_map = d(83); })) return 88;
+    if(!rejects_binding([](auto& b) { ++b.rows.at(2).version.projection_revision; })) return 89;
+    if(!rejects_binding([](auto& b) { b.rows.at(2).content = b.rows.at(3).content; })) return 90;
+    if(!rejects_binding([](auto& b) { b.rows.erase(2); })) return 91;
+    if(!rejects_binding([](auto& b) { b.rows.at(2).bytes.value[0] ^= 1; })) return 92;
+    population = stale;
+    // Permission and the fused window precede this physical read. The
+    // denied row and the unselected Cosine leader need no final bytes.
+    population.rows[0].vectors.erase(fp_b);
+    population.rows[3].vectors.clear();
+    for(std::size_t bytes : {95, 96}) {
+        SelectionEvidence once(selected);
+        OperationBudget limit{{}, 65536};
+        limit.remaining.fill(65536);
+        // Two passes over 3 * D2 Dot and 2 * D3 Cosine FP32 rows.
+        limit.remaining[CodeBytes] = bytes;
+        const auto attempt = discover(request, selected, once, population, limit);
+        if(bytes == 95) {
+            const auto* error = std::get_if<Failure>(&attempt);
+            if(!error || *error != Failure::BudgetExceeded || limit.remaining[CodeBytes] != 47)
+                return 93;
+        } else if(std::get<Discovery>(attempt).order != discovery.order || limit.remaining[CodeBytes])
+            return 94;
+    }
+    population = stale;
     ++population.rows.front().projection.version.projection_revision;
     if(std::get<Failure>(run(selected, 8)) != Failure::InconsistentSnapshot) return 41;
     population = stale;

@@ -182,11 +182,23 @@ struct InputRow {
     std::map<LayerId, Embedding> vectors;
 };
 struct Grant { ProjectionVersionRef version; ContentHash content; bool allowed; };
+// Selected independently of the payload and of permission to read it.
+// The digest covers this process's FP32 bytes, not a persisted encoding.
+struct VectorBinding {
+    ProjectionVersionRef version;
+    ContentHash content;
+    BlobDigest bytes;
+};
+struct LayerBindings {
+    BlobDigest producer, ordinal_map;
+    std::map<Unit, VectorBinding> rows;
+};
 struct Population {
     std::uint64_t frontier;
     std::vector<Generation> indexes;
     std::vector<InputRow> rows;
     std::map<Unit, Grant> grants;
+    std::map<LayerId, LayerBindings> bindings;
 };
 struct Discovery { Order order; Coverage coverage; Ranks ranks; };
 using Attempt = std::variant<Discovery, Failure>;

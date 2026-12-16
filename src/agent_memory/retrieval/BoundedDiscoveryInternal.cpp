@@ -1,5 +1,6 @@
 #include "BoundedDiscoveryInternal.hpp"
 
+#include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/index/ExactVectorIndex.hpp>
 #include <agent_memory/lexical/ExactLexicalIndex.hpp>
 #include <agent_memory/lexical/StandardTokenizer.hpp>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <string_view>
 
 namespace agent_memory::bounded_discovery {
 
@@ -510,7 +512,9 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             work[Postings] = ids.size() * query.terms.size();
         } else {
             work[ScoreCoordinates] = ids.size() * arm.input_space->model.dimension;
-            work[CodeBytes] = work[ScoreCoordinates] * sizeof(float);
+            // Read the selected FP32 rows for verification and for the
+            // exact index. Never hash an unchecked payload length.
+            work[CodeBytes] = work[ScoreCoordinates] * sizeof(float) * 2;
         }
         if(!budget.charge(work, 0, 0)) return Failure::BudgetExceeded;
         std::map<Unit, float> local;
@@ -535,15 +539,32 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
             const auto metric = arm.final_scorer == Scorer::Dot ?
                 SimilarityMetric::DotProduct : SimilarityMetric::Cosine;
             if(space.model.similarity_metric != metric) return Failure::UnsupportedProfile;
+            const auto layer = *arm.final_layer;
+            const auto binding = window.bindings.find(layer);
+            const auto generation = std::find_if(live.indexes.begin(), live.indexes.end(),
+                [&](const Generation& g) { return g.index == arm.index; });
+            if(binding == window.bindings.end() || binding->second.rows.size() > window_limit ||
+               !same_digest(binding->second.producer, find_layer(p, layer)->producer) ||
+               !same_digest(binding->second.ordinal_map, generation->ordinal_map))
+                return Failure::InconsistentSnapshot;
             ExactVectorIndex index({space.model.dimension, metric, false});
             const auto embedding = std::find_if(request.external_embeddings.begin(), request.external_embeddings.end(),
                 [&](const QualifiedEmbedding& e) {
                     return e.branch == arm.branch && e.source_text == branch.text && same_space(e.space, space);
                 });
             for(const auto& item : identity) {
-                const auto& vectors = allowed.at(item.second)->vectors;
-                const auto found = vectors.find(*arm.final_layer);
-                if(found == vectors.end()) return Failure::InconsistentSnapshot;
+                const auto& row = *allowed.at(item.second);
+                const auto found = row.vectors.find(layer);
+                const auto expected = binding->second.rows.find(item.second);
+                if(found == row.vectors.end() || expected == binding->second.rows.end() ||
+                   !same_revision(expected->second.version, row.projection.version) ||
+                   expected->second.content != row.unit.content_hash ||
+                   !present(expected->second.bytes)) return Failure::InconsistentSnapshot;
+                const auto& values = found->second.values;
+                if(values.size() != space.model.dimension) return Failure::UnsupportedInput;
+                const auto* data = reinterpret_cast<const char*>(values.data());
+                if(sha256({data, values.size() * sizeof(float)}) != expected->second.bytes.value)
+                    return Failure::InconsistentSnapshot;
                 index.upsert({item.first, found->second, {}});
             }
             for(const auto& hit : index.search({embedding->value, ids.size(), {}}))

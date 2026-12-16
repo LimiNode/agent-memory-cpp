@@ -508,6 +508,24 @@ are exercised, not allocator capacity or deadlines. Discovery returns a
 ranked window, never verified hits; final K still belongs after evidence
 opening.
 
+Vector substitution control (2026-12-16): the former bare layer map
+accepted a swap of the D=3 rows for allowed ID 2 and denied ID 1
+(exit 86). Freeze per-layer bindings separately from mutable payloads
+and access grants. Check producer and selected ordinal map, then the
+unit-keyed projection version, content hash and SHA-256 of exactly
+the expected FP32 byte count before indexing. Reject stale, missing
+or changed bindings (87–92). Neither the denied row nor the globally
+best but unselected Cosine row needs its final vector. The example
+uses 48 logical code bytes for digesting and the same amount again
+for scoring (3 × D2 and 2 × D3). A 95-byte allowance funds only the
+first dense arm; 96 passes with zero left (93–94).
+
+This checks an independently held fixture against row substitution.
+The host still owns its immutable snapshot: the digest is process-local
+(host float representation), not a portable format, authentication of
+the producer or evidence of correct model inference. This example does
+not detect a coordinated replacement of payload and trusted evidence.
+
 For a supported query with limit zero, consume and validate the selection
 once, then return an empty order and no branch ranks without probing the
 population. Coverage is Unknown, not Exhaustive. The previous code failed
