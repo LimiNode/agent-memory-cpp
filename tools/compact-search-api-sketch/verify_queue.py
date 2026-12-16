@@ -17,6 +17,12 @@ CUTS = {
         "840be7012e01304e1e3f6d896b0c1e42775fd11ecb6b3a104e7e43894c5b2268",
         "d934c2cbcb259ea5eb22f61d8b871091cd264b8b92521e938a44175e76667f75",
     ),
+    "2026-12-16": (
+        "fc77aa510ec90f7ab3fd68fe36675ba5afecb298",
+        "c400440d8f94133674360fe639f2418af49fb4a6",
+        "1ef153cfd97ba0531467940bd75bd5c61fb3ac1453c9cd7b039dab981a695c37",
+        "77bd53ecec10228d252b8a307b717fd851ba97f014a8714fd2925e2be232b909",
+    ),
 }
 CATEGORIES = {"independently promotable component", "dependency blocked",
               "Product profile blocked", "release blocked", "evidence-only", "superseded"}
@@ -94,6 +100,30 @@ def inventory(rows, base, owner, digest):
     print("Verified statement fingerprints")
 
 
+def workflows(rows, evidence):
+    seen = set()
+    grouped = {}
+    for r in evidence:
+        n, run_id = int(r["pr"]), r["run_id"]
+        require(run_id not in seen and r["head"] == rows[n]["head"], f"duplicate or stale run #{n}")
+        require(r["event"] == "pull_request" and r["status"] == "completed" and
+                r["conclusion"] == "success" and int(r["attempt"]) > 0, f"bad workflow #{n}")
+        grouped.setdefault(n, {})[run_id] = r["workflow"]
+        seen.add(run_id)
+    require(len(grouped) == 25 and len(seen) == 52, "incomplete workflow sample")
+    for n, row in rows.items():
+        if row["disposition"] == "independently promotable component":
+            require(n in grouped and row["unresolved"] == "0", f"missing review evidence #{n}")
+        if n in grouped:
+            runs = row["exact_runs"].split(";")
+            require(set(grouped[n].values()) == {"ci", "cmake packaging"} and
+                    set(grouped[n]) == {run.partition(":")[0] for run in runs} and
+                    len(grouped[n]) == len(runs) and row["rollup"] == "SUCCESS" and
+                    all(re.fullmatch(r"[1-9]\d*:(?:SKIPPED=[1-9]\d*,)?SUCCESS=[1-9]\d*", run)
+                        for run in runs), f"non-green or incomplete snapshot #{n}")
+    print(f"Matched {len(seen)} workflow records on {len(grouped)} heads")
+
+
 def run(date, history, substrate):
     base, owner, scanner_digest, tsv_digest = CUTS[date]
     path = BASE / f"guides/experiments/search-queue-{date}.tsv"
@@ -114,7 +144,10 @@ def run(date, history, substrate):
         820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831, 832, 833, 834, 835, 836, 837, 838,
         839, 840, 841, 842
     }
+    if date == "2026-12-16":
+        expected.update({843, 844})
     require(set(rows) == expected, "different queue")
+    require(rows[831]["head"] == owner, "inventory checker disagrees with owner")
     for n, row in rows.items():
         require(row["disposition"] in CATEGORIES and row["reason"], f"class #{n}")
         for key in ("current_base", "recorded_base", "head"):
@@ -125,6 +158,14 @@ def run(date, history, substrate):
             require(int(row["new_markers"]) == 0, f"new production markers #{n}")
             require(not row["extra_ancestors"], f"extra preflight ancestry #{n}")
             require(row["exact_runs"], f"missing workflow evidence #{n}")
+    if date == "2026-12-16":
+        runs_path = path.with_name(f"search-runs-{date}.tsv")
+        raw_runs = runs_path.read_text(encoding="utf-8").encode("utf-8")
+        require(hashlib.sha256(raw_runs).hexdigest() ==
+                "8bbf4d5e95fe5fc7a0accd7f5f45b6379d214b8bd227705fc5ad00af39c3d03d",
+                "changed workflow sample")
+        with runs_path.open(encoding="utf-8", newline="") as stream:
+            workflows(rows, csv.DictReader(stream, delimiter="\t"))
     if history:
         graph(rows, base)
     if substrate:

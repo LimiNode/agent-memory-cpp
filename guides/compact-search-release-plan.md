@@ -461,6 +461,73 @@ approve a PR. Missing objects are errors, never evidence of a clean cut.
   approval nor published code for that conversion is implied. Keep the
   managed patch pending explicit dependency admission.
 
+## Integration refresh (2026-12-16 04:54 UTC)
+
+[139 open heads](experiments/search-queue-2026-12-16.tsv) on main
+`fc77aa510ec90f7ab3fd68fe36675ba5afecb298`, tree `389d87fb` after #845.
+As above, use `verify_queue.py --history --substrate` (3,073 commits;
+scanner #831 at `c400440d`). Both frozen cuts pass. This one includes
+18 changed heads and two new dependency blocks: #843 scoped M0 membership
+and #844 compact layout. Both are private, off by default. Keep the two
+writer profiles separate: a valid directory write can invalidate coverage
+and a valid primary write can force a complete directory revalidation.
+No automatic reconciliation, dependency update or release approval.
+
+* 11 independent components, 26 dependency, 10 Product-profile and 7 release
+  blocks, 81 evidence-only and 4 superseded. No unresolved threads at the
+  sample. Of 139 rollups, 16 failed; none of those 16 is promoted.
+* Checked all 52 run IDs on #734, #755, #769–772, #788–790, #792, #795,
+  #802, #817–819, #823–827, #829, #830, #833, #843 and #844 against the
+  GitHub run endpoints. Every head had successful CI and Packaging;
+  both CI runs for #770 were on attempt 3. Skipped jobs are counted
+  separately. This does not test experimental configurations by default.
+  The offline checker joins the [run sample](experiments/search-runs-2026-12-16.tsv)
+  to the queue by head, PR and run ID. It requires both workflows, not
+  just any two green checks. It cannot re-attest GitHub. All 15 in-memory
+  perturbations were refused, including duplicate CI instead of Packaging,
+  a different SHA, a pending check and an unresolved independent review.
+* All eleven independent cuts have no new production markers or extra
+  preflight heads. Ten contain current main, including #771 → #795 → #817
+  (review in order) and independent #819 and #823. #802 is 113 behind;
+  its merge tree is `c68477a4`, not a new portable-head approval.
+  Recheck every new head against its actual target. Do not merge a
+  temporary composition or promote the branch containing this table.
+
+### Managed readers on the backup provider
+
+The published #734 and #755 still add 14 and 24 native tokens. #770
+changes five fingerprints in each direction. All are four commits behind
+main even though #770 is current against #755. The qualification below
+is a **local tree**, not those three heads. Do not resolve the two upgrade
+script conflicts by importing all of #840 or dropping #845.
+
+1. Start at `fc77aa51`. Merge #734 `907bc4fb` with its two-file managed
+   conversion: validate local, active, read-only and nonzero snapshot
+   before one bounded mapped read, keep borrowed bytes within the callback,
+   check wrong-thread rejection followed by valid reuse. Tree `e0042df1`.
+2. Isolate only the catalog key-size change of #839 `5aab1778`. Compose
+   #755 → #770 at `71cf55f0` with the metadata-only delta
+   `dbd3a242..a055325c` and private-header check `7fa8c563..25561c22`
+   from #840. No Holds, dependency gitlink or upgrade-script edits.
+   The intermediate unconverted tree has 343 tokens; do **not** land it.
+   Require managed metadata and the snapshot/namespace checks already
+   at the metadata boundary. Keep Raw verification separately reviewable.
+3. Before/after #784 `688e7f30`, trees
+   `28a68d9de327ffe7567f009fbde60bd7622b6c2b` and
+   `3f5f6ed4c0c64c553f0ee01b9bcf2ce8c1740a97`, 319 tokens each
+   (zero additions, three removals relative to 322 on main).
+   This is **not** the zero-debt release check.
+
+Final tree, SYSTEM libmdbx 0.14.4, external qualification checkout of
+mdbx-containers #348 `0ce67643`, Ninja Release, tests and research on;
+JSON, examples and Zstd off. MinGW 15.2 and MSVC 19.44 each passed
+11/11: header self-sufficiency, file CAS, provider backup, lexical index
+and adapter, Raw Markdown Product, ConversationEpisode, catalog and its
+child process, verified artifact and authoritative article hydration.
+159 installed headers byte-identical across compilers, none internal.
+This tests no new access grants. Leave the managed conversion unpublished
+until the dependency is accepted. Repeat with that pin and owner review.
+
 ## Internal execution check (2026-12-15)
 
 Require a branch to fund all its arms, not just its largest arm. Original
