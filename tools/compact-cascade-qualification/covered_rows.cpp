@@ -1,9 +1,14 @@
-// Standalone, opt-in #843 + #844 consumer. No Product API or implicit grant.
+// Standalone, opt-in #843 + #844 consumer. Add #772 for the FP32 control.
+// No Product API or implicit grant.
 #include <agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxPopulationInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxRawMarkdownProductIngestion.hpp>
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/index/PackedTq1Pq8ScorerInternal.hpp>
+#ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
+#include <agent_memory/retrieval/BoundedDiscoveryInternal.hpp>
+#include <agent_memory/retrieval/OriginalProjection.hpp>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -71,6 +76,9 @@ void check(const Path& data, const Path& workspace) {
     take(books);
     detail::PackedTq1Pq8Model model(std::move(centres), std::move(books));
     std::vector<float> query;
+#ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
+    std::vector<Embedding> vectors;
+#endif
     std::vector<std::string> bodies, base, residual;
     for(auto length : {123, 690, 263}) {
         std::vector<float> v(384);
@@ -79,6 +87,9 @@ void check(const Path& data, const Path& workspace) {
         take(thq);
         if(query.empty()) query = v;
         const auto side = model.encode_side(v, thq);
+#ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
+        vectors.push_back({std::move(v)});
+#endif
         base.emplace_back(reinterpret_cast<const char*>(thq.data()), thq.size());
         residual.emplace_back(reinterpret_cast<const char*>(side.data()), side.size());
         offset += 4; // fixed lengths in the pinned file
@@ -221,12 +232,139 @@ void check(const Path& data, const Path& workspace) {
         return best;
     };
     require(score_one(false) == 0 && score_one(true) != 0, "denied leader");
+#ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
+    // Separate FP32 control on the same frozen E5 rows. The query is
+    // self-retrieval, not a held-out query or a new inference result.
+    namespace bd = agent_memory::bounded_discovery;
+    const auto tag = [](std::string_view text) {
+        return BlobDigest{BlobDigestAlgorithm::Sha256, sha256(text)};
+    };
+    const auto root = BlobDigest{BlobDigestAlgorithm::Sha256, approved.root};
+    const auto manifest = tag(raw);
+    const auto ordinals = tag(binding(documents[0]) + binding(documents[1]) + binding(documents[2]));
+    const bd::Space space{{"de-e5-fixture", 384}, "document", tag("frozen E5:" + input), tag("raw input")};
+    const bd::LayerId layer{1};
+    const auto lexical = tag("StandardTokenizer BM25 1.5 0.75");
+    const auto cosine = tag("FP32 Cosine");
+    const auto incarnation = std::to_string(approved.incarnation);
+    const auto& text = bodies.front();
+    bd::SearchRequest request{"self", {text, {}, 1, {}},
+        {{{"q", text, bd::Derivation::Original, "", 6}}, 1, 6}, {{"self", "q", text, space, {query}}}};
+    bd::IndexBuild build;
+    build.layers.push_back({layer, bd::Codec::Fp32, space, 1536, manifest, {}, {}});
+    build.storage.push_back({layer, bd::Layout::DocMajor, 3, 1});
+    const bd::ResolvedRetrievalPlan plan{1, approved.incarnation, "self", scope.value(),
+        {{"body", incarnation, approved.generation, lexical, root, ordinals, {}},
+         {"e5", incarnation, approved.generation, cosine, manifest, ordinals, {layer}}},
+        {{{"q", "body", bd::Route::Postings, {}, {}, {}, bd::Scorer::Bm25, {}, 3, lexical, {},
+           Bm25Options{1.5F, 0.75F}},
+          {"q", "e5", bd::Route::Flat, space, {}, layer, bd::Scorer::Cosine, {}, 3, cosine}},
+         bd::Fusion::Rrf60, std::move(build), 3, {}}, request};
+    bd::LayerBindings published{manifest, ordinals, {}};
+    for(std::size_t i = 0; i != documents.size(); ++i) {
+        const auto& u = documents[i];
+        const auto& v = vectors[i].values;
+        published.rows.emplace(u.id.value(), bd::VectorBinding{
+            make_original_projection(u, u.revision).version, u.content_hash,
+            tag({reinterpret_cast<const char*>(v.data()), v.size() * sizeof(float)})});
+    }
+    // Two (id,score,rank) lists and one fused id list, then the original bytes.
+    constexpr std::size_t per_hit = 2 * 16 + 8;
+    const auto full = per_hit * documents.size() + bodies.front().size();
+    const auto hybrid = [&](bool deny, bool revoke, std::size_t opens, std::size_t output) {
+        bd::Population window{plan.frontier, plan.indexes, {}, {}, {{layer, published}}};
+        // Check the *same* approved population in one reader. A stamp
+        // from the latest transaction cannot replace the approved pair.
+        Read reads({256, 65536, 128, 262144, 128});
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        for(std::size_t i = 0; i != documents.size(); ++i) {
+            const auto& u = documents[i];
+            const auto found = pop.member(approved, scope, u.id, tx, reads);
+            require(found && binding(*found) == binding(u), "stale hybrid owner");
+            require(population::single_original(*found), "unsupported hybrid owner");
+            auto projection = make_original_projection(*found, found->revision);
+            const bool allowed = !deny || i != 0;
+            window.grants.emplace(u.id.value(), bd::Grant{projection.version, u.content_hash, allowed});
+            window.rows.push_back({*found, std::move(projection), {}});
+            if(allowed) window.rows.back().vectors.emplace(layer, vectors[i]);
+        }
+        tx.commit();
+        bd::SelectionEvidence proof(plan);
+        bd::OperationBudget work_limit{{}, 65536};
+        work_limit.remaining.fill(65536);
+        work_limit.remaining[bd::ScoredRows] = deny ? 4 : 6;
+        work_limit.remaining[bd::CasOpens] = opens;
+        work_limit.remaining[bd::OutputBytes] = output;
+        const auto attempt = bd::discover(request, plan, proof, window, work_limit);
+        const auto* hits = std::get_if<bd::Discovery>(&attempt);
+        require(hits && hits->coverage == bd::Coverage::Exhaustive && hits->ranks.size() == 2 &&
+                !work_limit.remaining[bd::ScoredRows] && hits->order.size() == (deny ? 2u : 3u),
+                "incomplete hybrid window");
+        const auto first = documents.front().id.value();
+        const auto& dense = hits->ranks.back();
+        require(dense.size() == hits->order.size() && dense.front().rank == 1 &&
+                dense.front().id == documents[deny ? 2 : 0].id.value(), "wrong dense leader");
+        for(const auto& route : hits->ranks)
+            for(const auto& hit : route) require(!deny || hit.id != first, "denied arm hit");
+        const auto& lexical_hits = hits->ranks.front();
+        require(lexical_hits.size() == dense.size() && lexical_hits.front().rank == 1,
+                "incomplete lexical evidence");
+        // All three documents have lexical matches. With the leader denied
+        // the two arms either agree or tie at (1,2) vs (2,1) under RRF60.
+        const auto expected_first = std::min(dense.front().id, lexical_hits.front().id);
+        require((deny || lexical_hits.front().id == first) &&
+                hits->order.front() == expected_first, "wrong fused leader");
+        const auto id = KnowledgeUnitId{hits->order.front()};
+        const auto it = std::find_if(documents.begin(), documents.end(),
+            [&](const Unit& u) { return u.id == id; });
+        require(it != documents.end(), "unknown hybrid result");
+        const auto length = it->sources.front().excerpt.length;
+        const auto& g = window.grants.at(id.value());
+        unsigned checks = 0;
+        const auto grant = [&](const ScopeId& key, KnowledgeUnitId unit, population::Seq rev) {
+            return key == scope && unit == id && rev == g.version.unit_revision_at_build &&
+                   g.allowed && (++checks == 1 || !revoke);
+        };
+        const auto open = [&] {
+            bd::WorkVector exact{};
+            exact[bd::CasOpens] = 1;
+            exact[bd::OutputBytes] = length;
+            require(work_limit.charge(exact, 0, 0), "insufficient exact budget");
+            return pop.open_original(approved, scope, id, g.version.unit_revision_at_build,
+                                     source, grant, reads);
+        };
+        if(!opens || (!deny && output < full)) {
+            refuse("insufficient exact budget", open);
+            require(!checks && work_limit.remaining[bd::CasOpens] == opens &&
+                    work_limit.remaining[bd::OutputBytes] == output - per_hit * documents.size(), "partial exact charge");
+            return;
+        }
+        if(revoke) refuse("unavailable exact source", open);
+        else {
+            const auto bytes = open();
+            require(bytes.size() == length && bytes == bodies.at(it - documents.begin()),
+                    "wrong hybrid source");
+        }
+        require(checks == 2 && !work_limit.remaining[bd::CasOpens] &&
+                work_limit.remaining[bd::OutputBytes] == output - per_hit * dense.size() - length,
+                "missing grant check or incorrect charge");
+    };
+    hybrid(false, false, 0, full);
+    hybrid(false, false, 1, full - 1);
+    hybrid(false, false, 1, full);
+    hybrid(true, false, 1, 2048);
+    hybrid(true, true, 1, 2048);
+#endif
     KnowledgeUnitMutablePatch patch;
     patch.display_text = "unselected change";
     (void)store.update_mutable_fields(documents[2].id, patch);
     refuse("index not current", [&] { (void)score_one(false); });
     require(pop.advance(scope, 5, 1) == 1, "missing edit");
     refuse("stale scope approval", [&] { (void)score_one(false); });
+#ifdef AGENT_MEMORY_TEST_BOUNDED_DISCOVERY
+    refuse("stale scope approval", [&] { hybrid(false, false, 1, full); });
+    std::cout << "bounded hybrid and source checks: PASS\n";
+#endif
     refuse("coverage differs", [&] { audit(good, seal, 3, 6); });
 }
 } // namespace
