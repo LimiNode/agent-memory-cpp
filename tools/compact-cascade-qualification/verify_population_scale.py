@@ -40,16 +40,22 @@ def geometry(n):
     # In scope digest order (alpha then beta), every full group
     # of at least 16 successive IDs includes both scopes.
     # The last group need not: alpha ends at n-1 and beta at n. The two
-    # descriptors follow each scope's canonical and index reductions.
-    nodes = 0
-    lengths = []
-    for end in (n - 1, n):
-        count = 2 * sum((end >> shift) + 1 for shift in range(4, 65, 4))
-        nodes += count
-        lengths.extend([50 + 512] * count)
-        lengths.extend([41 + 64] * 2)
-    proof = pack(lengths)
-    return 2 * n + 3, nodes, base[0] + proof[0], max(base[1], proof[1])
+    # descriptors follow each index reduction. Check the original and
+    # primary-first schedules without assuming identical frame boundaries.
+    counts = [sum((end >> shift) + 1 for shift in range(4, 65, 4)) for end in (n - 1, n)]
+    nodes = 2 * sum(counts)
+
+    def totals(primary_first):
+        lengths = [50 + 512] * (sum(counts) if primary_first else 0)
+        for count in counts:
+            lengths.extend([50 + 512] * (count if primary_first else 2 * count))
+            lengths.extend([41 + 64] * 2)
+        proof = pack(lengths)
+        return 2 * n + 3, nodes, base[0] + proof[0], max(base[1], proof[1])
+
+    expected = totals(False)
+    require(expected == totals(True), f"schedule-specific receipt required at {n}")
+    return expected
 
 
 def check(lines):

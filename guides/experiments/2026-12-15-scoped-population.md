@@ -77,12 +77,19 @@ rows and the fence is outside this integrity boundary.
   digest, then: nothing for C/I descriptors; level + group for c/i nodes;
   unit ID for B/D base and delta rows; scope-local sequence for J events.
   Unknown primary metadata or ambiguous decimal IDs stop bootstrap.
-* At most 64 admitted scopes, 2M covered entries, 64 KiB per payload and
-  6M physical primary records. Full bootstrap is a maintenance operation:
+* At most 64 admitted scopes, 2M covered entries in total at bootstrap
+  (checked during primary census and again for the producer), 64 KiB per
+  payload and 6M physical primary records. After activation each scope
+  has its own 2M limit. Full bootstrap is a maintenance operation:
   one primary walk, independent producer, one committed B-row walk and two
-  sorted reductions. This is **O(N log N)** time with **O(N)** scratch
-  (two vectors of ID + 32-byte digest, plus spare capacity), not a constant
-  memory or online rebuild. Staging caps key/value bytes at 512 KiB and
+  independent reductions. The initial implementation sorted both vectors
+  of (ID, digest) and held both at once. The new one groups canonical
+  decimal IDs by width (at most 20 runs per scope), emits 16 levels in
+  place, then releases those runs before reading the other origin. That
+  origin needs just one run per scope. **O(N)** CPU for ordering and
+  reduction at fixed ID width, **O(N)** digest scratch for one origin
+  plus vector spare capacity. Node writes are streamed; the census is
+  neither constant-memory nor online. Staging caps key/value bytes at 512 KiB and
   4096 records per write transaction. Input callbacks run outside writers.
   The high-water reservation disables the old fast path before staging;
   an incomplete attempt consumes its incarnation. Retain old namespaces;
@@ -644,6 +651,25 @@ is required but not timed. No discarded warmups, no cache control.
 Use sorted observation at zero-based index `floor((samples-1)*p/100)`,
 not nearest-rank p99. One run per cut, with different contention;
 do not infer a provider speedup or a service-level guarantee.
+
+### Bootstrap ordering control (2026-12-16)
+
+Target linear CPU work to order the two inputs, without changing primary
+keys, database bytes or trust boundaries. Decimal IDs are canonical and
+bytewise sorted within one length. Index rows have a fixed-width big-endian
+suffix within each scope. Require strict numeric order in both reductions;
+never accept a duplicate or assume that producer order proves index order.
+Compare the complete node sets with point publication and replay, including
+noncontiguous IDs spanning the sign bit, a deletion and reopen. Keep both
+independently computed roots. This is not a claim about disk time or the
+complexity of insertion into the provider's B-tree.
+
+The original order was canonical, index, descriptors per scope. Reducing
+the primary runs first stages all canonical nodes, then each scope's
+index and descriptors. Do not mix the builds. The checker simulates
+both orders independently; their **reported** batch count and largest
+batch must coincide at these four fixture sizes. Individual transaction
+boundaries need not coincide.
 
 ### Two-scope results, SYSTEM 0.14.2
 

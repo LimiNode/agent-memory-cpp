@@ -751,6 +751,54 @@ KnowledgeUnitEnvelope indexed(Seq i, const ScopeId& scope) {
     return unit;
 }
 
+void decimal_primary_order() {
+    Scratch initial, replay;
+    const std::vector<Seq> ids{99, 10, 9, 100, 19, 2, 16, 15, 255, 256, 1000,
+                               (Seq{1} << 63) - 1, (Seq{1} << 63), 10000000000000000000ULL,
+                               18446744073709551614ULL, 1};
+    const auto run = [&](const Scratch& disk, bool incremental) {
+        {
+            auto ctx = MdbxStorageContext::open(disk.path());
+            MdbxKnowledgeUnitStore units(options(ctx));
+            Population pop(ctx, "trial");
+            auto cursor = ids.size();
+            if(incremental) pop.bootstrap(1, {a}, [] { return std::optional<KnowledgeUnitEnvelope>{}; });
+            for(const auto id : ids) units.upsert(indexed(id, a));
+            if(incremental) {
+                require(pop.advance(a, 1, 128) == ids.size(), "sparse journal size");
+                require(pop.compact(a, 1, 128) == ids.size(), "sparse fold size");
+            } else {
+                pop.bootstrap(1, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+                    if(!cursor) return std::nullopt;
+                    return indexed(ids[--cursor], a);
+                });
+            }
+            require(units.erase(KnowledgeUnitId{100}) && pop.advance(a, 1, 1) == 1, "sparse erase");
+        }
+        auto ctx = MdbxStorageContext::open(disk.path());
+        Population pop(ctx, "trial");
+        Table proof(ctx->connection(), "trial_population_exp1");
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        const auto now = pop.current(a, 1, tx, budget);
+        require(now.count == ids.size() - 1, "sparse count");
+        for(const auto id : ids)
+            require(pop.member(now, a, KnowledgeUnitId{id}, tx, budget).has_value() == (id != 100),
+                    "sparse path after reopen");
+        std::vector<std::pair<std::string, std::string>> nodes;
+        const auto status = proof.for_each_prefix_view({}, budget, [&](auto key, auto data) {
+            if(key.size && (key.data[0] == 'c' || key.data[0] == 'i'))
+                nodes.emplace_back(std::string(reinterpret_cast<const char*>(key.data), key.size),
+                                   std::string(reinterpret_cast<const char*>(data.data), data.size));
+            return true;
+        }, tx);
+        require(status == mdbxc::ReadStatus::Complete && !nodes.empty(), "missing sparse nodes");
+        return std::make_pair(now.root, std::move(nodes));
+    };
+    const auto expected = run(replay, true);
+    require(run(initial, false) == expected, "initial and point reductions differ");
+}
+
 void direct_and_guarded() {
     Scratch disk;
     const auto ctx = MdbxStorageContext::open(disk.path());
@@ -1102,6 +1150,7 @@ int main(int argc, char** argv) try {
         independent_publication();
 #endif
         writer_matrix();
+        decimal_primary_order();
         direct_and_guarded();
         batch_predecessor();
     }

@@ -272,17 +272,12 @@ std::shared_ptr<mdbxc::Connection> owner(const std::shared_ptr<MdbxStorageContex
 }
 
 using Entry = std::pair<Seq, Digest>;
-using Leaves = std::map<Digest, std::vector<Entry>>;
-
-void collect(Leaves& all, const Unit& u, View payload, Seq incarnation) {
-    if(!visible(&u)) return;
-    auto scope = scope_id(u.scope_id);
-    const auto it = all.find(scope);
-    if(it == all.end()) return;
-    auto& rows = it->second;
-    require(rows.size() < domain_limit, "scope capacity");
-    rows.emplace_back(u.id.value(), leaf(domain(incarnation, scope), u, payload));
-}
+using Runs = std::array<std::vector<Entry>, std::numeric_limits<Seq>::digits10 + 1>;
+struct Audit {
+    Runs rows;
+    Root canonical;
+};
+using Scopes = std::map<Digest, Audit>;
 
 View mapped(mdbxc::MappedBytes value) {
     return {reinterpret_cast<const char*>(value.data), value.size};
@@ -298,12 +293,13 @@ Seq decimal(View text) {
     return id;
 }
 
-void audit_primary(const Table& table, const Tx& tx, Seq incarnation, Leaves& all, Metrics& m) {
+void audit_primary(const Table& table, const Tx& tx, Seq incarnation, Scopes& all, Metrics& m) {
     mdbxc::ReadLimits limits;
     limits.max_records = domain_limit * 3;
     limits.max_value_bytes = row_limit;
     limits.max_key_bytes = 128;
     mdbxc::ReadBudget budget(limits);
+    Seq collected = 0;
     const auto status = table.for_each_prefix_view({}, budget, [&](auto k, auto v) {
         const auto key = mapped(k);
         const auto payload = mapped(v);
@@ -317,7 +313,13 @@ void audit_primary(const Table& table, const Tx& tx, Seq incarnation, Leaves& al
         } else {
             const auto unit = Store::decode_envelope_payload(payload);
             require(decimal(key) == unit.id.value(), "primary key mismatch");
-            collect(all, unit, payload, incarnation);
+            if(!visible(&unit)) return true;
+            const auto scope = all.find(scope_id(unit.scope_id));
+            if(scope == all.end()) return true;
+            require(++collected <= domain_limit, "population capacity");
+            // Within one decimal width, byte order is numeric order.
+            auto& run = scope->second.rows.at(key.size() - 1);
+            run.emplace_back(unit.id.value(), leaf(domain(incarnation, scope->first), unit, payload));
         }
         return true;
     }, tx);
@@ -361,32 +363,42 @@ public:
 };
 
 Root construct(Stage& stage, char family, const std::string& base,
-               std::vector<Entry>& rows, Metrics& metrics) {
-    std::sort(rows.begin(), rows.end(), [](const Entry& a, const Entry& b) {
-        return a.first < b.first;
-    });
+               Runs& rows, Metrics& metrics) {
     Root r;
-    r.count = rows.size();
-    if(rows.empty()) return r;
+    for(const auto& run : rows) r.count += run.size();
+    if(!r.count) return r;
     for(Seq level = 0; level < depth; ++level) {
-        std::size_t out = 0;
-        for(std::size_t j = 0; j < rows.size();) {
-            const Seq group = rows[j].first >> 4;
-            std::string data = empty_node;
-            while(j < rows.size() && rows[j].first >> 4 == group) {
-                const auto& row = rows[j++];
-                const auto offset = static_cast<std::size_t>((row.first & 15) * 32);
-                require(digest(data, offset) == blank, "duplicate ordinal");
-                data.replace(offset, 32, bytes(row.second));
-            }
-            const auto loc = location(base, level, group);
+        std::string data = empty_node;
+        Seq previous = 0;
+        Entry* parent = nullptr;
+        const auto flush = [&] {
+            const auto loc = location(base, level, parent->first);
             stage.put(family + loc, data);
             ++metrics.nodes;
-            rows[out++] = {group, node_hash(loc, data)};
+            parent->second = node_hash(loc, data);
+            data = empty_node;
+        };
+        // Pack parents into consumed slots. A group can span runs (9
+        // and 10); shrinking a suffix retains its parent's slot.
+        for(auto& run : rows) {
+            std::size_t out = 0;
+            for(const auto& row : run) {
+                require(!parent || row.first > previous, "unordered or duplicate ordinal");
+                previous = row.first;
+                const Seq group = previous >> 4;
+                if(!parent || group != parent->first) {
+                    if(parent) flush();
+                    parent = &run[out++];
+                    parent->first = group;
+                }
+                data.replace(static_cast<std::size_t>(previous & 15) * 32, 32, bytes(row.second));
+            }
+            run.resize(out);
         }
-        rows.resize(out);
+        flush();
+        r.hash = parent->second;
     }
-    r.hash = rows.front().second;
+    rows = {};
     return r;
 }
 
@@ -401,17 +413,16 @@ Metrics Population::bootstrap(Seq incarnation, const std::vector<ScopeId>& scope
                               const Next& next) {
     require(incarnation && !scopes.empty() && scopes.size() <= 64, "invalid bootstrap");
     Metrics m;
-    Leaves canonical, indexed;
+    Scopes audited;
     for(const auto& scope : scopes) {
         const auto id = scope_id(scope);
-        require(canonical.emplace(id, std::vector<Entry>{}).second, "duplicate scope");
-        indexed[id] = {};
+        require(audited.try_emplace(id).second, "duplicate scope");
     }
     auto read = connection->transaction(Mode::READ_ONLY);
     auto budget = internal();
     const auto old = get(proof, read, fence, budget);
     if(old) require(incarnation > integer(*old, 0), "reused incarnation");
-    audit_primary(primary, read, incarnation, canonical, m);
+    audit_primary(primary, read, incarnation, audited, m);
     Stage stage(connection, proof, m, catalog(proof, read));
     read.commit();
     // Persist the high-water mark before invoking an arbitrary producer.
@@ -424,7 +435,7 @@ Metrics Population::bootstrap(Seq incarnation, const std::vector<ScopeId>& scope
         reserve.commit();
     }
     while(auto unit = next()) {
-        require(visible(&*unit) && indexed.count(scope_id(unit->scope_id)) &&
+        require(visible(&*unit) && audited.count(scope_id(unit->scope_id)) &&
                 ++m.indexed <= domain_limit, "invalid index input");
         const auto k = "B" + domain(incarnation, scope_id(unit->scope_id)) + number(unit->id.value());
         auto value = Store::encode_envelope_payload(*unit);
@@ -432,6 +443,11 @@ Metrics Population::bootstrap(Seq incarnation, const std::vector<ScopeId>& scope
         stage.put(k, std::move(value));
     }
     stage.finish();
+    // Reduce and release primary runs before the first index read. Pending
+    // node writes cannot affect the committed B rows being verified.
+    for(auto& [scope, audit] : audited) {
+        audit.canonical = construct(stage, 'c', domain(incarnation, scope), audit.rows, m);
+    }
     // Read back committed, decoded index bytes. Reject wrong key/version,
     // omission, extra rows and index input that never reached storage.
     auto verify = connection->transaction(Mode::READ_ONLY);
@@ -447,21 +463,23 @@ Metrics Population::bootstrap(Seq incarnation, const std::vector<ScopeId>& scope
         index_budget, [&](auto k, auto v) {
             const auto payload = mapped(v);
             const auto unit = Store::decode_envelope_payload(payload);
-            const auto scope = scope_id(unit.scope_id);
-            require(visible(&unit) && indexed.count(scope) &&
-                    mapped(k) == prefix + bytes(scope) + number(unit.id.value()),
+            const auto scope = audited.find(scope_id(unit.scope_id));
+            require(visible(&unit) && scope != audited.end() &&
+                    mapped(k) == prefix + bytes(scope->first) + number(unit.id.value()),
                     "index key or payload mismatch");
-            collect(indexed, unit, payload, incarnation);
+            // The committed index suffix is already fixed-width big-endian.
+            scope->second.rows.front().emplace_back(unit.id.value(),
+                leaf(domain(incarnation, scope->first), unit, payload));
             ++seen;
             return true;
         }, verify);
     require(status == Status::Complete && seen == m.indexed, "index census incomplete");
     verify.commit();
 
-    for(auto& item : canonical) {
-        const auto base = domain(incarnation, item.first);
-        const auto left = construct(stage, 'c', base, item.second, m);
-        const auto right = construct(stage, 'i', base, indexed.at(item.first), m);
+    for(auto& [scope, audit] : audited) {
+        const auto base = domain(incarnation, scope);
+        const auto& left = audit.canonical;
+        const auto right = construct(stage, 'i', base, audit.rows, m);
         require(left.count == right.count && left.hash == right.hash, "coverage differs");
         stage.put("C" + base, encode(left));
         stage.put("I" + base, encode(right));
