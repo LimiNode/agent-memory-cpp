@@ -209,6 +209,23 @@ int run_controls() {
     invalid.arms.front().final_layer = thq;
     if(valid_layer_map(invalid)) return 10;
 
+    // Unknown selectors must not be interpreted as a known route or layout.
+    invalid = compact;
+    invalid.arms.back().route = static_cast<Route>(99);
+    if(valid_layer_map(invalid)) return 148;
+    invalid = compact;
+    invalid.build.storage.front().layout = static_cast<Layout>(99);
+    if(valid_layer_map(invalid)) return 149;
+    invalid = compact;
+    invalid.arms.front().routing->coarse = static_cast<Coarse>(99);
+    if(valid_layer_map(invalid)) return 150;
+    invalid = compact;
+    invalid.arms.front().routing->fine = static_cast<Fine>(99);
+    if(valid_layer_map(invalid)) return 151;
+    invalid = compact;
+    invalid.arms.front().prefilter->scorer = static_cast<Prefilter>(99);
+    if(valid_layer_map(invalid)) return 152;
+
     auto reused = resolve(compact);
     reused.indexes.back().ordinal_map = d(83);
     SelectionEvidence reuse_proof(reused);
@@ -232,6 +249,14 @@ int run_controls() {
         return check_shape(hybrid, req, live, selection);
     };
     if(plan.indexes.size() != 4 || check(request, plan)) return 11;
+    {
+        const auto method = request.plan.branches.back().derivation;
+        request.plan.branches.back().derivation = static_cast<Derivation>(99);
+        const auto unknown = resolve(hybrid);
+        SelectionEvidence once(unknown);
+        if(check_shape(hybrid, request, unknown, once) != Failure::UnsupportedInput) return 153;
+        request.plan.branches.back().derivation = method;
+    }
     auto wrong_input = request;
     std::swap(wrong_input.external_embeddings[0].value, wrong_input.external_embeddings[1].value);
     if(check(wrong_input, plan) != Failure::UnsupportedInput) return 12;

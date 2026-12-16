@@ -79,7 +79,10 @@ bool valid_plan(const SearchRequest& request) {
         if(b == plan.branches.begin()) {
             if(b->derivation != Derivation::Original || !b->parent.empty() || b->text != request.query.text)
                 return false;
-        } else if(b->derivation == Derivation::Original || !seen(b->parent)) return false;
+        } else if(!seen(b->parent) ||
+                  (b->derivation != Derivation::Rewrite && b->derivation != Derivation::Decomposition &&
+                   b->derivation != Derivation::Hyde && b->derivation != Derivation::GraphDerived))
+            return false;
     }
     return true;
 }
@@ -329,7 +332,8 @@ bool valid_layer_map(const ConfiguredProfile& p) {
            !present(l.space.preprocessing_digest)) return false;
         if(std::count_if(p.build.storage.begin(), p.build.storage.end(), [&](const LayerStorage& layout) {
                return layout.layer == l.id && layout.rows_per_value && layout.wire_version &&
-                      (layout.layout != Layout::RowKv || layout.rows_per_value == 1);
+                      (layout.layout == Layout::Blocks || layout.layout == Layout::DocMajor ||
+                       (layout.layout == Layout::RowKv && layout.rows_per_value == 1));
            }) != 1) return false;
         // Historical trained profiles qualify only D=384. FP32 and raw INT8
         // controls use the space width, not a global dimension.
@@ -375,6 +379,10 @@ bool valid_layer_map(const ConfiguredProfile& p) {
         if(arm.routing) {
             const auto& r = *arm.routing;
             if(!arm.input_space || !present(r.topology) || !present(r.coarse_parameters) ||
+               (r.coarse != Coarse::Fp32Dot && r.coarse != Coarse::ThqInterval &&
+                r.coarse != Coarse::Tq1Pq8RawDot) ||
+               (r.fine && *r.fine != Fine::SharedInt8Dot && *r.fine != Fine::SharedFp16Dot &&
+                *r.fine != Fine::SharedFp32Dot) ||
                (arm.route == Route::ModernR4) != r.fine.has_value() ||
                bool(r.fine) != bool(r.fine_parameters) ||
                (r.fine && !present(*r.fine_parameters)) ||
@@ -398,12 +406,14 @@ bool valid_layer_map(const ConfiguredProfile& p) {
                arm.final_layer || arm.input_space || arm.prefilter) return false;
             continue;
         }
-        if(arm.field_schema || !arm.final_layer || !arm.input_space) return false;
+        if((!ann && arm.route != Route::Flat) || arm.field_schema || !arm.final_layer || !arm.input_space)
+            return false;
         const auto* layer = find_layer(p, *arm.final_layer);
         if(!layer || !same_space(*arm.input_space, layer->space)) return false;
         if(arm.prefilter) {
             const auto* filter = find_layer(p, arm.prefilter->layer);
-            if(!filter || filter->codec != Codec::Thq4 || !arm.prefilter->shortlist ||
+            if(arm.prefilter->scorer != Prefilter::IntervalAdcThq4 ||
+               !filter || filter->codec != Codec::Thq4 || !arm.prefilter->shortlist ||
                !present(arm.prefilter->parameters) || arm.prefilter->shortlist > arm.candidates ||
                !same_space(filter->space, layer->space) || (layer->base && *layer->base != filter->id))
                 return false;

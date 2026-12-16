@@ -727,6 +727,12 @@ an absent fine-stage parameter identity or two models under the same
 index name. PR-IVF has no FF32 stage. These are binding checks, not
 execution of ANN by this sample.
 
+The private shape check must reject unknown branch derivations,
+physical layouts, routes, prefilters and coarse/fine scoring modes,
+even when the active profile and selection repeat the same value.
+An unrecognized route is not an alias for a flat scan. These are
+in-memory enum controls, not a persisted encoding.
+
 ### Admitted flat formulas (2026-12-16, private experiment)
 
 Use the existing in-memory flat posting and statistics store for Classic,
