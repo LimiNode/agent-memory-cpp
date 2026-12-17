@@ -443,7 +443,7 @@ working directory and retain stdout with the compiler and tree IDs):
 ```text
 cmake --build D:/agent-memory-search-2026-12-15/build/review844gnu \
   --target agent_memory_mdbx_compact_directory_test --parallel 4
-D:/agent-memory-search-2026-12-15/build/review844gnu/tests/agent_memory_mdbx_compact_directory_test.exe \
+D:/agent-memory-search-2026-12-15/build/review844gnu/bin/agent_memory_mdbx_compact_directory_test.exe \
   --writer-benchmark > D:/agent-memory-search-2026-12-15/review-20261216/logs/compact-writer-gnu.txt
 ```
 
