@@ -9,6 +9,8 @@ import numpy as np
 
 from r4_confirmation import ids, judged
 from r4_drift_replay import replay
+from r4_drift_full_pass import audit_live, winners
+from r4_stage_losses import separate
 from r4_drift_stream import audit_overlay
 from r4_screen_stream import DELETE, INSERT, UPDATE
 from r4_match_codes import windows
@@ -130,6 +132,35 @@ class MatchedControls(unittest.TestCase):
         for invalid in ([2], [2, 2], [2, 3], [2, 4, 0], [1, 4]):
             with self.assertRaisesRegex(ValueError, "duplicate or stale"):
                 audit_overlay(previous, visible, mask, np.array(invalid), ids)
+
+    def test_full_pass_visibility_and_ties(self):
+        log = np.array([[8, INSERT], [2, INSERT], [3, INSERT], [8, UPDATE],
+                        [3, DELETE], [9, INSERT], [10, INSERT]])
+        live = np.array([3, 5, 6, 1])
+        self.assertEqual(audit_live(log, live).tolist(), [1, 3, 5, 6])
+        for bad in ([0, 5, 6, 1], [3, 5, 6, 1, 2], [3, 5, 6, 1, 4], [3, 3, 6, 1], [3, 5, 6]):
+            with self.assertRaisesRegex(ValueError, "missing, stale or duplicate"):
+                audit_live(log, np.array(bad))
+        scores = np.array([100., 2., 4., 2., 0., 3., 1.])
+        self.assertEqual(winners(scores, log[:, 0], live, {9}, 2).tolist(), [1, 3])
+        for invalid in (np.nan, np.inf, -np.inf):
+            scores[3] = invalid
+            with self.assertRaisesRegex(ValueError, "incomplete eligible"):
+                winners(scores, log[:, 0], live, {9}, 2)
+
+    def test_distinct_stage_losses(self):
+        route = list(range(1, 150))
+        keep = route[1:129]
+        final = keep[1:11]
+        teacher = list(range(10))
+        self.assertEqual(separate(teacher, route, keep, final),
+                         dict(missed_route=1, lost_filter=1, lost_final=1, retained=7))
+        for rows in (route + [5], route[3:], list(range(1025))):
+            with self.assertRaisesRegex(ValueError, "changed candidate"):
+                separate(teacher, rows, keep, final)
+        for rows in (final[:-1], [1]+final[1:], [4]+final[1:]):
+            with self.assertRaisesRegex(ValueError, "changed candidate"):
+                separate(teacher, route, keep, rows)
 
     def test_resume(self):
         def fail():

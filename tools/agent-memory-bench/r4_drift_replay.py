@@ -64,7 +64,7 @@ def verify_codes(binary, root, x, codes, shape):
 
 
 def verify(args):
-    _, prefix, hashes = recover(args.edits, args.journal)
+    old, prefix, hashes = recover(args.edits, args.journal)
     heads = {}
     advance(heads, prefix, 0, EVENTS)
     original = matrix(args.source, "arg")
@@ -113,6 +113,16 @@ def verify(args):
     # This is an offline reproduction check. Do not use the re-encoded
     # codes to repair, compact or replace the published representation.
     verify_codes(args.binary, args.root, x, codes[alive], 4095)
+    if args.full_pass:
+        from r4_drift_full_pass import audit_stream, frozen_skips, receipt
+        pinned = receipt()
+        require(pinned["inputs"] == dict(extension=args.sha256, live_codes=bound,
+                                           results=sha(args.work / "results.json")), "unfrozen input")
+        queries = matrix(args.source, "arg", True)
+        skip = frozen_skips(args.full_pass, "arg", len(original), len(queries))
+        audit = audit_stream(merged, np.vstack((old, vectors)), queries[:64], skip[:64], report["pages"][-1])
+        require(audit == pinned["stream"], "full pass ranking drift")
+        print(json.dumps(audit, sort_keys=True))
     print(FLUSHES, len(x), bound, sha(args.binary))
 
 
@@ -121,5 +131,7 @@ if __name__ == "__main__":
     for key in ("source", "training", "edits", "journal", "root", "binary", "work"):
         cli.add_argument(key, type=Path)
     cli.add_argument("sha256", help="separately approved digest of extension.npz")
+    cli.add_argument("--full-pass", type=Path, metavar="ARG_ROUTES",
+                     help="verify exclusions and score every live version after each flush")
     with threadpool_limits(1):
         verify(cli.parse_args())

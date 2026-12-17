@@ -180,3 +180,93 @@ absolute PQ error 1.34e-15, rounded up), the second used the current
 row-only command. No document codes were written back. An altered
 extension, unknown transition, reused UID, changed or missing row,
 stale overlay or partial population is not a successful recovery.
+
+### Frozen stage attribution and exhaustive post-edit control (2026-12-17)
+
+Question: does K1 compression explain the gap to the three-stream
+surrogate, and how much is left for the filter and last scorer?
+This is a replay of development queries, **not** a qualification of
+Product or evidence on a new split. Keep the
+[quality gates](2026-12-15-reconstruction-controls.md) unchanged.
+
+[Stage replay](../../tools/agent-memory-bench/r4_stage_losses.py)
+uses the saved native windows from the
+[recomposition receipt](r4-routing-recomposition.receipt.json).
+Freeze E5-small revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`,
+document and query matrices, suppressions, assignments, FF32, three
+seeds, 64 cells/seed, 4,096 posting visits, 512 unique target, 1,024
+cap and whole last posting. Keep the original route as the paired
+control. Change **only** the cell-mean score (K1): FP32, TQ1+PQ8
+dot or negative THQ interval cost. Neither fully compact two-stage
+route is a K1-only substitution. The IVF surrogate changes topology,
+not just the mean scorer. A common cap does not imply equal work.
+
+For each actual pool, run direct FP32 and PQ cosine, then apply
+**one** THQ128 ordering and compare FP32 and PQ cosine on those same
+128 IDs. Resolve ties by lower ordinal. Native direct leaders are
+checked for all arms; native shortlists and filtered leaders for the
+FP32 R4 route. The other filtered arms are independent reconstruction
+diagnostics, not native timing. Count disjoint losses of exhaustive
+FP32 top-ten **IDs**, not grade changes. Each row partitions 14,010
+ArguAna or 2,250 Cranfield slots. Last column is a separate control
+(no THQ). No refusals on these four arms.
+
+| Input | Route | Missed at route | Lost at THQ128 | Lost at PQ | Retained | Direct PQ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| arg | IVF surrogate | 208 | 3 | 1988 | 11811 | 11811 |
+| arg | R4 FP32 | 887 | 1 | 1312 | 11810 | 11810 |
+| arg | R4 K1 TQ1+PQ8 | 905 | 1 | 1327 | 11777 | 11777 |
+| arg | R4 K1 THQ | 912 | 1 | 1249 | 11848 | 11848 |
+| cran | IVF surrogate | 5 | 7 | 395 | 1843 | 1845 |
+| cran | R4 FP32 | 12 | 6 | 391 | 1841 | 1843 |
+| cran | R4 K1 TQ1+PQ8 | 23 | 6 | 382 | 1839 | 1841 |
+| cran | R4 K1 THQ | 16 | 6 | 388 | 1840 | 1841 |
+
+ArguAna: FP32 R4 loses 679 more slots than the surrogate before the
+filter (4.85 pp); K1 alone adds 18 or 25 losses (0.13 or 0.18 pp).
+The surrogate also visits 1,132,604 postings vs 831,671, and loses
+more to the last scorer. Do not equate nearly equal final overlap with
+equal relevance: FP32 R4 nDCG@10 goes from .390467 to .389358 after
+THQ128 + PQ, the surrogate from .394436 to .394072. The learned
+route and final reconstruction need separate work. There is no
+justification for raising the budget or changing a default.
+
+[Exhaustive replay](../../tools/agent-memory-bench/r4_drift_full_pass.py)
+starts from the 9,487-event prefix and audits all 128 further flushes.
+Check persisted versions in reverse ordinal order independently of
+the incremental map. At **each** snapshot score all 8,403 live FP32
+vectors with binary64 reductions for the first 64 original ArguAna
+queries; remove suppressed IDs before Top-10. Cross-check a stable
+score sort of UID-ordered rows against explicit (score, UID) order.
+This is visibility and ranking, not qrels for synthetic edits.
+
+129 snapshots, 8,256 query/snapshot pairs and 69,370,127 eligible
+scores. On the last snapshot rebuild FF32 from the latest versions
+only. With the original route limits: 555/640 exact leaders retained,
+534.609 candidates on average, 631 peak visits, 0/64 refusals. Match
+the frozen report and preserve the physical ordinals of every top
+ten, not just its aggregate recall. This is a read-only file replay;
+neither rebuilding on a query nor automatically repairing a live index
+is part of the proposal.
+
+Reproduce with Python 3.11, NumPy, SciPy and threadpoolctl. Use the
+same T, S, R, A, W and B as above. The numerical replay needs no
+source text or labels; add `--with-qrels` to the two stage commands
+only with the original development inputs for nDCG and the independent
+exclusion check.
+
+```text
+python -B T/test_r4_matched_controls.py
+python -B T/r4_stage_losses.py S A R cran
+python -B T/r4_stage_losses.py S A R arg
+python -B T/r4_drift_replay.py S R/training-1 R/edits-1 R/journal-8 A B/r4_screen W/long-2 25cb56de211864859813ee73aefb6574108a115c301a3de477b790d12984945a --full-pass R/routes-1/arg.routes
+```
+
+[Counts, input and ordering digests](r4-frozen-stage.receipt.json).
+Hash little-endian uint32: for each request and each of pool, THQ128,
+direct FP, direct PQ, filtered FP and filtered PQ append request index,
+length and IDs. For the stream hash the ten physical leaders in snapshot
+then query order; hash query index and ten physical leaders per accepted
+final R4 request separately. Recheck all 24,576 non-delete codes using
+the MinGW and MSVC encoders. Both agree on the live digest. Python
+replay is shared, not two independent native retrieval implementations.
