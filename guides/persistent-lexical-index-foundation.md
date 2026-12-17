@@ -409,11 +409,16 @@ snapshot. Repeated query terms contribute repeatedly, as in the exact oracle;
 only positive finite scores are candidates. Equal scores sort by increasing
 `KnowledgeUnitId` (there is one active revision per unit).
 
-The primitive uses the existing float BM25 convention: positive Robertson IDF
-`log(1 + (N - df + 0.5) / (df + 0.5))`, `k1=1.5`, `b=0.75` unless explicitly
-overridden. Invalid options or impossible count relationships are rejected;
-non-finite arithmetic is an error, not a sortable score. Numeric goldens use
-absolute tolerance `1e-6`; comparisons with the exact index use `1e-5`.
+The primitive uses positive Robertson IDF
+`log1p((N - df + 0.5) / (df + 0.5))`, with `k1=1.5`, `b=0.75` unless explicitly
+overridden. It subtracts validated integer counts before conversion and uses
+double precision for the ratio and `log1p`, then rounds IDF to float. Length
+normalization and the returned score remain float. This preserves small
+positive IDFs for common terms; near ties need not be bitwise identical to
+the former float IDF calculation. Invalid options or impossible count
+relationships are rejected; non-finite arithmetic is an error, not a sortable
+score. Ordinary numeric goldens use absolute tolerance `1e-6`; small IDF
+goldens check relative error, and comparisons with the exact index use `1e-5`.
 
 The added scoring members retain source compatibility with existing
 three-member `PersistentLexicalCandidateOptions` aggregate initializers: omitted
@@ -470,8 +475,10 @@ contribute **zero**, including for the two delta variants.
 | BM25L | I × S(c + delta) | finite nonnegative delta |
 | BM25F control | I × S(2 × c_title + c_body) | authenticated field split required before Product use |
 
-The classic implementation keeps its FP32 log and operation order
-(algebraic formula above, no change to tiny-IDF behavior). The others
+Classic and its prepared cursors share a single FP32 IDF conversion
+after the validated binary64 log1p calculation. Never subtract rounded
+counts or form a float sum with one. Preserve the FP32 coefficient,
+division before multiplication and original query order. The others
 evaluate contributions in binary64, then narrow once to FP32 before
 accumulation. Only finite positive candidates survive. Ties use the
 numeric unit ID. The scoring primitive is not a tokenizer or a source of

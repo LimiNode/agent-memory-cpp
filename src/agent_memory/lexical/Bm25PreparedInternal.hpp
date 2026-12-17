@@ -2,19 +2,17 @@
 #ifndef AGENT_MEMORY_HEADER_LEXICAL_BM25_PREPARED_INTERNAL_HPP_INCLUDED
 #define AGENT_MEMORY_HEADER_LEXICAL_BM25_PREPARED_INTERNAL_HPP_INCLUDED
 
-#include "Lexical.hpp"
+#include "Bm25VariantsInternal.hpp"
 
 #include <cmath>
 #include <stdexcept>
 
 namespace agent_memory::lexical_detail {
 
-// Only for validated, non-empty collections. Preserve the FP32 operation
-// order of bm25_term_score, including the division before multiplication.
+// Both the scalar primitive and prepared cursors narrow at this one
+// boundary. Plus/L/F instead retain the full IDF through saturation.
 inline float bm25_idf(std::uint64_t document_count, std::uint64_t document_frequency) {
-    const auto count = static_cast<float>(document_count);
-    const auto frequency = static_cast<float>(document_frequency);
-    return std::log(1.0F + ((count - frequency + 0.5F) / (frequency + 0.5F)));
+    return static_cast<float>(matched_idf(document_count, document_frequency));
 }
 
 inline float bm25_coefficient(std::uint64_t document_count, std::uint64_t total_token_count,

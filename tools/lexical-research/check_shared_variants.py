@@ -15,13 +15,22 @@ MSVC = {
     "arg": "5f972199575162b931348183159d869e8cc064657ea51523e57f79a2454895b2"
 }
 RECEIPT = Path(__file__).resolve().parents[2] / "guides/experiments/selected-walker-profile.receipt.json"
+# Fixed independently by the previous IDF-only transfer (not the run under test).
+# Keep the historical default strict: no auto-detection or mixed revisions.
+CORRECTED = (
+    {**REFERENCE, "cran": "62ccf19d5c59ddb5f1c6983b733be6b01175143033ef961d26b643b30fd06969",
+     "arg": "b698685a826fc4603339592a7bd0070722b4aca8569af884be823efc3a0148cf"},
+    {**MSVC, "cran": "f5d70a5844a5972e8aa1ff680929de303123ec08e9df2dedb597e71bb2e48d9f",
+     "arg": "8108f9be833af838efa3422f26aa12711a3f3dd3860a956cdcef0915f99bcdcd"},
+)
 
 
-def audit(inputs, gnu, msvc, name):
+def audit(inputs, gnu, msvc, name, *, corrected=False):
     require(sha(inputs / f"{name}.input") == DIGEST[name], "input drift")
     tokens = json.loads(RECEIPT.read_bytes())["walks"][name]["tokens"]
     records = []
-    for root, pins in ((gnu, REFERENCE), (msvc, MSVC)):
+    references = CORRECTED if corrected else (REFERENCE, MSVC)
+    for root, pins in zip((gnu, msvc), references, strict=True):
         path = root / f"{name}.rows"
         require(sha(path.with_suffix(".words")) == tokens, "token drift")
         require(fingerprint(path) == pins[name], "non-clock drift")
@@ -37,7 +46,7 @@ def audit(inputs, gnu, msvc, name):
     return dict(rows=len(records[0]), hits=hits, allocation_differences=differences)
 
 
-def controls(inputs, gnu, msvc):
+def controls(inputs, gnu, msvc, *, corrected=False):
     from unittest.mock import patch
 
     read = Path.read_text
@@ -50,21 +59,29 @@ def controls(inputs, gnu, msvc):
             lines[0] = " ".join(row)
             with patch.object(Path, "read_text", lambda p: "\n".join(lines) if p == path else read(p)):
                 try:
-                    audit(inputs, gnu, msvc, "tech")
+                    audit(inputs, gnu, msvc, "tech", corrected=corrected)
                 except ValueError as exc:
                     require(str(exc) == ("invalid clock" if col == 7 else "non-clock drift"), "wrong refusal")
                     continue
                 raise ValueError(f"accepted column {col}")
+    # Technical scores coincide, so use Cranfield to detect a wrong arithmetic profile.
+    try:
+        audit(inputs, gnu, msvc, "cran", corrected=not corrected)
+    except ValueError as exc:
+        require(str(exc) == "non-clock drift", "wrong profile refusal")
+    else:
+        raise ValueError("accepted wrong Classic reference")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--self-test", action="store_true")
+    cli.add_argument("--idf-790", action="store_true", help="require the corrected Classic reference")
     for key in ("inputs", "gnu", "msvc"):
         cli.add_argument(key, type=Path)
     args = cli.parse_args()
     roots = args.inputs, args.gnu, args.msvc
-    result = {name: audit(*roots, name) for name in REFERENCE}
+    result = {name: audit(*roots, name, corrected=args.idf_790) for name in REFERENCE}
     if args.self_test:
-        controls(*roots)
+        controls(*roots, corrected=args.idf_790)
     print(json.dumps(result, indent=2))
