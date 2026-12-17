@@ -565,6 +565,119 @@ void while_pinned(mdbxc::Transaction& pinned, F publish) {
 }
 
 #ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
+// A deliberately small host-side qualification: the one ordinal is
+// bound to the exact primary envelope, not merely to a directory epoch.
+// A second, verified publication is not interchangeable with that binding.
+void population_first() {
+    namespace dir = agent_memory::compact_directory;
+    Scratch disk;
+    const dir::Layout layout{sha256("by-envelope"), sha256("db"), 1, 4,
+        {{sha256("sha256"), 32, 1}, {sha256("marker"), 1, 1}}};
+    const auto code = [](const KnowledgeUnitEnvelope& u) {
+        const auto digest = sha256(MdbxKnowledgeUnitStore::encode_envelope_payload(u));
+        return std::string(reinterpret_cast<const char*>(digest.data()), digest.size());
+    };
+    const auto seed = [](Population& pop, Seq epoch, const KnowledgeUnitEnvelope& u) {
+        bool sent = false;
+        pop.bootstrap(epoch, {a}, [&]() -> std::optional<KnowledgeUnitEnvelope> {
+            if(std::exchange(sent, true)) return std::nullopt;
+            return u;
+        });
+    };
+    dir::Work work;
+    dir::Seal staged{};
+    std::optional<dir::Certificate> orphan;
+    const auto id = KnowledgeUnitId{1};
+    {
+        const auto ctx = fixed_mapping(disk.path());
+        MdbxKnowledgeUnitStore units(options(ctx));
+        Population pop(ctx, "trial");
+        dir::Directory directory(ctx, "trial", layout);
+        const auto unit = units.create_or_get_unit(request(a, 1));
+        require(unit.id == id, "unexpected ordinal binding");
+        seed(pop, 1, unit);
+        const auto rows = [&](auto layer, auto) { return layer ? std::string("x") : code(unit); };
+        staged = directory.stage(rows, work);
+        orphan.emplace(directory.certify(staged, rows, work));
+        // Interrupted before activation: neither layer supplies a usable pair.
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget budget({});
+        refuse([&] { (void)pop.current(a, 1, tx, budget); });
+        refuse([&] { (void)directory.read(tx, staged, 0, {0}, budget, work); });
+    }
+    const auto ctx = fixed_mapping(disk.path());
+    MdbxKnowledgeUnitStore units(options(ctx));
+    Population pop(ctx, "trial");
+    dir::Directory directory(ctx, "trial", layout);
+    const auto original = units.find(id).value();
+    refuse([&] { (void)directory.activate(*orphan); });
+    const auto proof = directory.certify(staged, [&](auto layer, auto) {
+        return layer ? std::string("x") : code(original);
+    }, work);
+    const auto first = directory.activate(proof);
+    // Even an aborted second layer must leave no surviving first-layer edit.
+    dir::Work aborted;
+    refuse([&] { directory.replace(first, 0, {std::string(32, 'z'), ""}, aborted); });
+    require(aborted.writes > 0, "rollback never reached first layer");
+    seed(pop, 2, original);
+    dir::Cache cache(4096);
+    const auto check = [&](const auto& tx, const Stamp& stamp, const dir::Seal& seal) {
+        mdbxc::ReadBudget budget({});
+        const auto row = pop.member(stamp, a, id, tx, budget);
+        require(row && stamp.count == 1, "missing or extra member");
+        require(directory.read(tx, seal, 0, {0}, budget, work, &cache) == code(*row) &&
+                directory.read(tx, seal, 1, {0}, budget, work, &cache) == "x",
+                "unbound code");
+    };
+    mdbxc::ReadBudget budget({});
+    auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+    const auto before = pop.current(a, 2, tx, budget);
+    check(tx, before, first);
+    while_pinned(tx, [&] {
+        KnowledgeUnitMutablePatch patch;
+        patch.display_text = "revision two";
+        require(units.update_mutable_fields(id, patch).revision == 2, "edit");
+    });
+    check(tx, before, first);
+    tx.commit();
+    tx.begin();
+    refuse([&] { (void)pop.current(a, 2, tx, budget); });
+    tx.commit();
+    require(pop.advance(a, 2, 1) == 1, "journal replay");
+    // The dangerous case: both stores are readable on the SAME snapshot
+    // but the old code no longer authenticates the revised member.
+    tx.begin();
+    const auto changed = pop.current(a, 2, tx, budget);
+    const auto revised = pop.member(changed, a, id, tx, budget).value();
+    require(revised.revision == 2 && changed.root != before.root &&
+            directory.read(tx, first, 0, {0}, budget, work) == code(original),
+            "control needs two separately valid observations");
+    refuse([&] { check(tx, before, first); });
+    refuse([&] { check(tx, changed, first); });
+    tx.commit();
+    refuse([&] { directory.replace(first, 0, {code(revised), "x"}, work); });
+    const auto renewed = directory.revalidate(first, work);
+    const auto second = directory.replace(renewed, 0, {code(revised), "x"}, work);
+    tx.begin();
+    refuse([&] { check(tx, changed, second); });
+    tx.commit();
+    seed(pop, 3, revised);
+    tx.begin();
+    const auto final = pop.current(a, 3, tx, budget);
+    check(tx, final, second);
+    refuse([&] { check(tx, final, first); });
+    while_pinned(tx, [&] {
+        require(units.erase(id) && pop.advance(a, 3, 1) == 1, "deletion replay");
+    });
+    check(tx, final, second);
+    tx.commit();
+    tx.begin();
+    const auto empty = pop.current(a, 3, tx, budget);
+    require(!empty.count && !pop.member(empty, a, id, tx, budget), "stale after deletion");
+    refuse([&] { check(tx, final, second); });
+    refuse([&] { check(tx, empty, second); });
+}
+
 void independent_publication() {
     Scratch disk;
     const auto ctx = fixed_mapping(disk.path());
@@ -1316,6 +1429,7 @@ int main(int argc, char** argv) try {
         pinned_overlay();
         window_proofs();
 #ifdef AGENT_MEMORY_TEST_COMPACT_DIRECTORY
+        population_first();
         independent_publication();
 #endif
         writer_matrix();
