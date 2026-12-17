@@ -425,3 +425,30 @@ one warm read took 131.81 ms.
 | tq1-paired | 21.82 / 23.76 | 26.87 / 27.78 | `b00dc578fb84868b4cb8fd5f3d5a3ef71a0ed7fed209cf7dd9f6cfc9e275dd8b` | `27b670c134dfee2dfb287fe3c97e62b30340af77f5ed6b307f2c223dde876e46` |
 | tq1-split | 23.57 / 24.23 | 26.35 / 27.29 | `bf1fd66b04be3ff9dcc4e34882f63317e56c74db0f5e8360ab7fea27ce866d7a` | `b10b131ac6c65211c3a321aabf398b52b42c7b9c3c74133d3414fbb77bfd7349` |
 | tq1-packed | 22.80 / 27.22 | 26.62 / 131.81 | `ca7e98adb63ff24c420b08c0c830345e9c084a1d4b8dc153feb0c42fe65473e6` | `cb69822e470e5509f9fd1fae76fdabccaa9b3d064c8a9b0957754c6983d59fff` |
+
+### Continuous-writer fence probe (optional, not a CTest gate)
+
+The component test contains a separate measurement mode for the remaining
+writer-gap question. It stages and activates a small two-layer directory,
+starts an unrelated MDBX owner that commits one marker every millisecond, and
+then attempts 128 selector revalidations. A revalidation rejected by the
+publication fence is counted separately; accepted samples report nearest-rank
+p50/p95/p99 in milliseconds. The writer is stopped and joined before the
+process exits. The mode does not change defaults, schemas or sync policy and
+must not be presented as a throughput or tail-latency guarantee.
+
+Build the test with MDBX enabled, then run the explicit probe (use a fresh
+working directory and retain stdout with the compiler and tree IDs):
+
+```text
+cmake --build D:/agent-memory-search-2026-12-15/build/review844gnu \
+  --target agent_memory_mdbx_compact_directory_test --parallel 4
+D:/agent-memory-search-2026-12-15/build/review844gnu/tests/agent_memory_mdbx_compact_directory_test.exe \
+  --writer-benchmark > D:/agent-memory-search-2026-12-15/review-20261216/logs/compact-writer-gnu.txt
+```
+
+The expected record starts with `continuous_writer` and contains
+`commits`, `accepted`, `refused`, `p50_ms`, `p95_ms` and `p99_ms`. A run with
+no accepted sample is invalid evidence and must be repeated; do not silently
+replace it with a no-writer run. This probe is intentionally independent of
+the six 1M image results above.

@@ -2,13 +2,17 @@
 #include <agent_memory/domain/Sha256.hpp>
 #include "../../support/allocation_failure.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <future>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 using namespace agent_memory;
 using namespace agent_memory::compact_directory;
@@ -286,13 +290,35 @@ void visibility_controls() {
     Kv other(ctx->connection(), "other");
     other.insert_or_assign("unrelated", "gap");
     refuse([&] { store.replace(updated, 3, {code(0, 9), code(1, 9)}, w); });
+    Cache warm(65536);
+    const auto probe = [&](const Seal& seal) {
+        auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+        mdbxc::ReadBudget limit({64, 4096, 32, 8192, 32});
+        Work sample;
+        const auto row = store.read(tx, seal, 0, {3}, limit, sample, &warm);
+        require(row == code(0, 3) && limit.usage().probes == sample.reads + 1,
+                "read bypassed selector or changed bytes");
+        return std::make_pair(sample, limit.usage().bytes);
+    };
+    const auto cold = probe(updated);
+    const auto hot = probe(updated);
+    require(cold.first.hits == 0 && hot.first.hits > 0 && hot.first.reads == 1 &&
+            cold.second > hot.second, "cache must only remove interior page reads");
     Work refresh;
     const auto admitted = store.revalidate(updated, refresh);
     require(refresh.writes == 1 && refresh.reads > 0 && admitted.generation == updated.generation &&
             admitted.publication > updated.publication, "revalidation must publish exactly one selector");
+    // Equal roots and generation cannot justify reuse across a new selector.
+    refuse([&] { (void)probe(updated); });
+    const auto reset = probe(admitted);
+    require(reset.first.hits == 0 && reset.first.reads == cold.first.reads &&
+            reset.second == cold.second && probe(admitted).second == hot.second,
+            "revalidation carried a stale cache across publications");
     refuse([&] { store.replace(admitted, 3, {code(0, 9)}, w); });
     Work aborted;
     refuse([&] { store.replace(admitted, 3, {code(0, 9), ""}, aborted); });
+    require(aborted.writes > 0 && probe(admitted).second == hot.second,
+            "failed second layer did not exercise rollback of the first");
     // The failed edit must not consume the next block keys or generation.
     const auto third = store.replace(admitted, 3, {code(0, 9), code(1, 9)}, w);
     require(third.generation == 3 && third.roots[0].epoch == 3 &&
@@ -304,6 +330,66 @@ void visibility_controls() {
                     "layer bundle stale");
     }
     refuse([&] { store.replace(third, 1, {code(0, 3), code(1, 3)}, w); });
+}
+
+// Optional measurement only.  The normal CTest remains deterministic and
+// does not run with a competing writer.  This mode records how often the
+// publication fence rejects a revalidation while an unrelated owner commits
+// continuously; it is deliberately not a latency or throughput claim.
+void continuous_writer_benchmark() {
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    auto shape = layout();
+    shape.capacity = 193;
+    shape.retained = 257;
+    Directory store(ctx, "benchmark", shape);
+    Kv foreign(ctx->connection(), "benchmark_writer");
+    Work initial_work;
+    auto seal = store.activate(store.certify(store.stage(code, initial_work), code, initial_work));
+
+    std::atomic<bool> stop{false};
+    std::atomic<std::uint64_t> commits{0};
+    std::thread writer([&] {
+        std::uint64_t ordinal = 0;
+        while(!stop.load(std::memory_order_relaxed)) {
+            try {
+                foreign.insert_or_assign("tick-" + std::to_string(ordinal++), "x");
+                commits.fetch_add(1, std::memory_order_relaxed);
+            } catch(const std::exception&) {
+                // A competing MDBX writer may transiently lose the lock.
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+
+    std::vector<double> accepted;
+    std::size_t refused_count = 0;
+    for(unsigned attempt = 0; attempt != 128; ++attempt) {
+        const auto started = std::chrono::steady_clock::now();
+        try {
+            Work work;
+            seal = store.revalidate(seal, work);
+            accepted.push_back(std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - started).count());
+        } catch(const std::exception&) {
+            ++refused_count;
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    writer.join();
+    require(!accepted.empty(), "continuous writer benchmark collected no accepted reads");
+    std::sort(accepted.begin(), accepted.end());
+    const auto percentile = [&](double p) {
+        const auto index = static_cast<std::size_t>(p * (accepted.size() - 1));
+        return accepted[index];
+    };
+    std::cout << std::fixed << std::setprecision(3)
+              << "continuous_writer commits=" << commits.load()
+              << " accepted=" << accepted.size()
+              << " refused=" << refused_count
+              << " p50_ms=" << percentile(.50)
+              << " p95_ms=" << percentile(.95)
+              << " p99_ms=" << percentile(.99) << '\n';
 }
 
 // The parent retains the approved seal outside the interrupted database.
@@ -364,6 +450,10 @@ void crash_case(const std::string& phase, const std::string& path) {
 int main(int argc, char** argv) try {
     if(argc == 3) {
         crash_case(argv[1], argv[2]);
+        return 0;
+    }
+    if(argc == 2 && std::string(argv[1]) == "--writer-benchmark") {
+        continuous_writer_benchmark();
         return 0;
     }
     tampering_controls();
