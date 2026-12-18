@@ -428,27 +428,89 @@ one warm read took 131.81 ms.
 
 ### Continuous-writer fence probe (optional, not a CTest gate)
 
-The component test contains a separate measurement mode for the remaining
-writer-gap question. It stages and activates a small two-layer directory,
-starts an unrelated MDBX owner that commits one marker every millisecond, and
-then attempts 128 selector revalidations. A revalidation rejected by the
-publication fence is counted separately; accepted samples report nearest-rank
-p50/p95/p99 in milliseconds. The writer is stopped and joined before the
-process exits. The mode does not change defaults, schemas or sync policy and
-must not be presented as a throughput or tail-latency guarantee.
-
-Build the test with MDBX enabled, then run the explicit probe (use a fresh
-working directory and retain stdout with the compiler and tree IDs):
+2026-12-18, disabled research code at `faafa76e`, SYSTEM libmdbx 0.14.4,
+managed provider tree `64f99970d3109967d44fe8dc32eb4ec5d7777e06`.
+Use the reviewed provider subset, **not** a stock checkout or all of
+mdbx-containers #348. Configure Release with tests, MDBX and
+`AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY=ON`. The two normal directory
+CTests (including reopen) passed on both MSVC and MinGW. Separately:
 
 ```text
-cmake --build D:/agent-memory-search-2026-12-15/build/review844gnu \
-  --target agent_memory_mdbx_compact_directory_test --parallel 4
-D:/agent-memory-search-2026-12-15/build/review844gnu/bin/agent_memory_mdbx_compact_directory_test.exe \
-  --writer-benchmark > D:/agent-memory-search-2026-12-15/review-20261216/logs/compact-writer-gnu.txt
+cmake --build <build> --target agent_memory_mdbx_compact_directory_test
+<build>/bin/agent_memory_mdbx_compact_directory_test --writer-benchmark
+<build>/bin/agent_memory_mdbx_compact_directory_test --writer-burst
+<build>/bin/agent_memory_mdbx_compact_directory_test --writer-failure
 ```
 
-The expected record starts with `continuous_writer` and contains
-`commits`, `accepted`, `refused`, `p50_ms`, `p95_ms` and `p99_ms`. A run with
-no accepted sample is invalid evidence and must be repeated; do not silently
-replace it with a no-writer run. This probe is intentionally independent of
-the six 1M image results above.
+The last command **must fail** with `injected writer failure`. Do not
+convert a failed writer, a corrupt path or a backwards snapshot into a
+contention sample. Only an observed forward commit gap counts. Keep
+stdout and stderr separate. Each `attempt` records the zero-based trial,
+writer counters before/after pin work and refresh, cold/warm ms, selector
+writes (0 or 1), block reads, value bytes and refresh ms. The summary uses
+nearest ranks separately for accepted and refused attempts. Empty samples
+are `NA`, not zero latency or a reason to discard a run.
+
+One owner replaces the same unrelated marker and either waits 1 ms after
+each commit (paced) or does not wait (burst). Two representations, 193
+slots. Each attempt reads slots 0, 7 and 192 twice on one pin. Every 16th
+attempt requires two counter increments while pinned (the first might trail
+an earlier commit). A counter change outside that handshake is a sample,
+not proof of a particular interleaving. There is no sleep in revalidation.
+
+| Compiler / writer | Commits in three runs | Successful publications / 128 | Longest refusal streaks |
+| --- | --- | --- | --- |
+| MinGW paced | 31, 31, 33 | 115, 114, 112 | 1, 1, 1 |
+| MSVC paced | 33, 37, 33 | 112, 108, 112 | 1, 1, 1 |
+| MinGW burst | 2445, 1908, 1721 | 0, 0, 0 | 128, 128, 128 |
+| MSVC burst | 2398, 2268, 1925 | 0, 0, 0 | 128, 128, 128 |
+
+All pinned byte checks passed, 1,884 B cold versus 760 B warm per read
+(empty versus primed **interior** cache, not disk cold). Each refresh
+examined 170 blocks even on a gap. All twelve runs revalidated after the
+writer stopped and replaced one slot in five writes; the other layer
+retained its root epoch and bytes. A forward gap stops publication, not
+reading a previously approved path. **Zero successes under sustained
+contention is a progress defect**, not a pass for concurrent publication.
+Finite samples do not establish starvation freedom or a throughput bound.
+
+### Matched cost and narrower-fence counterexamples
+
+Private MSVC probe on the `cd338487` test tree with population
+`6714a004` (both switches ON). 1,024 synthetic active Chunks in one scope,
+fixed ordinal mapping, groups of four 32-float rows, alternating hot/cold
+order, 257 windows of 128. Top ten matched an independent full sort in all
+514 windows (integer-valued dot and ID tie break). Every 32nd window also
+refused the same call with one byte less, before scoring. Medians in µs
+and charged bytes; individual medians need not sum to the end-to-end value.
+
+| Cache | Member checks | Directory | Fixture checks | Dot + Top-10 | Total | Member B | Directory B | Total probes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| empty | 2529.1 | 479.6 | 33.1 | 7.9 | 3094.0 | 125130 | 48828 | 532 |
+| primed | 2530.5 | 383.9 | 33.2 | 8.2 | 3006.7 | 125130 | 40132 | 505 |
+
+Of 48,828 B in the cold median, only 16,384 B are requested payload.
+Extra bytes include unused leaf slots, interior blocks, keys and selector;
+not all are metadata. Warm removes 26 interior reads at the median, not
+member validation. In 32 forced foreign gaps, a replace stopped before
+block IO, revalidation read 293 blocks (141,584 value B; median 2.20 ms),
+and a fresh population audit took median 1.47 s. Three local replacements
+after renewal read four blocks / 1,232 value B and wrote five rows each.
+Different fixture from the 1M replay. Shared Windows HDD; do not treat as
+service-level or comparison against other machines.
+
+A **read-only** shadow check observed an unchanged named-table
+`last_modification` in 128/128 snapshots during 1,382 unrelated commits.
+It detected a subsequent local update. One check took median 2.9 µs in
+that run; it did **not** certify or publish anything. A changed leaf
+outside the requested path still allowed the unaffected path to read;
+the changed path and full refresh refused. Equal transaction and table
+counters in two independent stores did not imply equal populations.
+
+For Storage review: immutable verified blocks plus a transactionally
+checked complete owner/version set could avoid a full walk for unrelated
+commits. This needs a non-reusable store identity, restore barrier, table
+lifetime rules, every relevant dependency (including the ordinal and
+source binding), and a same-writer comparison before publication. A
+counter read in an earlier transaction or a cached selector cannot supply
+that proof. Keep the existing fence, fail closed and hold integration.
