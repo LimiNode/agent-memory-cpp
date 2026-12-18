@@ -380,3 +380,74 @@ compiler. Each install matched all 157 headers of the fresh `f28b81ce`
 install; no private header is installed. Exclude an older install
 predating the private facade hook. The two statistics populations
 described above remain deliberately distinct.
+
+### Corrected Classic and the four alternatives (2026-12-18)
+
+Question: does correcting the Classic arithmetic change the choice of
+scorer or justify a new profile? Expect a numerical improvement, not
+unchanged deep ranks. Rerun the frozen prepared inputs on #833
+`8d132a5c`, Release, MinGW 15.2 and MSVC 19.44. The branch already
+uses the positive log1p helper and rounds Classic IDF to float; the
+other variants keep their own arithmetic. This is formula and output
+compatibility with #790, **not** a merged Product tree. Against
+`fea72432`, Git reports conflicts in seven paths including Lexical.cpp,
+its test, CMake, packaging and the projection store. Resolve these with
+the respective owners and requalify before integration. The independent
+single-source correction is isolated on #808 in #848; do not apply it
+twice or require new scoring profiles to admit that fix.
+
+Run the same two EXEs as above with fresh G and M. DIR is the original
+selected input and reference quartet per collection (input, words, rows,
+log); OLD contains the original prepared MinGW rows and words from
+`4f1f5f62` (tech-new, cran-all, arg-all). READER is the pinned
+`r4_screen_inputs.py` from #830 at `e6e195cc`; SOURCE holds its
+digest-checked external collections. T is `tools/lexical-research`.
+
+```text
+python -B T/check_shared_variants.py --idf-790 --self-test DIR G M
+python -B T/check_classic_idf_delta.py --self-test DIR OLD G
+python -B T/profile_corrected_variants.py DIR OLD G M READER SOURCE
+```
+
+Both compilers matched on 8,170 rows, 813,075 ordered ID/score pairs
+and visits. The checks reject the wrong arithmetic family. Against OLD,
+34,108 of 162,615 serialized Classic scores changed (0 technical, 4,971
+Cranfield, 29,137 ArguAna). No change to Top-10, Top-100 membership or
+the four other policies. At K=21 the ArguAna query at one-based ordinal
+899 **does** change membership (7607 replaces 3187, neither judged
+positive). At K=22 only order differs. The independent FP64 calculation
+supports the new order. The comparison stops at 100. Separately, on
+the first 128 collection sizes #790 changes 3,938/8,256 discrepancies
+against FP64 log1p rounded to float on main `60cbb17a` to 0/8,256 on
+both compilers. This finite check is not a general error bound.
+
+Binary positive judgments, macro nDCG and recall at 10. Cranfield (C)
+has 225 queries; ArguAna (A) uses 1,401 after the five fixed exclusions.
+PlusN uses the alternate log IDF. W/L is per-query nDCG vs corrected
+Classic; ties omitted. The seven judged technical queries agree across
+policies; the separate no-answer control stays empty. Time columns are
+**dense walk only**, ms p50/p95 over the same requests, linear quantiles.
+
+| Set | Policy | nDCG | Recall | W/L | MinGW | MSVC |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| C | Classic | .40474 | .37570 | — | 1.89/3.60 | 2.02/3.02 |
+| C | Plus | .37864 | .35595 | 43/101 | 2.07/3.87 | 2.18/3.40 |
+| C | PlusN | .37810 | .35540 | 43/102 | 2.11/4.02 | 2.27/3.31 |
+| C | L | .38389 | .35861 | 40/96 | 2.10/3.78 | 2.17/3.29 |
+| C | F | .41735 | .39184 | 72/44 | 4.62/7.54 | 4.71/7.25 |
+| A | Classic | .45847 | .73804 | — | 38.19/57.60 | 52.66/80.88 |
+| A | Plus | .41123 | .67523 | 90/387 | 46.17/71.95 | 59.73/90.94 |
+| A | PlusN | .41136 | .67452 | 91/386 | 46.44/70.67 | 59.20/91.37 |
+| A | L | .41995 | .68594 | 75/346 | 46.48/70.51 | 59.72/90.94 |
+| A | F | .45195 | .72805 | 59/123 | 89.08/155.44 | 124.63/201.40 |
+
+Same charged work, different scoring cost. F helps on C but hurts on A
+and costs over twice the Classic median on both. The paired profiles
+also report reference/linear/heap, capacities, scratch and worst query
+losses. Shared host, one sweep per compiler, repeated study data, no
+storage or admission timing. These measurements do not identify a
+production latency winner. Keep Classic; any new F test needs certified
+field ownership and a held-out collection. Both builds passed 12/12
+focused CTests including lexical values, selected controls, Product
+ingestion and nine walk tests. Product and public policy selection remain
+on hold.
