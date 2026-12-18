@@ -111,9 +111,11 @@ serialized payload bytes, active unit count, active token occurrences,
 historical dictionary entries, and one normalized-token byte length. Limits
 are checked before rebuilding the flat oracle, before decoding untrusted
 collection counts, and again against the complete post-state before the MDBX
-write. The implementation is an O(N)
-read-modify-write prototype; it must not be described as an incremental or
-scalable persistent backend until segmented storage replaces the value rewrite.
+write. Writer admission checks the persisted dictionary's string-key order once
+and uses binary lookup to count distinct new terms against the historical cap.
+It does not reorder input occurrences or reassign IDs. The writer still decodes
+and replays the full stored state and rewrites the value on a change; this is not
+an incremental or scalable persistent backend.
 
 The dependency-free baseline also exposes a bounded posting partition helper.
 For one token it emits deterministic, unit-id-ordered segments with contiguous
