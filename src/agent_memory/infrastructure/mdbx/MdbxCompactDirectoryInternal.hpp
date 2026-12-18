@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -21,6 +22,12 @@ namespace agent_memory::compact_directory {
 using Digest = std::array<std::uint8_t, 32>;
 using Id = std::uint32_t;
 using Rows = std::function<std::string(Id layer, Id ordinal)>;
+
+// Only an observed forward gap is a contention outcome. A damaged block,
+// lost selector, regressing snapshot or provider error is not a retry.
+struct CommitGap final : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 struct Layer {
     Digest representation;

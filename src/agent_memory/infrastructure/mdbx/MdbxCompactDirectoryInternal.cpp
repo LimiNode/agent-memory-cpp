@@ -94,9 +94,10 @@ mdbxc::ReadBudget internal_budget(std::size_t records) {
 }
 
 void successor(std::uint64_t before, std::uint64_t after) {
-    if(!before || after <= before || after - before != 1)
-        throw std::runtime_error("intervening commit " + std::to_string(before) +
-                                 " -> " + std::to_string(after));
+    check(before && after > before, "invalid snapshot order");
+    if(after - before != 1)
+        throw CommitGap("intervening commit " + std::to_string(before) +
+                        " -> " + std::to_string(after));
 }
 
 } // namespace

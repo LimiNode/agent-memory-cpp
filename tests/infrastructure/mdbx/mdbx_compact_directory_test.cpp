@@ -332,64 +332,148 @@ void visibility_controls() {
     refuse([&] { store.replace(third, 1, {code(0, 3), code(1, 3)}, w); });
 }
 
-// Optional measurement only.  The normal CTest remains deterministic and
-// does not run with a competing writer.  This mode records how often the
-// publication fence rejects a revalidation while an unrelated owner commits
-// continuously; it is deliberately not a latency or throughput claim.
-void continuous_writer_benchmark() {
+// Optional measurement. A read, a republished selector and a point update
+// have different progress conditions. Never count unrelated errors as gaps.
+void continuous_writer_benchmark(bool fail_writer, bool burst) {
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](auto start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
     Scratch disk;
-    auto ctx = MdbxStorageContext::open(disk.path());
+    mdbxc::Config config;
+    config.pathname = disk.path();
+    config.relative_to_exe = false;
+    config.no_subdir = true;
+    config.max_dbs = kDefaultMdbxMaxDbs;
+    config.size_now = config.size_lower = 16 * 1024 * 1024;
+    auto ctx = MdbxStorageContext::attach(mdbxc::Connection::create(config));
     auto shape = layout();
     shape.capacity = 193;
     shape.retained = 257;
     Directory store(ctx, "benchmark", shape);
     Kv foreign(ctx->connection(), "benchmark_writer");
-    Work initial_work;
-    auto seal = store.activate(store.certify(store.stage(code, initial_work), code, initial_work));
-
+    Work initial;
+    auto seal = store.activate(store.certify(store.stage(code, initial), code, initial));
     std::atomic<bool> stop{false};
-    std::atomic<std::uint64_t> commits{0};
-    std::thread writer([&] {
-        std::uint64_t ordinal = 0;
-        while(!stop.load(std::memory_order_relaxed)) {
-            try {
-                foreign.insert_or_assign("tick-" + std::to_string(ordinal++), "x");
-                commits.fetch_add(1, std::memory_order_relaxed);
-            } catch(const std::exception&) {
-                // A competing MDBX writer may transiently lose the lock.
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::atomic<unsigned> commits{0};
+    std::vector<double> accepted, refused, cold, warm;
+    unsigned overlaps = 0, crossings = 0, streak = 0, longest = 0;
+    std::uint64_t cold_bytes = 0, warm_bytes = 0, scanned = 0;
+    const std::vector<Id> ids{0, 7, 192};
+    auto writer = std::async(std::launch::async, [&] {
+        while(!stop.load()) {
+            require(!fail_writer, "injected writer failure");
+            foreign.insert_or_assign("tick", std::to_string(commits.load() + 1));
+            ++commits;
+            if(!burst) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     });
+    try {
+        const auto await_commit = [&](unsigned before) {
+            const auto deadline = Clock::now() + std::chrono::seconds(30);
+            while(commits.load() == before) {
+                if(writer.wait_for(std::chrono::milliseconds(1)) == std::future_status::ready) {
+                    writer.get();
+                    throw std::runtime_error("writer stopped early");
+                }
+                require(Clock::now() < deadline, "no writer progress");
+            }
+        };
+        await_commit(0);
+        for(unsigned attempt = 0; attempt < 128; ++attempt) {
+            auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+            const auto before = commits.load();
+            Cache cache(65536);
+            const auto probe = [&](bool cached) {
+                Work w;
+                mdbxc::ReadBudget budget({});
+                const auto started = Clock::now();
+                const auto data = store.read(tx, seal, 0, ids, budget, w, &cache);
+                (cached ? warm : cold).push_back(ms(started));
+                require(data == code(0, 0)+code(0, 7)+code(0, 192) &&
+                        (cached ? w.hits && w.reads == ids.size() : !w.hits),
+                        "wrong pinned bytes or cache work");
+                return budget.usage().bytes;
+            };
+            cold_bytes += probe(false);
+            // The first commit could have finished before acquiring this pin
+            // but not yet incremented its counter. Require a second one.
+            if(attempt % 16 == 0) {
+                await_commit(before);
+                await_commit(commits.load());
+            }
+            warm_bytes += probe(true);
+            tx.commit();
+            const auto after_read = commits.load();
+            crossings += after_read != before;
 
-    std::vector<double> accepted;
-    std::size_t refused_count = 0;
-    for(unsigned attempt = 0; attempt != 128; ++attempt) {
-        const auto started = std::chrono::steady_clock::now();
-        try {
             Work work;
-            seal = store.revalidate(seal, work);
-            accepted.push_back(std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - started).count());
-        } catch(const std::exception&) {
-            ++refused_count;
+            const auto prior = commits.load();
+            const auto started = Clock::now();
+            try {
+                auto next = store.revalidate(seal, work);
+                accepted.push_back(ms(started));
+                require(next.generation == seal.generation && next.publication > seal.publication &&
+                        work.writes == 1, "invalid revalidation");
+                seal = std::move(next);
+                streak = 0;
+            } catch(const CommitGap&) {
+                refused.push_back(ms(started));
+                require(work.writes == 0, "gap published a selector");
+                longest = std::max(longest, ++streak);
+            }
+            const auto after_refresh = commits.load();
+            overlaps += after_refresh != prior;
+            scanned += work.reads;
+            std::cout << std::setprecision(10) << "attempt," << attempt << ',' << before << ','
+                      << after_read << ',' << prior << ',' << after_refresh << ',' << cold.back()
+                      << ',' << warm.back() << ',' << work.writes << ',' << work.reads << ','
+                      << work.values << ',' << (work.writes ? accepted.back() : refused.back()) << '\n';
         }
+    } catch(...) {
+        stop = true;
+        if(writer.valid()) writer.get();
+        throw;
     }
-    stop.store(true, std::memory_order_relaxed);
-    writer.join();
-    require(!accepted.empty(), "continuous writer benchmark collected no accepted reads");
-    std::sort(accepted.begin(), accepted.end());
-    const auto percentile = [&](double p) {
-        const auto index = static_cast<std::size_t>(p * (accepted.size() - 1));
-        return accepted[index];
+    stop = true;
+    writer.get();
+    require(crossings >= 8 && cold_bytes > warm_bytes && accepted.size()+refused.size() == 128,
+            "incomplete writer evidence");
+
+    // Progress after quiescence is not equivalent to progress under contention.
+    Work recovery;
+    const auto fresh = store.revalidate(seal, recovery);
+    Work edit;
+    const auto changed = store.replace(fresh, 7, {code(0, 9), code(1, 7)}, edit);
+    auto tx = ctx->connection()->transaction(Mode::READ_ONLY);
+    mdbxc::ReadBudget budget({});
+    Work verify;
+    require(changed.generation == fresh.generation + 1 &&
+            changed.roots[1].epoch == fresh.roots[1].epoch &&
+            store.read(tx, changed, 0, {7}, budget, verify) == code(0, 9) &&
+            store.read(tx, changed, 1, {7}, budget, verify) == code(1, 7),
+            "failed to recover after writer stopped");
+    std::cout << std::fixed << std::setprecision(4)
+              << "continuous_writer burst=" << burst << " commits=" << commits.load()
+              << " read_crossings=" << crossings << " revalidation_crossings=" << overlaps
+              << " accepted=" << accepted.size() << " refused=" << refused.size()
+              << " longest_gap=" << longest << " blocks_checked=" << scanned
+              << " cold_bytes=" << cold_bytes << " warm_bytes=" << warm_bytes
+              << " recovery_reads=" << recovery.reads << " edit_writes=" << edit.writes;
+
+    const auto report = [](const char* name, std::vector<double>& times) {
+        std::sort(times.begin(), times.end());
+        for(unsigned p : {50U, 95U, 99U}) {
+            std::cout << ' ' << name << "_p" << p << "_ms=";
+            if(times.empty()) std::cout << "NA";
+            else std::cout << times[(p*times.size()+99)/100-1];
+        }
     };
-    std::cout << std::fixed << std::setprecision(3)
-              << "continuous_writer commits=" << commits.load()
-              << " accepted=" << accepted.size()
-              << " refused=" << refused_count
-              << " p50_ms=" << percentile(.50)
-              << " p95_ms=" << percentile(.95)
-              << " p99_ms=" << percentile(.99) << '\n';
+    report("pinned_cold", cold);
+    report("pinned_warm", warm);
+    report("republish", accepted);
+    report("gap", refused);
+    std::cout << '\n';
 }
 
 // The parent retains the approved seal outside the interrupted database.
@@ -452,8 +536,11 @@ int main(int argc, char** argv) try {
         crash_case(argv[1], argv[2]);
         return 0;
     }
-    if(argc == 2 && std::string(argv[1]) == "--writer-benchmark") {
-        continuous_writer_benchmark();
+    if(argc == 2 && (std::string(argv[1]) == "--writer-benchmark" ||
+                     std::string(argv[1]) == "--writer-burst" ||
+                     std::string(argv[1]) == "--writer-failure")) {
+        continuous_writer_benchmark(std::string(argv[1]) == "--writer-failure",
+                                    std::string(argv[1]) == "--writer-burst");
         return 0;
     }
     tampering_controls();
