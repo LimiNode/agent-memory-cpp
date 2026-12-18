@@ -1,5 +1,9 @@
 # Persistent scope-local discovery membership
 
+See the [independent cost and failure controls](2026-12-18-population-evidence.md)
+for the population-first counterexample, file/page accounting and
+alternatives under architectural review.
+
 Disabled, private M0 Chunk qualification. Not an exemption from the strict
 128-physical-row Product census, CAS-before-K, or access and hydration
 checks. See the [publication protocol](2026-10-24-mdbx-publication-coordinator-protocol.md)
