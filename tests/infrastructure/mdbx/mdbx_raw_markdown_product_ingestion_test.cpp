@@ -461,6 +461,36 @@ void check_operation_read(
     by_kind.insert_or_assign(membership.first, membership.second);
 }
 
+// Preserve the original source, revision and projection. An extra input
+// alone makes the active Chunk incompatible with a single-source grant.
+template<class Query>
+void check_derived_chunk(
+    const std::shared_ptr<MdbxStorageContext>& context,
+    const MdbxKnowledgeUnitStore& units,
+    MdbxKb0RetrievalFacade& facade,
+    KnowledgeUnitId child,
+    KnowledgeUnitId parent,
+    const Query& query
+) {
+    mdbxc::KeyValueTable<std::string, std::string> rows{
+        context->connection(), "raw_catalog_test_knowledge_units"};
+    const auto key = std::to_string(child.value());
+    const auto original = rows.find(key).value();
+    auto unit = units.find(child).value();
+    expect(!unit.derived_from && child != parent, "expected two independent Chunks");
+    unit.derived_from = parent;
+    rows.insert_or_assign(key, MdbxKnowledgeUnitStore::encode_envelope_payload(unit));
+    expect(units.find(child).value().derived_from == parent, "missing dependency in primary row");
+
+    bool reached_t1 = false;
+    facade.set_candidate_hook_for_testing([&] { reached_t1 = true; });
+    const auto result = query();
+    facade.set_candidate_hook_for_testing({});
+    rows.insert_or_assign(key, original);
+    expect(result.status == MdbxKb0ProductStatus::InconsistentSnapshot && result.hits.empty() &&
+               !reached_t1, "single-source profile admitted a derived Chunk");
+}
+
 void test_product_bm25(
     MdbxRawMarkdownProductIngestion& ingestion,
     const std::shared_ptr<MdbxStorageContext>& context,
@@ -623,6 +653,11 @@ void test_product_bm25(
     MdbxKb0ProductLimits one_candidate;
     one_candidate.candidates = 1;
     expect_hit(run(&allowed_only, one_candidate), 1);
+    for(std::size_t child : {1U, 0U}) {
+        check_derived_chunk(context, units, facade, grant.targets[child].unit,
+                            grant.targets[1 - child].unit, [&] { return run(&allowed_only, one_candidate); });
+        expect_hit(run(&allowed_only, one_candidate), 1);
+    }
     {
         // A second native writer already owns the environment's write lock.
         // The entire authorized request must finish before that lock is released.
