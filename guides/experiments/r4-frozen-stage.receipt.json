@@ -1,0 +1,127 @@
+{
+  "profile": "R4-E5-doc16-w8-3s-FF32-v1",
+  "inputs": {
+    "extension": "25cb56de211864859813ee73aefb6574108a115c301a3de477b790d12984945a",
+    "results": "84724dcdcc3c23c0c0f9a4969e744ee2415d485ba068bf9d6524b7676cd3e156",
+    "live_codes": "a9ac92dd1884d5656bbca3ada3bb41ddebe0cb780b00d1fe7ec476a126304ebb"
+  },
+  "windows": {
+    "cran": {
+      "coarse_pq": {
+        "candidates": 115608,
+        "direct_pq": 1841,
+        "lost_filter": 6,
+        "lost_final": 382,
+        "missed_route": 23,
+        "queries": 225,
+        "refusals": 0,
+        "retained": 1839,
+        "visits": 166996,
+        "windows_sha256": "e540d36cfc292efcc427b3ba4dd44aac003b49d1bb1de82c092cf47ab469d283"
+      },
+      "coarse_thq": {
+        "candidates": 115649,
+        "direct_pq": 1841,
+        "lost_filter": 6,
+        "lost_final": 388,
+        "missed_route": 16,
+        "queries": 225,
+        "refusals": 0,
+        "retained": 1840,
+        "visits": 165677,
+        "windows_sha256": "7223ddd6da1c12aa1e984faf6c802bd80036a1d7f865677e3b7530a36f4b9277"
+      },
+      "r4": {
+        "candidates": 115526,
+        "direct_pq": 1843,
+        "lost_filter": 6,
+        "lost_final": 391,
+        "missed_route": 12,
+        "queries": 225,
+        "refusals": 0,
+        "retained": 1841,
+        "visits": 170905,
+        "windows_sha256": "02817ef786f6e49d4b5ac519937b4a21df4ae4869d6f7013f38c6f39341558a8"
+      },
+      "r4_ivf": {
+        "candidates": 115643,
+        "direct_pq": 1845,
+        "lost_filter": 7,
+        "lost_final": 395,
+        "missed_route": 5,
+        "queries": 225,
+        "refusals": 0,
+        "retained": 1843,
+        "visits": 212188,
+        "windows_sha256": "5c7b9f3fef26c0d12bf9bc78ebe652592bb0bfe02e6a7cdaa8624ed57d8255c2"
+      }
+    },
+    "arg": {
+      "coarse_pq": {
+        "candidates": 739195,
+        "direct_pq": 11777,
+        "lost_filter": 1,
+        "lost_final": 1327,
+        "missed_route": 905,
+        "queries": 1401,
+        "refusals": 0,
+        "retained": 11777,
+        "visits": 830453,
+        "windows_sha256": "b3d32a4c9f12588e0068e1104012df494275658555d96689d50acadc43725c3b"
+      },
+      "coarse_thq": {
+        "candidates": 739656,
+        "direct_pq": 11848,
+        "lost_filter": 1,
+        "lost_final": 1249,
+        "missed_route": 912,
+        "queries": 1401,
+        "refusals": 0,
+        "retained": 11848,
+        "visits": 832184,
+        "windows_sha256": "4676c5606da70e2375f45aaf8ee74b728ec38e31d3f57ad892af37d3c85a641e"
+      },
+      "r4": {
+        "candidates": 739707,
+        "direct_pq": 11810,
+        "lost_filter": 1,
+        "lost_final": 1312,
+        "missed_route": 887,
+        "queries": 1401,
+        "refusals": 0,
+        "retained": 11810,
+        "visits": 831671,
+        "windows_sha256": "d54ea8fab4a931b364073aa79e49e166685b39ef60e0dc581c651ec4a5728dc4"
+      },
+      "r4_ivf": {
+        "candidates": 745395,
+        "direct_pq": 11811,
+        "lost_filter": 3,
+        "lost_final": 1988,
+        "missed_route": 208,
+        "queries": 1401,
+        "refusals": 0,
+        "retained": 11811,
+        "visits": 1132604,
+        "windows_sha256": "dbcc90318f1daf2d2fa968efe3b3020225999c607d7bde0e4668d0f08973f5cc"
+      }
+    }
+  },
+  "stream": {
+    "eligible": 69370127,
+    "exact_sha256": "4f7179b5b752218af06451d651571c9d6b7f1fd98eae4c2edf7e01bf96c0897f",
+    "final_hits": 555,
+    "live": 8403,
+    "physical": 42255,
+    "queries": 8256,
+    "r4": {
+      "mean_candidates": 534.609,
+      "peak_base_visits": 631,
+      "teacher10": 0.867187,
+      "worst_teacher10": 0.5
+    },
+    "r4_sha256": "1086d3ecf1849f72d90dec3118711d5664c7f85f4e65f1251a0c37b3b8411c6e",
+    "refused": [],
+    "snapshots": 129
+  }
+}

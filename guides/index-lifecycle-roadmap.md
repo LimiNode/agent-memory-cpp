@@ -49,6 +49,45 @@ HNSW, compressed vectors, graph adjacency, lexical postings, and learned sparse
    views must each document their tombstone, update, serialization, and rebuild
    policy before entering a shipping milestone.
 
+## Bounded mutable search scope (review proposal, 2026-12-14)
+
+The [frozen-prefix replay](experiments/r4-routing-evidence-ledger.md#frozen-routing-under-edits)
+tests a candidate lifecycle, **not** an extension of the Exact schema below.
+Preserve [targeted resource replacement](resource-reindexing.md) and
+[shared immutable representations](optimization-roadmap.md). Include the
+following bounded path in the first compact qualification; local balancing
+is a separate choice, not a prerequisite.
+
+1. For a small store, admit flat search only within explicit row, byte,
+   memory and latency caps. Prefer the qualified exhaustive exact route if
+   approximation was not requested. Do not silently downgrade, or assume
+   that N alone determines sufficient quality. Build the first router in
+   the background, catch up the journal and validate before switching.
+2. Keep embedding recipe and producer, document codec, routing model and
+   frozen thresholds, membership root/sequence, and physical block layout
+   separate. A route change may reuse immutable documents only when every
+   actual encoder input matches. A residual relative to a cell binds the
+   original centroid version; preserve that decoder or re-encode.
+3. Publish each canonical change with an authoritative scope frontier or
+   reconcile its gap explicitly. Atomically expose a new delta revision,
+   latest-version selector (including tombstones) and covered sequence.
+   No search may advertise full coverage across a gap. Acknowledge visible
+   knowledge only after commit. Charge delta scans and filtering as well
+   as base work. Mask obsolete versions **before** representative scoring,
+   gathering, fusion and K; verify source and authority again at T1.
+4. Bound outstanding segments, bytes and age. When the backlog cannot be
+   covered inside the budget, backpressure, refuse, or use an independently
+   admitted fallback. Never drop a segment to hit a latency target.
+   Compact dirty postings and their representatives out of line, replay
+   the suffix exactly once, seal on the expected previous root and
+   compare-and-publish. Readers pin the old complete view until released.
+   Retire unreachable blocks only after reader and recovery checks.
+5. On drift, train or re-threshold into a different complete membership
+   epoch. A change to a median is not a relabel of the existing postings.
+   Requalify candidate survival, worst-query loss, work and latency on the
+   live population before cut-over. No selected automatic drift threshold,
+   persistence format, migration change or new default follows here.
+
 ## Durable exact generation compatibility profile
 
 The optional `MdbxExactIndexGenerationStore` owns derived lifecycle only. It

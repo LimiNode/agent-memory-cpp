@@ -62,6 +62,19 @@ def thq_cost(levels, query, thresholds):
     a, b, c, d = np.add.accumulate(total, axis=1)[:, -1, :].T
     return -((a+b)+(c+d))
 
+
+def pq_vectors(base, side, root):
+    n = len(side)
+    sign = (np.unpackbits(side[:, :48], axis=1, bitorder="little")*2.0-1.0)*0.7978846
+    scale = float_column(side[:, 48:52])
+    tq = base + tq_inverse(sign)*scale[:, None]
+    pq = np.fromfile(root / "pq", "<f4").reshape(8, 256, 48)
+    pq_recon = tq + pq[np.arange(8), side[:, 52:60]].reshape(n, 384)
+    norm = float_column(side[:, 60:])
+    require(np.array_equal(norm, np.linalg.norm(pq_recon, axis=1).astype("<f4")), "PQ norms")
+    return pq_recon, norm, tq
+
+
 def decode(source, raw, root, name, native, pq_only=False):
     docs = matrix(source, name)
     means = np.fromfile(root / name / "means", "<f4").reshape(-1, 384)
@@ -79,13 +92,7 @@ def decode(source, raw, root, name, native, pq_only=False):
     require(np.array_equal(levels, (vectors[:, :, None] > thresholds).sum(axis=2)), "ordinal drift")
     base = table[np.arange(384), levels]
     side = np.fromfile(native / "side64.bin", "u1").reshape(n, 64)
-    sign = (np.unpackbits(side[:, :48], axis=1, bitorder="little")*2.0-1.0)*0.7978846
-    scale = float_column(side[:, 48:52])
-    tq = base + tq_inverse(sign)*scale[:, None]
-    pq = np.fromfile(root / "pq", "<f4").reshape(8, 256, 48)
-    pq_recon = tq + pq[np.arange(8), side[:, 52:60]].reshape(n, 384)
-    norm = float_column(side[:, 60:])
-    require(np.array_equal(norm, np.linalg.norm(pq_recon, axis=1).astype("<f4")), "PQ norms")
+    pq_recon, norm, tq = pq_vectors(base, side, root)
     if pq_only:
         return normalized(pq_recon, norm)
     output = {"pq": normalized(pq_recon, norm), "tq": normalized(tq)}

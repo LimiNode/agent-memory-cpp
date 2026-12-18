@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify recovered #407/#410 payloads without rebuilding or mutating them."""
+"""Verify immutable #407/#410 inputs; optionally rerun only the native address stage."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,8 @@ import hashlib
 import itertools
 import json
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -88,7 +90,45 @@ def verify_returned_stream(stream_rows, candidates, pareto, teachers, thq_codes)
     return offset, omitted, omitted_teachers
 
 
-def verify_representatives(roots, native, mean_manifest_sha, stage_rows, documents, queries):
+def int8_rows(originals):
+    scales = np.max(np.abs(originals), axis=1).astype(np.float32) / 127
+    scales[scales == 0] = 1.0
+    records = np.empty((len(originals), DIMENSIONS + 4), dtype=np.uint8)
+    quantized = np.clip(np.rint(originals / scales[:, None]), -127, 127).astype(np.int16)
+    records[:, :DIMENSIONS] = (quantized + 127).astype(np.uint8)
+    records[:, DIMENSIONS:] = scales.astype("<f4", copy=False).view(np.uint8).reshape(-1, 4)
+    return records
+
+
+def native_order(binary, directory, coarse, scales, count, queries):
+    store, order = directory / "ff32", directory / "order.bin"
+    subprocess.run([binary, "--benchmark-coarse-refine-int8-layout", coarse, str(count), store,
+                    str(store.stat().st_size // (DIMENSIONS + 4)), directory / "offsets",
+                    directory / "counts", queries, ",".join(map(str, DEPTHS)), "1",
+                    directory / "native.json", order, scales, "32", "aosoa_avx2"],
+                   check=True, stdout=subprocess.DEVNULL, timeout=1800)
+    return order
+
+
+def replay_orders(roots, binary, target, native):
+    """Run the pinned #407 executable only after verifying all input bytes."""
+    coarse = roots / "legacy/r4-k1-simd-layout-raw/materialized"
+    queries = roots / "legacy/fidelity-heavy-batch-v1/inputs/queries.f32"
+    layouts = load(check(coarse / "manifest.json", native["coarse_layout_manifest_sha256"]))
+    hashes = {}
+    for seed, source, expected in zip(SEEDS, layouts["seeds"], native["native_outputs"], strict=True):
+        require(seed == source["seed"] == expected["seed"], "replay identity")
+        layer = next(x for x in source["layouts"] if x["id"] == "aosoa32_int8")
+        directory = target / str(seed)
+        order = native_order(binary, directory, coarse / layer["file"],
+                             coarse / source["scale_file"], source["rows"], queries)
+        check(order, expected["order_sha256"], expected["order_bytes"])
+        hashes[seed] = expected["order_sha256"]
+        print(f"seed {seed}: exact order {hashes[seed]}", file=sys.stderr, flush=True)
+    return {"binary": sha(binary), "orders": hashes}
+
+
+def verify_representatives(roots, native, mean_manifest_sha, stage_rows, documents, queries, scratch=None):
     root = roots / "legacy" / "r4-representative-hnsw-control-raw"
     hnsw = load(root / "hnsw.receipt.json")
     require(hnsw["prefix_k"] == 16 and
@@ -133,6 +173,13 @@ def verify_representatives(roots, native, mean_manifest_sha, stage_rows, documen
                     hashlib.sha256(offsets[:-1].astype("<u4").tobytes()).hexdigest() ==
                     mean["source_offsets_sha256"], "reconstructed FF32 count/offset hashes differ")
             clipped = np.minimum(member_counts, 16)
+            if scratch:
+                work = scratch / str(seed)
+                work.mkdir()
+                offsets[:-1].astype("<u4").tofile(work / "offsets")
+                member_counts.astype("u1").tofile(work / "counts")
+                store = np.memmap(work / "ff32", mode="w+", dtype="u1",
+                                  shape=(len(ids), DIMENSIONS + 4))
             sample_keys = set()
             for record in sample["samples"]:
                 q, a = record["query"], record["addresses_refined"]
@@ -157,13 +204,10 @@ def verify_representatives(roots, native, mean_manifest_sha, stage_rows, documen
                 last = min(first + 1024, count)
                 originals = fp32[ids[offsets[first]:offsets[last]]]
                 rebuilt_ff32.update(originals.tobytes())
-                scales = np.max(np.abs(originals), axis=1).astype(np.float32) / 127
-                scales[scales == 0] = 1.0
-                records = np.empty((len(originals), DIMENSIONS + 4), dtype=np.uint8)
-                quantized = np.clip(np.rint(originals / scales[:, None]), -127, 127).astype(np.int16)
-                records[:, :DIMENSIONS] = (quantized + 127).astype(np.uint8)
-                records[:, DIMENSIONS:] = scales.astype("<f4", copy=False).view(np.uint8).reshape(-1, 4)
+                records = int8_rows(originals)
                 rebuilt_int8.update(records.tobytes())
+                if scratch:
+                    store[offsets[first]:offsets[last]] = records
                 positions = np.concatenate([
                     np.arange(offsets[i] - offsets[first], offsets[i] - offsets[first] + clipped[i])
                     for i in range(first, last)])
@@ -179,6 +223,12 @@ def verify_representatives(roots, native, mean_manifest_sha, stage_rows, documen
                     "FF32 canonical reconstruction does not reproduce the historical bytes")
             int8_hashes = {r["store_sha256"] for r in gate["native_receipts"] if r["seed"] == seed}
             require(int8_hashes == {rebuilt_int8.hexdigest()}, "reconstructed FF32 INT8 store SHA differs")
+            if scratch:
+                store.flush()
+                del store
+                check(work / "ff32", rebuilt_int8.hexdigest())
+                check(work / "counts", mean["source_counts_sha256"])
+                check(work / "offsets", mean["source_offsets_sha256"])
             check(coarse_root / mean["file"], mean["sha256"], count * DIMENSIONS * 4)
             require(rebuilt_mean.hexdigest() == mean["sha256"],
                     "K1 mean reconstruction does not reproduce the historical bytes")
@@ -188,7 +238,11 @@ def verify_representatives(roots, native, mean_manifest_sha, stage_rows, documen
     return counts_by_seed, compared, checked_work, distinguishing_example
 
 
-def audit(roots):
+def audit(roots, binary=None, scratch=None):
+    require(bool(binary) == bool(scratch), "provide both replay binary and a fresh scratch directory")
+    if scratch:
+        require(binary.is_file(), "missing #407 binary")
+        scratch.mkdir()
     compact = load(NOTES / "2026-09-15-r4-k1-seed-pareto.receipt.json")
     lineage = load(NOTES / "2026-09-24-canonical-query-lineage.receipt.json")
     legacy = roots / "legacy"
@@ -255,7 +309,7 @@ def audit(roots):
         check(inputs / file, lineage["legacy"][field])
     k16_counts, k16_rows, work_rows, work_example = verify_representatives(
         roots, native, quantized_k1["source_manifest_sha256"], representative_rows,
-        canonical / "evaluation-document-vectors.f32", queries)
+        canonical / "evaluation-document-vectors.f32", queries, scratch)
 
     expected_cells = {(subset, a, q) for width in range(1, 4)
                       for subset in itertools.combinations(SEEDS, width)
@@ -306,7 +360,7 @@ def audit(roots):
     codes = np.memmap(thq_dir / "thq4-document-codes.u8", mode="r", dtype="u1", shape=(DOCUMENTS, 144))
     stream_count, omitted, omitted_teachers = verify_returned_stream(
         stream_rows, candidates, by_id, teachers, codes)
-    return {
+    result = {
         "status": "PASS_RECOVERED_FROZEN_EVIDENCE",
         "production_activation": False,
         "live_historical_route_replayed": False,
@@ -331,13 +385,20 @@ def audit(roots):
             for a in DEPTHS
         },
     }
+    if scratch:
+        result["replayed_address_stage"] = replay_orders(roots, binary.resolve(), scratch, native)
+        with (scratch / "receipt.json").open("x", encoding="utf-8") as file:
+            json.dump(result, file, indent=2, allow_nan=False)
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True, help="directory with legacy and legacy-tmp")
+    parser.add_argument("--replay-binary", type=Path, help="trusted #407 C++ AVX2 executable")
+    parser.add_argument("--scratch", type=Path, help="new directory for replay files outside the archive")
     args = parser.parse_args()
     try:
-        print(json.dumps(audit(args.artifacts), indent=2, sort_keys=True))
+        print(json.dumps(audit(args.artifacts, args.replay_binary, args.scratch), indent=2, sort_keys=True))
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(f"audit-r4-historical-recovery: {error}")

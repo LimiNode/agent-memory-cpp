@@ -510,12 +510,18 @@ struct Config {
 struct Route {
     std::vector<Hits> streams;
     std::size_t fine_rows = 0;
+    std::size_t memo_dots = 0;
     double coarse_us = 0;
     double fine_us = 0;
 };
 
-Route rank(const Prepared& query, const Config& cfg) {
+Route rank(const Prepared& query, const Config& cfg, Hits* paid = nullptr, bool memo = false) {
     Route result;
+    std::vector<double> reused;
+    if(memo) {
+        check(cfg.fine == Kind::Fp32 && !cfg.scalar, "memo requires FP32 prefixes");
+        reused.assign(query.data.input.n, std::numeric_limits<double>::quiet_NaN());
+    }
     for(std::size_t s = 0; s < cfg.routes.size(); ++s) {
         auto start = Clock::now();
         const auto& stream = cfg.routes[s];
@@ -547,7 +553,19 @@ Route rank(const Prepared& query, const Config& cfg) {
             }
         }
         std::vector<double> scores;
-        if(!refs.empty()) {
+        if(memo) {
+            scores.reserve(rows.size());
+            for(Id id : rows) {
+                auto& value = reused[id];
+                if(std::isnan(value)) {
+                    value = query.scalar(Kind::Fp32, id);
+                    check(std::isfinite(value), "invalid representative");
+                    ++result.memo_dots;
+                    if(paid) paid->push_back({value, id});
+                }
+                scores.push_back(value);
+            }
+        } else if(!refs.empty()) {
             auto batch = Thq4IntervalAdc::score_routed_byte_lut(
                 *query.thq, query.data.profile, refs, refs.size()*96);
             check(batch && batch->size() == rows.size(), "THQ representative scoring");
@@ -555,6 +573,9 @@ Route rank(const Prepared& query, const Config& cfg) {
             for(float x : *batch) scores.push_back(-x);
         } else {
             scores = cfg.scalar ? cfg.scalar->score(query.q, rows) : query.score(cfg.fine, rows);
+        }
+        if(paid && !memo) {
+            for(std::size_t j = 0; j < rows.size(); ++j) paid->push_back({scores[j], rows[j]});
         }
         result.fine_rows += rows.size();
         std::size_t offset = 0;
@@ -712,6 +733,103 @@ unsigned coarse_hits(const Config& cfg, const Route& route, const Hits& truth, s
     return static_cast<unsigned>(truth.size() - expected.size());
 }
 
+// Separate from the native whole-posting protocol. Both policies stop at
+// 512 unique candidates / 640 visits; tails can reuse 64 paid scores.
+Selection bounded(const Config& cfg, const Route& route, Id n, const Ids& skip, Hits* paid) {
+    Selection result;
+    Bytes seen(n);
+    for(auto id : skip) seen[id] = 1;
+    auto& ids = result.docs;
+    ids.reserve(target);
+    if(paid) {
+        std::size_t end = 0;
+        for(auto hit : *paid) {
+            if(seen[hit.id]) continue;
+            seen[hit.id] = 1;
+            (*paid)[end++] = hit;
+        }
+        paid->resize(end);
+        keep(*paid, 64);
+        std::fill(seen.begin(), seen.end(), 0);
+        for(auto id : skip) seen[id] = 1;
+        for(auto hit : *paid) {
+            seen[hit.id] = 1;
+            ids.push_back(hit.id);
+        }
+    }
+    std::array<std::size_t, 3> cursor{};
+    while(ids.size() < target && result.visited < 640) {
+        auto winner = cursor.size();
+        for(std::size_t s = 0; s < cursor.size(); ++s) {
+            if(cursor[s] == route.streams[s].size()) continue;
+            if(winner == cursor.size() ||
+               route.streams[s][cursor[s]].score > route.streams[winner][cursor[winner]].score)
+                winner = s;
+        }
+        if(winner == cursor.size()) break;
+        const auto row = route.streams[winner][cursor[winner]++].id;
+        const auto& group = cfg.routes[winner][row].members;
+        for(std::size_t j = paid ? cfg.prefix : 0; j < group.size(); ++j) {
+            const auto id = group[j];
+            ++result.visited;
+            if(!seen[id]) {
+                ids.push_back(id);
+                seen[id] = 1;
+            }
+            if(ids.size() == target || result.visited == 640) break;
+        }
+    }
+    return result;
+}
+
+// Run all four combinations per topology. The pure scan never retains
+// scores. Rotate order by query; keep output and common preparation untimed.
+void selection_audit(const Layers& data, std::ostream& out) {
+    const auto& input = data.input;
+    const Config alternatives[] = {
+        {"r4", Kind::Fp32, Kind::Fp32, input.ff},
+        {"ivf", Kind::Fp32, Kind::Fp32, input.surrogate}
+    };
+    constexpr Kind methods[] = {Kind::Fp32, Kind::Int8Cos, Kind::PqCos, Kind::LsqCos};
+    for(Id i = 0; i < input.q; ++i) {
+        const Prepared query(data, i);
+        for(unsigned j = 0; j < 8; ++j) {
+            const auto code = (i+j)%8;
+            const auto& cfg = alternatives[code/4];
+            const bool tails = (code & 2) != 0, memo = (code & 1) != 0;
+            const auto start = Clock::now();
+            Hits paid;
+            const auto route = rank(query, cfg, tails ? &paid : nullptr, memo);
+            const auto dots = memo ? route.memo_dots : route.fine_rows;
+            const auto ranked_us = us(start);
+            const auto post = Clock::now();
+            const auto cut = bounded(cfg, route, input.n, input.hidden[i], tails ? &paid : nullptr);
+            const auto select_us = us(post);
+            const auto filter = Clock::now();
+            Ids shortlist;
+            for(auto hit : ranked(query, Kind::Thq, cut.docs, 128)) shortlist.push_back(hit.id);
+            const auto filter_us = us(filter);
+            std::array<Hits, 4> top;
+            std::array<double, 4> elapsed{};
+            for(unsigned k = 0; k < top.size(); ++k) {
+                const auto index = (i+k)%top.size();
+                const auto final = Clock::now();
+                top[index] = ranked(query, methods[index], shortlist, 10);
+                elapsed[index] = us(final);
+            }
+            out << i << ' ' << cfg.name << ' ' << tails << ' ' << memo << ' '
+                << route.fine_rows << ' ' << dots << ' ' << cut.visited << ' '
+                << ranked_us << ' ' << select_us << ' ' << filter_us;
+            for(double t : elapsed) out << ' ' << t;
+            for(auto id : cut.docs) out << ' ' << id;
+            for(auto id : shortlist) out << ' ' << id;
+            for(const auto& rows : top)
+                for(auto hit : rows) out << ' ' << hit.id;
+            out << '\n';
+        }
+    }
+}
+
 void run(const Layers& data, std::ostream& out) {
     using K = Kind;
     const auto& input = data.input;
@@ -799,12 +917,142 @@ void run(const Layers& data, std::ostream& out) {
         if(i%50 == 0) std::cerr << "completed " << i+1 << '/' << input.q << '\n';
     }
 }
+
+// Dense score control over the sorted union of *already frozen* windows.
+// The union is not a candidate generator. No judgments enter this path.
+void score_union(const Path& input, const Path& stats, const Path& centroids,
+                 const Path& books, const Path& ordinals, const Path& pq,
+                 const Path& additive, const Path& output) {
+    constexpr Id n = 1'000'000;
+    constexpr Id codes = 20 + 4*n, model = codes + 32*n;
+    constexpr Id table = model + 12582912, norms = table + 6144;
+    const auto thq_rows = load<std::uint8_t>(ordinals, 96*n);
+    const auto tq_rows = load<std::uint8_t>(pq, 64*n);
+    const auto lsq = bytes(load<std::uint8_t>(additive, norms + n*4));
+    const auto common = load<float>(centroids, dim*4);
+    check(lsq.substr(table, 6144) == bytes(common), "unrelated centroid table");
+    const Thq4IntervalAdc thq(load<Thq4IntervalAdc::Thresholds>(stats, dim));
+    const auto transform = agent_memory::sha256("DE-E5-384-v1");
+    const auto profile = thq.profile_id(transform);
+    const PackedTq1Pq8Model tq(common, load<float>(books, 8*256*48));
+    const PackedLsq32Model lsq32(lsq.substr(table, 6144), lsq.substr(model, 12582912));
+    const auto queries = load<float>(input / "queries", 152*dim);
+    const auto offsets = load<Id>(input / "offsets", 153);
+    check(offsets.front() == 0 && offsets.back() <= 152U * 131072, "union shape");
+    const auto slots = load<Id>(input / "slots", offsets.back());
+    check(!std::filesystem::exists(output), "fresh union output required");
+    std::ofstream out(output, std::ios::binary);
+    for(Id i = 0; i != 152; ++i) {
+        const auto first = offsets[i], last = offsets[i+1];
+        check(first < last && last <= slots.size() && last-first <= 131072, "union offset");
+        const auto count = last-first;
+        std::string base, side, packed;
+        base.reserve(96*count);
+        side.reserve(64*count);
+        packed.reserve(132*count);
+        std::vector<ByteView> views;
+        views.reserve(count);
+        for(Id j = first; j < last; ++j) {
+            const auto id = slots[j];
+            check(id < n && (j == first || id > slots[j-1]), "union ordinal");
+            check(number<Id>(reinterpret_cast<const std::uint8_t*>(lsq.data())+20+4*id) == id,
+                  "LSQ ordinal");
+            const auto* row = thq_rows.data()+id*96;
+            views.push_back({row, 96});
+            base.append(reinterpret_cast<const char*>(row), 96);
+            side.append(reinterpret_cast<const char*>(tq_rows.data()+id*64), 64);
+            packed.append(reinterpret_cast<const char*>(row), 96);
+            packed.append(lsq, codes+id*32, 32);
+            packed.append(lsq, norms+id*4, 4);
+        }
+        const auto q = vector_at(queries, i);
+        const auto lut = thq.prepare_routed_byte_lut(q, transform, Thq4IntervalAdc::routed_lut_bytes);
+        check(lut.has_value(), "THQ preparation");
+        const auto costs = Thq4IntervalAdc::score_routed_byte_lut(*lut, profile, views, count*96);
+        check(costs && costs->size() == count, "THQ interval");
+        std::vector<double> scores(count);
+        out.write(reinterpret_cast<const char*>(costs->data()), count*sizeof(float));
+        tq.prepare(q).score_batch(tq.identity(), base, side, scores.data(), count, count);
+        out.write(reinterpret_cast<const char*>(scores.data()), count*sizeof(double));
+        lsq32.prepare(q).score_batch(lsq32.identity(), packed, scores.data(), count, count);
+        out.write(reinterpret_cast<const char*>(scores.data()), count*sizeof(double));
+    }
+    check(static_cast<bool>(out.flush()), "write union scores");
+}
+
+// Controlled full K1 score matrices, not a latency or production route.
+// Cap inputs and output blocks; no refinement or teacher IDs enter this arm.
+void score_k1(const Path& input, const Path& stats, const Path& centroids,
+              const Path& books, const Path& output, bool encode_only) {
+    const auto extent = std::filesystem::file_size(input / "means");
+    check(extent && extent % (dim*4) == 0 && extent <= 65536*dim*4, "K1 mean extent");
+    const auto n = static_cast<Id>(extent / (dim*4));
+    const auto means = load<float>(input / "means", n*dim);
+    const Thq4IntervalAdc thq(load<Thq4IntervalAdc::Thresholds>(stats, dim));
+    const auto transform = agent_memory::sha256("DE-E5-384-v1:mean-K16:raw-dot:v1");
+    const auto profile = thq.profile_id(transform);
+    const PackedTq1Pq8Model tq(load<float>(centroids, dim*4), load<float>(books, 8*256*48));
+    std::string base, side;
+    base.reserve(n*96);
+    side.reserve(n*64);
+    for(Id i = 0; i < n; ++i) {
+        const auto v = vector_at(means, i);
+        const auto code = thq.encode(v);
+        const auto refinement = tq.encode_side(v, code);
+        check(code.size() == 96 && refinement.size() == 64, "K1 row extent");
+        base.append(reinterpret_cast<const char*>(code.data()), code.size());
+        side.append(reinterpret_cast<const char*>(refinement.data()), refinement.size());
+    }
+    check(!std::filesystem::exists(output), "fresh K1 output required");
+    std::ofstream out(output, std::ios::binary);
+    out.write(base.data(), base.size());
+    out.write(side.data(), side.size());
+    if(encode_only) {
+        check(static_cast<bool>(out.flush()), "write document rows");
+        return;
+    }
+    const auto queries = load<float>(input / "queries", 152*dim);
+    std::vector<ByteView> rows;
+    for(Id i = 0; i < n; ++i)
+        rows.push_back({reinterpret_cast<const std::uint8_t*>(base.data())+i*96, 96});
+    std::vector<double> scores(n);
+    Vec costs(n);
+    for(Id i = 0; i != 152; ++i) {
+        const auto q = vector_at(queries, i);
+        const auto prepared = thq.prepare_routed_byte_lut(q, transform, Thq4IntervalAdc::routed_lut_bytes);
+        check(prepared.has_value(), "THQ K1 query");
+        const auto distance = Thq4IntervalAdc::score_routed_byte_lut(*prepared, profile, rows, n*96);
+        check(distance && distance->size() == n, "THQ K1 batch");
+        tq.prepare(q).score_batch(tq.identity(), base, side, scores.data(), n, n);
+        const double norm = std::sqrt(dot(q.data(), q.data()));
+        for(Id j = 0; j < n; ++j) {
+            costs[j] = -(*distance)[j];
+            scores[j] *= norm*number<float>(reinterpret_cast<const std::uint8_t*>(side.data())+j*64+60);
+            check(std::isfinite(costs[j]) && std::isfinite(scores[j]), "nonfinite K1");
+        }
+        out.write(reinterpret_cast<const char*>(costs.data()), n*sizeof(float));
+        out.write(reinterpret_cast<const char*>(scores.data()), n*sizeof(double));
+    }
+    check(static_cast<bool>(out.flush()), "write K1 scores");
+}
 } // namespace screen
 
 int main(int argc, char** argv) {
     using namespace screen;
     try {
-        check(argc == 8, "expected: source layers name routes thresholds centroids output");
+        if(argc == 10 && std::string_view(argv[1]) == "--score-union") {
+            score_union(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8], argv[9]);
+            return 0;
+        }
+        if(argc == 7 && (std::string_view(argv[1]) == "--score-k1" ||
+                         std::string_view(argv[1]) == "--encode-rows")) {
+            score_k1(argv[2], argv[3], argv[4], argv[5], argv[6],
+                     std::string_view(argv[1]) == "--encode-rows");
+            return 0;
+        }
+        const bool audit = argc == 9 && std::string_view(argv[8]) == "--selection-audit";
+        check(argc == 8 || audit,
+              "expected: source layers name routes thresholds centroids output [--selection-audit]");
         const auto start = Clock::now();
         const Path layer = Path(argv[2])/argv[3];
         const Inputs data(argv[1], layer, argv[4], argv[3]);
@@ -817,6 +1065,13 @@ int main(int argc, char** argv) {
         const auto encode_us = us(encoding);
         const Path out = argv[7];
         check(std::filesystem::create_directory(out), "new output directory required");
+        if(audit) {
+            std::ofstream file(out / "selection.txt");
+            file << std::setprecision(10);
+            selection_audit(store, file);
+            check(static_cast<bool>(file.flush()), "selection output failed");
+            return 0;
+        }
         std::ofstream side(out / "side64.bin", std::ios::binary);
         side.write(reinterpret_cast<const char*>(store.sides.data()), store.sides.size());
         check(static_cast<bool>(side.flush()), "side output failed");

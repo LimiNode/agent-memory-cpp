@@ -629,3 +629,225 @@ INT8/THQ arms, shared document-major K16, full-corpus THQ Flow, asymmetric R4
 budgets, persistent posting layouts, held-out confirmation, and optional
 independently decodable compression controls.  The protocol is recorded in
 `2026-09-15-next-native-research-plan.md`.
+
+### Frozen routing under edits
+
+**Decision: qualify a bounded visible overlay, not an automatic rebalance.**
+The [lifecycle proposal](../index-lifecycle-roadmap.md#bounded-mutable-search-scope-review-proposal-2026-12-14)
+keeps the [frozen transfer](2026-08-27-neuroute-frozen-scale-transfer.md),
+[resource edit](2026-10-06-incremental-edit-reindex-screen.md),
+[point repair](2026-10-26-incremental-point-update-design.md) and
+[segment](2026-10-26-segmented-v2-implementation.md) constraints. A good
+initial layout does not guarantee maintained recall. Rebuilding the entire
+index per edit is not necessary to make the revision visible.
+
+[DeDrift](https://arxiv.org/abs/2308.02752) separates recomputing routing
+centroids without full reassignment (Lazy) from repartitioning imbalanced
+clusters (Split). A residual may still need a historical centroid to decode.
+[SPFresh/LIRE](https://arxiv.org/abs/2410.14452) splits and merges partitions
+and limits reassignment using geometry and neighboring postings. Neither
+paper is reproduced here. We test which transformations are legal for the
+existing document and routing layers; the three-cell diagnostic below is
+not LIRE and does not inherit its cost or quality.
+
+#### Physical visibility and recovery
+
+The [input](../../tools/agent-memory-bench/r4_screen_stream.py) follows the
+schedule frozen above (`ff8d4724`). Starting with 6,505 inserts, it appends
+2,169 inserts, 542 replacements (normalized 60:40 old/arriving vector)
+and 271 deletions, disjoint old UIDs. It ends with 8,403 live UIDs and
+9,487 immutable versions including tombstones. These edits are synthetic,
+not real temporal relevance labels. Use ArguAna queries 0–63 in fixed
+order and exclude their matching UIDs, including after replacement.
+
+The [C++17 MDBX probe](../../tools/r4-composition-screen/delta.cpp) commits
+event E (UID, kind, IVF and three R4 addresses, SHA-256 of input record,
+96 B THQ plus 64 B PQ side for a live row), selector H and contiguous
+frontier F together. Default MDBX durability. Fresh readers verify all
+three. The original reader remains pinned across the first commit.
+The first replacement is also cut by a child process exiting without
+unwinding before and just after commit. Reopen recovered exactly the prior
+6,509 or new 6,510 versions, not a reserved hole. The two process checks
+took 1.12/1.11 s **including** re-encoding every event, not time to open
+MDBX. The final dump and *every* head are checked again after close/reopen.
+This tests process termination, not loss of device power.
+
+Times below are p50/p95/p99 in µs on the same shared host, journal-6.
+Hash + encode is outside the writer. First verified read measures that
+step through direct committed read-back; it excludes queueing, embedding,
+model assignment, maintenance, canonical writes, and Product search. These
+are joint samples, not sums of independently computed percentiles.
+
+| Event | n | Hash + encode | Writer through commit | Read-back | First verified read | Dirty / put |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| insert | 2169 | 159.0/218.9/294.4 | 434.6/604.7/747.9 | 6.3/7.7/11.4 | 606.5/811.4/956.9 | 116.424 |
+| replace | 542 | 160.6/219.3/265.4 | 439.5/606.5/786.9 | 6.2/7.7/12.6 | 608.4/810.2/986.2 | 113.68 |
+| delete | 271 | 9.7/16.3/29.5 | 430.4/1787.2/2329.5 | 6.3/23.8/32.5 | 446.6/1812.0/2371.4 | 354.684 |
+
+Logical writes are 235 / 235 / 75 bytes including keys. Precommit dirty
+MDBX bytes divided by logical put bytes were 123.258× overall, **not**
+physical SSD writes. Grouping 32 operations per transaction (94 batches,
+short last) gave 33.139×, commit 2,140/3,580/5,173 µs, encode through
+visible batch 6,898/8,498/9,948 µs, **excluding batch fill time**. The batch
+arm has no concurrent reader. Do not select a default batch size from it.
+
+- Concurrent single-event arm: 8,089 THQ probes of just the latest
+  1–256-event segment, filtering stale and deleted records before scoring,
+  220/344/493 µs. This is not a complete query.
+- Separate concurrent writer replay: 212 full flat TQ1+PQ8 searches,
+  212 distinct snapshot sequences 6,506–9,474. Each verifies the entire
+  selector-vector hash, live count and ordered physical top ten against
+  independent event replay and dense Walsh/PQ reconstruction after the
+  run. Including preparation, reading all selectors and live codes and
+  ranking: 8,767/9,949/11,920 µs, of which read p50 6,625 µs.
+  A second run reproduced all checks on 215 different snapshots.
+  This is a fixed UID-range control, not a scalable traversal.
+- Largest sampled file extent and peak working set: 5 MiB and 33,390,592 B
+  with the segment reader, 6 MiB and 36,253,696 B with full scans, 5 MiB
+  and 31,014,912 B batched. The [driver](../../tools/agent-memory-bench/r4_screen_journal.py)
+  samples each child every 5 ms (not a hard peak bound); Python verifier,
+  external source, lock files and model files are not included. No
+  separate THQ copy for the reranker. The event dump SHA-256 was
+  `4d036fa4026c083007155ea0fb92123d89d7ceb81b1a378a209f6b97a19fb245`
+  for all three writer modes, unchanged on replay.
+
+#### Small population without routing
+
+| N | Recall vs live FP | Prepare | Read | Score + K | Total |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 302.6/328.9/405.0 | 1.7/3.0/16.1 | 0.6/0.9/1.9 | 304.9/332.7/421.1 |
+| 16 | 0.9625 | 318.4/389.5/511.7 | 6.0/7.5/12.4 | 5.3/5.6/6.0 | 329.9/402.0/533.0 |
+| 128 | 0.871875 | 308.3/427.0/454.6 | 51.8/88.3/98.7 | 29.8/55.4/58.3 | 391.5/565.7/598.9 |
+| 512 | 0.825 | 311.6/344.8/439.1 | 272.6/304.7/398.4 | 109.3/130.1/137.2 | 698.8/742.0/928.8 |
+| 1024 | 0.80625 | 411.3/496.1/554.5 | 599.8/668.4/961.7 | 218.1/238.5/360.3 | 1235.3/1336.9/1829.0 |
+| 2048 | 0.782812 | 447.5/716.7/755.7 | 1268.8/2092.8/2295.3 | 468.9/978.7/1135.0 | 2188.3/3877.4/4095.6 |
+
+Flat TQ1+PQ8, 64 queries per size from a growing MDBX store. The first
+documents require no new fit with a compatible existing encoder. All 384
+rankings match direct reconstruction. Recall against the FP teacher is
+not the same test. Even 128 documents fail the .95 mean screen. Do not
+adopt a size-only switch or assume an available, suitable learned model.
+Use exact search within capacity; cross over only after qualifying a
+complete routed publication on the **same** live set.
+
+#### Membership quality after each flush
+
+The three prefix networks and one 64-cell spherical IVF are fixed.
+**Do not recompute the prefix.** Re-running with a different GEMM batch
+shape changed five old addresses at the medians (per seed: 2143/2294,
+1622/1741, 5791). Point versus bulk assignment of **new** and replacement
+rows agreed 2,711/2,711; joint point assignment was 193/365/429 µs for
+IVF and all three networks. The durable old addresses are authoritative.
+
+The [reference](../../tools/agent-memory-bench/r4_screen_maintenance.py)
+uses fresh exhaustive FP64 reductions on live FP32 vectors, UID tie breaks,
+64 queries × 12 checkpoints. Teacher top-ten survival before FP rerank
+equals final recall by construction. The teacher provides FF prefix
+scores, never cell selection. The two delta rows search the prior
+postings with obsolete versions removed before computing the means or
+scoring, **plus** all live additions and replacements since the last flush.
+Charge separately up to 256 events beyond the 512 soft, 1,024 hard base
+and 4,096 visit cap (observed peak 840 visits). Final delta = 151 live
+versions. Other arms are post-maintenance with no overlay. Do not compare
+those rows as equal-work. First, sixth and twelfth flush populations:
+6,669, 7,484 and 8,403. No recalibration on these queries.
+
+| Routing | First flush | Sixth | Last | Final candidates |
+| --- | ---: | ---: | ---: | ---: |
+| ivf_delta | 0.8375 | 0.6656 | 0.6188 | 784.2 |
+| ivf_fresh | — | — | 0.5250 | 617.6 |
+| ivf_frozen | 0.6891 | 0.6312 | 0.5859 | 644.2 |
+| ivf_local | 0.6844 | 0.6219 | 0.5703 | 641.5 |
+| ivf_move | 0.6844 | 0.6219 | 0.5703 | 642.5 |
+| r4_delta | 0.9844 | 0.9453 | 0.8609 | 681.7 |
+| r4_dirty | 0.9734 | 0.9234 | 0.8375 | 531.5 |
+| r4_fresh_median | — | — | 0.8984 | 525.8 |
+| r4_local | 0.9719 | 0.9250 | 0.8406 | 530.5 |
+| r4_reservoir | 0.9688 | 0.9187 | 0.8266 | 532.2 |
+
+The final checkpoint (maintenance-6, one Python timing, single math
+thread) illustrates the costs:
+
+- Frozen IVF repaired 37 cells in 1.64 ms. Recomputing means over unchanged
+  members took another 10.03 ms. A one-step overlay splits the largest,
+  merges the smallest with a neighbor and does three local Lloyd rounds
+  on the three affected cells (411 rows, 15 changed, 15.06 ms including
+  finding them). Neither improved the final mean. Refit 261.51 ms;
+  numeric IDs changed for 8,153 rows, not a permutation-invariant drift
+  metric. Fresh fit does not guarantee better candidate survival.
+- R4 dirty FF32 read 11,652 previous references and rebuilt 11,970 across
+  335 cells in 236 ms. The bottom-32 deterministic priority sample bounds
+  only representative selection, not membership (215 ms). Local overlay
+  moved 9/14/13 addresses; repairing its 74 affected cells cost 54 ms
+  on top of ~91 ms for finding and locally changing the three streams.
+  These overlays are diagnostic alternatives per checkpoint, not a
+  cumulatively maintained topology or an amortized service time.
+- New medians on the **same networks** moved 1,395/1,221/1,309 live
+  assignments (134 ms including evaluation), full FF rebuild 25,209
+  references / 768 cells / 519 ms. All four stale-posting substitutions
+  (one IVF, three R4) failed even with complete counts. The SHA over
+  ordered document-code hashes stayed unchanged; an actual
+  centroid-relative residual reconstructed the wrong vector under a
+  different centroid. Bind that dependency where it exists.
+- At the last checkpoint even the fresh median R4 route misses .95;
+  worst single-query survival .5. The positive lifecycle result therefore
+  does **not** release a frozen topology. Delta and dirty maintenance
+  buy availability and limit immediate work, not recall equivalence.
+
+The diagnostic map still constructs full live masks, audits all
+memberships and runs full teacher scans outside the dirty timers. Split
+selection reads global statistics. There is no durable cut-over of the
+regenerated routing tables in this probe. A bounded Product implementation
+still needs authenticated memberships, change capture for all writers,
+backpressure, fenced activation, reader-safe reclamation and full source
+verification. The selector checks above are not an authority witness.
+
+#### Reproduce the mutation controls
+
+Use the same S, T, R, A, B and native sources as the matched screen, a
+fresh destination for each output, psutil and the explicit MDBX package
+prefix. Run after the original model and layer checks. These are private
+little-endian host fixtures. No installation or conversion on open.
+
+```text
+cmake -S tools/r4-composition-screen -B B -DR4_DELTA=ON -DCMAKE_PREFIX_PATH=MDBX_PREFIX
+cmake --build B --target r4_delta
+python T/r4_screen_stream.py S R/training-1 R/edits-1
+python T/r4_screen_journal.py S R/edits-1 A R/layers-1 R/native-arg-2 B/r4_delta R/journal-6
+python T/r4_screen_maintenance.py S R/training-1 R/edits-1 R/journal-6 R/maintenance-6.json
+```
+
+The independent replay (edits-2, journal-7, maintenance-7) matched
+schedule, centers, dump, cold rankings and all checkpoint quality
+fields. Sample timing and concurrency counts vary by run.
+
+[Input, tool and observation hashes](r4-routing-recomposition.receipt.json)
+bind the original runs to their actual inputs and record the separate
+Windows rebuild with target-local `NOMINMAX`. On that rebuild MinGW
+Release and MSVC x64 Release/Debug verified 212, 204 and 100 concurrent
+full-frontier observations respectively, plus both interrupted-process
+cuts and 384 cold rankings per run. All three journal dumps matched
+the original SHA-256 `4d036fa4026c083007155ea0fb92123d89d7ceb81b1a378a209f6b97a19fb245`.
+This is replay agreement, not a comparability claim about wall time or
+a storage format guarantee. MSVC used the matching static libmdbx build
+for each runtime; no project dependency or provider selection changed.
+
+## Retrospective follow-up: 2026-12-15
+
+Separate inputs and questions. None replaces the earlier measurements
+or authorizes the next release profile.
+
+- [Protocol and sealed splits](2026-12-15-reconstruction-controls.md).
+- [Reconstructed routing and address replay](2026-12-15-r4-matched-routing.md):
+  exact #407 score replay, new memberships, measured coarse and fine work.
+- [Anchor geometry](2026-12-15-r4-anchor-geometry.md):
+  sensitivity to document-only training exposure.
+- [Matched final precision](2026-12-15-r4-matched-precision.md):
+  archived and refitted books, query-level losses and bounded refinement.
+- [Retention and drift](2026-12-15-r4-retention-drift.md):
+  reindexing without persistent FP32, regeneration and 32,768 more edits.
+
+The learned and spherical controls trade off teacher recall and work.
+Neither the historical route label nor a favorable mean authorizes
+replacement of the whole-document oracle. Keep visibility and quality
+as separate decisions; no automatic topology change or gate relaxation.
