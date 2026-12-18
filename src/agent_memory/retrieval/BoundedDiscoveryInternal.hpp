@@ -31,7 +31,7 @@ enum class Prefilter { IntervalAdcThq4 };
 enum class Codec { Fp32, Int8Direct, Int8WithNorm, Thq4, Tq1, Tq1Pq8, Lsq32, Lsq48, Plsq4, Plsq6, Rslm1 };
 enum class LayerId : std::uint32_t {};
 enum class Layout { Blocks, DocMajor, RowKv };
-enum class Fusion { None, Rrf60 };
+enum class Fusion { None, Rrf60, BestRank };
 enum class Coverage { Exhaustive, Approximate, Incomplete, Unknown };
 enum class Failure {
     UnsupportedInput, UnsupportedProfile, BudgetExceeded, AuthorityUnavailable, InconsistentSnapshot, SourceUnavailable

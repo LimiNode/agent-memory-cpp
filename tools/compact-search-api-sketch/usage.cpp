@@ -472,6 +472,25 @@ int run_controls() {
                hits->order != (twice ? Order{1,2,3} : Order{2,1,3})) return 203;
             if(limit.remaining[FusionVotes] != 65536 - 3 * p.arms.size()) return 223;
 
+            // A duplicate among disagreeing inputs is not neutral under additive RRF.
+            // BestRank must be idempotent even before a group's truncation.
+            auto mixed = p;
+            mixed.fusion = Fusion::None;
+            mixed.groups = {{{0, 1}, Fusion::BestRank, 2}};
+            if(twice) mixed.groups.front().arms.push_back(2);
+            mixed.fused_limit = 1;
+            if(!valid_layer_map(mixed)) return 226;
+            auto active = resolve(mixed);
+            SelectionEvidence evidence(active);
+            OperationBudget mixed_budget{{}, 65536};
+            mixed_budget.remaining.fill(65536);
+            mixed_budget.remaining[FusionVotes] = 3 * p.arms.size() + 2;
+            auto mixed_result = discover(request, active, evidence, population, mixed_budget);
+            const auto* stable = std::get_if<Discovery>(&mixed_result);
+            if(!stable || stable->groups != std::vector<Order>{{1,2}} ||
+               stable->order != Order{1} || stable->coverage != Coverage::Approximate ||
+               mixed_budget.remaining[FusionVotes] != 0) return 227;
+
             p.groups = {{{0}, Fusion::None, 3}, {{1}, Fusion::None, 3}};
             if(twice) p.groups.back() = {{2, 1}, Fusion::Rrf60, 3};
             p.fused_limit = 3;
@@ -551,6 +570,21 @@ int run_controls() {
                 budget.remaining.fill(65536);
                 return discover(request, active, chosen, population, budget);
             };
+            // Policies are selected and bound independently at each level.
+            probe_profile = p;
+            probe_profile.groups.back().fusion = Fusion::BestRank;
+            if(!stale(probe_profile) ||
+               std::get<Discovery>(execute(probe_profile)).order != family->order) return 228;
+            probe_profile = p;
+            probe_profile.fusion = Fusion::BestRank;
+            if(!stale(probe_profile) ||
+               std::get<Discovery>(execute(probe_profile)).order != Order{1,2,3}) return 229;
+            probe_profile.groups.back().fusion = Fusion::BestRank;
+            probe_profile.groups.back().candidates = 1;
+            const auto one_dense = std::get<Discovery>(execute(probe_profile));
+            if(one_dense.coverage != Coverage::Approximate ||
+               one_dense.groups != std::vector<Order>{{2,3,1}, {1}} ||
+               one_dense.order != Order{1,2,3}) return 230;
             // Group quotas discard the second and third ranks. The remaining
             // two rank-one votes tie. Break the tie before the outer cutoff.
             probe_profile = p;

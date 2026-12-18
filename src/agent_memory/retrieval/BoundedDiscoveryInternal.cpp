@@ -215,7 +215,13 @@ constexpr std::size_t window_limit = 256;
 // are most significant first so ordinary array comparison orders scores.
 using Numerator = std::array<std::uint32_t, 9 * window_limit / 32>;
 
-void add_rank(Numerator& score, std::size_t rank) {
+void add_rank(Numerator& score, std::size_t rank, Fusion policy) {
+    // Ordinal maximum is idempotent. One policy per accumulator; a tie
+    // still goes to the lower numeric ID before the level is clipped.
+    if(policy == Fusion::BestRank) {
+        score.back() = std::max(score.back(), static_cast<std::uint32_t>(window_limit + 1 - rank));
+        return;
+    }
     static const auto terms = [] {
         Numerator product{};
         product.back() = 1;
@@ -366,10 +372,10 @@ bool fuse_groups(const ConfiguredProfile& p, Discovery& result, OperationBudget&
     for(const auto& group : p.groups) {
         Scores local;
         for(auto pos : group.arms)
-            for(const auto& hit : result.ranks[pos]) add_rank(local[hit.id], hit.rank);
+            for(const auto& hit : result.ranks[pos]) add_rank(local[hit.id], hit.rank, group.fusion);
         auto& order = result.groups.emplace_back();
         if(!finish(local, group.candidates, order, true)) return false;
-        for(std::size_t i = 0; i != order.size(); ++i) add_rank(merged[order[i]], i + 1);
+        for(std::size_t i = 0; i != order.size(); ++i) add_rank(merged[order[i]], i + 1, p.fusion);
     }
     return finish(merged, p.fused_limit, p.rerank_window ? result.before_rerank : result.order, false);
 }
@@ -381,7 +387,8 @@ bool valid_layer_map(const ConfiguredProfile& p) {
        p.arms.size() > 16) return false;
     const auto sources = p.arms.size() - (p.rerank_window != 0);
     const auto valid_fusion = [](std::size_t n, Fusion fusion) {
-        return n && fusion == (n > 1 ? Fusion::Rrf60 : Fusion::None);
+        return n == 1 ? fusion == Fusion::None
+                      : n > 1 && (fusion == Fusion::Rrf60 || fusion == Fusion::BestRank);
     };
     if(!sources || !valid_fusion(p.groups.empty() ? sources : p.groups.size(), p.fusion) ||
        (p.rerank_window && (p.arms.back().route != Route::Flat ||
@@ -798,7 +805,7 @@ Attempt discover(const SearchRequest& request, const ResolvedRetrievalPlan& live
         for(const auto id : order) {
             const auto rank = static_cast<std::uint32_t>(ranks.size() + 1);
             ranks.push_back({id, local.at(id), rank});
-            if(!downstream && p.groups.empty()) add_rank(fused[id], rank);
+            if(!downstream && p.groups.empty()) add_rank(fused[id], rank, p.fusion);
         }
         if(downstream) {
             result.order = std::move(order);

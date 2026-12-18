@@ -842,7 +842,7 @@ headers across all four root builds.
 Keep the original flat, one-vote-per-arm control. Optionally partition all
 discovery arms exactly once by zero-based profile position. No nested plans,
 empty groups, downstream arm, gaps, or reused positions. At each level use
-identity for one input and equal-weight RRF60 otherwise. Resolve ties by
+identity for one input and an explicit merge rule otherwise. Resolve ties by
 numeric ID **before** clipping. A group contributes one new one-based rank
 per retained ID at the outer level, not every local vote. Bind membership,
 order, both policies and all caps to the one-shot selection. Group output and
@@ -862,6 +862,24 @@ Regression: for lexical [2,3,1] and dense [1,2,3], a second identical
 dense arm changes flat [2,1,3] to [1,2,3]. Grouping the dense family
 must preserve [2,1,3] via the real discovery call with either arm count.
 This only controls family vote multiplicity, not statistical independence.
+
+The private sketch has two multi-input controls, independently bound to
+each group and to the outer merge. RRF60 is additive: each listed channel
+votes, **including** copies. A duplicate in a mixed group can therefore
+change its single outgoing order. BestRank keeps the lowest one-based rank
+of each ID across inputs, breaking ties by numeric ID. Its merge is
+idempotent: taking a minimum twice cannot affect the rank, the order before
+clipping or a downstream reranker on the same window. No inference about
+channel identity is made from agreement on one query. This policy also
+discards evidence of consensus; it is not a new default.
+
+The mixed [2,3,1] / [1,2,3] group, with and without a second [1,2,3],
+emits [1,2] at quota two under BestRank; a separate outer quota of one
+retains [1]. Both executions are approximate and the copy still costs
+three scoring rows and three votes. Tests also vary either policy alone:
+reusing selection evidence across the change fails before spending a
+budget. This experiment adds no public types, recursive execution or
+authority to combine different embedding coordinates or read generations.
 
 The three-arm grouped example charges nine scoring visits, 9 + 6 fusion
 votes (the flat version charges nine), 216 logical output bytes and a
