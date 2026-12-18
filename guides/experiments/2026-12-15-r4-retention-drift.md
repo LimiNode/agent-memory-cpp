@@ -270,3 +270,7 @@ then query order; hash query index and ten physical leaders per accepted
 final R4 request separately. Recheck all 24,576 non-delete codes using
 the MinGW and MSVC encoders. Both agree on the live digest. Python
 replay is shared, not two independent native retrieval implementations.
+
+[Selection follow-up](2026-12-18-r4-selection.md): separate probing
+from emission, verify the live routes at **every** cut, and test
+representative reuse with the same candidate and visit ceilings.

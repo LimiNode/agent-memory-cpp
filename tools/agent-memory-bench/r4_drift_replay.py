@@ -40,8 +40,9 @@ def replay(ledger, heads, first, previous):
     latest.update({k: heads[k] for k in seen})
     return latest, ceiling
 
-def verify_codes(binary, root, x, codes, shape):
+def verify_codes(binary, root, x, codes, shape, capture=False):
     require(len(x) == len(codes) and shape > 0, "row count")
+    checked = np.empty((len(x), 160), dtype="u1") if capture else None
     table, thresholds = frozen(root, "base"), frozen(root, "thresholds")
     payload = frozen(root, "tq").read_bytes()
     require(payload[-399360:-393216] == table.read_bytes(), "base drift")
@@ -61,6 +62,9 @@ def verify_codes(binary, root, x, codes, shape):
                 offset = 96*len(block) + i*64
                 row = data[i*96:i*96+96] + data[offset:offset+64]
                 require(hashlib.sha256(row).digest() == codes[lo+i].tobytes(), "row drift")
+                if capture:
+                    checked[lo+i] = np.frombuffer(row, dtype="u1")
+    return checked
 
 
 def verify(args):
@@ -112,7 +116,10 @@ def verify(args):
         require(np.array_equal(records[alive, j], model.addresses_from_logits(logits-median)), "head drift")
     # This is an offline reproduction check. Do not use the re-encoded
     # codes to repair, compact or replace the published representation.
-    verify_codes(args.binary, args.root, x, codes[alive], 4095)
+    if not args.all_routes:
+        verify_codes(args.binary, args.root, x, codes[alive], 4095)
+    else:
+        require(args.full_pass, "--all-routes requires --full-pass")
     if args.full_pass:
         from r4_drift_full_pass import audit_stream, frozen_skips, receipt
         pinned = receipt()
@@ -123,6 +130,14 @@ def verify(args):
         audit = audit_stream(merged, np.vstack((old, vectors)), queries[:64], skip[:64], report["pages"][-1])
         require(audit == pinned["stream"], "full pass ranking drift")
         print(json.dumps(audit, sort_keys=True))
+        if args.all_routes:
+            from r4_rolling_selection import rolling
+            data = np.vstack((old, vectors))
+            stored = merged[:, 1] != DELETE
+            checked = verify_codes(args.binary, args.root, data[stored],
+                                   np.vstack((hashes, codes))[stored], 4095, capture=True)
+            print(json.dumps(rolling(merged, data, queries[:64], skip[:64], checked,
+                                     args.root, audit), sort_keys=True, allow_nan=False))
     print(FLUSHES, len(x), bound, sha(args.binary))
 
 
@@ -133,5 +148,7 @@ if __name__ == "__main__":
     cli.add_argument("sha256", help="separately approved digest of extension.npz")
     cli.add_argument("--full-pass", type=Path, metavar="ARG_ROUTES",
                      help="verify exclusions and score every live version after each flush")
+    cli.add_argument("--all-routes", action="store_true",
+                     help="also attribute routing and scoring at every live cut (offline)")
     with threadpool_limits(1):
         verify(cli.parse_args())
