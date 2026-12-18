@@ -158,6 +158,24 @@ def validate_profile(
     return errors
 
 
+def _first_crossovers(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compute bounded crossovers from already validated canonical means."""
+    result = []
+    for width in (2, 8, 32):
+        crossing = {"metadata_width": width, "sorted_first_tested_count": None,
+                    "hash_first_tested_count": None}
+        for case in cases:
+            if case.get("metadata_width") != width:
+                continue
+            means = case.get("mean_ms_by_variant", {})
+            for field, variant in (("sorted_first_tested_count", "sorted_identity_index"),
+                                   ("hash_first_tested_count", "hash_identity_index")):
+                if crossing[field] is None and means[variant] <= means["linear_scan"]:
+                    crossing[field] = case["candidate_count"]
+        result.append(crossing)
+    return result
+
+
 def validate_receipt(
     receipt: Any, *, expected_head: str, actual_checkout_sha: str,
     expected_compiler: str | None = None, expected_system: str | None = None,
@@ -335,20 +353,20 @@ def validate_receipt(
     if not isinstance(break_even, dict) or "definition" not in break_even or "scope" not in break_even:
         errors.append("break_even must state its definition and bounded scope")
     else:
+        if break_even.get("basis") != "validated mean_ms_by_variant fields":
+            errors.append("break_even basis must identify the validated canonical means")
         if errors:
             return errors
-        expected_crossovers = []
-        for width in (2, 8, 32):
-            crossing = {"metadata_width": width, "sorted_first_tested_count": None, "hash_first_tested_count": None}
-            for case in cases:
-                if case.get("metadata_width") != width:
-                    continue
-                means = {arm["algorithm"]: sum(arm["timing"]["samples_ms"]) / 12 for arm in case["variants"]}
-                for field, variant in (("sorted_first_tested_count", "sorted_identity_index"), ("hash_first_tested_count", "hash_identity_index")):
-                    if crossing[field] is None and means[variant] <= means["linear_scan"]:
-                        crossing[field] = case["candidate_count"]
-            expected_crossovers.append(crossing)
-        if break_even.get("by_metadata_width") != expected_crossovers:
+        canonical_means_valid = True
+        for case in cases:
+            means = case.get("mean_ms_by_variant", {})
+            if set(means) != EXPECTED_VARIANTS or not all(
+                type(value) in (int, float) and math.isfinite(value)
+                for value in means.values()
+            ):
+                errors.append("mean_ms_by_variant is not a validated canonical mean set")
+                canonical_means_valid = False
+        if canonical_means_valid and break_even.get("by_metadata_width") != _first_crossovers(cases):
             errors.append("break_even does not match observed mean crossovers")
     return errors
 
@@ -426,7 +444,9 @@ def self_test() -> None:
                          "peak_retained_reason": "no live allocation tracking", "allocation_series": "ordinary new/new[]"},
         "production_default_decision": "KEEP CURRENT",
         "conditional_dispatch_decision": "DEFER: no frequency evidence",
-        "break_even": {"definition": "bounded", "scope": "fixture", "by_metadata_width": [
+        "break_even": {"definition": "bounded", "scope": "fixture",
+                        "basis": "validated mean_ms_by_variant fields",
+                        "by_metadata_width": [
             {"metadata_width": width, "sorted_first_tested_count": 10, "hash_first_tested_count": 10}
             for width in (2, 8, 32)
         ]},
@@ -511,7 +531,24 @@ def self_test() -> None:
     assert any("nested timing scopes contradict" in error for error in validate_receipt(
         invalid, expected_head=expected, actual_checkout_sha=expected
     ))
+    canonical_boundary = copy.deepcopy(valid)
+    for case in canonical_boundary["cases"]:
+        case["mean_ms_by_variant"]["sorted_identity_index"] = 1.0000000000000002
+        case["mean_ms_by_variant"]["hash_identity_index"] = 1.0000000000000002
+    canonical_boundary["break_even"]["by_metadata_width"] = [
+        {"metadata_width": width, "sorted_first_tested_count": None, "hash_first_tested_count": None}
+        for width in (2, 8, 32)
+    ]
+    # The canonical producer means are one ULP above the linear arm while the
+    # raw timing samples remain tied.  A validator that re-sums samples would
+    # incorrectly report a crossover at the first tested count.
+    assert not validate_receipt(
+        canonical_boundary, expected_head=expected, actual_checkout_sha=expected
+    )
     closure_controls = []
+    invalid = copy.deepcopy(valid)
+    del invalid["break_even"]["basis"]
+    closure_controls.append(invalid)
     invalid = copy.deepcopy(valid)
     del invalid["cases"][0]["variants"][0]["stage_profile"]
     closure_controls.append(invalid)

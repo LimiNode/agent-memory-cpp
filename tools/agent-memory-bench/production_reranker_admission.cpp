@@ -988,6 +988,7 @@ int main(int argc, char** argv) {
             {"break_even", Json{
                 {"definition", "first tested candidate count where sorted/hash mean_ms <= linear mean_ms"},
                 {"scope", "this machine and fixed metadata width only; first observed crossover is not a stable production threshold"},
+                {"basis", "validated mean_ms_by_variant fields"},
                 {"by_metadata_width", break_even}
             }},
             {"recommendation", "QUALIFICATION_ONLY: end-to-end parity is established for this fixture; no production admission algorithm is selected"}
