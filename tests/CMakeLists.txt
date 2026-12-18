@@ -1233,8 +1233,10 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     target_compile_features(agent_memory_logical_ownership_test PRIVATE cxx_std_17)
     if(MSVC)
         # This fixture links directly to the pinned table library, not the
-        # Agent Memory target that normally provides NOMINMAX to consumers.
+        # Agent Memory target. Do not rely on a provider to propagate
+        # the C++17 __cplusplus value used by the table's find overloads.
         target_compile_definitions(agent_memory_logical_ownership_test PRIVATE NOMINMAX)
+        target_compile_options(agent_memory_logical_ownership_test PRIVATE /Zc:__cplusplus)
     endif()
     target_link_libraries(agent_memory_logical_ownership_test
         PRIVATE ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
