@@ -25,6 +25,8 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/retrieval/BoundedDiscoveryInternal.hpp"
+    "agent_memory/lexical/Bm25VariantsInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
@@ -686,6 +688,11 @@ add_test(
 )
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_bounded_discovery_test
+        ../tools/compact-search-api-sketch/usage.cpp)
+    target_link_libraries(agent_memory_bounded_discovery_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_bounded_discovery_test COMMAND agent_memory_bounded_discovery_test)
+
     add_test(
         NAME agent_memory_cpp_lexical_parity_self_test
         COMMAND ${Python3_EXECUTABLE}

@@ -131,6 +131,10 @@ add_library(agent_memory::agent_memory ALIAS agent_memory)
 
 target_compile_features(agent_memory PUBLIC cxx_std_17)
 
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    target_sources(agent_memory PRIVATE src/agent_memory/retrieval/BoundedDiscoveryInternal.cpp)
+endif()
+
 if(MSVC)
     # Public headers and MDBX overloads use __cplusplus to select C++17 APIs.
     target_compile_options(agent_memory PUBLIC /Zc:__cplusplus)
@@ -2641,12 +2645,14 @@ install(TARGETS agent_memory
 install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
+        PATTERN "Bm25VariantsInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
         PATTERN "DurableRecordRecoveryInternal.hpp" EXCLUDE
         PATTERN "ConversationDurableCodecInternal.hpp" EXCLUDE
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
+        PATTERN "BoundedDiscoveryInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE

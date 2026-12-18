@@ -145,3 +145,10 @@ tree. The temporary CI inventory is an integration ratchet, not a release
 exception. Only the qualified sync-OFF MDBX profile is currently admitted;
 `mdbx-containers` upstream replication tests do not qualify Agent Memory
 replication. See the [substrate audit](audits/mdbx-substrate/README.md).
+
+Owner decision (2026-12-11): the
+[current release program](compact-search-release-plan.md) includes a separately
+qualified opt-in Compact Search profile (Modern R4, PR-IVF, THQ/ADC and compact
+representations). This schedules work in the same release cycle; it does not
+add ANN to the normalized-first profile's mandatory surface or to the frozen
+Markdown-only preview, and it does not select a production default.
