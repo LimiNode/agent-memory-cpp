@@ -59,10 +59,62 @@ target_compile_features(conversation-current-regression PRIVATE cxx_std_17)
 if(WIN32)
     target_link_libraries(conversation-current-screen PRIVATE psapi)
 endif()
+option(AGENT_MEMORY_QUALIFICATION_CURRENT_LANES "Build Linux-only synthetic Current experiments" OFF)
+if(AGENT_MEMORY_QUALIFICATION_CURRENT_LANES)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "The lane experiment measures Linux resource usage")
+    endif()
+    if(NOT AGENT_MEMORY_QUALIFICATION_READ_METRICS OR NOT AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE)
+        message(FATAL_ERROR "The lane experiment requires the screen's read metrics and cache options")
+    endif()
+    find_package(Threads REQUIRED)
+    function(current_research_target name)
+        add_executable(${name} ${ARGN})
+        target_link_libraries(${name} PRIVATE agent_memory::agent_memory
+            mdbx_containers::mdbx_containers Threads::Threads)
+        target_compile_features(${name} PRIVATE cxx_std_17)
+    endfunction()
+    # No generated file or flag belongs to the library. Link this private
+    # reader object before the unchanged static archive, for this target only.
+    option(AGENT_MEMORY_QUALIFICATION_AMCE_LANES "Small-frame AMCE lane experiment" OFF)
+    set(reader_dir "${AGENT_MEMORY_QUALIFICATION_SOURCE_DIR}/src/agent_memory/infrastructure/mdbx")
+    set(reader "${reader_dir}/MdbxConversationDurableInternal.cpp")
+    set(variant "${CMAKE_CURRENT_BINARY_DIR}/current_experiment_reader.cpp")
+    if(AGENT_MEMORY_QUALIFICATION_AMCE_LANES)
+        set(variant "${CMAKE_CURRENT_BINARY_DIR}/current_small_frame_reader.cpp")
+    endif()
+    add_custom_command(OUTPUT "${variant}"
+        COMMAND "${CMAKE_COMMAND}" "-DREADER=${reader}" "-DOUTPUT=${variant}"
+                "-DFAST_AMCE=${AGENT_MEMORY_QUALIFICATION_AMCE_LANES}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/generate_current_reader.cmake"
+        DEPENDS "${reader}" generate_current_reader.cmake VERBATIM)
+    current_research_target(parallel-audit parallel_audit.cpp)
+    current_research_target(current-large current_large_fixture.cpp)
+    current_research_target(current-control current_full_path.cpp)
+    add_library(current-reader-object OBJECT "${variant}")
+    target_link_libraries(current-reader-object PRIVATE agent_memory::agent_memory
+        mdbx_containers::mdbx_containers Threads::Threads)
+    target_compile_features(current-reader-object PRIVATE cxx_std_17)
+    target_include_directories(current-reader-object PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${reader_dir}")
+    current_research_target(current-experiment current_full_path.cpp $<TARGET_OBJECTS:current-reader-object>)
+    current_research_target(current-state-controls current_state_controls.cpp $<TARGET_OBJECTS:current-reader-object>)
+    if(AGENT_MEMORY_QUALIFICATION_AMCE_LANES)
+        foreach(exp IN ITEMS current-reader-object current-experiment current-state-controls)
+            target_compile_definitions(${exp} PRIVATE CURRENT_SMALL_AMCE=1)
+        endforeach()
+    endif()
+    target_compile_definitions(current-experiment PRIVATE CURRENT_FULL_EXPERIMENT=1)
+endif()
+
 enable_testing()
 add_test(NAME conversation_current_comparator_self_test COMMAND conversation-current-screen verify-self-test)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME conversation_current_runner_controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_run_current_screen.py)
+endif()
+if(AGENT_MEMORY_QUALIFICATION_CURRENT_LANES AND Python3_Interpreter_FOUND)
+    add_test(NAME conversation_current_state_controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_current_full.py
+            $<TARGET_FILE_DIR:current-state-controls> ${CMAKE_CURRENT_BINARY_DIR})
 endif()

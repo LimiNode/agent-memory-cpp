@@ -697,3 +697,198 @@ values identify the original **measurements**, not expected new timings:
 416a072bfb6ee82f742273e4493a63c9954c40c1c27278d6be8fe04db9ad4269  affinity.jsonl
 e39946def65d39f6cf1a9c7f68a55484a3dbb3d8f55262f5783c97eb2d20904f  mirror.jsonl
 ```
+
+### 2026-12-16 — full-path parallel verification, budgets and recovery (HOLD)
+
+**Question.** Does the 83.36 ms journal result extend to real Current,
+including store open, all required revisions, ordered state transitions,
+a 32-message page, continuation and cache population? Can the ordinary
+4,096-visit budget make progress, and what is required above 32,768 roots?
+The intended screen is the original 100 ms p95, not just faster hashes.
+
+**Method.** Local research overlay over #847 `aed19ff6`, unmodified #831
+`1a10e8e9` library (tree of main `906923e8`), libmdbx `a032e40c`, containers `b28ce3a9`. Ubuntu WSL2
+Linux 6.18, Xeon E5-2696 v3 (36 logical CPUs), 62 GiB guest RAM, GCC 15.2
+C++17 Release, synthetic single conversation, durable sync, no writemap.
+Warm OS cache, fresh processes, no process launch cost, no live backups.
+Controlled cold filesystem cache **NOT RUN**. See [commands and
+constraints](../../tools/conversation-qualification/FULL_PATH.md).
+Only the opt-in executables use private generated reader copies: A checks
+physical rows in batches of 1,024; B uses batches of 512 and additionally
+decodes bounded small AMCE frames. One lane includes the owner; workers
+never call MDBX. Both change traversal as well as concurrency. Historical
+or corrected input and insufficient budgets take the original serial path.
+
+The original 100-trial **journal-only** p95 for serial / 4 / 8 was
+216.37 / 95.29 / 83.36 ms at 2,048 × 8, 371.36 / 126.43 / 104.72 ms at
+32,768. Its probe and rerun scripts are now included. It is not a
+full Current comparator. Below: all trial-level open + first sums in ms,
+p95 at floor(0.95 × (N−1)), rotated trials with A/B order alternated.
+Same closed fixtures and control binary; only the experiment binary changed.
+
+| Roots | Variant | Serial | 1 | 2 | 4 | 8 | >100 ms at 8 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 2,048 × 8 | A | 213.13 | 184.80 | 156.04 | 141.06 | 138.78 | 30/100 |
+| 32,768 | A | 377.06 | 320.47 | 277.04 | 240.64 | 239.96 | 100/100 |
+| 65,536¹ | A | 659.54 | 541.11 | 453.27 | 378.58 | 374.68 | 10/10 |
+| 131,072¹ | A | 1362.86 | 1064.39 | 877.04 | 783.11 | 745.53 | 10/10 |
+| 2,048 × 8 | B | 213.23 | 199.29 | 150.04 | 123.33 | 118.07 | 25/100 |
+| 32,768 | B | 381.81 | 343.17 | 264.84 | 215.10 | 201.67 | 100/100 |
+| 65,536¹ | B | 655.37 | 574.42 | 424.95 | 330.51 | 304.82 | 10/10 |
+| 131,072¹ | B | 1339.59 | 1105.07 | 814.78 | 680.62 | 607.53 | 10/10 |
+
+¹ Separate scale mode: serial = original fold with experimental ceilings.
+Ten processes per cell here are **diagnostic**, not a stable tail claim.
+Other cells: 100 independent processes each. No timing-arm refusals;
+separate limit tests below. Do not equate p95 with success frequency:
+B4 exceeded 100 ms 23/100 times at 2,048 × 8, B8 25/100.
+
+B8, full path. Wall and process CPU are separate p95 values, not additive.
+First walk includes open; then a separate process per arm discards ten
+walks and measures 100 complete warm walks. Warm page pools page calls.
+
+| Roots | Read ms | First CPU ms | First walk ms | Warm page ms | Warm walk ms | Max RSS KiB | Sampled anon KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,048 × 8 | 68.35 | 183.30 | 121.57 | 0.068 | 3.54 | 45076 | 6180 |
+| 32,768 | 160.53 | 386.06 | 264.46 | 0.081 | 62.35 | 105296 | 48404 |
+| 65,536 | 297.33 | 690.55 | 433.74 | 0.082 | 127.40 | 206188 | 96332 |
+| 131,072 | 598.88 | 1345.01 | 865.63 | 0.089 | 281.24 | 408220 | 191472 |
+
+Process RSS includes mapped files. Anonymous samples are from a different
+untimed process (nominal 2 ms), not an upper bound or proof of the 64 MiB
+incremental limit. The instrumented logical peak for B8 at 32,768 was
+97,438,273 bytes. CPU p95 at 2,048 × 8 rose from 170.19 ms in B's serial
+control to 183.30 ms. A warm hit takes two context rows and zero decodes,
+not another history audit.
+
+**Why open matters.** A separate 100 opens per ordinary corpus traced the
+tail into `mdbx_env_open` (53.54 / 53.59 ms p95), including synchronous
+lock-region initialization (`msync` 50.85 / 50.75 ms). A different 30
+pairs per corpus alternated solitary open with a separate idle process
+already holding the environment. The wrapped open had one `msync` and
+one `fsync` alone, neither with a peer. In unwrapped B8 sample processes,
+open + first changed from 114.71 to 69.62 ms at 2,048 × 8 and 201.53
+to 153.88 ms at 32,768. This WSL observation does not justify changing
+durability, keeping an idle process or replacing the solitary-open gate.
+
+#### Budgets, integrity and short transactions
+
+- Reproduced all 24 budget and 52 retry CSV cases from the independent
+  review. With default limits (page size explicitly 32), the initial call
+  and ten unchanged retries each returned `BudgetExhausted`, zero items and
+  8,196 physical visits. The token pins the frontier/output seek; it is
+  not a serialized partial fold. Raising just the visit limit to 18,432
+  or 32,768 sufficed on the two ordinary corpora. Without a cache the
+  next page needs 36,866 / 65,538 rows again. Increasing lanes alone
+  cannot change these counts. No refusal counted as successful service.
+- Ordinary timed arms request 262,144 visits, 256 MiB raw, decoded and live limits
+  and 64 MiB opt-in cache. Separate large fixtures use a 512 MiB map,
+  quotas of 131,072 entries and mappings (ordinary: 256 MiB, 65,536),
+  not an upgrade of existing stores. Increasing visits alone stops at
+  55,026 entries with the normal live limit. At 65,536 the extended fold
+  fits but the 64 MiB cache misses even on page two. At 131,072 even
+  the maximum legal limits stop after 131,071 entries: 262,144 physical
+  visits vs 262,146 required. The private scale mode uses the existing
+  512 MiB live ceiling and explicitly permits 262,146 rows and 256 MiB
+  cache. A 262,145-row test failed. Measured cache charges: 122,039,338
+  and 244,288,271 bytes; one byte less forces a full second scan.
+  No defaults, production validators or on-disk formats changed.
+- Per variant: 2,816 ordinary oracle pages plus independent checks of
+  every authored message over five paths (1,088 ordinary + 6,144 large
+  pages per path). The large check is not a full in-memory oracle.
+  Separate controls cover historical pins, corrected state, exact retained
+  content, branches, edit after tombstone, token owner, policy and eviction.
+  On 20 damage/deletion controls per variant, a populated cache skipped
+  off-page damage as expected; eviction, a second miss and reopen refused.
+  Ninety-six RAM tree proofs bound selected leaves. A valid path does
+  **not** check unread sibling bytes. No persistent trust anchor tested.
+- Re-ran post-commit RAM maintenance on closed fixture copies. Alternating
+  32 edits and 32 Corrections per size touched 4 / 6 rows per update.
+  Update-only p95 was 0.129 / 0.103 and 0.083 / 0.083 ms respectively;
+  including synchronous write, 60.88 / 55.24 and 63.06 / 56.23 ms.
+  The first writes took 1,406 and 1,775 ms. These are not a controlled
+  paired write-amplification comparison. Three real process exits (before
+  commit, after commit, after updating RAM) recovered generations
+  100 / 101 / 101. Retrying Restore finished at 101, retaining revision
+  one despite Correction. Unseen gaps forced a rebuild. No power-loss
+  simulation, persisted index or atomic checkpoint publication.
+- A separate build split a pinned, uncorrected snapshot into 5 / 8 jobs
+  of up to 4,096 decodes, then one output job; a missing tail refused
+  publication. Accumulated work is still linear, and a single long reader
+  can retain old pages.
+  A second control closed every job's transaction and checked the native
+  snapshot ID again before extending or serving any state. The clean
+  builds visited 36,875 / 65,553 rows before output. A write between jobs
+  invalidated both incomplete and previously finished state. Rebuilding
+  from zero preserved four frontiers per database through Correction,
+  Tombstone and exact Restore. The controls check actual totals after
+  each synthetic job, not arbitrary preflight byte bounds. Frequent
+  writes can prevent completion. Neither probe changes public tokens.
+
+#### Concurrency and open questions
+
+Four callers shared one instance, with 0 or 64 MiB cache, with or without
+one extra synchronous append, ten trials per cell per variant (800 processes,
+3,200 first reads). Each continuation was checked after all threads joined;
+the new root had to be absent on the old frontier and present on the new.
+Old-snapshot reads spanning the writer acknowledgement: 33/800 A and
+49/800 B. Simultaneous launch does not imply overlapping the commit.
+Timing below starts at a barrier **after** store open, not at process
+startup. B8, no writer, p95 four-caller wall / aggregate process CPU:
+
+| Roots | Cache MiB | Wall ms | CPU ms | Max RSS KiB | Hits / 40 |
+|---|---:|---:|---:|---:|---:|
+| 2,048 × 8 | 0 | 85.44 | 1,005.81 | 61,168 | 0 |
+| 2,048 × 8 | 64 | 70.34 | 173.04 | 44,776 | 30 |
+| 32,768 | 0 | 303.49 | 2,721.36 | 245,372 | 0 |
+| 32,768 | 64 | 182.18 | 380.55 | 105,172 | 30 |
+
+This exercises up to 32 simultaneous lanes, **not** a process-wide
+CPU or memory governor. The writer arms use disposable closed copies,
+never live backups. First synchronous writes on those copies have long
+tails and must not be extrapolated to a steady-state rate.
+In 40 extra B8 pairs (10 per corpus and cache setting), only the new
+synthetic copy was optionally synchronized **before** store open. The
+first writer's p95 shifted from 1,118–1,746 ms to 4.23–4.39 ms, but the
+extra file sync itself took 1,098–1,723 ms. The full process did not
+get faster. Old pins spanning the acknowledgement rose from 14/160
+to 100/160; 60/160 post-sync readers saw the new version. No production
+flag was changed.
+
+ASan/UBSan controls passed for both variants. **TSan remains open**:
+six unsuppressed B4 rechecks reported in libmdbx; the original serial
+fold with multiple callers also produced a signal. Provider-only
+readers reproduce reader-slot reports. With serialized transaction
+boundaries, simultaneous first cursor use reported table setup in
+10/10 trials, versus none in 30 pre-read, serial or no-cursor controls.
+Direct builds of the provider alone reproduced the same two signal
+families on both v0.14.4 and v0.13.12. This is not unique to the new
+provider pin. GCC warns about fences. Isolated worker tests were clean.
+Neither proven corruption nor a confirmed false positive follows.
+
+**Decision:** retain HOLD. No candidate meets the fresh first-page
+target. The ordinary budget cannot serve either long history, and
+increasing parallelism does not change the scan count. First resolve
+the provider diagnostics. Then compare coalesced, process-budgeted
+prefix builds with explicit cancellation, invalidation and restart
+limits; retain strict reconstruction and test active writers, multiple
+streams and variable frame sizes. An index with different verification
+coverage requires a separate integrity decision. No migration, sync
+enablement or production checkpoint.
+
+Raw evidence: local review packet `2026-12-16-current-fullpath-v1`,
+`proof/qual-v2` (A), `proof/qual-amce` (B), `proof/settled`,
+`proof/snapshots`, `proof/provider-named`, `checks/`, `results.json`.
+Exact tool trees before the note: A `65922395ca0f6d5d2dbb71445f6e70d41d051e57`,
+B `a99b088967e837e69e2c5a8a1522315d4b6191ee`. Trial log SHA-256:
+
+```text
+b7cfd343c50aa1f8e5816f99810dd613d409312d3de7d016dbe5c5140ecd12e0  proof/qual-v2/time.jsonl
+a94cd0e0a61929d92ba3253a1da8b182fcc0d30ba574ebe801a7bda4f7adb5ff  proof/qual-v2/time-large.jsonl
+c240a3d621fdf9a1c1917252d0b6cf47b8a0a89dd092c6454853906d51d3be4e  proof/qual-v2/races.jsonl
+d7bed791c0850f76c908b2413de099952cdb491612be8dbf4c867581ee85390b  proof/qual-amce/time.jsonl
+792605efd1580197a42938f48747e5059ec3a2172343af4977a18125e5f1af22  proof/qual-amce/time-large.jsonl
+01ae3f4c9e6e4d05a94e1cb010261828b32476c2625963c3d44f6f996cf74e17  proof/qual-amce/races.jsonl
+b9f8aaa66d2a943502412ce9765b2a4795882f04a1e556a8ee7fb9a3edb153b7  proof/qual-v2/maintain.jsonl
+00bbeef1b9dc366252d7ab958c488abadb47aa6d10d4eb17f9881c91bd11a980  proof/settled/runs.jsonl
+```
