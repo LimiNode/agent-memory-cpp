@@ -2634,6 +2634,7 @@ install(TARGETS agent_memory
 install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
+        PATTERN "Bm25VariantsInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
@@ -2644,6 +2645,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "MdbxPointReadBudgetInternal.hpp" EXCLUDE
         PATTERN "MdbxPersistentLexicalReadInternal.hpp" EXCLUDE
         PATTERN "FlatLexicalReplayInternal.hpp" EXCLUDE
+        PATTERN "Bm25PreparedInternal.hpp" EXCLUDE
         PATTERN "MdbxProjectionReadInternal.hpp" EXCLUDE
         PATTERN "MdbxResourceManifestReadInternal.hpp" EXCLUDE
         PATTERN "MdbxArtifactMetadataReadInternal.hpp" EXCLUDE

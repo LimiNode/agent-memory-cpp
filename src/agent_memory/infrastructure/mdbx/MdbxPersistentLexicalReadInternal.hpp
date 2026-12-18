@@ -6,6 +6,9 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxKb0RetrievalFacade.hpp"
+
+#include <array>
 #include <map>
 #include <limits>
 #include <optional>
@@ -166,6 +169,7 @@ struct ReferenceLexicalScoringLimits final {
     ReferenceLexicalScoringLimits limits);
 
 // Explicit tokens already admitted by the trusted local product route.
+struct ProductBm25Execution;
 [[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_reference_terms(
     const MdbxPersistentLexicalIndex& source,
     const mdbxc::Transaction& transaction,
@@ -174,7 +178,41 @@ struct ReferenceLexicalScoringLimits final {
     const std::vector<Token>& terms,
     const PersistentLexicalCandidateOptions& options,
     const std::set<KnowledgeUnitId>& eligible_ids,
-    ReferenceLexicalScoringLimits limits);
+    ReferenceLexicalScoringLimits limits,
+    ProductBm25Execution* execution = nullptr);
+
+// Operation-local role partition; body TF/length are the residual of the
+// existing postings. No field is inferred from text or assigned at query time.
+struct ProjectionFieldSplit final {
+    enum Role : std::size_t { Title, Heading, Code, Symbol, Tag, Structured, Body };
+    struct Part final {
+        Role role;
+        std::uint32_t length;
+        std::map<TokenId, std::uint32_t> frequencies;
+    };
+    struct Unit final {
+        ResourceId resource_id;
+        std::uint64_t resource_generation;
+        ProjectionVersionRef version;
+        std::vector<Part> parts;
+    };
+    LexicalIndexDescriptorRef descriptor;
+    LexicalPublicationSequence sequence;
+    std::array<std::uint64_t, Body> totals{};
+    // Explicit, versioned role supplied by the publishing recipe. This
+    // experiment allows at most one such role, never an authorization.
+    std::string structured_recipe;
+    std::map<KnowledgeUnitId, Unit> units;
+};
+
+enum class SelectedBm25 : std::uint8_t { Classic, Plus, L, Fields, PlusLogN };
+
+struct SelectedBm25Policy final {
+    SelectedBm25 formula = SelectedBm25::Classic;
+    double delta = 0;
+    const ProjectionFieldSplit* fields = nullptr;
+    std::string_view structured_recipe{};
+};
 
 struct SelectedDaatScoringLimits final {
     std::size_t max_query_terms;
@@ -188,7 +226,45 @@ struct SelectedDaatScoringResult final {
     PersistentLexicalCandidateResponse response;
     std::size_t scored_units = 0;
     std::size_t retained_peak = 0;
+    std::size_t physical_postings = 0;
+    std::size_t distinct_terms = 0;
+    std::size_t scratch_bytes = 0;
 };
+
+enum class SelectedWalk { Linear, Heap, Dense, ReferenceTaat, ReferenceDaat };
+
+// Host-only, per-operation selection. The request cannot change scoring.
+// The private work receipt must never be disclosed to the search audience.
+struct ProductBm25Execution final {
+    SelectedWalk walk = SelectedWalk::Linear;
+    SelectedBm25Policy policy{};
+    std::size_t visits = 0;
+
+    [[nodiscard]] MdbxKb0ProductResponse run(
+        const MdbxKb0RetrievalFacade& facade,
+        const RetrievalQuery& query,
+        const MdbxKb0ProductSources& sources,
+        const MdbxKb0TrustedLocalGrant* grant,
+        const MdbxKb0ProductLimits& limits = {}) {
+        visits = 0;
+        // The current strict profile certifies only a flat token union;
+        // no supplied field split can be authenticated from that union.
+        if(policy.formula == SelectedBm25::Fields || policy.fields)
+            return {MdbxKb0ProductStatus::Unavailable, {}};
+        return facade.execute_bm25(query, sources, grant, limits, this);
+    }
+};
+
+// Each occurrence still consumes the original logical visit budget. The
+// extra counters describe the actual, non-repeated work in this operation.
+[[nodiscard]] SelectedDaatScoringResult score_prepared_selected(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy,
+    SelectedWalk walk);
 
 // Opt-in scoring only, using the same query terms as the independently
 // matched B1 capture. The trusted caller admits the query and supplies
@@ -203,7 +279,17 @@ struct SelectedDaatScoringResult final {
     const std::vector<Token>& terms,
     const Bm25Options& options,
     const std::set<KnowledgeUnitId>& eligible_ids,
-    SelectedDaatScoringLimits limits);
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy = {});
+
+// Compare the two traversals on exactly the same prevalidated view.
+[[nodiscard]] PersistentLexicalCandidateResponse score_authorized_selected_taat(
+    const SelectedPersistentLexicalView& view,
+    const std::vector<Token>& terms,
+    const Bm25Options& options,
+    const std::set<KnowledgeUnitId>& eligible_ids,
+    SelectedDaatScoringLimits limits,
+    SelectedBm25Policy policy = {});
 
 struct PersistentLexicalAdmissionLimits final {
     std::size_t unit_payload_bytes = 0;

@@ -1,4 +1,5 @@
 #include <agent_memory.hpp>
+#include <agent_memory/lexical/Bm25PreparedInternal.hpp>
 
 #include <array>
 #include <cmath>
@@ -110,6 +111,48 @@ namespace {
         );
         if(!std::isfinite(maximum_score) || std::abs(maximum_score - 0.719205181F) > 1e-6F) {
             return fail("BM25 integer counts must not wrap at the uint64 boundary");
+        }
+        return 0;
+    }
+
+    int test_bm25_term_score_preserves_small_positive_idf() {
+        struct Golden final {
+            std::uint64_t count;
+            std::uint64_t df;
+            float expected;
+        };
+        // With tf=1 and unit average/document length the term factor is one.
+        // At the four audit counts df=N and IDF is log((2N+2)/(2N+1)).
+        // At UINT64_MAX it rounds to 2^-65 for df=N and 3*2^-65 for df=N-1.
+        constexpr auto max = std::numeric_limits<std::uint64_t>::max();
+        const std::array<Golden, 6> goldens{{
+            {100000, 100000, 4.99996250029e-6F},
+            {8388607, 8388607, 5.96046465517e-8F},
+            {8388608, 8388608, 5.96046394463e-8F},
+            {10000000, 10000000, 4.99999962500e-8F},
+            {max, max, 2.71050543121e-20F},
+            {max, max - 1, 8.13151629364e-20F}
+        }};
+        for(const auto& golden : goldens) {
+            const auto score = agent_memory::bm25_term_score(
+                1, golden.df, 1, golden.count, golden.count, {}
+            );
+            if(!(score > 0.0F) || std::abs(score / golden.expected - 1.0F) > 2e-6F) {
+                return fail("BM25 common-term IDF must remain positive and retain the integer gap");
+            }
+        }
+        return 0;
+    }
+
+    int test_classic_idf_prepared_and_scalar() {
+        for(std::uint64_t n = 1; n <= 128; ++n) {
+            for(std::uint64_t df = 1; df <= n; ++df) {
+                const auto reference = static_cast<float>(std::log1p(
+                    (static_cast<double>(n - df) + 0.5) / (static_cast<double>(df) + 0.5)));
+                if(agent_memory::lexical_detail::bm25_idf(n, df) != reference ||
+                   agent_memory::bm25_term_score(1, df, 1, n, n, {}) != reference)
+                    return fail("Classic IDF differs from the rounded log1p reference");
+            }
         }
         return 0;
     }
@@ -364,6 +407,8 @@ int main() {
     failures += test_bm25_b_in_unit_interval();
     failures += test_bm25_term_score_independent_goldens();
     failures += test_bm25_term_score_zero_and_integer_boundaries();
+    failures += test_bm25_term_score_preserves_small_positive_idf();
+    failures += test_classic_idf_prepared_and_scalar();
     failures += test_bm25_term_score_rejects_inconsistent_statistics();
     failures += test_bm25_term_score_rejects_invalid_options_even_for_empty_collection();
     failures += test_bm25_term_score_rejects_float_overflow();

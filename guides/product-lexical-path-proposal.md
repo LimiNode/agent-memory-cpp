@@ -248,6 +248,16 @@ query, a denied leader, and refusal on caps and corrupt selected rows. Only the
 fixture calls DAAT in this slice. No facade, default, hybrid fusion, or persisted
 format changes, and no whole-route performance conclusion follow from it.
 
+The [shared policy screen](persistent-lexical-index-foundation.md#shared-policy-experiment-2026-12-14)
+also calls the private walkers. The two-field profile is **not** a
+reinterpretation of this body-only Product publication. It exercises
+candidate ranking and does not issue a Product result. Require separate
+schema and writer qualification, full charge
+for field metadata, matched current population, existing disclosure and
+T0/CAS/T1 controls and a fresh installed consumer before accepting any
+formula as another Product option. Missing fields are not an invitation
+to change ranking policy.
+
 ## Fail-closed acceptance matrix
 
 `E1`–`E6` below are **existing component checks**, not new product-path proofs.
