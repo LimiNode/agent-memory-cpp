@@ -46,6 +46,7 @@ Draft means the cited snapshot was under review, not a moving status feed.
 | FINALIST-LAYOUT | Storage | partial | preserved | research | - | - | [Row vs segment](2026-10-04-mdbx-finalist-storage-bakeoff.md), four payloads, three processes, OS cache not flushed. 4096 **rows per segment**, not a database page size. |
 | HISTORY-GAP | Search | unavailable | preserved | research | - | - | [September note](2026-09-06-flat-code-and-fp32-free-final-rerank.md): THQ full-scan v2 raw files marked `REFERENCED_NOT_AVAILABLE` in the manifest. Not a claim that no other copy exists. |
 | STRICT-2048 | Storage | partial | preserved | research | - | - | [Strict fold](2026-12-01-current-optimization.receipt.json), formal-edit8, 2048 × 8, page 32, Windows, ten first pages, p95 206.4935 ms vs 100 ms. Historical provider, no cold OS-cache claim. |
+| PROJECTION | Storage | partial | preserved | research | - | - | Draft #708: [checkpoint and materialization screen](https://github.com/LimiNode/agent-memory-cpp/blob/02d169a31a0bfdd86abfdefbd4615b37bb8465b4/guides/experiments/2026-11-24-conversation-durable-current-plan.md), same edit8 input. Strict reconstruction missed 100 ms. The faster materialized path checked fewer canonical rows and exceeded the write budget. |
 | ROOT-LOCAL | Storage | partial | preserved | research | - | - | Draft #711: [root-local screen](https://github.com/LimiNode/agent-memory-cpp/blob/7b447a1436c7a3335a3c9f6f941c74b6d69d4bb4/guides/experiments/2026-11-24-conversation-durable-current-plan.md), 2048 × 8, synchronous write p95 failed. The receipt's page_size=32 is messages, not bytes. See ROOT-GUARD before reusing its checks. |
 | ROOT-GUARD | Storage | partial | preserved | research | - | - | Draft #716: [generation check](https://github.com/LimiNode/agent-memory-cpp/blob/2a849c3b2f998af990caa789fad15e59b5382fba/guides/experiments/2026-12-06-root-local-corrective-guards.md) and one 32768-root latest scrub. Necessary order constraint, not proof of freshness or historical coverage. Does not replace #711 timings. |
 | CURRENT-LAB | Storage | partial | preserved | research | - | - | Draft #847: [full-path harness](https://github.com/LimiNode/agent-memory-cpp/blob/f05683c8d5cff05113c3095839d1af6bff616752/tools/conversation-qualification/FULL_PATH.md), 2048 × 8 and 32768 roots. Trial hashes in the note; no raw runs here. HOLD, not a replacement for strict history. |
@@ -72,6 +73,8 @@ budget differ from R4-DE; the effect of any one change is unidentified.
 
 For **STRICT-2048** the receipt names the [measured source](https://github.com/LimiNode/agent-memory-cpp/blob/afdd08f35aedf2802d5315b6dff802e408bf13cf/src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp)
 (tree `fc9e376d1082efb9043f5d4b48b0b2f0345c68c3`).
+For **PROJECTION** the [experimental code](https://github.com/LimiNode/agent-memory-cpp/blob/b19b80ec7cf60d9faf42d54cb9d104a38e3b6757/tools/conversation-qualification/current_projection_experiment.ipp)
+(tree `9e2189567e1e53739d0b64bb7fccc5092cad992d`) differs from the runner commit.
 For **ROOT-LOCAL** the [measured implementation](https://github.com/LimiNode/agent-memory-cpp/blob/632333676039af0f8a1e0a5139ebcf19ca5f6f52/src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp)
 (tree `5c4504e812e78cb6e5187decc7c1e31127fac755`) precedes ROOT-GUARD.
 For **CURRENT-LAB** use the cited research tools and their
@@ -80,6 +83,17 @@ For **CURRENT-LAB** use the cited research tools and their
 Opening, the first page, warm reuse and strict historical verification
 answer different questions. Do not compare latency without the read budget,
 provider, cache conditions and integrity contract.
+
+**Geometry matters.** FINALIST-LAYOUT reports `mdbx_page_size=256` in
+all 40 rows. The [earlier model](2026-10-03-finalist-layout-model.result.json)
+assumed 4096 bytes; it did not measure that database. STRICT-2048 (the six
+`formal-edit8*` cases), PROJECTION and ROOT-LOCAL share a source fixture:
+SHA-256 `c35223ea03040163f551497f8f570c4b8aac21e0018b737aa658dd08edc10807`.
+The [page counter](https://github.com/LimiNode/agent-memory-cpp/blob/632333676039af0f8a1e0a5139ebcf19ca5f6f52/tools/conversation-qualification/canonical_fingerprint.cpp)
+sums whole pages times `ms_psize`. The two Draft receipts give 34,686,720
+canonical live bytes: divisible by 256 but not 512. Of the supported powers
+of two (256 to 65536), only **256 bytes** fits. Do not infer this for
+another database from the workload name, file length or result page size.
 
 ## Immutable records
 
@@ -108,6 +122,8 @@ use the linked snapshot for inspection, not as proof of the executable.
   tree `4b06a7f0c656917949cb5c9eca5d688722ecc8bd`; SHA-256 `9d442ee7666c3d48fd0a08b7b4f1a1345f86eac6de8a036f944455023037d7f8`.
 - CURRENT-LAB: [note](https://github.com/LimiNode/agent-memory-cpp/blob/f05683c8d5cff05113c3095839d1af6bff616752/guides/experiments/2026-11-24-conversation-durable-current-plan.md)
   tree `80fb366dcb4b6f90a538875f3bce512de8fd43ac`; SHA-256 `74c2f5bf8f3de85a49c768355cc71aa117310d8ef36b60eac77c5fd6113f2651`.
+- PROJECTION: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/02d169a31a0bfdd86abfdefbd4615b37bb8465b4/guides/experiments/2026-12-02-current-projection.receipt.json)
+  tree `a327ba19e5f968baffc040f102a9da988a2226bb`; SHA-256 `251b57128eeab92b366ddd3780c8e82e7581e603b4f67ac1f154e33c20ae63e7`.
 - ROOT-LOCAL: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/7b447a1436c7a3335a3c9f6f941c74b6d69d4bb4/guides/experiments/2026-12-06-current-root-local.receipt.json)
   tree `10a813aeccff30724f9756a247fc6bd0260e5eb0`; SHA-256 `d3326ce73e5f3b5c32544fe41a4a2de0e0ebe71bdaabac80ef4cb2432cd6b0f5`.
 - ROOT-GUARD: [note](https://github.com/LimiNode/agent-memory-cpp/blob/2a849c3b2f998af990caa789fad15e59b5382fba/guides/experiments/2026-12-06-root-local-corrective-guards.md)
