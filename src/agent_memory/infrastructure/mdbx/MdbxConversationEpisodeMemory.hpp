@@ -4,6 +4,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 #include <agent_memory/infrastructure/mdbx/MdbxStorageContext.hpp>
 #include <agent_memory/storage/ConversationStore.hpp>
+#include <agent_memory/storage/EpisodeMemory.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -13,10 +14,6 @@
 namespace agent_memory::mdbx_detail { struct DestinationReadBudget; }
 
 namespace agent_memory::experimental {
-
-/// NotFound describes absent destination publication, not a missing bound source.
-/// Required source absence is Unavailable; it cannot prove the episode stale.
-enum class EpisodeReadStatus { Current, Historical, Stale, NotFound, Denied, Unavailable };
 
 struct ConversationEpisodeSource final {
     EntryId root;
@@ -35,9 +32,6 @@ struct ConversationEpisodeRead final {
     EpisodeReadStatus status = EpisodeReadStatus::Unavailable;
     std::optional<ConversationEpisodeHit> hit;
 };
-
-/// Completion is relative to the supplied candidate window and access scope.
-enum class EpisodeSearchStatus { Complete, Unavailable };
 
 struct ConversationEpisodeSearchResult final {
     EpisodeSearchStatus status = EpisodeSearchStatus::Unavailable;
@@ -75,8 +69,8 @@ public:
     MdbxConversationEpisodeMemory& operator=(const MdbxConversationEpisodeMemory&) = delete;
 
     /// Ordered roots from a single conversation. Throws on incomplete evidence.
-    /// Repeating exact inputs is idempotent. Only the final committed derived
-    /// marker is searchable; pre-marker units/projections may survive failure.
+    /// Repeating exact inputs is idempotent. Unit, projection and final marker
+    /// now commit in one destination transaction. Source reads stay separate.
     [[nodiscard]] KnowledgeUnitId publish(const IConversationHistory&, const ConversationStoreAccess&,
         const ConversationRef&, const std::vector<EntryId>& ordered_roots);
     [[nodiscard]] ConversationEpisodeRead inspect(const IConversationHistory&, const ConversationStoreAccess&,
