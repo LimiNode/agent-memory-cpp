@@ -209,13 +209,19 @@ void test_routed_byte_lut() {
     const auto id = model.profile_id(transform);
     auto other_transform = transform;
     other_transform[0] = 1;
-    const auto prepared = model.prepare_routed_byte_lut(query, transform, lut_bytes);
+    static_assert(width == 96 && lut_bytes == 98304);
+    const auto prepared = Thq4IntervalAdc(thresholds).prepare_routed_byte_lut(
+        std::vector<float>(query), transform, lut_bytes);
     check(prepared.has_value(), "valid 384D routed ADC input was rejected");
     check(!model.prepare_routed_byte_lut(query, transform, lut_bytes - 1) &&
           !model.prepare_routed_byte_lut({}, transform, lut_bytes), "routed LUT ignored shape or scratch budget");
     auto invalid_query = query;
     invalid_query[0] = (std::numeric_limits<float>::max)();
     check(!model.prepare_routed_byte_lut(invalid_query, transform, lut_bytes), "routed LUT accepted infinite costs");
+    invalid_query[0] = (std::numeric_limits<float>::quiet_NaN)();
+    check(!model.prepare_routed_byte_lut(invalid_query, transform, lut_bytes) &&
+          !Thq4IntervalAdc({{-1, 0, 1}}).prepare_routed_byte_lut({0}, transform, lut_bytes),
+          "routed LUT accepted NaN or a foreign dimension");
 
     // Independent historical numeric oracle: clamp the selected coordinate
     // interval and group the computed costs without constructing a LUT.
@@ -239,6 +245,20 @@ void test_routed_byte_lut() {
         return (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
     };
     const auto best = model.encode(query);
+    // Isolate every table entry: all other bytes select zero-cost intervals.
+    std::vector<ByteBuffer> probes(256, best);
+    std::vector<ByteView> probes_view;
+    for(const auto& row : probes) probes_view.push_back(view(row));
+    for(std::size_t byte = 0; byte < width; ++byte) {
+        std::vector<float> oracle;
+        for(std::size_t value = 0; value < probes.size(); ++value) {
+            probes[value][byte] = static_cast<std::uint8_t>(value);
+            oracle.push_back(score(probes_view[value]));
+        }
+        check(Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, probes_view, 256 * width) == oracle,
+              "isolated byte or ordinal lane differs from interval oracle");
+        for(auto& row : probes) row[byte] = best[byte];
+    }
     ByteBuffer packed(width * 5000);
     std::uint32_t seed = 20260921;
     for(auto& byte : packed) {
@@ -267,12 +287,27 @@ void test_routed_byte_lut() {
     };
     const auto top = top128(*actual);
     check(top == top128(expected) && top.front() == 0 && top.back() == 127, "top-128 tie control changed");
+    rows.erase(rows.begin(), rows.begin() + 135);
+    expected.erase(expected.begin(), expected.begin() + 135);
+    const auto untied = Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, rows, rows.size() * width);
+    check(untied == expected && top128(*untied) == top128(expected) && top128(expected) != top,
+          "routed order or nontrivial top-128 differs");
+    auto other = thresholds;
+    other.back()[2] += 1;
     check(!Thq4IntervalAdc::score_routed_byte_lut(*prepared, model.profile_id(other_transform), rows, packed.size()) &&
-          !Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, rows, packed.size() - 1),
+          !Thq4IntervalAdc::score_routed_byte_lut(*prepared, Thq4IntervalAdc(other).profile_id(transform), rows, packed.size()) &&
+          !Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, {view(best), view(best)}, 2 * width - 1) &&
+          !Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, {{nullptr, width}}, width),
           "routed LUT ignored code profile or aggregate byte budget");
     rows.back().size -= 1;
     check(!Thq4IntervalAdc::score_routed_byte_lut(*prepared, id, rows, packed.size()),
           "routed LUT accepted a truncated last row");
+    const auto huge = model.prepare_routed_byte_lut(std::vector<float>(dimensions, 2e18F), transform, lut_bytes);
+    const ByteBuffer near(width, 0xff), far(width, 0);
+    check(huge && Thq4IntervalAdc::score_routed_byte_lut(*huge, id, {view(near)}, width) ==
+                      std::vector<float>{0} &&
+          !Thq4IntervalAdc::score_routed_byte_lut(*huge, id, {view(near), view(far)}, 2 * width),
+          "finite LUT but overflowing sum yielded a partial score");
 }
 } // namespace
 

@@ -121,7 +121,7 @@ native end-to-end cascade.
 ## 2026-12-14 — internal routed byte-LUT extraction
 
 The bounded library candidate on the model-bound THQ4 base
-[`a7027868`](https://github.com/LimiNode/agent-memory-cpp/commit/a7027868da9e5a9627f29a0e6975364c00f52cac)
+[`beddc199`](https://github.com/LimiNode/agent-memory-cpp/commit/beddc1994bff7733ce09a63b3f247ddeca181d89)
 ports the [FastScan v3 byte-LUT kernel](../../tools/agent-memory-bench/thq_fastscan_v3_benchmark.cpp)
 for the 384-dimensional profile. The same 96-byte ordinal row is compatible
 with the existing threshold/transform identity; the four-lane binary32 sum
@@ -138,3 +138,15 @@ cutoff and rejects a different transform, malformed final row, insufficient
 LUT/input allowances and overflowing costs. This is native kernel parity
 only. It does not rerun historical timing or qrels, restore R4 routing,
 prove persisted layout performance or activate the kernel in Product Search.
+
+The follow-up isolates all 96 x 256 byte-table entries by keeping every
+other byte at the query's zero-cost levels. It checks another top-128
+after removing the 135 zero-distance duplicates, temporary input lifetimes
+and sum overflow with finite individual table entries. Each row reads
+96 ordinal bytes, performs 96 table lookups and three final additions;
+5,000 views charge 480,000 input bytes, not physical storage traffic.
+In a separate direct GNU C++17 check (FP contraction off), all 80,000
+binary32 scores (16 queries x 5,000 codes, MT19937 seed 438) matched
+`make_tables` + `score_byte_unrolled4` from `04304e37`. Replacing the
+reduction with the historical one-accumulator `score_byte` changed 62,669
+values. This distinguishes reduction policies, not relevance.
