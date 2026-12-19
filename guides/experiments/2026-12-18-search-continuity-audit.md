@@ -14,53 +14,33 @@ contracts by this note.
 
 ## Historical Modern R4 status
 
-The recovered A8192 and A16384 results are frozen evidence, not a live replay:
+**Superseding result (2026-12-20):** the 18 December inventory was
+incomplete. The three original #203 width-16 heads, per-scale thresholds
+and address streams survived outside the initially indexed archive.
+Retraining on the original German V3 split (153 train, 76 configuration,
+76 internal) reproduced every learned tensor and every mining hash, not
+the elapsed-time metadata. The complete historical query slice is the
+last two groups in that order; it is **not** 152 new test queries.
 
-```text
-A8192 seed-teacher survival:  0.992763157894737
-A16384 seed-teacher survival: 0.9973684210526317
-canonical query rows matched: 152
-fused A8192 queries:           152
-fused candidate occurrences:   760000
-rows verified against FP32:    2104812
-live_historical_route_replayed: false
-```
+The supervised encoder assigns documents. K8 (#267 line) banks a normalized
+mean and up to seven greedy farthest exemplars. #217/#222/#223 address
+schedulers are different experiments. #407 instead starts with an actual
+document closest to the centroid, selects up to 32 real representatives
+and coarsely scores the unnormalized mean of the first **16**. It refines
+against up to **32**, not 16. The repeated live computation from those
+heads agrees with the three native order hashes and all 2,128 #410
+subset/depth/query work and teacher-rank rows.
 
-The historical router genealogy is partly recoverable from Git: the merged
-lines include the width-scale frontier (#203), router mechanism diagnostic
-(#216), task-aware scheduler (#217), scheduler decomposition (#222), and
-nonlinear direct-address scheduler (#223), with the later local-K8 replay in
-#267. Their runner and protocol sources are available in the corresponding
-commits. The trained checkpoint payloads for the original supervised routes,
-however, are not available in the recovered artifacts. The documented K8 and
-exemplar recipes can therefore be reconstructed on the frozen topology, but
-must not be described as byte-identical historical models. A reconstructed
-route is a new experiment until its source, checkpoint, corpus, candidate
-stream, and parameters are all identified.
+| Three seeds, soft target 5,000 | Occurrences | FP32 Top-10 hits | Full ID stream anchor |
+| --- | ---: | ---: | --- |
+| A8192 | 762,082 | 1,509 / 1,520 | All IDs and 96-byte canonical codes |
+| A16384 | 762,100 | 1,516 / 1,520 | No second full-ID file; order hashes, work and teacher ranks only |
 
-The same distinction applies to Modern R4. The current fresh replay remains a
-prototype/canonical-pending route: it has 305 queries and a 5000-candidate
-budget, but it does not yet carry the historical route/order/model manifest,
-fresh postings/materialized stream, and fresh THQ4 representation required for
-an apples-to-apples replay. The modern pool observed in current experiments is
-about 528 candidates (739,707 unique IDs over 1,401 queries); it cannot be
-compared to the historical 5000-candidate pool without an explicit population
-and budget reconciliation. The `760000` occurrences in the recovered A8192
-receipt are `152 * 5000` from an early truncated stream; the complete last
-groups add 2,082 occurrences and contain no teacher IDs. A soft 5000 target is
-not proof that every historical query emitted exactly 5000 candidates.
-
-Before claiming recovery, the next replay must emit:
-
-1. the exact K8/exemplar implementation and its router genealogy;
-2. the pinned corpus, query order, model/checkpoint identifiers, candidate
-   budget, and route parameters;
-3. per-stage candidate survival and loss counts (routing, candidate
-   selection, compact scoring, and final reranking);
-4. per-query nDCG and MRR deltas, including worst-query and tail buckets;
-5. teacher-loss distributions, not only their mean or final total; and
-6. an identical-candidate-pool comparison for every codec and native packed
-   scorer.
+`live_historical_route_replayed=true` refers only to these orders and
+whole-posting fusion. The earlier 760,000 prefix excludes 2,082 IDs.
+Do not transfer this claim to the 305-query prototype or the ArguAna
+739,707 / 1,401 ≈ 528 pool. Different inputs, address counts, splits,
+budget and representations require matched controls.
 
 ## Frozen quality anchors
 
@@ -78,19 +58,14 @@ loss buckets before drawing that conclusion.
 
 ## Codec and scorer registry boundary
 
-The registry must distinguish representation quality from execution evidence.
-The current rows are:
-
-| Representation | Size (reported) | Native packed scorer | Status |
-| --- | ---: | --- | --- |
-| INT8 control | 384 B | yes | control |
-| LSQ32 / LSQ48 | 32 / 48 B | yes | qualified research rows |
-| PLSQ8x4x8 / PLSQ8x6x8 | 36 / 52 B | yes | qualified research rows |
-| TQ1 | 52 B (68 B intermediate) | yes | qualified research row |
-| TQ1+PQ8 | 64 B | replayed packed scorer | frozen R4 anchor |
-| RSLM1 | 52 B | yes | qualified research row |
-| TQ2 / TQ+ | deferred | no matched native scorer | not comparable yet |
-| RQ / OPQ / PQ / RaBitQ / BBQ / QINCo2 | varies | control/reference | not selections |
+The [codec report](codec-evaluation-report.md#row-and-query-accounting-384-dimensions)
+is the single accounting table for complete rows, incremental payloads,
+models, LUTs and named scoring paths. LSQ32 requires 132 B, **not** 32 B:
+the 36 B increment includes the norm and presumes exact reuse of a 96 B
+ordinal base. TQ1+PQ8 requires 160 B (64 B incremental). The historical
+thermometer stream used by the frozen prefix is not that 96 B base.
+TQ2/TQ+ remain unmatched; RQ, OPQ, generic PQ, RaBitQ, BBQ and QINCo2
+controls do not stand in for the named composite scorers.
 
 Learned ADC, score-weighted residuals, and joint residual variants remain
 deferred or negative on the bounded shells. No codec is a product choice until
@@ -139,19 +114,89 @@ include:
 - explicit `NOT_AVAILABLE` or `NOT_EXECUTED` markers where historical data
   cannot be recovered.
 
-Until those gates are met, the historical recovery is **PARTIAL**, the Modern
-R4 replay is **PROTOTYPE_EXECUTED_CANONICAL_PENDING**, and Product Search and
-release remain **HOLD**.
+Identity of the live historical route is a narrower result than complete
+search qualification. Product Search and release remain **HOLD**.
 
-## Queue status (2026-12-19)
+## Arithmetic integration receipt (2026-12-20)
+
+#850, the validator-only correction, merged as `f577b784df`. The next six
+changes merged in the order below. Each pair of run links is **CI / CMake
+Packaging**, successful on the exact PR head before merge and on the actual
+push to main after merge. Success does not imply that every job ran.
+
+| PR | HEAD | Base | Prospective tree¹ | Merge | Reviewed ref² | Pre | Post |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| #790 | `dcbfd5cfc7` | `f577b784df` | `494053d9081d` | [`ab9dd52111`](https://github.com/LimiNode/agent-memory-cpp/commit/ab9dd52111f5e8f8dd8c815ae819de0c66418dc6) | `fea72432` | [50526244307](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50526244307) / [50526244244](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50526244244) | [50527879430](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50527879430) / [50527879369](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50527879369) |
+| #769 | `a2e69e2dd6` | `ab9dd52111` | `d6bdba56829f` | [`85998e1ed2`](https://github.com/LimiNode/agent-memory-cpp/commit/85998e1ed2da9da539492b98a557e9e631b18c7d) | `82601095` | [50528456254](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50528456254) / [50528456255](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50528456255) | [50529659704](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50529659704) / [50529659666](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50529659666) |
+| #789 | `1d36840395` | `85998e1ed2` | `518175394923` | [`cbf913dbd3`](https://github.com/LimiNode/agent-memory-cpp/commit/cbf913dbd311fb19fca9896ede6ee54fd72c63e8) | `eb708776` | [50529727747](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50529727747) / [50529727658](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50529727658) | [50531721988](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50531721988) / [50531721966](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50531721966) |
+| #819 | `de01b94b40` | `cbf913dbd3` | `3b44077c5f0f` | [`cbc11c1598`](https://github.com/LimiNode/agent-memory-cpp/commit/cbc11c15981a923fa79a88f1c27c4aace2d94779) | `8e5fe6e4` | [50531815277](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50531815277) / [50531815227](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50531815227) | [50534066074](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50534066074) / [50534065988](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50534065988) |
+| #823 | `33f94b4544` | `cbc11c1598` | `3282fc4c9db6` | [`6eeb90651e`](https://github.com/LimiNode/agent-memory-cpp/commit/6eeb90651e38aa3ef8c068a18f0d7403fbc49500) | `eb0a8b07` | [50534505626](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50534505626) / [50534505586](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50534505586) | [50536976390](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50536976390) / [50536977071](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50536977071) |
+| #771 | `153b25edae` | `6eeb90651e` | `57dd124ef75d` | [`1682c0be6d`](https://github.com/LimiNode/agent-memory-cpp/commit/1682c0be6d183244401bb4eb4c32e19796cb8b0d) | `14980031` | [50543493733](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50543493733) / [50543493781](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50543493781) | [50544939990](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50544939990) / [50544939945](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50544939945) |
+
+1. **Retrospective**, not a contemporaneous gate log. For each linked merge
+   `M`, `git merge-tree --write-tree M^1 M^2` equals both `M^{tree}` and
+   `M^2^{tree}`. Resolve the full base and head with
+   `git show -s --format="%P" M`. No intervening first-parent change.
+2. The independent audit's local `PR_VERDICTS.tsv` said
+   **MERGE_WITH_CONDITIONS** on the older refs in this column. The six PRs
+   have **no recorded GitHub approval**. No separate independent sign-off
+   on the refreshed heads or complete pre-merge receipt was established.
+   In particular #769 was to go back for a decision, and #823's earlier
+   parity receipt was not a new approval. Treat those controls as missed.
+   Comparing the files introduced or changed by each PR against its reviewed
+   ref found **no change to numerical sources, test sources or fixtures**;
+   differences were CMake integration and, for #823, a shared guide. This
+   check and the SDK runs below do not retroactively grant approval.
+
+Local MSVC x64 Release CTest logs and their limits:
+
+| PR | Focused passing controls | What this does not prove |
+| --- | --- | --- |
+| #790 | Lexical value types, flat, contract and exact index (4): integer gap before binary64 log1p, float rounding, invalid options and overflow | Does not establish snapshot or Product ranking equivalence. |
+| #769 | Vector contracts, similarity, exact index and explicit cosine oracle (4) | No route selection or new distributed-generation/CAS guarantee. |
+| #789 | Shared INT8 (1): analytical directions, signed extremes, reversed-ID ties, bad last row | Symmetric codes only; positive scale cancels. Not the historical sidecar reduction. |
+| #819 | TQ1+PQ8 (1): transform, packed decode, shape, norm and scale refusal, ownership | Caller must bind both buffers to the same admitted generation. |
+| #823 | LSQ32 (1): asymmetric cosine, decoded oracle, invalid norms/model, budget and moves | [19,456 scores and 152 lists](2026-12-14-library-lsq32-port.receipt.json) are earlier replay evidence, not a second run. |
+| #771 | THQ4 (1): strict ordinal vs thermometer, clamped intervals, padding and order | Scalar oracle lacks provenance. Impossible result capacity was missed; #795 adds the failing control and guard. |
+
+For every head above, the follow-up installed the Release build in a separate
+prefix, configured `packaging/consumers/installed`, built and ran
+`agent_memory_installed_consumer` (0.1.0), and inspected installed headers:
+no `*Internal*` headers. The JSON-enabled #789 consumer required the matching
+nlohmann_json package; configuration without that dependency failed as
+expected. Other local installs used JSON off. All used MDBX off. These
+are downstream smoke checks, not ABI or storage qualification.
+
+## Prepared candidates (2026-12-20)
+
+| PR | Parent → head | Prospective tree / GitHub test merge | CI / Packaging | Local MSVC Release |
+| --- | --- | --- | --- | --- |
+| [#795](https://github.com/LimiNode/agent-memory-cpp/pull/795) | `1682c0be6d` → `beddc1994b` | `f2ea6a1f1c413e9d529eae9963765b42b4d6bc72` / `5dac4e78bc` | [50547674579](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50547674579) / [50547674588](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50547674588) | 4/4 |
+| [#817](https://github.com/LimiNode/agent-memory-cpp/pull/817) | `beddc1994b` → `34d39cb219` | `74c8cd33633f332f39c9e975d84ae55c23d4b0fc` / `6a010f5dd5` | [50548423344](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50548423344) / [50548423317](https://github.com/LimiNode/agent-memory-cpp/actions/runs/50548423317) | 6/6 |
+
+Both downstream consumers passed; no internal header installed. #795
+reproduced a `vector too long` exception with a size_t-max row count,
+stride one and maximum budget on the previous implementation. It now
+refuses impossible result storage before reserving it. Foreign equal-width
+models (including a one-ULP last threshold or different transform), lifetime,
+order, overflow, NaN and budget controls are separate from ADC parity.
+
+#817 checks 24,576 table cells, byte order, model binding and a nontrivial
+top-128. A separate GNU comparison against #438 at `04304e37` with
+contraction and AVX2 disabled matched 80,000/80,000 scores bit for bit;
+one scalar accumulator changed 62,669. Preserve reduction order. This is
+a numerical check, not an end-to-end router or performance result.
+
+Both remain **Draft** pending independent review; #817's parent is #795,
+not main. Recheck the prospective tree, incoming main and the Storage
+queue before each merge and wait for post-main checks between them.
+
+## Remaining queue (2026-12-20)
 
 | Work item | Status | Evidence / next boundary |
 | --- | --- | --- |
-| #850 reranker crossover contract | **IN_PROGRESS — corrective pass complete** | Exact producer-copy equality, forged `1e-12` crossover control, MSVC Release build and exact-head receipt pass locally; hosted CI for the new head is still required before merge. |
-| #790 FP64 BM25 IDF | **NOT_STARTED for current-main requalification** | Draft is behind current `main`; rebase/restack and qualify numerical values, ordering, installed API and consumers before merge. |
-| #769 exact cosine reuse | **NOT_STARTED for current-main requalification** | Existing Draft has a narrow scorer/oracle slice, but its current-base compatibility and independent review remain open. |
-| #789, #819, #823, #771 → #795 → #817 | **NOT_STARTED** | Keep mathematical-kernel qualification separate from any Product Search profile. |
-| Historical K8 / Modern R4 algorithmic replay | **IN_PROGRESS — source recovery only** | PR genealogy and runner/protocol sources are located; no retrained checkpoint or matched replay has been executed yet. |
+| #795 → #817 | **REVIEW REQUIRED** | Bound coordinates and historical binary32 byte LUT are separate numerical policies. Keep each prospective tree, independent review and post-main check separate. |
+| Historical K8 / Modern R4 algorithmic replay | **LIVE — bounded** | Three exact parameter replays, three native orders, 2,128 work/rank rows; external full-ID coverage limited to A8192. |
 | Codec registry matched-pool comparison | **IN_PROGRESS — registry baseline exists** | Extend the existing codec report; quality, tail and native-cost rows still need one matched candidate population. |
 | Indexed reranker admission | **NOT_STARTED** | #850 is validator-only; prepare a separate research PR for linear/sorted/hash construction cost and crossover. |
 | Compact Storage / Population Witness (#844) | **HOLD** | Continue local-publication investigation with Storage; do not alter the global protocol or promise liveness. |
