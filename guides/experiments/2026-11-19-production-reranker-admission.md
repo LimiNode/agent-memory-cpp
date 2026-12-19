@@ -332,7 +332,10 @@ Local raw files in `2026-12-20-search-replay-v1`:
 Reject the development run `output-windows-1.json`: its configure-time
 manifest does not match the final source. The checker verifies the exact
 inputs, execution grid, stage call counts, duplicated means and rejection
-paths. Ordinary #850 output also passed the unchanged v2 validator on
+paths. On each accepted input it also rejects six in-memory mutations:
+output count, missing build, excess copy on rejection, one-ULP duplicate
+mean drift, unbalanced order and inconsistent allocation bytes.
+Ordinary #850 output also passed the unchanged v2 validator on
 MSVC. This is diagnostic only: a different return policy, identity
 length, allocator or production distribution can change the crossover.
 No production traffic mix or retained-memory bound has been established.
