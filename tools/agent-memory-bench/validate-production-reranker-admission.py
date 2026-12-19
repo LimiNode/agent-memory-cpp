@@ -298,9 +298,10 @@ def validate_receipt(
             ))
             if not _finite_samples(variant.get("timing")):
                 errors.append(f"{variant_prefix}.timing has invalid raw samples")
-            elif not math.isclose(case.get("mean_ms_by_variant", {}).get(name, -1),
-                                  variant["timing"]["mean_ms"], rel_tol=1e-9):
-                errors.append(f"{variant_prefix}.mean_ms_by_variant must match raw samples")
+            elif case.get("mean_ms_by_variant", {}).get(name, None) != variant["timing"]["mean_ms"]:
+                errors.append(
+                    f"{variant_prefix}.mean_ms_by_variant must exactly match the serialized producer mean"
+                )
             if not _finite_samples(variant.get("setup_and_retrieve_timing")):
                 errors.append(f"{variant_prefix}.setup_and_retrieve_timing has invalid samples")
             elif _finite_samples(variant.get("timing")) and any(
@@ -541,9 +542,24 @@ def self_test() -> None:
     ]
     # The canonical producer means are one ULP above the linear arm while the
     # raw timing samples remain tied.  A validator that re-sums samples would
-    # incorrectly report a crossover at the first tested count.
-    assert not validate_receipt(
+    # incorrectly accept this forged crossover boundary.
+    assert validate_receipt(
         canonical_boundary, expected_head=expected, actual_checkout_sha=expected
+    )
+    # This smaller perturbation was accepted by the former rel_tol=1e-9 check,
+    # and changes the first crossover.  The forged receipt is internally
+    # consistent with those canonical means, so only producer-copy identity
+    # must reject it.
+    close_but_different = copy.deepcopy(valid)
+    for case in close_but_different["cases"]:
+        case["mean_ms_by_variant"]["sorted_identity_index"] = 1.0 + 1e-12
+        case["mean_ms_by_variant"]["hash_identity_index"] = 1.0 + 1e-12
+    close_but_different["break_even"]["by_metadata_width"] = [
+        {"metadata_width": width, "sorted_first_tested_count": None, "hash_first_tested_count": None}
+        for width in (2, 8, 32)
+    ]
+    assert validate_receipt(
+        close_but_different, expected_head=expected, actual_checkout_sha=expected
     )
     closure_controls = []
     invalid = copy.deepcopy(valid)

@@ -109,9 +109,15 @@ decimal conversion.
 The minimal correction is now explicit:
 
 - the receipt records `break_even.basis = "validated mean_ms_by_variant fields"`;
-- the validator requires that basis and uses the already validated canonical
-  means for crossover calculation; and
-- the self-test rejects a receipt with the basis removed.
+- the producer computes both `mean_ms_by_variant` and `timing.mean_ms` by
+  summing the observed samples in the same order (percentiles still use a
+  sorted copy);
+- the validator requires exact equality between those two serialized copies,
+  while retaining a separate tolerance-based check for the independently
+  recomputed raw-sample summary; and
+- the self-test rejects both a one-ULP crossover-changing mutation and a
+  `1e-12` mutation that would have passed the former `math.isclose(rel_tol=1e-9)`
+  check.
 
 This does not change benchmark samples, production defaults, dispatch policy,
 or the historical v1 receipt. It only makes producer and validator use the

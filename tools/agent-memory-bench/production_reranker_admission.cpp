@@ -566,14 +566,16 @@ namespace {
 
     [[nodiscard]] Json summarize(std::vector<double> values) {
         const auto raw_values = values;
+        // Keep the producer mean in the same observed order as the canonical
+        // per-variant field. Percentiles still use the sorted copy below.
+        double total = 0.0;
+        for(const auto value : raw_values) {
+            total += value;
+        }
         std::sort(values.begin(), values.end());
         const auto at = [&values](const double fraction) {
             return values[static_cast<std::size_t>(fraction * static_cast<double>(values.size() - 1U))];
         };
-        double total = 0.0;
-        for(const auto value : values) {
-            total += value;
-        }
         return Json{
             {"samples_ms", raw_values},
             {"sample_count", values.size()},
