@@ -15,5 +15,10 @@ ordinal bytes, strict `x > threshold` rule and tail validation are unchanged.
 The focused test covers exact scalar/packed parity for 17 rows in each of
 dimensions 1, 4, 5, 7 and 384, a digest generated independently from the
 specified input bytes, rejection of equal-shape foreign transforms and
-thresholds, and malformed padding and byte-budget refusal. No model selection,
+thresholds, and malformed padding and byte-budget refusal. Preparation owns
+the costs and profile, not the rows. Controls destroy the temporary model,
+mutate the query and transform, reorder the borrowed rows, and change the last
+threshold by one binary32 step. An empty batch cannot bypass identity. Both
+scanners reject an impossible result count before reserve: at stride one even
+`SIZE_MAX` rows would otherwise fit the declared byte budget. No model selection,
 trained-corpus quality, throughput, API stability, or durable layout is claimed.

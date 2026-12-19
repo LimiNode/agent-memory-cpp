@@ -41,6 +41,7 @@ std::optional<std::vector<double>> scan(const std::vector<Thq4IntervalAdc::Costs
         }
     }
     std::vector<double> result;
+    if(rows > result.max_size()) return std::nullopt;
     result.reserve(rows);
     for(std::size_t row = 0; row < rows; ++row) {
         const ByteView code{bytes.data + row * stride, stride};

@@ -93,7 +93,58 @@ void test() {
     rejects([&] { static_cast<void>(Thq4IntervalAdc({{0, 1, bad}})); });
 }
 
+void test_limits() {
+    using Adc = Thq4IntervalAdc;
+    const auto nan = (std::numeric_limits<float>::quiet_NaN)();
+    const auto big = (std::numeric_limits<float>::max)();
+    const auto size = (std::numeric_limits<std::size_t>::max)();
+    const Adc model({{-big, 0, big}});
+    rejects([] { static_cast<void>(Adc({})); });
+    rejects([] { static_cast<void>(Adc(std::vector<Adc::Thresholds>(Adc::max_dimensions + 1))); });
+    rejects([&] { static_cast<void>(Adc({{-1, nan, 1}})); });
+    rejects([&] { static_cast<void>(model.encode({nan})); });
+    rejects([&] { static_cast<void>(model.prepare_bound({nan}, {})); });
+    const ByteBuffer zero{0};
+    const auto costs = model.prepare({big});
+    const double span = 2.0 * big;
+    check(Adc::score(costs, view(zero), 1, 1) == std::vector<double>{span * span},
+          "finite binary32 endpoints lost binary64 range");
+    const auto max_cost = (std::numeric_limits<double>::max)();
+    check(!Adc::score({{0, 0, 0, nan}}, view(zero), 1, 1) &&
+          !Adc::score({{0, -1, 0, 0}}, view(zero), 1, 1) &&
+          !Adc::score({{max_cost}, {max_cost}}, view(zero), 1, 1),
+          "invalid or overflowing cost table accepted");
+    const ByteView oversized{zero.data(), size};
+    check(!Adc::score(costs, oversized, size, size) &&
+          !Adc::score_bound(model.prepare_bound({big}, {}), model.profile_id({}), oversized, size, size),
+          "impossible result count reached allocation or row access");
+}
+
+void test_prepared_lifetime() {
+    using Adc = Thq4IntervalAdc;
+    Adc::Digest transform{};
+    std::vector<float> query{2, -2};
+    const auto prepared = Adc({{-1, 0, 1}, {-1, 0, 1}}).prepare_bound(query, transform);
+    const auto id = Adc({{-1, 0, 1}, {-1, 0, 1}}).profile_id(transform);
+    query.assign(2, 0);
+    transform.back() = 1;
+    const ByteBuffer rows{0x0c, 0x03, 0x00};
+    const ByteBuffer reversed{0x00, 0x03, 0x0c};
+    check(Adc::score_bound(prepared, id, view(rows), 3, 3) == std::vector<double>{18, 0, 9} &&
+          Adc::score_bound(prepared, id, view(reversed), 3, 3) == std::vector<double>{9, 0, 18} &&
+          Adc::score_bound(prepared, id, {}, 0, 0) == std::vector<double>{},
+          "prepared costs or identity borrowed from the query, transform or model");
+    for(const auto& foreign : {Adc({{-1, 0, 1}, {-1, 0, 1}}).profile_id(transform),
+                               Adc({{-1, 0, 1}, {-1, 0, std::nextafter(1.0F, 2.0F)}}).profile_id({}),
+                               Adc({{-1, 0, 1}}).profile_id({})}) {
+        check(!Adc::score_bound(prepared, foreign, view(rows), 3, 3) &&
+              !Adc::score_bound(prepared, foreign, {}, 0, 0),
+              "same-width profile mismatch accepted");
+    }
+}
+
 void test_bound() {
+    test_prepared_lifetime();
     Thq4IntervalAdc::Digest transform{};
     transform[0] = 42;
     // Independent SHA-256 over the tagged bytes and LE <Ifff> (1,-1,0,1).
@@ -144,6 +195,7 @@ void test_bound() {
 int main() {
     try {
         test();
+        test_limits();
         test_bound();
     } catch(const std::exception& e) {
         std::cerr << e.what() << '\n';
