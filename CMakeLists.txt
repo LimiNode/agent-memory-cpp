@@ -59,6 +59,7 @@ add_library(agent_memory STATIC
     src/agent_memory/ingestion/StructuralSegmentSet.cpp
     src/agent_memory/index/AggregateBinarySignature.cpp
     src/agent_memory/index/AsymmetricBinarySignatureScorer.cpp
+    src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp
     src/agent_memory/index/AutoencoderBinaryEncoder.cpp
     src/agent_memory/index/BinarySignature.cpp
     src/agent_memory/index/BinarySignatureEncoderRegistry.cpp
@@ -2659,6 +2660,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
         PATTERN "ExactCosineScoringInternal.hpp" EXCLUDE
         PATTERN "ExactNumericalPrimitivesInternal.hpp" EXCLUDE
+        PATTERN "PackedTq1Pq8ScorerInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"
