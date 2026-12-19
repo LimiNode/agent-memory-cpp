@@ -456,6 +456,11 @@ MdbxDerivedPublicationStore::MdbxDerivedPublicationStore(MdbxDerivedPublicationS
 MdbxDerivedPublicationStore::~MdbxDerivedPublicationStore() = default;
 
 void MdbxDerivedPublicationStore::publish(DerivedPublicationRequest request) {
+    publish_with_transaction(std::move(request), nullptr);
+}
+
+void MdbxDerivedPublicationStore::publish_with_transaction(
+    DerivedPublicationRequest request, mdbxc::Transaction* txn) {
     validate_request(request);
     const auto body_digest = sha256(request.body);
     const auto manifest = serialize_manifest(request, body_digest);
@@ -464,9 +469,13 @@ void MdbxDerivedPublicationStore::publish(DerivedPublicationRequest request) {
        request.body.size() > kMaxBodyBytes || manifest.size() > kMaxSerializedBytes - request.body.size() ||
        marker.size() > kMaxSerializedBytes - request.body.size() - manifest.size())
         throw std::invalid_argument("derived publication serialized payload exceeds its byte budget");
-    auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-    m_impl->publish_in_transaction(request, manifest, marker, txn, false);
-    txn.commit();
+    if(txn) {
+        m_impl->publish_in_transaction(request, manifest, marker, *txn, true);
+        return;
+    }
+    auto active = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    m_impl->publish_in_transaction(request, manifest, marker, active, false);
+    active.commit();
 }
 
 MdbxFencedDerivedPublicationResult MdbxDerivedPublicationStore::publish_fenced(
