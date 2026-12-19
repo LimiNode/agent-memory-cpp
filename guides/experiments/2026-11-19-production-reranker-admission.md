@@ -263,3 +263,76 @@ The validator self-test includes a negative control that removes this basis and
 must reject the receipt. This is a validation-contract correction only: it does
 not rewrite the historical v1 receipt, alter benchmark samples, authorize
 dispatch, or change production defaults.
+
+
+
+## 2026-12-20 — separate input and output sizes
+
+Question: can an indexed validator be selected from the admitted size
+alone? **No.** At N=2000 with two additional metadata fields, returning
+the entire pool amortized index construction on both compilers. Returning
+10 rows did not. At N=100 and full output, hash beat linear in 11/12
+rounds under MSVC but only 5/12 under GNU. Keep the current dispatch.
+
+The [fixture](../../tools/agent-memory-bench/production_reranker_admission.cpp)
+at `44ca3f17c716149e9f4380f935ae4aacd8b57e9f` varies the untrusted
+reranker's output K, **not** the request limit (N). It reverses the trusted
+pool, trims it, replaces scores and uses the existing generated retrieve
+variants. One excluded metadata decoy is still present in primary timings.
+For each width 2/32 and N 10/100/500/2000 use distinct K in {1,10,N}.
+The unchanged production engine independently checks the bounded response.
+Full retrieve medians in ms (linear / sorted / hash), 12 balanced rounds,
+two warmups, x64 Windows, Xeon E5-2696 v3; last column counts strict
+paired wins of hash over linear out of 12. Host not isolated.
+
+| Width | N | K | MSVC 19.44 | GNU 15.2 | Wins MS / GNU |
+| ---: | ---: | ---: | --- | --- | --- |
+| 2 | 10 | 10 | 0.04 / 0.05 / 0.04 | 0.04 / 0.05 / 0.05 | 4 / 0 |
+| 2 | 100 | 100 | 0.51 / 0.52 / 0.45 | 0.55 / 0.59 / 0.56 | 11 / 5 |
+| 2 | 500 | 500 | 3.95 / 2.98 / 2.60 | 3.80 / 3.12 / 2.98 | 12 / 12 |
+| 2 | 2000 | 1 | 4.76 / 5.85 / 5.23 | 5.09 / 5.96 / 5.64 | 0 / 0 |
+| 2 | 2000 | 10 | 4.79 / 5.44 / 4.92 | 4.95 / 5.89 / 5.38 | 3 / 1 |
+| 2 | 2000 | 2000 | 41.64 / 11.93 / 10.70 | 35.90 / 13.67 / 12.73 | 12 / 12 |
+| 32 | 2000 | 1 | 31.23 / 31.84 / 30.54 | 36.13 / 35.13 / 37.28 | 6 / 6 |
+| 32 | 2000 | 10 | 30.63 / 30.76 / 31.11 | 33.81 / 34.32 / 34.86 | 5 / 3 |
+| 32 | 2000 | 2000 | 91.60 / 62.93 / 61.00 | 103.30 / 80.53 / 80.08 | 12 / 12 |
+
+Separate instrumented means in ms, N=2000, width 2 (same variant order).
+Negative fixtures use the trusted pool without the filter decoy. Foreign
+chunk identity fails at row one. Duplicate final identity fails after
+K−1 trusted copies. No partial result is returned. Allocation figures are
+mean **cumulative** KiB for the primary path, not RSS or peak memory.
+
+| Build | K | Index build | Validation | Full foreign | Full late duplicate | Allocated KiB |
+| --- | ---: | --- | --- | --- | --- | --- |
+| MSVC | 10 | 0.000 / 0.943 / 0.282 | 0.152 / 0.007 / 0.004 | 4.60 / 5.37 / 5.09 | 4.85 / 5.44 / 5.08 | 2522 / 2695 / 2759 |
+| GNU | 10 | 0.000 / 0.908 / 0.414 | 0.133 / 0.008 / 0.006 | 4.91 / 5.93 / 5.37 | 5.16 / 5.97 / 5.43 | 2047 / 2220 / 2252 |
+| MSVC | 2000 | 0.000 / 0.994 / 0.428 | 34.266 / 1.599 / 0.852 | 4.04 / 5.06 / 4.45 | 39.33 / 9.46 / 8.68 | 6797 / 7189 / 7252 |
+| GNU | 2000 | 0.000 / 0.994 / 0.563 | 24.899 / 1.778 / 1.240 | 4.98 / 6.34 / 6.19 | 37.50 / 10.61 / 11.97 | 5203 / 5563 / 5594 |
+
+
+
+Reproduce from the clean **measurement commit** above. Use the existing
+production-shaped Release configuration with
+`AGENT_MEMORY_PRODUCTION_RERANKER_EXPECTED_PR_HEAD_SHA` set to that commit
+and run the three production reranker CTests (3/3 on each compiler).
+From the repository root, with the respective executable and a fresh path:
+
+```text
+EXE --output-windows RESULT.json
+python tools/agent-memory-bench/analyze-reranker-windows.py RESULT.json --expected-head 44ca3f17c716149e9f4380f935ae4aacd8b57e9f
+```
+
+Source manifest: `9e5bed0b368ddb16c2107ae036c8e70591a21fbec6de5a99a1feac8d75ad8aad`.
+Local raw files in `2026-12-20-search-replay-v1`:
+
+- MSVC `output-windows-2.json`: `7768e0cd2d3c14c0012794415f222faee42a4460c7a68c1ab59c2bc67ac60225`.
+- GNU `output-windows-gnu.json`: `162652ddb02774f141e533a905ed7976675b32f86d2c146f47512a4bac6a831c`.
+
+Reject the development run `output-windows-1.json`: its configure-time
+manifest does not match the final source. The checker verifies the exact
+inputs, execution grid, stage call counts, duplicated means and rejection
+paths. Ordinary #850 output also passed the unchanged v2 validator on
+MSVC. This is diagnostic only: a different return policy, identity
+length, allocator or production distribution can change the crossover.
+No production traffic mix or retained-memory bound has been established.
