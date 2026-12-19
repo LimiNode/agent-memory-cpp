@@ -142,3 +142,17 @@ include:
 Until those gates are met, the historical recovery is **PARTIAL**, the Modern
 R4 replay is **PROTOTYPE_EXECUTED_CANONICAL_PENDING**, and Product Search and
 release remain **HOLD**.
+
+## Queue status (2026-12-19)
+
+| Work item | Status | Evidence / next boundary |
+| --- | --- | --- |
+| #850 reranker crossover contract | **IN_PROGRESS — corrective pass complete** | Exact producer-copy equality, forged `1e-12` crossover control, MSVC Release build and exact-head receipt pass locally; hosted CI for the new head is still required before merge. |
+| #790 FP64 BM25 IDF | **NOT_STARTED for current-main requalification** | Draft is behind current `main`; rebase/restack and qualify numerical values, ordering, installed API and consumers before merge. |
+| #769 exact cosine reuse | **NOT_STARTED for current-main requalification** | Existing Draft has a narrow scorer/oracle slice, but its current-base compatibility and independent review remain open. |
+| #789, #819, #823, #771 → #795 → #817 | **NOT_STARTED** | Keep mathematical-kernel qualification separate from any Product Search profile. |
+| Historical K8 / Modern R4 algorithmic replay | **IN_PROGRESS — source recovery only** | PR genealogy and runner/protocol sources are located; no retrained checkpoint or matched replay has been executed yet. |
+| Codec registry matched-pool comparison | **IN_PROGRESS — registry baseline exists** | Extend the existing codec report; quality, tail and native-cost rows still need one matched candidate population. |
+| Indexed reranker admission | **NOT_STARTED** | #850 is validator-only; prepare a separate research PR for linear/sorted/hash construction cost and crossover. |
+| Compact Storage / Population Witness (#844) | **HOLD** | Continue local-publication investigation with Storage; do not alter the global protocol or promise liveness. |
+| Product Search / release | **HOLD** | No production defaults, storage formats or public API changes are authorized by this research note. |
