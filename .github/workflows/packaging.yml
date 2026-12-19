@@ -150,6 +150,13 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Report cross-repository D1 qualification boundary
+        shell: pwsh
+        run: |
+          $notRun = 'D1 cross-repository consumer: NOT RUN in public Agent Memory CI. Qualification belongs in trusted private ADELIA-owned CI; ordinary MDBX packaging success does not qualify D1.'
+          Write-Host $notRun
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $notRun
+
       - name: Build dependency packages
         shell: pwsh
         run: ./packaging/test-dependencies/install-mdbx-providers.ps1
