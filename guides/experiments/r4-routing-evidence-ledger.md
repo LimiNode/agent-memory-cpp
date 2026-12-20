@@ -222,6 +222,406 @@ performed.
 [r4-local-receipt]: r4-historical-recovery.receipt.json
 [r4-fidelity]: 2026-09-29-fidelity-artifact-manifest.json
 
+## 2026-12-14: prospective recomposition screen (before ranking)
+
+Separate development and reporting from #407/#410 and the 152/305
+previously exposed DE queries. No tuning on this screen. New query IDs:
+
+- Cranfield 1400, all 225 query **positions** 1..225 (not the sparse
+  internal .I identifiers). Test every query; binary relevance for grades
+  1 through 4 only. Do not rank the grades: the archive readme and external
+  adapters disagree on direction. Exclude the -1 source document from all
+  methods and teachers per query. No synthetic negatives.
+- BEIR ArguAna all test.tsv IDs, lexicographically sorted, match exact
+  string identifiers; score >0 relevant. Suppress self by ID in every arm.
+  A separate, nonconfirmatory cue-free discovery cross-check may use these
+  same queries. No claim of independent replication across those uses.
+
+Frozen files (SHA-256):
+
+- [cran.tar.gz](https://ir.dcs.gla.ac.uk/resources/test_collections/cran/cran.tar.gz) `8c48a8412e4a7e6e0dd5af99c959f8d75fdf88135602adc1a56aa22770652d64`
+- [arg-corpus.parquet](https://huggingface.co/datasets/BeIR/arguana/resolve/9bcf8fc0320c4e3860e25b8b85fa205fcdd7078f/corpus/corpus-00000-of-00001.parquet) `18eedd19306ea9adbf83110d74a844dc9501a1bf084def48bfa5a8eab5600b86`
+- [arg-queries.parquet](https://huggingface.co/datasets/BeIR/arguana/resolve/9bcf8fc0320c4e3860e25b8b85fa205fcdd7078f/queries/queries-00000-of-00001.parquet) `6c08bf568afae82e10b5e93dcd6b589d55be1d2242c1ead8e5244608c6a1a1e7`
+- [arg-qrels.tsv](https://huggingface.co/datasets/BeIR/arguana-qrels/resolve/ae5468c6f1c198109a8af5f0d4dc58bd18b6fea7/test.tsv) `0c47b481fa8b47fb9ca5e74bc8a017bdea14518c0e4a5d21345291180b3aca76`
+
+Frozen encoder: local intfloat/multilingual-e5-small
+614241f622f53c4eeff9890bdc4f31cfecc418b3, FP32 CPU, attention-mask mean
+pooling then L2 normalization, passage: title + text, query: text,
+max 512 tokens. Use fixed DE training thresholds and TQ/PQ8 model from
+the historical serving receipt (ceaa7ed3, 5b479224 payload); LSQ32 from
+its frozen candidate-local model. Report any missing model rather than
+refitting on test queries. Routing may use unlabeled corpus vectors only.
+
+Ranking order: descending finite scores (ascending interval costs), then
+ascending corpus ordinal. FP32 exhaustive vectors with binary64 reductions
+are the teacher; ignore nonfinite inputs by refusing the run. Report
+macro binary nDCG@10 under standard unjudged-as-zero evaluation, hit/recall
+and teacher top-10 survival, worst single-query loss. Reject duplicate
+judgments, missing IDs and empty relevant sets. No exclusion based on
+outcomes. Report stage timing distributions separately from storage.
+
+Budgets: K=10, 512 unique soft target plus whole final posting, hard 1024
+unique, 4096 posting visits. Direct and THQ byte LUT 64/128/256 reranks,
+standalone exhaustive compact controls. R4 three streams in seed order
+2026082701..03, eight bits on these small corpora, top 64 coarse per
+stream then K16-max / FF32-max. PR-IVF: 64 cells, nearest-first up to 32
+cells. Hybrid: RRF k=60 over top 100 BM25 and dense, IDs deduplicated.
+BM25 family uses k1=1.2, b=0.75, plus delta 1, L delta 0.5, field
+weights title 2, body 1, no tuning. Incremental comparison uses the same
+parameters, staged changes and matched live populations.
+
+Prospective screening thresholds per corpus: mean nDCG@10 drop <=0.01
+versus FP32, mean routed teacher survival >=0.95 before final scoring,
+worst query nDCG loss <=0.25, zero authority/identity errors. Any failure
+is a HOLD; an unmeasured gate is not a pass. No retrospective selection of
+a passing subpopulation. These are engineering screens, not release
+approval or claims of independence from encoder pretraining.
+
+**Input-only amendment before any ranking**: 5 of 1406 ArguAna test
+documents referenced in test.tsv are absent. Confirmed in both the
+above BEIR revision and [MTEB mirror](https://huggingface.co/datasets/mteb/arguana/resolve/6c1bcf74b13dfd823aff056b79d4d93e702f19c7/corpus.jsonl)
+(SHA-256 c5cb4da0f464e93f19577bf4cfb18e9833c3725da12631eb53554628013b0aa9).
+Freeze all 1401 evaluable IDs and report 5 separately as incomplete
+qrels, not zero scores. The [input validator](../../tools/agent-memory-bench/r4_screen_inputs.py)
+enumerates exactly the five rejected IDs and rejects any drift. No
+full-set qualification. The original source server timed out.
+
+### Input-only and build clarification (before dense evaluation)
+
+The original Cranfield archive really contains empty title AND text at
+IDs 471 and 995. The latter is relevant to query 125. ArguAna ordinal
+7735 is punctuation-only. Preserve their original ordinals, N, judgments
+and encoder input (including prefix); no fake lexical token or hit. This
+is a scorer screen, not proof that an empty original can be published.
+The lexical preflight found these before completion; keep the two failed
+attempts as scheduling diagnostics, not performance results.
+
+Use the historical 384→96→64→bits raw-Euclidean mined-pairs trainer and
+all 80 epochs, with a new **document-only** training population: pseudo
+queries are every sixteenth document, positive neighbors exclude self;
+no test queries or labels enter training. Quantize at a one-time median
+for the initial population and retain it across incremental changes.
+Reuse the historical centroid-first, farthest-first 32 actual-document
+selection, representative prefix then ascending remaining ordinal,
+un-normalized FP32 K16 prefix mean and three per-seed streams. Evaluate
+on 8-bit addresses and retain a separate 16-bit layout builder smoke test.
+This is not the lost German training split or the missing layout.
+
+### Incremental screen, before mutation results
+
+Read the first 6,505 ArguAna documents as the immutable initial snapshot;
+ingest the remaining 2,169 rows in order. Interleave one replacement per
+four insertions and one tombstone per eight. For replacements use a
+deterministic normalized interpolation with the arriving document and
+update that unit's source identity. These operations are **synthetic**;
+there is no relevance assumption for changed text. Use fixed query
+positions 0..63, suppress self, and compare against a fresh exhaustive
+teacher for each live population. No tuning on this subset.
+
+Keep the separately trained prefix models, thresholds, codebooks and
+space frozen. Compare immediate flat delta, dirty-cell rebuild, bounded
+reservoir, IVF mean movement with unchanged assignments and a small
+split/merge/reassignment control. Flush after 256 events; a failed write
+must not reserve a visible ordinal or partially publish a replacement.
+Preserve the previous generation until a complete replacement is ready;
+separate base, newest revision and tombstone. Deleted representatives
+must neither contribute to mean-K16 nor enter FF32 scoring. A drift
+comparison at the end rebuilds routing from the full live population
+while preserving independently encoded document bytes. Distinguish cold
+flat lookup from the cut-over experiment. Measure model assignment, event
+commit, visibility, touched rows, maintenance, concurrency and recovery
+separately. This is a private lifecycle reference, not a new AM format.
+
+### Archive result and new identity
+
+The [inventory](../../tools/agent-memory-bench/audit_r4_layout_archives.py)
+of accessible local artifacts found 2,660 NPZ, 79 ZIP and 3 tar archives,
+2,664 nested containers, 61,308 member entries and 414 manifests. The
+three mentions of the desired SHA-256 are **references**, not its preimage.
+The only three assignment arrays are residual IVF controls (nlist 1024,
+4096 and smoke). No original width-16 per-document assignment vectors or
+their matching ordered tails, inverse permutation and complete manifest
+were recovered. The broken legacy DE payload junction was skipped; this
+is a scoped negative result, not a proof of global loss. The inventory
+digest is c4fcc31e9d29fc10d461389d1c4d1d7aafbf67d10a7406b4ad2c7b18d197329a.
+Training below uses the new identity **R4-E5-doc16-w8-3s-FF32-v1**.
+Neither a centroid_documents table nor the small w16 smoke supplies
+the missing layout. Learned K8/K32/R0, historical thermometer THQ256
+and later packed THQ128 remain distinct archived controls, NOT_RUN here.
+A depth-256 cut of these packed bytes is **not** a thermometer replay.
+
+### Matched native screen — 2026-12-14
+
+**HOLD for compact-only selection.** On the two reporting populations
+the only rows clearing the predeclared *quality* thresholds together are
+the FP32 teacher, exhaustive THQ byte LUT → 256 → FP32 and the new
+three-stream spherical-IVF surrogate → FP32. That surrogate is not
+historical R4. These are exploratory screens across many correlated
+configurations, not a held-out confirmation of a selected winner. No
+promotion or default follows. A fully compact route must still meet the
+same tail gate or return an explicitly different approximate profile.
+
+C = 225 Cranfield queries; A = 1,401 evaluable ArguAna queries. Results
+below are from live query routing in the [private C++17 runner](../../tools/r4-composition-screen/main.cpp).
+Input files contain partitions, not query answers. The only per-query
+routing inputs beyond query vectors are prespecified excluded IDs.
+Routes see global corpus statistics, like an unfiltered index. Excluded
+IDs can belong to the static representative/training population but
+cannot be returned. This is **not** per-principal filtering or Product
+authority. No canonical binding, CAS, authentication or T1 read is timed.
+
+#### Where teachers disappear
+
+For an occupied learned address, the first 16 actual ranked representatives
+give one **unnormalized mean**; the fine stage maximizes over up to 32 actual
+documents. "K1" here means one synthetic vector, not the top document.
+Only the prefix changes for k8/k16. all16 skips the coarse cut entirely.
+ivf uses one 64-cell spherical Lloyd partition and orders by centroid,
+r4_ivf uses three separately seeded 256-cell Lloyd partitions with R4
+representatives, rp5 three five-plane sign partitions. All start with
+numeric ordinals. Never stop halfway through a posting to report success.
+
+Coarse survival = fraction of teacher top ten in all selected cells,
+a diagnostic full-membership walk excluded from latency. Gathered survival
+is after fine ordering, fusion, duplicate removal and the budget, before
+any final compression. qrel recall is the fraction of labeled positives
+in that gathered set. Refusals count as empty results. Timings are
+p50/p95/p99, not confidence intervals. one/two reuse *all three* computed
+streams to isolate fusion; the ceiling only counts the enabled streams,
+and the time must not be interpreted as a cheaper one/two-model search.
+
+| Route | C: survival | A: coarse → gathered | A: qrel recall | A: mean visits / unique | A: route µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ivf | 0.9560 | 0.9934 → 0.8070 | 0.8280 | 603.3 / 602.5 | 111/141/175 |
+| r4 | 0.9947 | 0.9792 → 0.9367 | 0.8373 | 593.6 / 528.0 | 3330/3691/4152 |
+| one | 0.8458 | 0.8125 → 0.7717 | 0.7031 | 531.8 / 531.0 | 3322/3688/4128 |
+| two | 0.9698 | 0.9485 → 0.9196 | 0.8194 | 572.4 / 528.7 | 3320/3678/4128 |
+| round | 0.9947 | 0.9792 → 0.9330 | 0.8351 | 592.6 / 527.4 | 3319/3669/4126 |
+| ordinal | 0.9947 | 0.9792 → 0.9367 | 0.8373 | 593.6 / 528.0 | 3345/3699/4151 |
+| k8 | 0.9947 | 0.9792 → 0.7511 | 0.7359 | 579.0 / 527.6 | 1298/1519/1779 |
+| k16 | 0.9947 | 0.9792 → 0.8692 | 0.8080 | 581.8 / 527.0 | 2172/2471/2745 |
+| all16 | 1.0000 | 1.0000 → 0.9042 | 0.8244 | 579.6 / 527.6 | 6834/7847/9018 |
+| rp5 | 0.5809 | 1.0000 → 0.1201 | 0.1363 | 773.1 / 407.8 | 953/1115/1327 |
+| r4_ivf | 0.9978 | 0.9965 → 0.9852 | 0.9929 | 808.4 / 532.0 | 2903/3262/3688 |
+| int4 | 0.9916 | 0.9719 → 0.8754 | 0.8323 | 591.1 / 527.4 | 5639/6258/7983 |
+| int5 | 0.9938 | 0.9764 → 0.9096 | 0.8251 | 593.2 / 527.7 | 6018/6666/7829 |
+| int6 | 0.9933 | 0.9784 → 0.9255 | 0.8373 | 593.4 / 527.9 | 6228/6910/8500 |
+| power5 | 0.9920 | 0.9784 → 0.9085 | 0.8258 | 593.2 / 527.9 | 6005/6757/8070 |
+| mu5 | 0.9929 | 0.9752 → 0.8958 | 0.8337 | 591.7 / 527.0 | 6015/6766/7976 |
+| r4int8 | 0.9942 | 0.9789 → 0.9338 | 0.8380 | 593.3 / 527.6 | 3188/3641/4301 |
+| cos8 | 0.9960 | 0.9889 → 0.9314 | 0.8280 | 594.0 / 527.7 | 3261/3616/4352 |
+| thq | 0.9880 | 0.9841 → 0.8445 | 0.8123 | 593.4 / 528.5 | 774/931/1205 |
+| thq_dense | 0.9880 | 0.9841 → 0.8445 | 0.8123 | 593.4 / 528.5 | 579/670/898 |
+| thq_hot | 0.9880 | 0.9841 → 0.8445 | 0.8123 | 593.4 / 528.5 | 655/789/1009 |
+| tq | 0.9853 | 0.9709 → 0.8343 | 0.7944 | 590.8 / 528.2 | 1837/2173/3050 |
+| pq | 0.9893 | 0.9723 → 0.8463 | 0.7959 | 590.2 / 527.7 | 1791/2113/3119 |
+| lsq | 0.9818 | 0.9665 → 0.8297 | 0.7966 | 587.2 / 527.7 | 1582/1906/2872 |
+| pq_cos | 0.9951 | 0.9868 → 0.8972 | 0.8244 | 593.4 / 527.7 | 1786/2143/2803 |
+| coarse_thq | 0.9929 | 0.9841 → 0.9349 | 0.8294 | 594.0 / 527.9 | 3044/3446/4065 |
+| fine_thq | 0.9938 | 0.9792 → 0.8474 | 0.8123 | 592.1 / 527.8 | 1072/1213/1488 |
+| coarse_pq | 0.9898 | 0.9723 → 0.9354 | 0.8273 | 592.8 / 527.6 | 2909/3384/4151 |
+| fine_pq | 0.9947 | 0.9792 → 0.8456 | 0.8023 | 590.8 / 527.9 | 1908/2246/2750 |
+| fine_pq16 | 0.9947 | 0.9792 → 0.8186 | 0.7566 | 578.4 / 527.1 | 1344/1586/2056 |
+
+- On A, the FP32 K1 cut loses 2.08 points; fine ranking and gathering
+  lose another 4.25. Adding the second seed buys 14.79 points and the
+  third buys 1.71 (fixed seed order, not best-seed selection). Round-robin
+  is slightly worse. Reordering *within* a whole posting leaves the set
+  unchanged. The mean overshoot of 15.99 distinct documents supplies
+  0.05853 additional teacher hits/query beyond the first 512.
+- Coarse-only THQ and PQ are close to FP32 on A; fine-only substitution
+  loses about nine points. Dot restores the reconstructed vector norm
+  for PQ and LSQ. Cosine changes K1 ordering and cannot be substituted
+  as a layout optimization. Routing with THQ uses interval cost, not
+  centroid cosine. Signed INT4/5/6 use row peaks; power5 exponent .75
+  and mu5 μ=15 alter the scalar mapping. All are row-major; no AoSoA32
+  inference. RP5 refuses 27 C and 596 A queries at the hard cap.
+- The three THQ layouts return identical **ordered** IDs on every query.
+  Shared numeric ordinals add zero code bytes. Duplicating the first 8
+  or 32 rows per list on A costs 589,824 or 2,045,952 bytes respectively,
+  plus 768 offsets each (6,144 bytes at 64 bits), against 832,704 bytes
+  for the shared document layer. A cache miss or revision change must
+  resolve against the same immutable code owner; rebuilding a copied
+  prefix is extra work. The denser layout saves time in this run, not
+  quality. Keep sharing by default in experiments and only add a cache
+  under an explicit memory and rebuild budget.
+
+#### Final scoring and the candidate cut
+
+| Route : THQ depth : final | nDCG@10 C / A | A: survival before / after final | Worst nDCG loss C / A | A: prep + route + score (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| flat:0:fp | 0.4167 / 0.3942 | 1.0000 / 1.0000 | 0.0000 / 0.0000 | 4019/4319/4645 |
+| flat:0:direct384 | 0.4177 / 0.3942 | 1.0000 / 0.9910 | 0.0679 / 0.3691 | 8460/9136/10271 |
+| flat:0:historical392 | 0.4177 / 0.3942 | 1.0000 / 0.9910 | 0.0679 / 0.3691 | 3667/3861/4104 |
+| flat:0:tq | 0.3983 / 0.3896 | 1.0000 / 0.8352 | 0.3155 / 0.6990 | 2426/2741/3504 |
+| flat:0:pq | 0.3986 / 0.3931 | 1.0000 / 0.8428 | 0.2976 / 0.6667 | 3524/3939/4811 |
+| flat:0:lsq32 | 0.4038 / 0.3854 | 1.0000 / 0.8075 | 0.3491 / 0.6309 | 7988/8799/9889 |
+| flat:0:lsq48 | 0.4045 / 0.3863 | 1.0000 / 0.8358 | 0.2438 / 0.5693 | 8083/8731/9425 |
+| flat:0:plsq4 | 0.3915 / 0.3851 | 1.0000 / 0.8211 | 0.3491 / 0.6438 | 2261/2537/3172 |
+| flat:0:plsq6 | 0.4005 / 0.3886 | 1.0000 / 0.8481 | 0.3145 / 0.6309 | 2869/3273/3960 |
+| flat:0:rslm1 | 0.4016 / 0.3857 | 1.0000 / 0.8288 | 0.2713 / 0.5693 | 6546/7349/9173 |
+| flat:0:rslm1cos | 0.4021 / 0.3841 | 1.0000 / 0.8300 | 0.2713 / 0.5693 | 50451/54335/60965 |
+| flat:0:thq | 0.3767 / 0.3744 | 1.0000 / 0.7121 | 0.4693 / 1.0000 | 716/821/1027 |
+| flat:256:fp | 0.4176 / 0.3942 | 0.9996 / 0.9996 | 0.0000 / 0.0000 | 981/1159/1441 |
+| ivf:0:fp | 0.4162 / 0.3655 | 0.8070 / 0.8070 | 0.2372 / 1.0000 | 434/530/606 |
+| ivf:0:pq | 0.3977 / 0.3661 | 0.8070 / 0.7314 | 0.2976 / 1.0000 | 900/1046/1181 |
+| ivf:128:pq | 0.3977 / 0.3661 | 0.8069 / 0.7314 | 0.2976 / 1.0000 | 989/1202/1357 |
+| r4:0:fp | 0.4159 / 0.3905 | 0.9367 / 0.9367 | 0.1175 / 1.0000 | 3610/4004/4500 |
+| r4:0:pq | 0.3988 / 0.3894 | 0.9367 / 0.8430 | 0.2976 / 1.0000 | 4203/4637/5128 |
+| r4:64:pq | 0.3986 / 0.3894 | 0.9362 / 0.8431 | 0.2976 / 1.0000 | 4180/4606/5019 |
+| r4:128:pq | 0.3988 / 0.3894 | 0.9366 / 0.8430 | 0.2976 / 1.0000 | 4212/4655/5091 |
+| r4:256:pq | 0.3988 / 0.3894 | 0.9367 / 0.8430 | 0.2976 / 1.0000 | 4269/4707/5116 |
+| r4_ivf:0:fp | 0.4168 / 0.3944 | 0.9852 / 0.9852 | 0.0000 / 0.0000 | 3154/3543/4057 |
+| pq:0:pq | 0.3984 / 0.3757 | 0.8463 / 0.7802 | 0.2976 / 1.0000 | 2565/2951/3907 |
+
+Depth 0 is direct. Worst loss is the largest teacher-minus-arm nDCG
+on one query. A mean loss within tolerance does **not** excuse a failed
+tail gate: e.g. R4 → PQ loses 1 on test-culture-mmciahbans-pro03a and
+.297596 on Cranfield 119. Even flat INT8 loses .369070 on
+test-law-hrpepthwuto-con03a. The two INT8 arms match aggregate metrics
+here, not necessarily every score or ordering.
+
+The table reports quantiles of per-query sums of route, candidate gathering,
+THQ shortlist, final rank and distinct required preparation samples.
+They exclude input/model loading, unmeasured allocation outside the
+components, oracle and output. Reuse is charged once only for a matching
+query, model, stage table and numerical profile. Major profiles retain
+100 FP/PQ winners for fusion; diagnostic routes and other codecs retain
+10. This is not equal-heap microbenchmarking or wall-clock Product time.
+All 37 routes and 382 final combinations (including THQ64/128/256)
+are in each local report; 138 C and 3 A quality-only passes.
+
+#### Matched fusion control
+
+| BM25 + second list | C nDCG | A nDCG / recall | Worst vs FP32 C / A | A serial estimates µs |
+| --- | ---: | ---: | ---: | ---: |
+| none | 0.4047 | 0.4585 / 0.7380 | 0.7977 / 1.0000 | 80387/147474/200137 |
+| flat:0:fp | 0.4537 | 0.4594 / 0.7366 | 0.5856 / 1.0000 | 86383/153272/206006 |
+| flat:0:pq | 0.4435 | 0.4615 / 0.7416 | 0.5856 / 1.0000 | 85855/152826/205581 |
+| r4:0:fp | 0.4525 | 0.4469 / 0.7031 | 0.5856 / 1.0000 | 86099/153518/205500 |
+| r4:0:pq | 0.4432 | 0.4506 / 0.7116 | 0.5856 / 1.0000 | 86758/153863/206162 |
+| ivf:0:fp | 0.4522 | 0.4181 / 0.6717 | 0.5856 / 1.0000 | 82811/150289/202271 |
+| ivf:0:pq | 0.4451 | 0.4233 / 0.6824 | 0.5856 / 1.0000 | 83297/150710/202692 |
+
+For fusion pass `--lexical <workspace>/N.rows` to the verifier. These
+are numeric one-based DAAT ordinals, not BEIR string IDs. BM25 is the
+classic k1=1.2 b=.75 StandardTokenizer arm from the private selected-view
+family over the same inputs and exclusions. See the separate lexical
+experiment; this screen uses `2026-12-14-selected-lexical-v3`,
+C `a17e4cafc3c91eb7d8474882721508cfcf0cea8f888f5915464d8163d268d20e`,
+A `d024d1f4be408f97a312f1fde6f8ffeb965749287f34036f8d4907beb8b95888`.
+RRF uses exact rational addition and ascending numeric ties. Serial
+estimates sum per-query DAAT, dense components and Python reference fusion
+from separate executions. No native Hybrid latency, ACL, hydration,
+independent second split, training or reranker claim. BM25 + flat FP32
+improves mean C but barely moves A; adding R4 + PQ instead can lose
+against BM25 alone. Do not select weights or change defaults from this.
+
+#### Bytes and preparation
+
+Each independently usable THQ row holds 384 two-bit coordinates (96 B).
+The encoder's thresholds take 4,608 B, the centroid table 6,144 B.
+The latter is byte-identical across six materialized models. No centroid
+table can substitute for proven threshold, transform and source identities.
+Numbers below are logical bytes of arrays, excluding allocator, container,
+model identities, query vector and generator scratch. Sidecar alternatives
+are not added together when costing a single composition.
+
+| Representation | B/row including base | Extra model B beyond common tables | Prepared arrays B | A prepare p50 µs |
+| --- | ---: | ---: | ---: | ---: |
+| FP32 | 1,536 | 0 | 0 | — |
+| Direct INT8 / historical scalar | 384 / 392 | 0 | 0 | — |
+| THQ interval v3 | 96 | 0 | 98,304 | 136 |
+| TQ sign + scale + double norm | 156 | fixed rotation | 294,912 | 137 + 177 |
+| TQ1+PQ8 | 160 | 393,216 | 311,296 | 600 |
+| LSQ32 | 132 | 12,582,912 | 262,144 | 5,880 |
+| LSQ48 | 148 | 18,874,368 | 294,912 | 137 + 5,998 |
+| PLSQ8×4 / ×6 | 132 / 148 | 1,572,864 / 2,359,296 | 262,144 / 294,912 | 137 + 559 / 822 |
+| RSLM1 scaled dot | 148 | C4 + permutation + signs | 198,144 | 137 + 7 |
+
+- TQ-only scoring reuses the 48 sign bytes and FP32 scale from the PQ
+  producer and computes its **own** norm. It is not a second persisted
+  TQ layer. PQ adds eight code bytes and its own FP32 norm. LSQ/PLSQ use
+  one byte/stage/split plus a four-byte norm. LSQ32 gathers combined
+  rows into scratch; storage still has a single THQ owner.
+- direct384 calls the shared scalar ranker in disjoint ≤8,192-row
+  shards and merges the local top K under the same numeric order.
+  historical392 uses code + two floats (positive scale cancels and
+  inverse code norm remains), scalar FP32 reduction. The benchmark also
+  retains separate 388 B scale-dot and norm controls. No AVX parity claim.
+- For A, common THQ plus PQ side totals 1,387,840 document bytes.
+  Add 104,088 B for three uint32 posting permutations, 122,880 B for
+  768 PQ-coded means, or 1,179,648 B for FP32 means. Actual-document FF
+  references use posting prefixes. The diagnostic runner deliberately
+  retains FP32 source, several alternative layers, vector containers,
+  per-cell metadata and temporary score buffers simultaneously. These
+  estimates are **not** whole-process RSS or a physical MDBX footprint.
+  Independent canonical bindings, directory, CAS and source verification
+  are separate experiments (#825–#827), not zero-cost components.
+- The A run measured 1.454 s loading inputs, 111 ms loading/constructing
+  all models and 1.814 s native encoding/checking 9,442 rows. Offline
+  LSQ32/48 took 143.56/366.60 s, PLSQ4/6 16.65/36.90 s, RSLM1 2.47 s.
+  A faster row loop need not win once preparation is paid.
+
+### Reproduction and audit trail
+
+Local workspace: `.artifacts/agent-memory-workspaces/2026-12-14-r4-recomposition-v1`
+(R below). S is the immutable `canonical-r4-screen-source/payload`
+sibling. A is the project artifact root; the archived relative model
+paths and exact SHA-256 values are in
+[the producer](../../tools/agent-memory-bench/r4_screen_layers.py).
+Do not repopulate the source in place. If starting with only the four
+verified raw inputs, embed once into a fresh staging directory with
+`python r4_screen_inputs.py S --model-dir <snapshot>` before freezing.
+The builder enforces the four binary matrix digests. T below denotes
+`tools/agent-memory-bench`. Use the source of #827 at
+`b0b0acfbb3c22d880e9c7d7c5455d41140634642` for PACK and #823 at
+`5786994fa56bfb8a8638e6252f8ad38512d95f85` for LSQ. No submodule
+update or external service. CMake invocation is from the repo root;
+replace symbolic paths and run each collection with N = cran, arg.
+
+```text
+python T/audit_r4_layout_archives.py A --out R/archive-nested.json
+python T/r4_screen_build.py S R/training-1
+python T/r4_screen_layers.py A S R/training-1 R/layers-1
+python T/r4_screen_routes.py S R/training-1 R/routes-1
+cmake -S tools/r4-composition-screen -B B -G Ninja -DCMAKE_BUILD_TYPE=Release -DPACKED_SOURCE=PACK -DLSQ_SOURCE=LSQ
+cmake --build B --target r4_screen
+B/r4_screen S R/layers-1 N R/routes-1/N.routes A/legacy-tmp/thq-full-scan-v1/thq4-quantile-thresholds.f32 A/legacy/rslm1-faithful-closure-v1/thq4-centroids.f32 R/native-N-2
+python T/r4_screen_verify.py S N R/native-N-2 R/report-N.json
+python T/r4_screen_verify_codecs.py S A R/training-1 R/layers-1 N R/native-N-2 R/routes-1/N.routes
+```
+
+Native source `14af23ad`; frozen controls `8a95706d`, `ebe525a3` and
+`9f3efcbc`. MSVC 19.44 x64 Debug/Release and MinGW 15.2 Release.
+Xeon E5-2696 v3, Windows; Python 3.11.9, NumPy 2.4.6, SciPy 1.17.1,
+Torch 2.8 CPU, Transformers 4.57.3, PyArrow 26, Faiss CPU 1.15,
+threadpoolctl 3.6. Single search thread, no isolated cores, concurrent
+lexical work, one timing sample per query per arm. Quantiles describe
+the recorded run, not a stable p99 SLO.
+
+[Study identity](../../tools/agent-memory-bench/r4_screen_identity.json)
+pins the ten model/layout pairs, five extracted books, materialized
+layers, route files and native side outputs. A different BLAS, encoder,
+Faiss build or threaded reduction can produce different bytes; refuse
+the fixture identity and mint a different experiment rather than
+accepting approximate equality. Numerical agreement is a second test.
+
+The full verifier checks every FP32 subset and ordering, exclusions,
+eligibility of winners for their parent stages, work bounds and nested
+THQ cuts. Separately, an explicit block Walsh matrix, direct codebook
+sums and independently grouped interval costs reproduced 71,550 C and
+445,518 A ranked lists (318 per query) and 1,125 C / 7,005 A route ID
+sequences (five policies per query). No RSLM near-tie exception was
+needed. Swapping A/C route files and side files independently
+gave four refusals. A second MinGW run (native-N-3) reproduced the
+non-time results and side bytes of native-N-2. MSVC Release did so for
+C. Digests below hash the normalized B/R/S/F records without timestamps
+or prep records, then the native 64-byte side file (SHA-256):
+
+- C: `825581ce2f3615bac6f29a9cb77431e36ea89f1050583114d18c9fecc3e0bc72`
+- A: `51700e56503b0be50a7f15ef2094b3e88a2580247d667720959b2961f2428ddb`
+
 ## Live replay and matched routing frontier (2026-12-20)
 
 **Question.** Could the original topology, K8 gain and #407/#410 order
@@ -412,6 +812,41 @@ merging the last posting. The soft historical route does not truncate.
 | FF16 A16384 | **1,477** | 1,501 (750) | .65419 / .67850 | 694.0 | 850 | 286 / 300 |
 | FF32 A16384 | 1,437 | **1,516** (757) | .65420 / .67784 | 800.3 | 1,058 | 353 / 370 |
 
+**Why FF16 can beat FF32.** The [prefix replay](../../tools/agent-memory-bench/r4_prefix_pressure.py)
+holds fixed the first-16 coarse means, all three address sets, the physical
+order and the teacher. Increasing the fine maximum from 16 to 32 can only
+raise scores, and only on long lists. The replay verifies this at **every**
+refined address, remerges the streams by a different method and checks
+hard/soft hits and probe counts per query against the saved frontier.
+A changed set, a decreasing maximum and an impossible rise are rejected.
+
+| Depth | Raised addresses / comparisons | 128 | 528 | 1,024 | 5,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8,192 | 244,710 / 3,735,552 | 634 / 518 | 1,471 / 1,439 | 1,484 / 1,504 | 1,495 / 1,509 |
+| 16,384 | 532,882 / 7,471,104 | 613 / 502 | 1,477 / 1,437 | 1,490 / 1,511 | 1,501 / 1,516 |
+
+Columns give hard FP32 hits out of 1,520, FF16 / FF32. At 528 with
+A8192, FF32 wins 21 positions (all in slots >16 of promoted lists) but
+displaces 53 (all in the first 16 slots of unpromoted lists). 27 queries
+get worse and 14 better, worst −4. FF32 reads longer postings (19.78 vs
+17.43 entries per probe), fits fewer probes (28.57 vs 32.09) and visits
+more promoted lists (3.97 vs 0.22). Finishing its last posting recovers
+only five of the 53. A16384: +21/−61, again just five recovered.
+
+Counterfactuals separate the two effects. At **32 probes** A8192 FF32
+now reaches 1,505 vs 1,484, but reads 625.0 vs 546.3 distinct candidates.
+At 16 probes it still trails 1,001 vs 1,125: the order itself matters.
+Limiting each posting to 16 entries at hard 528 ties at 1,472 (1,479 at
+A16384) but excludes all later slots even at large budgets. This is a
+diagnostic, not a recommended cutoff. No relevance improvement follows
+from the teacher counts. With lists no longer than 16 the effect vanishes.
+
+Run `python tools/agent-memory-bench/r4_prefix_pressure.py RUN FRONTIER.npz OUT.json`
+on the retrained DE layout with both order streams. The output retains
+per-change query, row and retaining/losing [distinct rank, probe, slot, raised]
+(null if beyond the replay), input hashes and a cap-8 control. Local
+`pressure.json` SHA-256 `6ea129faa3f5f7b96f3a2f4b1440329c27d3e7ddfb27177a916f9c9c850af9b4`.
+
 **Quality target.** First *tested hard prefix* meeting 1,444 / 1,490 /
 1,505 of 1,520; entries are candidates (serial p50 ms), not tuned optima.
 
@@ -540,11 +975,190 @@ python measure-neuroute-scheduler-k8.py --width W --artifacts A --replay X --tas
 ```
 
 
+## Transfer and fusion controls (2026-12-20)
+
+Follow-up to #829 on the same exposed qrels, **not** a new holdout or
+a Product route. [Matched scorers](codec-evaluation-report.md#matched-final-scorers-2026-12-20)
+and [receipt](r4-matched-pools.receipt.json). Question: if the historical
+head is restored, does increasing address width or the number of probed
+cells restore quality at the *same* cost on another corpus?
+
+**Full layout cross-check.** [The #244–257 archive](2026-09-09-neuroute-r4-wave-evidence.md)
+also contains the [#245 result](2026-08-31-neuroute-r4-physical-layout.md)
+pinned by [#246](../../tools/agent-memory-bench/neuroute-r4-int8-kernel.example.json).
+Its layout digest is the missing manifest's `95886a3b…`. Gather the full
+DE matrix by each regenerated posting permutation, including tail rows.
+All three address-major FP32 and INT8 streams, and the common document-major
+INT8 stream, match the historical hashes (6,160,000,000 bytes). INT8 here
+stores offset codes +127 and an FP32 scale, 388 B. This is stronger than
+representative-prefix agreement but not a full external ID proof:
+415 groups (955 rows) have byte-identical FP32 vectors. Each group shares
+an address per seed, so swapping IDs within one could preserve both hashes.
+The original manifest remains missing.
+
+### Isolate topology from final scoring
+
+[Transfer runner](../../tools/agent-memory-bench/r4_transfer_controls.py):
+recompute corpus medians. Compare the locally learned 8-bit (#829)
+heads with the first 8 outputs of each original DE head and all 16
+outputs of those same heads. Truncation is **not** a trained 8-bit
+baseline. Same three seeds and actual-document ordering, stable seed
+fusion, eligibility exclusions, FP32 inputs with binary64 dots and exact
+reranking. Rebuilt all local layouts, checked every exhaustive Top-10
+and the entire native R4 soft-512 order for 1,401 + 225 queries. No
+THQ in this ablation. Exhaustive intermediates make this a quality and
+logical-work control only. Missing complete pools do not get a score.
+
+| Collection / FF32 | Depth per seed | Mean route dots | Soft 512 teacher hits | Hard 528 | Hard 5,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ArguAna, local 8 | 64 | 5,863 | 13,123 | 13,129 | incomplete |
+| ArguAna, transfer 8 | 64 | 4,763 | 11,152 | 11,138 | incomplete |
+| ArguAna, transfer 16 | 64 | 21,798 | incomplete | incomplete | incomplete |
+| ArguAna, local 8 | all | 22,080 | 12,592 | 12,598 | 14,009 |
+| ArguAna, transfer 8 | all | 19,996 | 11,303 | 11,294 | 13,991 |
+| ArguAna, transfer 16 | all | 47,614 | 14,010 | 14,010 | 14,010 |
+| Cranfield, local 8 | 64 | 1,764 | 2,238 | 2,238 | n/a |
+| Cranfield, transfer 8 | 64 | 1,738 | 2,219 | 2,219 | n/a |
+| Cranfield, transfer 16 | 64 | 4,269 | incomplete | incomplete | n/a |
+
+The 64-cell limit on the 16-bit layout is insufficient even for 512:
+**0/1,401** and **0/225** complete windows. ArguAna has only 8,674
+documents distributed among 7,397 / 7,116 / 7,079 occupied addresses.
+A8192 therefore means all cells, not 8,192 distinct cells; perfect
+retention costs more route dots than an exhaustive document scan,
+before finalization. Even at fixed local width, opening every address
+does not monotonically improve a *small* final pool. Changing the set
+of refined cells changes the ranking of entire postings. On Cranfield
+5,000 is impossible from a 1,400-document collection. These controls
+isolate transfer under #829 arithmetic, not #407 INT8, and a width-head
+transfer also changes the training distribution. Neither one factor
+nor compression alone explains the historical vs modern gap.
+
+### Disjoint query transfer: MIRACL RU dev
+
+[Fixed grid](../../tools/agent-memory-bench/r4_transfer_ru.py) at
+`8d65649a`, one 22,607-document slice, 1,252 queries, 13,100 judgments.
+Separate from fitting: no identical document/query IDs or vector rows
+with the DE training inputs, nor query matches with the 7,988 extra
+training queries. This slice had prior use in the project. It is
+**not** a new project-blind set or evidence for full MIRACL. No
+retraining, choice of winner or sweep based on these judgments.
+
+Compare 256/2,048-cell spherical IVF (12 iterations, seed 20261220,
+corpus only) with the same #203 transfers. Same FP32 document dot for
+every final; exact ordered tens agree on 1,252/1,252 with reversed-column
+FP32 and FP64 scans. Sorted external ID resolves equal scores. K8 bank
+uses up to 8 prototypes per cell. Nested picks by normalized mean, then
+recomputes the maximum including that mean. FF uses the unnormalized
+prefix mean, then actual FP32 representatives (not #407 INT8). Merge
+three ranked streams as before, include the last posting before taking
+the hard prefix. All 40 windows tested; only 32 have full coverage.
+No exhaustive fallback or quality conditional on completion.
+
+Hits out of 12,520. Large = nDCG down ≥0.10 from exhaustive. Dots =
+mean route work **before** final FP32. Pages are logical 4 KiB pages
+for those final rows, not disk reads. CPU mean and wall p50/p95 in ms.
+
+| Route · bits / depth | Pool | Hits | nDCG / MRR | Large | Dots | Pages | CPU | Wall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact | 22,607 | 12,520 | .80145 / .81302 | 0 | 0 | 8,478 | 3.18 | 3.25 / 3.77 |
+| IVF256 | 528 | 9,643 | .68642 / .73741 | 310 | 256 | 564 | 0.61 | 0.64 / 0.73 |
+| IVF2048 | 528 | 11,653 | .78466 / .80350 | 62 | 2,048 | 572 | 1.02 | 1.14 / 1.31 |
+| IVF2048 | 5,000 | 12,449 | .79829 / .81014 | 7 | 2,048 | 4,270 | 6.86 | 6.95 / 7.85 |
+| FF32 · 8 / 64 | 528 | 6,616 | .59236 / .70886 | 646 | 6,904 | 626 | 6.35 | 6.26 / 7.23 |
+| FF32 · 8 / 64 | 5,000 | 10,734 | .74252 / .78255 | 225 | 6,904 | 4,599 | 12.02 | 11.74 / 13.57 |
+| Bank8 · 16 / 8192 | 528 | 12,190 | .80036 / .81299 | 8 | 67,757 | 611 | 16.57 | 16.11 / 20.04 |
+| Bank8 · 16 / 8192 | 5,000 | 12,515 | .80145 / .81302 | 0 | 67,757 | 4,564 | 31.79 | 30.72 / 41.21 |
+| Nested8 · 16 / 8192 | 528 | 12,190 | .80036 / .81299 | 8 | 91,473 | 611 | 57.15 | 56.58 / 62.46 |
+| Nested16 · 16 / 8192 | 528 | 12,190 | .80036 / .81299 | 8 | 91,537 | 611 | 56.06 | 56.21 / 59.95 |
+| FF16 · 16 / 8192 | 528 | 12,520 | .80145 / .81302 | 0 | 82,778 | 607 | 48.76 | 48.62 / 52.15 |
+| FF32 · 16 / 8192 | 528 | 12,520 | .80145 / .81302 | 0 | 82,778 | 607 | 51.47 | 50.37 / 59.96 |
+
+16-bit lists never exceed 16 rows. Thus FF16 and FF32 do the same work
+and return **all** exact tens at 528. They still require more dots than
+a full scan, plus gathering and fusion. At 5k Bank8 differs from exact
+on three ordered results with no change in either quality measure.
+For the 16-bit layout, storing three FP32 prefix banks and coarse
+matrices costs 171.5 MiB for FF16/32, vs 99.3 MiB for just Bank8,
+3 MiB for IVF2048, and a common 33.1 MiB final corpus. Matrix terms
+only; exclude IDs, offsets, working space and other arms.
+
+**Why A64 fails at 16 bits.** Post hoc, vary only L2 normalization
+and the mean's 16-row cap. Before refinement, of 192 chosen cells,
+173.6 are singletons without normalization vs 23.4 with. Merging all
+their documents yields mean 121.5 vs 547.2 unique, maximum 181 vs 801.
+This explains 0 vs 748 complete 528-prefixes (neither completes 5k).
+Removing the cap changes no counts. Normalizing the FF mean would
+change the algorithm, not repair an implementation discrepancy.
+
+One in-memory pass per arm, one thread, same Windows host under load.
+Wall covers scoring, sorting, gathers and Python fusion, not model
+construction, I/O, metric calculation or page accounting. Charge the
+common routing measurement to each budget. CPU is averaged because
+the Windows process counter advances in 15.625 ms steps. No native
+timing, fresh benchmark selection or cross-machine inference. Reproduce
+from the bench directory with the [pinned sources](r4-matched-pools.receipt.json),
+using the original RU E5 export plus V, N and W as above:
+
+```text
+python r4_transfer_ru.py --ru RU --de V/e5 --extra N/queries --width W --out RUOUT
+```
+
+### What fixed access estimated
+
+The audit18 fixed-access supplement is a **different selection algorithm**.
+Take up to 32 entries in depth/rank/stream order from 64 lists per
+partition. At 3,584 visits, pay for 2,048 eligible unique IDs chosen by
+equal-interval centers (`spread`) or frequency then ID (`votes`).
+Use paid scores to prioritize lists, visit 448 more entries, fill to
+512 with paid IDs, THQ to 128. On ArguAna FP32 final hits for R4 / IVF
+were 11,490 / 13,145 with spread and 12,613 / 13,463 with votes.
+For R4 the losses before the 128 cutoff change from 292 + 2,224 to
+292 + 1,097; the ordering heuristic materially affects the comparison.
+Neither #410 nor frozen #829 uses those sampling rules. Making the
+surrogate pay the same visit and refinement budget also removes its
+option to use only inexpensive centroids. Equal logical work here
+does not imply equal latency, device reads or optimal allocation.
+The supplement's PQ and LSQ32 columns use decoded screen references,
+not timed packed scorers. PQ denotes the TQ1+PQ8 composite, while
+LSQ32 uses a different book from #823. See the table swap control in
+the [codec report](codec-evaluation-report.md#equivalence-and-non-equivalence).
+
+### Rank-only fusion
+
+[Offline control](../../tools/agent-memory-bench/r4_matched_fusion.py),
+not a public combinator. Use the preserved prepared DAAT log, classic
+variant 0 (19 header fields, corpus N and DF, per-query exclusions).
+Use the same eligible windows of at most 100 per child: lexical, R4
+and IVF with TQ1+PQ8 on THQ128. Pair = lexical and R4, flat = all three,
+nested = merge the dense pair, truncate, then merge with lexical.
+At each node either keep best rank or sum exact rational 1/(60+rank);
+rank starts at one, break ties by document ordinal. Root returns 10.
+
+| Rule | Cranfield nDCG / MRR | ArguAna nDCG / MRR |
+| --- | ---: | ---: |
+| BM25 | 0.40474 / 0.62021 | 0.45847 / 0.37170 |
+| Pair BestRank | 0.42889 / 0.62731 | 0.46833 / 0.38307 |
+| Pair RRF | 0.44385 / 0.66492 | 0.44986 / 0.36881 |
+| Flat RRF | 0.43889 / 0.66100 | 0.42368 / 0.34333 |
+| RRF → 10 → RRF | 0.43688 / 0.66388 | 0.43455 / 0.34937 |
+| RRF → 100 → RRF | 0.44630 / 0.66610 | 0.44570 / 0.36205 |
+| BestRank → 100 → RRF | 0.44558 / 0.66304 | 0.45781 / 0.37307 |
+
+R4 shares 85.54 / 44.25 IDs with IVF but 43.70 / 28.08 with lexical
+on average (Cranfield / ArguAna). Shared evidence is not independent
+support. Copying R4 into the pair changes 225 / 1,393 ordered Top-10s
+under RRF, none under BestRank. A duplicate effectively reweights RRF;
+it is not another retrieval improvement. BestRank still trails two-way
+RRF on Cranfield. Use an explicit policy and child budget per node,
+and test families as well as duplicate inputs on unseen queries.
+
 ## Next-wave gate
 
-Only after this ledger and the clean #410 replacement are merged should the
-project start the native/full-corpus wave: 1M direct-ID tables, the four native
-INT8/THQ arms, shared document-major K16, full-corpus THQ Flow, asymmetric R4
-budgets, persistent posting layouts, held-out confirmation, and optional
-independently decodable compression controls.  The protocol is recorded in
-`2026-09-15-next-native-research-plan.md`.
+The [September plan](2026-09-15-next-native-research-plan.md) predates
+the native measurements. See the [subsequent serving studies](codec-evaluation-report.md#native-compressed-retrieval)
+and the live replays above before scheduling another run. Identity,
+posting order and packed scores are now checked on specific inputs.
+These results do not qualify persistent layouts, a new blind split or
+a default route. A future profile decision needs a declared workload,
+independent relevance labels and end-to-end costs on its actual storage.
