@@ -339,3 +339,33 @@ Ordinary #850 output also passed the unchanged v2 validator on
 MSVC. This is diagnostic only: a different return policy, identity
 length, allocator or production distribution can change the crossover.
 No production traffic mix or retained-memory bound has been established.
+
+### Minimum admission profile (20 December)
+
+For a bounded output, first reject K above the requested limit or above N.
+Use the existing linear full-identity membership check against the trusted
+post-filter input and reject duplicates among accepted rows. Validate the
+entire answer before exposing it; rehydrate from trusted rows, never copy
+untrusted metadata. The extra lookup index is unnecessary for this profile:
+membership needs at most N×K comparisons and a direct duplicate check at
+most K×(K−1)/2. This recommendation assumes bounded identity size and K,
+not an adversarial unbounded return window.
+
+All 22 cases per compiler, grouped from the validated JSON above. A win
+counts one case whose full-call median is lower than linear, not individual
+repeats. Include both metadata widths and all N values, with K=N=10 in
+the first group only. No averages across unequal workloads.
+
+| Output | Cases | Hash wins MSVC / GNU | Sorted wins MSVC / GNU |
+| --- | ---: | ---: | ---: |
+| K=1 or 10 | 16 | 3 / 1 | 0 / 3 |
+| K=N=100 | 2 | 2 / 1 | 1 / 0 |
+| K=N=500 or 2,000 | 4 | 4 / 4 | 4 / 4 |
+
+For K≤10 neither index wins 10 of 12 paired iterations in **any** case.
+For K=N≥500 both beat linear on the medians; the hash speedup ranges
+from 1.05× to 3.89× on MSVC and 1.14× to 2.82× on GNU. If bulk return
+is a real requirement, evaluate a separate explicitly budgeted indexed
+profile (including memory, collisions and exact identity comparison).
+The intervening K values were not tested. No N-only crossover, implicit
+dispatch rule, new public option or default follows from this sample.
