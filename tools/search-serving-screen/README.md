@@ -383,3 +383,49 @@ external qrels. Those checks require the separate full input set.
 With all inputs present rerun the individual auditors above; a fresh
 timing capture will have a different digest. Measurements assume
 trusted offline inputs, not hostile manifests or arbitrary request JSON.
+
+### Optional strict reader and packing follow-up (20 December 2026)
+
+This local extension of #852 is not the build behind the original timing
+manifest. Use the same external input preparation, ADC checkout and
+Windows x64 commands above. Give the build a new directory, point
+`MANAGED_HEADERS` at the **include** directory of mdbx-containers
+`4919b97537c98a1a6f882ac1b145cd05219a86d5` (tree `f0bb32a2`),
+and use SYSTEM libmdbx 0.14.4. No submodule change. Add
+`-DBORROWED=ON -DSTRICT_TABLES=ON` to select the activation-bound
+reader. Check the CTest log for the mixed binding, shared slot and
+physical read limit controls. Both new build options are off by default.
+
+- One host context, fresh read activation per call. The fixture identity
+  consumes the same read budget as column access. The dense interval is
+  known: verify every block through the exact final key before stopping.
+  This is **not** a census for unknown or sparse membership.
+- Optional `-DCENTERED_FINE=ON`: recenter compatible codes once while
+  preparing resident FF tiles. Reject 255, including on an unpaired row.
+  Compare `route_load_us` separately. No persistent representation change.
+- Request `"block_adc":true` for direct scoring of selected THQ lanes
+  inside a managed block view. Also set `"sweep_adc":true` to read every
+  block in order; count **all** exposed keys and values. With that pair,
+  optional `"stage_rows":512` or `2048` tests bounded copying into
+  a larger batch. No candidate dropped or added; no borrowed view can
+  survive the callback. These are mapped routed-shortlist controls only.
+  `"ordered_refine":true` separately tests FF finalist visits in address
+  order; the experiment did not justify enabling it.
+- New disposable three-column database only: use a fresh import for
+  each `page` and FP `block`. For `block=21`, `"packed_compact":true`
+  changes the INT8 / THQ groups from 32 / 128 to 21 / 84. The fingerprint
+  changes; use the same flag on every request to that database. No LSQ
+  in this arm. The import batch is the largest multiple of all group
+  sizes at most 16384, except for the final partial group.
+- For independent process observations use `compact`, `only=["int8x128"]`,
+  count 1, warm 0 and nine passes. Separate `connection_us`, first call
+  and repeats. For diagnostics only, `bind_only=true` (strict build)
+  binds the needed tables without pre-touch. Compare with `prime=500000`
+  and `prime=999999` on 1M with 32-row INT8 blocks. Include the separate
+  preparation cost. The strict `idle-reader <database-directory>` test
+  helper holds a connection without a transaction until a line containing
+  `close` on stdin; this is not a service.
+
+See the [follow-up](../../guides/experiments/2026-12-20-search-serving.md#activation-bound-serving-and-density)
+for controls and limitations. The companion package adds `review.py --replay`
+and `review_boundaries.py`; keep it separate from the previous package.

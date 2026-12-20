@@ -8,6 +8,10 @@
 #include <agent_memory/index/PackedLsq32ScorerInternal.hpp>
 #include <agent_memory/index/Thq4IntervalAdcInternal.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
+#if AGENT_MEMORY_SCREEN_STRICT
+#include <agent_memory/infrastructure/mdbx/MdbxStorageContext.hpp>
+#include <mdbx_containers/TransactionTable.hpp>
+#endif
 
 #include <memory>
 #include <optional>
@@ -35,10 +39,43 @@ struct Meter {
 #endif
 };
 
+#if AGENT_MEMORY_SCREEN_STRICT
+inline mdbxc::MappedBytes bytes(std::string_view s) {
+    return {reinterpret_cast<const unsigned char*>(s.data()),s.size()};
+}
+void check_chain(const fs::path& dir);
+#endif
+
+// Bound handles never survive the query. A long-lived context owns
+// the connection, not a transaction, cursor or borrowed byte span.
+struct Pin {
+    const Tx& tx;
+#if AGENT_MEMORY_SCREEN_STRICT
+    const std::shared_ptr<mdbxc::Connection>& connection;
+    mutable std::array<std::optional<mdbxc::TransactionTable>,6> slots{};
+    const mdbxc::TransactionTable& table(std::size_t id) const {
+        static const char* names[] = {"col0", "col1", "col2", "col3", "words", "fixture"};
+        auto& handle = slots.at(id);
+        if (!handle) {
+            auto result = handle.emplace().open(connection, names[id], mdbxc::TableOpenMode::Existing,
+                                                tx, mdbxc::TableKeyOrder::Bytewise);
+            if (result != mdbxc::TableOpenStatus::Opened) {
+                handle.reset();
+                throw std::runtime_error("strict input table unavailable");
+            }
+        }
+        return *handle;
+    }
+#endif
+};
+
 struct Store {
     Id n;
     std::array<Id, 4> block;
     std::shared_ptr<mdbxc::Connection> conn;
+#if AGENT_MEMORY_SCREEN_STRICT
+    std::shared_ptr<agent_memory::MdbxStorageContext> host;
+#endif
     std::array<std::unique_ptr<Table>, 4> cols;
     std::unique_ptr<agent_memory::detail::PackedLsq32Model> model;
     std::unique_ptr<Table> words, meta;
@@ -66,7 +103,15 @@ struct Store {
         config.readahead = readahead;
         config.size_upper = std::int64_t{5}<<30;
         config.max_dbs = 8;
+#if AGENT_MEMORY_SCREEN_STRICT
+        require(!owning, "strict reads cannot use owning mode");
+        config.track_table_bindings = true;
+        host = agent_memory::MdbxStorageContext::attach(mdbxc::Connection::create(config));
+        conn = host->connection();
+        if (config.read_only) return;
+#else
         conn = mdbxc::Connection::create(config);
+#endif
         for (auto col : {Fp, I8, Thq})
             cols[col] = std::make_unique<Table>(conn, "col"+std::to_string(col));
         if (model) cols[Lsq] = std::make_unique<Table>(conn, "col3");
@@ -78,16 +123,38 @@ struct Store {
     void pinned(Meter& meter, F&& call) const {
         if (!conn) { call(nullptr); return; }
         auto tx = conn->transaction(TxMode::READ_ONLY);
+#if AGENT_MEMORY_SCREEN_STRICT
+        const Pin pin{tx,conn};
+        require(point(5, "input", meter, pin, [&](const std::uint8_t* v, std::size_t nbytes) {
+            require(nbytes == expected.size() && !std::memcmp(v,expected.data(),nbytes), "stale fixture");
+        }), "missing fixture");
+#else
+        const Pin pin{tx};
         auto profile = meta->find("input", tx);
         require(profile && *profile == expected, "stale fixture");
         meter.bytes += profile->size()+5;
         meter.copied += profile->size();
         ++meter.records;
-        call(&tx);
+#endif
+        call(&pin);
     }
 
     template<class F>
-    bool point(const Table& table, const std::string& id, Meter& m, const Tx& tx, F&& consume) const {
+    bool point(std::size_t slot, const std::string& id, Meter& m, const Pin& pin, F&& consume) const {
+#if AGENT_MEMORY_SCREEN_STRICT
+        const auto status = pin.table(slot).with_value_view(bytes(id), m.budget,
+            [&](mdbxc::MappedBytes value) {
+                ++m.records;
+                m.bytes += value.size+id.size();
+                consume(value.data, value.size);
+                return true;
+            }, pin.tx);
+        require(status == mdbxc::ReadStatus::Complete || status == mdbxc::ReadStatus::NotFound,
+                "strict point failed");
+        return status == mdbxc::ReadStatus::Complete;
+#else
+        const auto& tx = pin.tx;
+        const auto& table = slot == 4 ? *words : *cols.at(slot);
 #if AGENT_MEMORY_SCREEN_BORROWED
         if (!owning) {
             auto status = table.with_value_view(id, m.budget, [&](mdbxc::MappedBytes value) {
@@ -107,6 +174,7 @@ struct Store {
         m.copied += value->size();
         consume(reinterpret_cast<const std::uint8_t*>(value->data()), value->size());
         return true;
+#endif
     }
 
     std::size_t extent(Column col, Id i) const {
@@ -114,7 +182,7 @@ struct Store {
     }
 
     template<class F>
-    void one(Column col, Id row, const Tx* tx, Meter& m, F&& consume) const {
+    void one(Column col, Id row, const Pin* tx, Meter& m, F&& consume) const {
         require(row < n, "foreign row");
         if (!tx) {
             m.bytes += stride[col];
@@ -123,7 +191,7 @@ struct Store {
             return;
         }
         const auto first = row-row%block[col];
-        require(point(*cols[col], key(row/block[col]), m, *tx,
+        require(point(col, key(row/block[col]), m, *tx,
             [&](const std::uint8_t* v, std::size_t size) {
                 require(size == extent(col, first), "malformed point");
                 consume(v+(row-first)*stride[col]);
@@ -131,7 +199,7 @@ struct Store {
     }
 
     template<class F>
-    void scan(Column col, const Tx* tx, Meter& m, F&& consume, Id stop = 0) const {
+    void scan(Column col, const Pin* tx, Meter& m, F&& consume, Id stop = 0) const {
         const auto pack = block[col];
         const auto end = stop ? std::min(n, (stop+pack-1)/pack*pack) : n;
         if (!tx) {
@@ -152,6 +220,14 @@ struct Store {
             i += std::min(n-i, pack);
             return true;
         };
+#if AGENT_MEMORY_SCREEN_STRICT
+        const auto status = tx->table(col).for_each_from_view(bytes(key(0)),m.budget,
+            [&](mdbxc::MappedBytes k, mdbxc::MappedBytes v) {
+                visit(k.data,k.size,v.data,v.size);
+                return i < end;
+            },tx->tx);
+        require(status == mdbxc::ReadStatus::Stopped, "incomplete strict extent");
+#else
         auto& table = *cols[col];
         const auto first = key(0), last = key((end-1)/pack);
 #if AGENT_MEMORY_SCREEN_BORROWED
@@ -159,7 +235,7 @@ struct Store {
             const auto result = table.for_each_range_view(first, last, m.budget,
                 [&](mdbxc::MappedBytes k, mdbxc::MappedBytes v) {
                     return visit(k.data, k.size, v.data, v.size);
-                }, *tx);
+                }, tx->tx);
             require(result == mdbxc::ReadStatus::Complete, "managed scan failed");
         } else
 #endif
@@ -167,15 +243,16 @@ struct Store {
             require(table.for_each_range(first, last, [&](const std::string& k, const std::string& v) {
                 m.copied += k.size()+v.size();
                 return visit(k.data(), k.size(), v.data(), v.size());
-            }, *tx), "owning scan failed");
+            }, tx->tx), "owning scan failed");
         }
+#endif
         require(i == end, "short scan");
     }
 
     // Strictly ordered unique row IDs let a route read a block at most once.
     // The consumer must not issue another read inside the callback.
     template<class F>
-    void gather(Column col, const std::vector<Id>& rows, const Tx* tx, Meter& m, F&& use) const {
+    void gather(Column col, const std::vector<Id>& rows, const Pin* tx, Meter& m, F&& use) const {
         std::size_t j = 0;
         while (j < rows.size()) {
             const auto first = rows[j];
@@ -186,7 +263,7 @@ struct Store {
                 continue;
             }
             const auto start = first-first%block[col];
-            require(point(*cols[col],key(first/block[col]),m,*tx,
+            require(point(col,key(first/block[col]),m,*tx,
                 [&](const std::uint8_t* v, std::size_t bytes) {
                     require(bytes == extent(col, start), "invalid gather block");
                     while (j < rows.size() && rows[j] < start+block[col]) {
@@ -199,9 +276,9 @@ struct Store {
     }
 
     template<class F>
-    void word(const std::string& term, const Tx* tx, Meter& m, F&& consume) const {
+    void word(const std::string& term, const Pin* tx, Meter& m, F&& consume) const {
         if (tx) {
-            point(*words, term, m, *tx, consume);
+            point(4, term, m, *tx, consume);
             return;
         }
         auto it = lex.find(term);

@@ -94,6 +94,8 @@ struct Engine {
     // before scoring but cannot seek past the non-matching rows.
     Id eligible = data.n;
     bool walk_all = false;
+    bool block_adc = false, sweep_adc = false;
+    std::size_t stage_rows = 0;
     Router& router;
     const Adc& adc;
     Adc::Digest transform, profile;
@@ -113,7 +115,7 @@ struct Engine {
         scatter.resize(128*thq_bytes);
     }
 
-    void lexical(const Query& q, const Tx* tx, Meter& m, Best& best) {
+    void lexical(const Query& q, const Pin* tx, Meter& m, Best& best) {
         std::unordered_map<Id, double> scores;
         for (const auto& term : q.terms) {
             data.word(term, tx, m, [&](const std::uint8_t* v, std::size_t bytes) {
@@ -134,7 +136,7 @@ struct Engine {
         for (auto item : scores) if (item.second > 0) best.offer(item.second, item.first);
     }
 
-    void apply(const Arm& arm, const Query& q, const Tx* tx, Result& r) {
+    void apply(const Arm& arm, const Query& q, const Pin* tx, Result& r) {
         auto& m = r.meter;
         const auto& vector = q.values;
         const auto& dot = arm.reference && arm.stage == Stage::Exact ? scalar : router.dot;
@@ -197,18 +199,28 @@ struct Engine {
         }
 
         auto t = Clock::now();
-        auto adc_block = [&](const std::uint8_t* v, std::size_t count, std::size_t offset) {
-            require(count <= 128 && bool(lut), "ADC tile shape");
-            views.clear();
-            for (std::size_t j = 0; j < count; ++j)
-                views.push_back({v+j*thq_bytes, thq_bytes});
-            auto values = Adc::score_routed_byte_lut(*lut, profile, views, count*thq_bytes);
+        auto score_views = [&](std::size_t offset) {
+            const auto count = views.size();
+            auto values = [&] {
+                try {
+                    return Adc::score_routed_byte_lut(*lut, profile, views, count*thq_bytes);
+                } catch (...) {
+                    views.clear();
+                    throw;
+                }
+            }();
             views.clear();
             require(values && values->size() == count, "short ADC tile");
             for (std::size_t j = 0; j < count; ++j) {
                 const auto row = routed ? ids[offset+j] : static_cast<Id>(offset+j);
                 compact.offer(-(*values)[j], row);
             }
+        };
+        auto adc_block = [&](const std::uint8_t* v, std::size_t count, std::size_t offset) {
+            require(count <= scatter.size()/thq_bytes && bool(lut), "ADC tile shape");
+            for (std::size_t j = 0; j < count; ++j)
+                views.push_back({v+j*thq_bytes, thq_bytes});
+            score_views(offset);
         };
         const auto inverse_q = (arm.stage == Stage::Quant || arm.quant_final)
             ? 1/std::sqrt(dot.dot_product_values(vector.data(), vector.data(), dim)) : 0.0f;
@@ -257,6 +269,44 @@ struct Engine {
                     for (Id j = 0; j < count; ++j) target.offer(score(v+fp_bytes*j), first+j);
                 },walk_all ? 0 : eligible);
             }
+        } else if (routed && arm.shortlist && block_adc) {
+            gather_order(router.selected, ids, bits, data.n);
+            const auto group_rows = data.block[Thq];
+            require(tx && bool(lut) && group_rows && group_rows <= 128, "unexpected ADC layout");
+            std::size_t next = 0;
+            auto visit = [&](Id first, const std::uint8_t* v, Id count) {
+                const auto begin = next;
+                while (next < ids.size() && ids[next] < first+count) ++next;
+                if (begin == next) return;
+                require(ids[begin] >= first && next-begin <= count, "invalid gather offsets");
+                if (stage_rows) {
+                    for (auto i = begin; i < next; ++i) {
+                        const auto lane = i%stage_rows;
+                        std::memcpy(scatter.data()+lane*thq_bytes,v+(ids[i]-first)*thq_bytes,thq_bytes);
+                        m.decoded += thq_bytes;
+                        if (lane+1 == stage_rows || i+1 == ids.size())
+                            adc_block(scatter.data(),lane+1,i-lane);
+                    }
+                    return;
+                }
+                for (auto i = begin; i < next; ++i)
+                    views.push_back({v+(ids[i]-first)*thq_bytes,thq_bytes});
+                score_views(begin);
+            };
+            if (sweep_adc) {
+                data.scan(Thq, tx, m, visit);
+            } else {
+                while (next < ids.size()) {
+                    const Id group = ids[next]/group_rows;
+                    const Id first = group*group_rows;
+                    require(first < data.n && data.point(Thq,key(group),m,*tx,
+                        [&](const std::uint8_t* v, std::size_t bytes) {
+                            require(bytes == data.extent(Thq,first), "invalid ADC block");
+                            visit(first,v,std::min(group_rows,data.n-first));
+                        }), "missing ADC block");
+                }
+            }
+            require(next == ids.size(), "incomplete ADC gather");
         } else if (routed && arm.shortlist) {
             gather_order(router.selected, ids, bits, data.n);
             data.gather(Thq, ids, tx, m, [&](std::size_t offset, const std::uint8_t* v) {
@@ -309,7 +359,7 @@ struct Engine {
     Result run(const Arm& arm, const Query& q) {
         const auto start = Clock::now();
         Result result;
-        data.pinned(result.meter, [&](const Tx* tx) { apply(arm, q, tx, result); });
+        data.pinned(result.meter, [&](const Pin* tx) { apply(arm, q, tx, result); });
         result.total_us = elapsed(start);
         return result;
     }

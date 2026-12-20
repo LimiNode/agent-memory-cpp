@@ -122,6 +122,13 @@ static void check_writes(const fs::path& dir);
 
 void controls(const fs::path& path) {
     check_fine_boundary();
+#if AGENT_MEMORY_SCREEN_CENTERED
+    {
+        std::array<std::uint8_t,i8_bytes> invalid{};
+        invalid[dim-1] = 255;
+        rejects([&] { interleave(invalid.data(),1); });
+    }
+#endif
     {
         std::vector<Id> sorted;
         std::vector<std::uint64_t> bits;
@@ -162,13 +169,16 @@ void controls(const fs::path& path) {
     auto dir = path/("controls-"+std::to_string(GetCurrentProcessId())+"-"+
                     std::to_string(Clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir), "control path");
+#if AGENT_MEMORY_SCREEN_STRICT
+    check_chain(dir);
+#endif
     check_writes(dir);
     Store reader(3, 1, !AGENT_MEMORY_SCREEN_BORROWED);
     reader.open(dir, 4096, TxMode::READ_ONLY);
     require(reader.conn->is_read_only(), "writable reader");
     reader.expected = "changed";
     Meter reads;
-    reader.pinned(reads, [&](const Tx* tx) {
+    reader.pinned(reads, [&](const Pin* tx) {
         reader.one(Fp, 0, tx, reads, [](const std::uint8_t* v) { require(*v == 'x', "lost row"); });
     });
     rejects([&] { Table missing(reader.conn, "absent"); });
@@ -187,7 +197,7 @@ static void check_writes(const fs::path& dir) {
     }
     Meter m;
     auto scan = [&] {
-        store.pinned(m, [&](const Tx* tx) {
+        store.pinned(m, [&](const Pin* tx) {
             store.scan(Fp, tx, m, [](Id, const std::uint8_t*, Id) {});
         });
     };
@@ -198,7 +208,7 @@ static void check_writes(const fs::path& dir) {
         tx.commit();
     }
     scan();
-    store.pinned(m, [&](const Tx* reader) {
+    store.pinned(m, [&](const Pin* reader) {
         std::thread writer([&] {
             auto tx = store.conn->transaction(TxMode::WRITABLE);
             store.meta->insert_or_assign("input", "changed", tx);
@@ -207,7 +217,7 @@ static void check_writes(const fs::path& dir) {
         });
         writer.join();
         store.one(Fp, 1, reader, m, [](const std::uint8_t* v) { require(*v == 'x', "torn row"); });
-        require(store.meta->find("input", *reader) == store.expected, "torn input");
+        require(store.meta->find("input", reader->tx) == store.expected, "torn input");
     });
     rejects(scan);
     store.expected = "changed";
@@ -215,8 +225,9 @@ static void check_writes(const fs::path& dir) {
 #if AGENT_MEMORY_SCREEN_BORROWED
     {
         Meter limited;
-        limited.budget = mdbxc::ReadBudget({32, fp_bytes, 1, fp_bytes+4, 10});
-        store.pinned(limited, [&](const Tx* tx) {
+        const auto extra = AGENT_MEMORY_SCREEN_STRICT ? store.expected.size()+5 : 0;
+        limited.budget = mdbxc::ReadBudget({32, fp_bytes, 1u+AGENT_MEMORY_SCREEN_STRICT, fp_bytes+4+extra, 10});
+        store.pinned(limited, [&](const Pin* tx) {
             store.one(Fp, 0, tx, limited, [](const std::uint8_t*) {});
             rejects([&] { store.one(Fp, 2, tx, limited, [](const std::uint8_t*) {}); });
         });
@@ -407,8 +418,15 @@ Json bench(const Json& request) {
     Adc adc(load<Adc::Thresholds>(manifest.at("thresholds").get<std::string>(), dim));
     const auto transform = agent_memory::sha256("multilingual-e5-small:614241f6/unit-normalized/384");
     const auto profile = adc.profile_id(transform);
-    auto fingerprint = agent_memory::sha256(manifest.dump()+std::to_string(page)+"/"+std::to_string(pack));
     Store store(n, pack, owning);
+    auto layout = std::to_string(page)+"/"+std::to_string(pack);
+    if (request.value("packed_compact",false)) {
+        require(pack == 21 && !request.contains("lsq"), "unsupported compact packing");
+        store.block[I8] = 21;
+        store.block[Thq] = 84;
+        layout += "/21/84";
+    }
+    auto fingerprint = agent_memory::sha256(manifest.dump()+layout);
     store.expected.assign(reinterpret_cast<const char*>(fingerprint.data()), fingerprint.size());
     store.expected.append(reinterpret_cast<const char*>(profile.data()), profile.size());
     if (request.contains("lsq")) {
@@ -416,7 +434,11 @@ Json bench(const Json& request) {
         store.read_lsq(request["lsq"].get<std::string>(), ram || action == "build");
     }
     const bool writable = action == "build" || request.value("writer",false);
+    const auto at_connection = Clock::now();
     store.open(dir,page,writable ? TxMode::WRITABLE : TxMode::READ_ONLY,request.value("readahead",true));
+    report["connection_us"] = elapsed(at_connection);
+    report["strict_tables"] = bool(AGENT_MEMORY_SCREEN_STRICT);
+    report["centered_fine"] = bool(AGENT_MEMORY_SCREEN_CENTERED);
     report["open_us"] = elapsed(start);
     if (store.conn) report["connection_read_only"] = store.conn->is_read_only();
     const auto opened = disk.sample();
@@ -448,6 +470,7 @@ Json bench(const Json& request) {
     }
     const auto before_routes = Clock::now();
     Router route;
+    route.ordered_refine = request.value("ordered_refine",false);
     if (std::any_of(grid.begin(),grid.end(),[](const auto& a){return a.stage == Stage::Ann;})) {
         auto need = [&](Algorithm a) {
             return std::any_of(grid.begin(),grid.end(),[&](const auto& arm){
@@ -488,6 +511,28 @@ Json bench(const Json& request) {
     const auto total = manifest.contains("lexical") ?
         manifest["lexical"]["total"].get<std::uint64_t>() : 0;
     Engine engine(store,route,adc,transform,total);
+    engine.block_adc = request.value("block_adc",false);
+    engine.sweep_adc = request.value("sweep_adc",false);
+    if (request.contains("stage_rows"))
+        require(request.at("stage_rows").is_number_unsigned() &&
+                request.at("stage_rows").get<std::uint64_t>() <= 2048, "invalid staged ADC count");
+    engine.stage_rows = request.value("stage_rows",0u);
+    if (engine.stage_rows) {
+        require(engine.sweep_adc && (engine.stage_rows == 512 || engine.stage_rows == 2048),
+                "unsupported staged ADC shape");
+        engine.scatter.resize(engine.stage_rows*thq_bytes);
+        engine.views.reserve(engine.stage_rows);
+    }
+    require(!engine.sweep_adc || engine.block_adc, "ADC sweep needs block view");
+    if (engine.block_adc)
+        require(!ram && !owning && std::all_of(grid.begin(),grid.end(),[](const auto& a) {
+            return a.stage == Stage::Ann && a.shortlist && !a.reference;
+        }), "ADC gather requires a routed shortlist");
+    if (route.ordered_refine)
+        require(std::all_of(grid.begin(),grid.end(),[](const auto& a) {
+            return a.stage == Stage::Ann && !a.reference &&
+                   (a.algorithm == Algorithm::Ff16 || a.algorithm == Algorithm::Ff32);
+        }) && !route.heads[0].fine.empty(), "ordering requires resident fine blocks");
     if (suite == "scope" || suite == "filter") {
         const auto& eligible = request.at("eligible");
         require(eligible.is_number_unsigned() && eligible.get<std::uint64_t>() < n,
@@ -505,8 +550,29 @@ Json bench(const Json& request) {
     require(reps > 0 && reps <= 100 && count && count <= q && warm <= q, "query schedule");
     const auto at_prime = disk.sample();
     report["disk_index_bytes"] = at_prime[0]-opened[0];
+#if AGENT_MEMORY_SCREEN_STRICT
+    // Independent controls, not warm-up work silently excluded from an SLA.
+    if (request.value("bind_only",false)) {
+        require(!ram && !writable && grid.size() == 1 && grid[0].name == "int8x128" &&
+                !warm && !request.contains("prime"), "unsupported bind-only control");
+        const Counters before;
+        const auto start_bind = Clock::now();
+        Meter meter;
+        store.pinned(meter,[&](const Pin* pin) {
+            if (!pin) throw std::runtime_error("binding control requires MDBX");
+            pin->table(I8);
+            pin->table(Fp);
+        });
+        const auto bind_us = elapsed(start_bind);
+        report["binding"] = Counters().delta(before);
+        report["binding"]["us"] = bind_us;
+        report["binding"]["records"] = meter.records;
+    }
+#endif
     const auto prime = request.value("prime",Id{});
     if (prime) {
+        const Counters before_touch;
+        const auto begin_touch = Clock::now();
         require(prime < n && grid.size() == 1 && !ram, "invalid pre-touch");
         const auto stage = grid.front().stage;
         const auto preselect = stage == Stage::Ann && grid.front().shortlist;
@@ -514,13 +580,16 @@ Json bench(const Json& request) {
                             stage == Stage::Quant ? I8 : stage == Stage::Additive ? Lsq : Fp;
         Meter meter;
         std::uint64_t total_touched = 0;
-        store.pinned(meter,[&](const Tx* tx) {
+        store.pinned(meter,[&](const Pin* tx) {
             store.scan(column,tx,meter,[&](Id, const std::uint8_t* v, Id rows) {
                 for (std::size_t j = 0; j < rows*stride[column]; j += 512)
                     total_touched += v[j];
             }, prime);
         });
-        report["pre_touch"] = {{"rows",prime},{"bytes",meter.bytes},{"sample",total_touched}};
+        const auto touch_us = elapsed(begin_touch);
+        report["pre_touch"] = Counters().delta(before_touch);
+        report["pre_touch"].update({{"rows",prime},{"bytes",meter.bytes},
+                                    {"sample",total_touched},{"us",touch_us}});
     }
     report["fields"] = {"query","hits","complete","pool","total","prepare","route","scan","final",
                         "output","records","bytes","owning","decoded","fp_dots","reused",
@@ -582,6 +651,18 @@ Json bench(const Json& request) {
 
 int main(int argc, char** argv) {
     try {
+#if AGENT_MEMORY_SCREEN_STRICT
+        if (argc == 3 && std::string(argv[1]) == "idle-reader") {
+            const screen::fs::path dir(argv[2]);
+            screen::require(screen::fs::is_regular_file(dir/"data.mdb"), "missing idle fixture");
+            screen::Store idle(1000000,16,false);
+            idle.open(dir,4096,screen::TxMode::READ_ONLY);
+            screen::require(idle.conn->is_read_only(), "writable idle fixture");
+            std::cout << "open without transaction" << std::endl;
+            std::string command;
+            return std::getline(std::cin,command) && command == "close" ? 0 : 1;
+        }
+#endif
         if (argc == 3 && std::string(argv[1]) == "check") {
             screen::controls(argv[2]);
             return 0;

@@ -91,12 +91,19 @@ static void tiled(const Stream& s, const Vector& query, float* scores, bool refe
 // half. A short tile has no padding; all 384 planes precede the scales.
 void interleave(std::uint8_t* src, std::size_t count) {
     std::uint8_t tmp[16*i8_bytes];
-    while (count > 1) {
+    while (count) {
         const auto n = std::min<std::size_t>(16,count);
         std::memcpy(tmp,src,n*i8_bytes);
         for (std::size_t j = 0; j < n; ++j) {
-            for (std::size_t d = 0; d < dim; ++d)
-                src[d*n+j] = tmp[j*i8_bytes+d];
+            for (std::size_t d = 0; d < dim; ++d) {
+                const auto code = tmp[j*i8_bytes+d];
+#if AGENT_MEMORY_SCREEN_CENTERED
+                require(code != 255, "cannot re-center +128");
+                src[d*n+j] = static_cast<std::uint8_t>(int(code)-127);
+#else
+                src[d*n+j] = code;
+#endif
+            }
             std::memcpy(src+dim*n+j*4,tmp+j*i8_bytes+dim,4);
         }
         src += n*i8_bytes;
@@ -113,14 +120,22 @@ float fine_max(const std::uint8_t* src, const Vector& q, std::size_t count, bool
         if (reference || n == 1) {
             for (std::size_t j = 0; j < n; ++j)
                 for (std::size_t d = 0; d < dim; ++d)
+#if AGENT_MEMORY_SCREEN_CENTERED
+                    values[j] += (src[d*n+j] < 128 ? int(src[d*n+j]) : int(src[d*n+j])-256)*scales[j]*q[d];
+#else
                     values[j] += (static_cast<int>(src[d*n+j])-127)*scales[j]*q[d];
+#endif
         } else {
             // At least two rows: even the final short eight-byte load
             // stays in this tile (n*4 scale bytes follow the last plane).
             // Zero scales on unused lanes; ignore them in the maximum.
             const auto update = [](const std::uint8_t* p, __m256 scale, __m256 x, __m256 sum) {
                 const auto bytes = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
+#if AGENT_MEMORY_SCREEN_CENTERED
+                const auto code = _mm256_cvtepi8_epi32(bytes);
+#else
                 const auto code = _mm256_sub_epi32(_mm256_cvtepu8_epi32(bytes),_mm256_set1_epi32(127));
+#endif
                 const auto decoded = _mm256_mul_ps(_mm256_cvtepi32_ps(code),scale);
                 return _mm256_add_ps(sum,_mm256_mul_ps(decoded,x));
             };
@@ -182,6 +197,11 @@ void Router::rank_seed(const Vector& q, Algorithm alg, std::size_t depth, bool r
     w.coarse_us += elapsed(t);
     t = Clock::now();
     if (alg == Algorithm::Ff16 || alg == Algorithm::Ff32) {
+        // The winners are already fixed. Visit the resident blocks in
+        // address order before building the score-then-ID heap.
+        if (ordered_refine && !s.fine.empty() && !reference) {
+            std::sort(list.begin(),list.end(),[](Hit a, Hit b) { return a.id < b.id; });
+        }
         const std::size_t limit = alg == Algorithm::Ff16 ? 16 : 32;
         for (auto& hit : list) {
             const auto used = std::min(limit, s.extent(hit.id));

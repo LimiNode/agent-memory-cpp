@@ -40,7 +40,13 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
     std::ifstream source(cfg.at("docs").get<std::string>(), std::ios::binary);
     std::ifstream expected_codes;
     if (cfg.contains("codes")) expected_codes.open(cfg.at("codes").get<std::string>(), std::ios::binary);
-    constexpr Id chunk = 16384;
+    // Keep an integral number of physical blocks in every import transaction.
+    // The closed fixtures need at most a 256-row FP block and one of two
+    // compact layouts. The final block is deliberately unpadded.
+    Id group = std::lcm(block[Fp], std::lcm(block[I8],block[Thq]));
+    if (model) group = std::lcm(group,block[Lsq]);
+    require(group && group <= 16384, "incompatible import geometry");
+    const Id chunk = 16384/group*group;
     Vector rows(chunk*dim), row(dim);
     std::array<Bytes, 4> encoded;
     std::vector<Column> columns_to_load{Fp, I8, Thq};

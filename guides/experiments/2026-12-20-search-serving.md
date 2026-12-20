@@ -1265,3 +1265,126 @@ independent relevance observations.
   aggregate rechecks the input/output relationships and available
   executable receipts. Some older screening and 10k first-touch
   cells predate individual binary receipts. Preserve that distinction.
+
+## Activation-bound serving and density
+
+2026-12-20, local extension of #852 at `ab877bb2`, **not** a
+replacement for the manifest above. [Build switches and controls](../../tools/search-serving-screen/README.md#optional-strict-reader-and-packing-follow-up-20-december-2026).
+Question: can an existing dense interval use the managed activation
+without changing retrieval, and does physical packing change the
+crossover? Expect identical rankings, not identical timings.
+
+Windows x64, C++17 Release, GNU 15.2 and MSVC 19.44, ADC #817;
+mdbx-containers `4919b975` (tree `f0bb32a2`, #353–359) with SYSTEM
+libmdbx 0.14.4. No pin change. Ordinary and strict readers matched all
+13,566 NFCorpus lists per reader and compiler, and 224 DE-1M lists
+each. A previous ordinary bind without tracking gave UnverifiedComparator
+despite FlagsMatch. Track before first bind or use strict binds throughout.
+The interval control tested bytewise BE32 and native UInt64 independently,
+including a one-byte short budget. The stop after validating the final
+expected key is not a completeness test for an arbitrary namespace.
+
+### Hold work constant
+
+4 KiB, one million rows, FP32 / INT8 / THQ4 groups 16 / 32 / 128.
+Five alternating process pairs per compiler and comparison. Use the
+original 32 for screening, report positions 32–151 of the same dev
+schedule (600 measured calls per side; not blind). Include the read
+pin, route and final FP32 but not open, model loading or embedding.
+p50 below in ms. Work, order, scores and fill status matched; these
+are different workloads, **not** a quality-matched speed leaderboard.
+
+| Fixed route | Intervention | GNU before → after | MSVC before → after | Dev FP32 overlap / 1520 |
+| --- | --- | ---: | ---: | ---: |
+| FF32 A8192 5k | resident signed tiles | 55.11 → 53.69 | 58.09 → 56.20 | 1509 |
+| FF32 A8192 5k THQ128 | resident signed tiles | 50.63 → 49.16 | 53.40 → 50.96 | 1509 |
+| IVF 393216 THQ128 | sweep, consume selected lanes in view | 46.81 → 40.18 | 51.31 → 44.51 | 1508 |
+| IVF 65536 THQ128 | sweep, stage 512 selected rows | 13.26 → 11.28 | 14.13 → 12.21 | 1439 |
+
+All four won the median in 5/5 pairs per compiler. This is not a
+uniform tail improvement: FF direct GNU p99 61.98 → 62.63 ms, FF THQ
+MSVC 58.55 → 60.17. Centering cost another 211 / 236 ms at resident
+layout load (median paired difference). The four FF16/32 × A8192/16384
+candidate prefixes matched 640,000 historical IDs per compiler.
+Reordering fine block visits alone was not a consistent win.
+
+The IVF fixture has **2048** cells; the 65536 field inside the arm
+name is an upper bound, not that cell count. At 393216, consuming
+borrowed views avoids about 37.75 MB of copying but raises allocations
+from 3076 to 7816; staging 512 or 2048 recovered allocation count but
+lost time. At 65536, staging 512 cut allocations from 516 to 132
+versus the original gather. Both sweeps expose the entire THQ column
+and score only the fixed pool. Do not select the 65536 budget just
+for speed: five worse dev nDCGs including three drops ≥0.10 despite
+higher mean nDCG. See [the full dev comparison](#a-stricter-check-on-the-whole-de-split).
+
+### Context and geometry
+
+On the same 16 / 32 / 128 database, 30 fresh processes, one repeated
+INT8→128 dev query: median connection **365 ms**, first **382 ms**,
+median of per-process medians of the next eight **99.6 ms**. A separate
+12×6 rotation distinguished opening, binding, page touch and the call.
+Pre-binding the tables did not help. Touching the entire INT8 column
+cost 257 ms then first 102 ms versus first 386 ms unaided. No physical
+cold claim: median whole-drive read counters were zero. Holding a
+separate connection in a second process was not the same as reusing
+the host context here. Neither this control nor the readahead-off
+diagnostic justifies an application-wide change.
+
+Same GNU read executable; 32 dev queries × three rotated passes on
+three-column databases without LSQ. At 1M / 4 KiB, grouping FP32 by
+16 rather than one reduced its active bytes from 2055 to 1793 MB and
+warm Exact p50 from 389 to 215 ms. INT8→128 stayed near 100 ms and
+THQ128 near 75 ms. The same change raised FF32 direct exposure from
+7.70 to 114.53 MB per query with little warm latency change. Charges
+count keys and whole values, not physical disk reads. The imports used
+the old and the activation-aware runners respectively for block 16
+and 1, same ordered fixture; do not infer a causal write speedup.
+
+At 50k, 4 KiB vs 256 B pages for 1 / 32 / 128 gave 134.80 vs
+115.19 MB of active pages for the three columns. With 21 / 21 / 84
+it was 102.52 vs 101.90 MB. Counts include branch, leaf and overflow
+pages, not free pages, other DBIs or lock files. A multiple of the
+page size in raw payload can require an extra page for headers.
+
+On the matched million / 4 KiB, the 21 / 32 / 128 → 21 / 21 / 84
+follow-up reduced active column bytes 2202 → 2050 MB. Warm THQ128
+moved only 74.6 → 74.4 ms. Do not equate private memory with mapped
+working set: ~15 MB private vs ~2069 MB peak working set for the dense
+scan group. The mixed FF/IVF process used ~1153 MB private vs ~25 MB
+for the IVF-only process. Residing router models cost real space.
+
+The independent writer control updated **only** unrelated fixture
+metadata, not vectors or membership. In the 21 / 21 / 84 case,
+698/768 measured calls saw the commit counter advance, covering
+every arm. These increments are observations around the call, not
+proof of an exact commit instant inside a specific read activation.
+All 768 writer outputs and 768 read-only results on reopen matched
+the prior schedule. Transaction ID advanced 195 → 3470; the three
+named column statistics did not change.
+
+### Eligible interval, not authorization
+
+Same contiguous addressable prefix of a million. Twelve sizes 750,
+1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000 and
+7500. RAM for parity, then 152 warm-ups and five rotated mapped
+passes; exclude the first 32 for the paired decision as in
+[the earlier screen](../../tools/search-serving-screen/SCOPE.md).
+Require upper bootstrap endpoint below zero, five pass wins, lower
+pooled p95 and ≥99% retention. First passing tested INT8→128 sizes:
+
+| Groups FP / INT8 / THQ | Eligible | Median paired µs [95%] vs Exact | Topic wins | Kept |
+| --- | ---: | --- | ---: | ---: |
+| 1 / 32 / 128 | 1250 | −21.25 [−23.6, −18.3] | 114 | 1200/1200 |
+| 16 / 32 / 128 | 3500 | −30.40 [−36.8, −24.4] | 104 | 1200/1200 |
+| 21 / 21 / 84 | 3000 | −20.35 [−25.9, −17.6] | 106 | 1200/1200 |
+
+The first two use the same binary; the third uses the packing
+build. THQ128 passed first at 2500, 7500 and 7500 respectively.
+THQ256 was non-monotone on the first and never passed on the third.
+Screening intervals are descriptive. No constant for Auto: account
+for physical layout, eligible extent, access shape and freshness.
+Explicit Exact stays exact. Keep ANN budget, quality and algorithm
+selection independent. No automatic index construction. No claims
+about completeness under concurrent source mutation, larger-than-RAM
+storage, release readiness or a reason to change a default.

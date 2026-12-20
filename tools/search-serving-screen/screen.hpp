@@ -144,6 +144,7 @@ struct Router {
     agent_memory::VectorSimilarityComputer dot;
     std::function<float(Id)> representative;
     std::size_t population = 0;
+    bool ordered_refine = false;
     void read(const Json&, std::size_t n, bool need_ivf, bool need_bank, bool need_ff);
     Work route(const Vector&, Algorithm, std::size_t depth, std::size_t cap, bool reference);
     void rank_seed(const Vector&, Algorithm, std::size_t depth, bool reference,
