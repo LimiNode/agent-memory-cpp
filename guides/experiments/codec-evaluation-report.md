@@ -41,7 +41,61 @@ semantic candidate identity. Prototype-IVF receipts are bound to the selected
 calibrated route; this remains a checkpoint until fresh qrels and
 finalist-specific MDBX persistence are complete.
 
+## Row and query accounting (384 dimensions)
+
+These are logical bytes of the **named scorer**, not MDBX file sizes. Full
+means all per-document inputs required by that path. Increment assumes that
+the exact same 96-byte packed ordinal THQ row is already retained, with
+identical coordinate order, thresholds, transform, document revision and
+model provenance. A 144-byte thermometer, a different transform or a
+different generation does not qualify. A split read may still fetch both
+buffers; a combined row may still duplicate the base. Neither is free I/O.
+
+| Scorer | Full B/row | Increment B/row | Shared model B | Query LUT B | Per-row work and access |
+| --- | ---: | ---: | ---: | ---: | --- |
+| FP32 exact | 1,536 | 1,536 | none | none | 384 coordinates, dot and norm; no THQ reuse |
+| INT8 symmetric #789 | 384 | 384 | none | none | 384 signed coordinates, derive norm; zero point 0, positive scale cancels |
+| Historical INT8 cosine | 392 | 392 | none | none | Code + scale + inverse norm; 388 B scale-only is a distinct layout |
+| THQ4 interval #771 / byte LUT #817 | 96 | 0 | 4,608 thresholds | 12,288 / 98,304 | 384 binary64 or 96 binary32 lookups, different reductions |
+| LSQ32 #823 | **132** | **36** | **12,589,056** | **262,144** | 96 THQ + 32 codes + 4 norm; 128 binary64 lookups |
+| LSQ48 historical | 148 | 52 | 18,880,512 | 294,912 | 96 + 48 + 4; 144 binary64 lookups (full stage LUT) |
+| PLSQ8x4x8 flat | 132 | 36 | 1,579,008 | 131,072 | 96 + 32 + 4; 128 binary32 lookups |
+| PLSQ8x6x8 flat | 148 | 52 | 2,365,440 | 147,456 | 96 + 48 + 4; 144 binary32 lookups |
+| TQ1 flat | 148 persisted; 156 resident | 52; 60 | 6,144 + fixed transform | 147,456 | 96 + 48 signs + 4 scale; norm² side array adds 8 at runtime, 144 lookups |
+| TQ1+PQ8 #819 | 160 | 64 | 399,360 + fixed transform | 311,296 | 96 + 48 signs + 4 scale + 8 PQ + 4 final norm; 152 binary64 lookups |
+| RSLM1 flat | 152 | 56 | 6,144 + fixed C4/transform | 208,896 | 96 + 48 symbols + two 2-byte scales + 4 final norm; 96 base + 96 residual lookups |
+
+LUT sizes are logical prepared tables, **not** peak RSS: add the input query
+(1,536 B), norm/identity, any transformed query and per-thread scratch.
+FP32/INT8 do not need learned codebooks. Model figures include THQ centroids
+(384 × 4 × 4 B) where used; encoding thresholds and routing models are
+separate. LSQ stages have 256 × 384 FP32 coefficients each; PLSQ uses
+48-dimensional subspaces. RSLM1's built-in C4 adds 256 B plus the fixed
+permutation/sign map. Its direct transform path can recompute the norm
+(148 B total) instead of retaining the flat norm. The optional intermediate
+TQ norm in the two-stage TQ1+PQ8 layout makes 164/68 B, not 160/64.
+For one million LSQ32 rows the row term is **125.89 MiB**, or **34.33 MiB**
+extra over shared THQ, plus the shared model and concurrent query state.
+Model and LUT equality must be established separately from THQ row reuse:
+an interval distance table is not a centroid dot-product table.
+
+Sources: [LSQ32](../../src/agent_memory/index/PackedLsq32ScorerInternal.hpp),
+[TQ1+PQ8](../../src/agent_memory/index/PackedTq1Pq8ScorerInternal.hpp),
+[LSQ48 and INT8](../../tools/agent-memory-bench/native-full-corpus-codec-benchmark.cpp),
+[PLSQ](../../tools/agent-memory-bench/native-plsq-benchmark.cpp),
+[TQ1](../../tools/agent-memory-bench/native-tq1-full-benchmark.cpp) and
+[RSLM1](../../tools/agent-memory-bench/native-rslm1-benchmark.cpp).
+The [evidence index snapshot](https://github.com/LimiNode/agent-memory-cpp/blob/45fcd1d7fc4c53b84fbe3367855ef66f487cdea9/guides/experiments/evidence-index.md)
+is a Draft navigation aid, not new qualification. For timing, distinguish
+direct packed computation from full/partial LUT preparation. Charge gathering,
+IDs, offsets, keys, revision checks, pages/cache misses and physical reads
+separately. They are **unmeasured** by these byte counts.
+
 ## Algorithmic quality
+
+Historical labels below quote **side payloads or code bytes** as published;
+they are not comparable total storage costs. Use the accounting above for
+the corresponding implementation.
 
 | Arm | Side bytes | mean nDCG@10 | FP32 candidate overlap | Status |
 | --- | ---: | ---: | ---: | --- |
