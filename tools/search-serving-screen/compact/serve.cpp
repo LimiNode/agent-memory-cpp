@@ -2,6 +2,7 @@
 // encoder, fallback or database population operation on this path.
 #include "mapping.hpp"
 #include "../gather.hpp"
+#include <immintrin.h>
 #include <iostream>
 
 namespace screen::compact {
@@ -25,11 +26,49 @@ Route route_spec(const std::string& tag,Id n) {
 }
 struct Query {
     Id eligible,limit;
-    bool sweep, stage;
+    bool sweep, stage, ordinal_l1, trace;
+};
+
+// For ordered levels a and b, exactly |a-b| thresholds disagree.
+// This computes thermometer Hamming without storing the thermometer.
+// Neither raw ordinal XOR nor interval ADC has this interpretation.
+struct OrderedLevels {
+    __m256i query[3][4];
+
+    template<int Shift>
+    static __m256i plane(__m256i packed) {
+        return _mm256_and_si256(_mm256_srli_epi16(packed,Shift),_mm256_set1_epi8(3));
+    }
+
+    explicit OrderedLevels(const Bytes& codes) {
+        require(codes.size()==96,"ordinal query width");
+        for(unsigned j=0; j<3; ++j) {
+            const auto v=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(codes.data()+32*j));
+            query[j][0]=plane<0>(v);
+            query[j][1]=plane<2>(v);
+            query[j][2]=plane<4>(v);
+            query[j][3]=plane<6>(v);
+        }
+    }
+
+    Id distance(const Byte* row) const {
+        auto total=_mm256_setzero_si256();
+        for(unsigned j=0; j<3; ++j) {
+            const auto v=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(row+32*j));
+            const auto low=_mm256_add_epi64(_mm256_sad_epu8(query[j][0],plane<0>(v)),
+                                            _mm256_sad_epu8(query[j][1],plane<2>(v)));
+            const auto high=_mm256_add_epi64(_mm256_sad_epu8(query[j][2],plane<4>(v)),
+                                             _mm256_sad_epu8(query[j][3],plane<6>(v)));
+            total=_mm256_add_epi64(total,_mm256_add_epi64(low,high));
+        }
+        // 384 symbols * 3 disagreeing thresholds fits even in 16 bits.
+        auto half=_mm_add_epi64(_mm256_castsi256_si128(total),_mm256_extracti128_si256(total,1));
+        return Id(_mm_cvtsi128_si32(_mm_add_epi64(half,_mm_srli_si128(half,8))));
+    }
 };
 
 struct Result {
-    Ids top;
+    Ids top, shortlist_trace;
     Work route;
     Meter access;
     double prep=0, routing=0, filter=0, score=0, total=0;
@@ -78,6 +117,16 @@ struct Pipeline {
             db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* v,Id take) {
                 for(Id j=0; j<take; ++j) if(db.live(b,j))
                     best.offer(p.score(v+j*db.first.width),pos+j);
+            });
+        } else if(plan.ordinal_l1) {
+            OrderedLevels levels(adc->engine.encode(q));
+            x.intermediate+=sizeof(levels);
+            x.prep+=elapsed(start);
+            db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* data,Id size) {
+                for(Id j=0; j<size; ++j) {
+                    require(db.live(b,j),"unexpected hole");
+                    best.offer(-double(levels.distance(data+96*j)),pos+j);
+                }
             });
         } else {
             auto lut=adc->prepare(q);
@@ -197,6 +246,8 @@ struct Pipeline {
                 plan.limit<=5000 && (!plan.limit || (db.pair() && plan.limit>=10)) &&
                 (!plan.sweep || (plan.limit && method.cap && adc)) &&
                 (!plan.stage || (plan.limit && !method.cap && adc)) &&
+                (!(plan.ordinal_l1 || plan.trace) || (plan.limit==128 && adc &&
+                 plan.eligible==db.n && !method.cap && !plan.stage && !plan.sweep)) &&
                 (method.cap || plan.limit || !db.pair() || (db.last.residual && !db.split)) &&
                 (!quant || !method.cap),
                 "unsupported query shape");
@@ -225,6 +276,7 @@ struct Pipeline {
             x.prep+=elapsed(t);
             if(plan.limit || method.cap) {
                 finalists(pin,scorer,plan.limit ? ids : r.selected,best,x);
+                if(plan.trace) x.shortlist_trace=std::move(ids);
             } else {
                 db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* data,Id size) {
                     const auto fmt=db.first.kind;
@@ -291,7 +343,8 @@ struct Activity {
 };
 
 Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& drive) {
-    Query plan{item.at("eligible"),item.at("limit"),item.at("sweep"),item.value("stage",false)};
+    Query plan{item.at("eligible"),item.at("limit"),item.at("sweep"),item.value("stage",false),
+               item.value("ordinal_l1",false),item.value("trace",false)};
     const auto count=item.at("count").get<Id>();
     const auto repetitions=item.at("reps").get<Id>();
     require(count && count<=queries.size()/dim && repetitions && repetitions<=512 &&
@@ -309,6 +362,7 @@ Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& 
         auto counters=Counters().delta(base);
         const auto after=drive.sample();
         counters.update(result(x));
+        if(plan.trace) counters["shortlist"]=x.shortlist_trace;
         counters["drive_read"]=after[0]-prev[0];
         counters["drive_ops"]=after[1]-prev[1];
         series.push_back(std::move(counters));

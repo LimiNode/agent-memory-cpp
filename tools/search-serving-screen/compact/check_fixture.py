@@ -92,6 +92,26 @@ def exercise(args, folder):
             must(sample["top"] == expected and sample["adc_tiles"] == (1 if i else 4) and
                  sample["copied"] == (96*n if i else 0), "borrowed/staged mismatch")
 
+    # Uneven packed bytes across all three AVX2 chunks, nonuniform query,
+    # ties and a partial last block. Compare all positions to scalar L1.
+    symbols = [i % 4 for i in range(384)]
+    numeric = [(-2, -.5, .5, 2)[s] for s in symbols]
+    query = binary(folder/"levels", struct.pack("<384f", *numeric))
+    packed = bytes((i*71+j*53) % 256 for i in range(n) for j in range(96))
+    distances = [sum(abs(s-((packed[i*96+j//4] >> (2*(j%4))) & 3))
+                     for j, s in enumerate(symbols)) for i in range(n)]
+    order = sorted(range(n), key=distances.__getitem__)
+    ordered = dict(adc, dir=(folder/"ordered").as_posix())
+    run(args.fixture, dict(ordered, action="create", input=dict(inputs, adc=binary(folder/"codes", packed))))
+    exercise_l1 = dict(read, books=books.as_posix(), **ordered)
+    exercise_l1["queries"] = query
+    traced = dict(job, limit=128, trace=True, ordinal_l1=True)
+    series = run(args.serve, dict(exercise_l1, jobs=[traced]))["series"]
+    for r in series[0]["samples"]:
+        must(r["shortlist"] == order and not r["lut"] and not r["adc_tiles"], "ordinal L1")
+    for opt in (dict(limit=32), dict(eligible=n-1), dict(stage=True), dict(sweep=True)):
+        run(args.serve, dict(exercise_l1, jobs=[dict(traced, **opt)]), "unsupported query shape")
+
     # A direct residual query still needs the base rows and the exact
     # reconstruction centers, but no interval thresholds or FP32 column.
     direct = folder/"direct"

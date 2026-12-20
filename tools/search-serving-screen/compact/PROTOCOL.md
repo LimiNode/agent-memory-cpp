@@ -154,3 +154,20 @@ evidence or a fixed acceptance threshold.
 Run the same process-local 64 MiB limit as the original 15-profile
 screen on the four newly timed 128-row base layouts, 32 topics.
 The cap is not a storage-device or system-cache control.
+
+## Post-hoc four-level distance control
+
+The resident thermometer result motivates a narrower question: can a
+mapped ordinal column supply exactly the same Hamming ranking without
+materializing a 144-byte thermometer? No new cuts, output representation,
+or training. On DE, SciFact and NFCorpus, use the same 96-byte codes
+and a fixed shortlist of 128. Compare interval ADC and integer ordinal
+L1 (not raw ordinal XOR), followed by FP32, INT8 and TQ1+PQ8. Use the
+split 42/21 or 42/63 layouts and all topics on both builds, in one
+ADC/L1/L1/ADC sequence per database. Record first call separately
+and remove that same topic from all four warm arms. Compare every
+ordered shortlist with the separately packed thermometer / interval
+reference, ADC finals with the original audit, and every final across
+passes and compilers. Keep final and shortlist teacher survival,
+relevance, tail regressions, timing tails and paired time differences
+separate. No route, stage, selective range or revised default.

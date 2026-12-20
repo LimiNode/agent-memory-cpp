@@ -162,6 +162,7 @@ python -B "$C/comparisons.py" measured contrasts
 python -B "$C/profile_lab.py" @shared s-sensitivity @meters --plan confirm --shapes fp128 fp int128 half int8 exact exact128 adc-int8 split base128 adc-wide-int8
 python -B "$C/sessions.py" . de sensitivity s-sensitivity
 python -B "$C/comparisons.py" sensitivity controls
+python -B "$C/stability.py" . stability
 python -B "$C/profile_lab.py" @shared s-paging --disk $Disk --reps 9 --edits 8 --count 32 --oracle audit-de/gnu.npz --plan pressure --shapes fp128 exact128 base128 adc-wide-int8
 python -B "$C/sessions.py" . de paging-summary s-paging
 python -B "$C/population.py" @shared population --history $Prior --disk $Disk --reps 9 --edits 8
@@ -196,6 +197,15 @@ zero on *each pass* before paired bootstrap. Pooled percentiles use raw
 samples, not means of percentiles. `first_call_us` is filled only for job
 zero. A process started with warmed system pages is not a cold disk.
 `starts.csv` is a projection for fixed session lengths, not a second run.
+The post-hoc `stability.py` joins the common 4 KiB plans, requiring
+equal ordered lists, byte exposure and visit counts, even on smaller
+prefixes. Signals require the paired 95% upper bound below zero and
+lower p50/p95 vs both exact layouts. Report the first observed pass
+separately from the first passing suffix on the measured grid. Also
+report a p99 sensitivity control. The joint descriptive frontier
+uses the worse p50/p95/p99 and process write volume of the two runs,
+file plus model costs, ordered and set retention, mean nDCG/MRR and
+large regressions. It is not a quality gate or a forecast.
 `passes_99` and `passes_95` in the prefix audit require both median and
 p95 gains over both exact layouts, direct INT8 and the same final's
 compact cascade; neither is a formal statistical or semantic gate.
@@ -220,6 +230,15 @@ foreach ($d in "de","sci","nf") {
     ./gnu/thermometer.exe "bound/$d.json" first100k.f32 "thermo2-$d.json"
 }
 python -B "$C/audit_geometry.py" . geometry2
+foreach ($arch in "gnu","ms") {
+    $build = if ($arch -eq "ms") {"ms/Release"} else {"gnu"}
+    foreach ($d in "sci","nf","de") {
+        python -B "$C/ordinal.py" $build $Stat "bound/$d.json" "ord-$d-$arch" --disk $Disk --reps 9 --edits 8
+    }
+}
+python -B "$C/ordinal.py" audit . ordinal-summary
+python -B "$C/ordinal_reference.py" generate . bound ordinal-reference
+python -B "$C/ordinal_reference.py" verify . ordinal-reference ordinal-orders.json
 python -B "$C/lifecycle.py" bound/de.json life-ivf.json $Stock $Live $HistoricalBench --ivf
 $env:OPENBLAS_NUM_THREADS = "24"
 python -B "$C/lifecycle.py" bound/de.json life-r4-24.json $Stock $Live $HistoricalBench
@@ -242,6 +261,18 @@ control: one thread did **not** reproduce all reference addresses on
 this workstation; 24 did. Require exact recovery on FP32 before comparing
 lossy reassignment. This is not a request to change application threading.
 The geometry control uses a second source for three levels only.
-Four-level cuts are fixed throughout. Federation uses a separate local
+Four-level cuts are fixed throughout. The later `ordinal.py` control
+computes thermometer Hamming on these same 96-byte ordinal rows. It
+needs the earlier `all-*` audit and `topic-ids.json`. Both 128-ID
+shortlists are checked in full against the separate reference. The
+receipt field `adc_or_int8_us` is the filter time (including L1 here);
+serialization of the optional trace is outside the search timer.
+The separate untimed `ordinal_reference.py` reads the frozen source
+columns offline. It emulates the two binary32 reductions with NumPy
+and decodes the PQ correction in original coordinates with the #829
+transform. It checks ordered IDs, not bitwise score identity across
+formulas. Only this extra check needs the original documents; there
+is no access to them in the INT8 or PQ serving processes.
+Federation uses a separate local
 workspace with explicit common columns in all three DBs. Their storage
 is **not** part of the compact-only single-source results.
