@@ -25,13 +25,21 @@ file(GLOB_RECURSE agent_memory_public_headers
 )
 list(SORT agent_memory_public_headers)
 list(REMOVE_ITEM agent_memory_public_headers
+    "agent_memory/index/SharedInt8ScoringInternal.hpp"
+    "agent_memory/index/PackedLsq32ScorerInternal.hpp"
+    "agent_memory/index/Thq4IntervalAdcInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxEpisodeDestinationInternal.hpp"
     "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
+    "agent_memory/index/ExactCosineScoringInternal.hpp"
+    "agent_memory/index/ExactNumericalPrimitivesInternal.hpp"
+    "agent_memory/index/PackedTq1Pq8ScorerInternal.hpp"
+    "agent_memory/index/PackedLsq32ScorerInternal.hpp"
 )
 
 # These public headers intentionally reject JSON-disabled translation units.
@@ -146,6 +154,9 @@ set_tests_properties(agent_memory_durable_record_store_test PROPERTIES TIMEOUT 3
 
 add_executable(agent_memory_exact_source_publication_fixture storage/exact_source_publication_fixture.cpp)
 target_link_libraries(agent_memory_exact_source_publication_fixture PRIVATE agent_memory::agent_memory)
+if(TARGET mdbx_containers::mdbx_containers)
+    target_link_libraries(agent_memory_exact_source_publication_fixture PRIVATE mdbx_containers::mdbx_containers)
+endif()
 add_test(NAME agent_memory_exact_source_publication_fixture COMMAND agent_memory_exact_source_publication_fixture)
 set_tests_properties(agent_memory_exact_source_publication_fixture PROPERTIES TIMEOUT 30)
 
@@ -408,6 +419,16 @@ add_test(
     COMMAND agent_memory_vector_similarity_computer_test
 )
 
+add_executable(agent_memory_packed_lsq32_scorer_test index/packed_lsq32_scorer_test.cpp)
+target_link_libraries(agent_memory_packed_lsq32_scorer_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_packed_lsq32_scorer_test COMMAND agent_memory_packed_lsq32_scorer_test)
+
+# Local bounded replay; neither external data nor the reference runner is needed by CTest.
+add_executable(agent_memory_packed_lsq32_replay EXCLUDE_FROM_ALL index/packed_lsq32_replay.cpp)
+target_link_libraries(agent_memory_packed_lsq32_replay PRIVATE agent_memory::agent_memory)
+add_executable(agent_memory_packed_lsq32_native_control EXCLUDE_FROM_ALL index/packed_lsq32_replay.cpp)
+target_compile_definitions(agent_memory_packed_lsq32_native_control PRIVATE AGENT_MEMORY_LSQ32_NATIVE_CONTROL=1)
+
 add_executable(agent_memory_binary_signature_test
     index/binary_signature_test.cpp
 )
@@ -432,6 +453,16 @@ add_test(
     NAME agent_memory_asymmetric_binary_signature_scorer_test
     COMMAND agent_memory_asymmetric_binary_signature_scorer_test
 )
+
+add_executable(agent_memory_packed_tq1_pq8_scorer_test
+    index/packed_tq1_pq8_scorer_test.cpp
+)
+target_link_libraries(agent_memory_packed_tq1_pq8_scorer_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_packed_tq1_pq8_scorer_test COMMAND agent_memory_packed_tq1_pq8_scorer_test)
+
+# Explicit local replay tool; no external research data is required by CTest.
+add_executable(agent_memory_packed_tq1_pq8_replay index/packed_tq1_pq8_replay.cpp)
+target_link_libraries(agent_memory_packed_tq1_pq8_replay PRIVATE agent_memory::agent_memory)
 
 add_executable(agent_memory_aggregate_binary_signature_test
     index/aggregate_binary_signature_test.cpp
@@ -510,6 +541,28 @@ target_link_libraries(agent_memory_exact_vector_index_test
 )
 
 add_test(NAME agent_memory_exact_vector_index_test COMMAND agent_memory_exact_vector_index_test)
+
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_explicit_cosine_scorer_control
+        index/explicit_cosine_scorer_control.cpp
+        ${PROJECT_SOURCE_DIR}/src/agent_memory/index/ExactCosineScoringInternal.cpp)
+    target_link_libraries(agent_memory_explicit_cosine_scorer_control PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_explicit_cosine_scorer_control PRIVATE /W4 /fp:strict)
+    else()
+        target_compile_options(agent_memory_explicit_cosine_scorer_control PRIVATE
+            -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_explicit_cosine_scorer_oracle
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/index/explicit_cosine_scorer_oracle.py"
+            "$<TARGET_FILE:agent_memory_explicit_cosine_scorer_control>")
+    add_executable(agent_memory_shared_int8_scoring_test index/shared_int8_scoring_test.cpp)
+    target_link_libraries(agent_memory_shared_int8_scoring_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_shared_int8_scoring_test COMMAND agent_memory_shared_int8_scoring_test)
+    add_executable(agent_memory_thq4_interval_adc_test index/thq4_interval_adc_test.cpp)
+    target_link_libraries(agent_memory_thq4_interval_adc_test PRIVATE agent_memory::agent_memory)
+    add_test(NAME agent_memory_thq4_interval_adc_test COMMAND agent_memory_thq4_interval_adc_test)
+endif()
 
 add_executable(agent_memory_retrieval_contracts_test
     retrieval/retrieval_contracts_test.cpp
@@ -1228,6 +1281,24 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_mdbx_incremental_segmented_lexical_index_test
     )
 
+    add_executable(agent_memory_logical_ownership_test
+        infrastructure/mdbx/logical_ownership_test.cpp)
+    target_compile_features(agent_memory_logical_ownership_test PRIVATE cxx_std_17)
+    if(MSVC)
+        # This fixture links directly to the pinned table library, not the
+        # Agent Memory target. Do not rely on a provider to propagate
+        # the C++17 __cplusplus value used by the table's find overloads.
+        target_compile_definitions(agent_memory_logical_ownership_test PRIVATE NOMINMAX)
+        target_compile_options(agent_memory_logical_ownership_test PRIVATE /Zc:__cplusplus)
+    endif()
+    target_link_libraries(agent_memory_logical_ownership_test
+        PRIVATE ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_logical_ownership_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_logical_ownership.py
+            $<TARGET_FILE:agent_memory_logical_ownership_test>)
+    set_tests_properties(agent_memory_logical_ownership_test PROPERTIES TIMEOUT 60)
+
     add_executable(agent_memory_mdbx_resource_importer_test
         infrastructure/mdbx/mdbx_resource_importer_test.cpp
     )
@@ -1336,6 +1407,24 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_test(NAME agent_memory_mdbx_conversation_episode_memory_test
         COMMAND agent_memory_mdbx_conversation_episode_memory_test)
     set_tests_properties(agent_memory_mdbx_conversation_episode_memory_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_mdbx_runtime_episode_memory_test
+        infrastructure/mdbx/mdbx_runtime_episode_memory_test.cpp)
+    target_link_libraries(agent_memory_mdbx_runtime_episode_memory_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_mdbx_runtime_episode_memory_test
+        COMMAND agent_memory_mdbx_runtime_episode_memory_test)
+    set_tests_properties(agent_memory_mdbx_runtime_episode_memory_test PROPERTIES TIMEOUT 30)
+
+    add_executable(agent_memory_episode_destination_process_test
+        infrastructure/mdbx/episode_destination_process_test.cpp)
+    target_link_libraries(agent_memory_episode_destination_process_test
+        PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    add_test(NAME agent_memory_episode_destination_process_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_episode_destination.py
+            $<TARGET_FILE:agent_memory_episode_destination_process_test>)
+    set_tests_properties(agent_memory_episode_destination_process_test PROPERTIES TIMEOUT 90)
 
     add_executable(agent_memory_episode_destination_copy_test
         infrastructure/mdbx/episode_destination_copy_test.cpp)

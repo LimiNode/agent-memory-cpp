@@ -1,0 +1,96 @@
+{
+  "scope": "DE-1M 76 configuration + 76 internal; no activation",
+  "base": "1682c0be6d183244401bb4eb4c32e19796cb8b0d",
+  "native_source": "880398e59ba636d7e8ded9c74b647779938a9739",
+  "inputs_sha256": {
+    "width": "1e1e7f83072a8114f48e4018ab5744ccfa8cfe0fa445e19972a936c93c0d25b9",
+    "docs": "d4f67ebe91faa159eaaeb7884281ad0d0057c27cdb67c4007f260c6442636007",
+    "held": "abe14a8790bd488fc91b01b4b1d6ab664db1d2f2d69e67147ed8439f54c73191",
+    "native": "6f7d94a625623a8e34705cf5422b6be4de904dfc7bb1f7af0106251fb5df34f3",
+    "heads": [
+      {
+        "seed": 2026082701,
+        "source": "67f8c920494d6b836708fc3eedcc010baadc014301794d2e5b1e32fbaddc8213",
+        "refit": "1142b28d507fd3c240a5d2861ec6cfbbb803dbaaa8931c2e11f74f1b8051d9c0",
+        "prototypes": "825498eff010f45d66865d5f96251833c553b3e365c5d954f2b51e7189fe7f5a",
+        "addresses": "d60e3193ad89e9c518bd9c2c8f22201ce15ed691ea5fbdcc8526860c55ece929",
+        "order": "10069777e0e398c7c0e260392b47e37fefdfb8150ad4f3b11cac3a2783a59629"
+      },
+      {
+        "seed": 2026082702,
+        "source": "581c3c04a931f669b89b9af80e56c4d7ab8d0cd2b3be5688d0922421e2bfade6",
+        "refit": "be4a037b455fcf44e5931d011b684635585591b9f43f85e527c7fc6b1e910de6",
+        "prototypes": "b3ab04d3d68c4275d4ea189e72025cacb6301f694ed65a433f75691cf6425af0",
+        "addresses": "21c57ed53bf6e3d310d836a6fba4d5c28ec2cd7dd0520c1e906073937b9bf053",
+        "order": "d366f2045967555d437da7fcb9e725d66b6c614568c5c1113d7c0098d13419c2"
+      },
+      {
+        "seed": 2026082703,
+        "source": "deede3dc58c39e89259f0a109688b4b272bb41ccf0f8fc658386782e9ba6050d",
+        "refit": "a3383b9c91603751e149f73acd23489ded823ed87260d8905666238721352df4",
+        "prototypes": "35eb2e107d1e63ad62b9dc27d6cdbd1d9a7dc853514555650c21eae2520a9427",
+        "addresses": "ce8dcfaad8bb614d85b66651496794bb6b8e96c6ce3c2ff7194da8108c2fdeb9",
+        "order": "4c46a0dda5d707dfbdd5bfff604b2037e6531a1b64b741df958f1c3d5b2b9352"
+      }
+    ]
+  },
+  "training_sources_sha256": {
+    "diagnose-neuroute-v2-collisions.py": "f8b6d58b47d4fe3a649b8f983348e9e003c88c02e2f6cf71643ad57d82a0035f",
+    "materialize-neuroute-native-mdbx-cost.py": "d39435ae93064a352973242bc8f7eed1a532ab604bccc69c1e4607ea70eb9a24",
+    "plan-neuroute-width-scale-budget.py": "2706b49d76a9cd28da550de136cf32765cf7468540efcd034e683e3db2fe8098",
+    "run-neuroute-frozen-scale-transfer.py": "888c97ce6a60ff020b793eed92a466d768a2e86593b33264a1d7e85eeb642044",
+    "run-neuroute-training-sanity.py": "3ff2c73ae9687f33cc4afbbdf5904fadd32ccbe44fcd6c27c36c7b73e0000004",
+    "run-neuroute-width-scale-budget.py": "026ee44151c85f44b177ce20cf337ad73768507f2877357ca8379799156693f8"
+  },
+  "refit": {
+    "python": "3.14.3",
+    "numpy": "2.4.6",
+    "torch": "2.12.0+cpu",
+    "different_addresses_wrong_inputs": {
+      "de-25k": 24988,
+      "de-1m": 999634
+    }
+  },
+  "live_historical_route_replayed": true,
+  "order_files_verified": 3,
+  "subset_depth_query_checks": 2128,
+  "whole_posting_soft_5000": {
+    "A8192": {
+      "occurrences": 762082,
+      "hits": 1509,
+      "full_external_id_stream": true
+    },
+    "A16384": {
+      "occurrences": 762100,
+      "hits": 1516,
+      "full_external_id_stream": false
+    }
+  },
+  "local_artifacts_sha256": {
+    "width16-original.tar.gz": "1d1e6a8ccd9fd452bc89a634c662783927a5f3474a87833f970283a2a30e921d",
+    "scale-control.json": "ac63122c201c646f6c8a570018d9cd99009364455e82aa76397f29f850c40c86",
+    "k8/k8.json": "cd9ccaecd9890b7bdecfe148070a9ebc2c0e31e7b3ef1f95ba8fe69fa0089bea",
+    "k8/2026082701.npz": "36e5c7ca996f3c1cf515703b96e51cc51dd3776236db246ef404a99fb47c75d3",
+    "k8/2026082702.npz": "2164a65954e191a753989f5141fe909a6e1111d9afc84055f5212b635a809669",
+    "k8/2026082703.npz": "43b7ed4638f84e3880c144ed8f68b705f67ac82205c91441e1b25aa1a24c0dd4",
+    "native-live/orders.json": "e0489b2345cd586690619050f371b1722dcd8e61a8775d21c5e4c9e746bc0cd2",
+    "native-live/verified.json": "d440cf31de45c42a5ee369853aa4dd2fc38906691dd716639260237aba790f2d",
+    "native-live/candidates.npz": "94c1c40d12bd9c2291f6375993c0b82fb4f43c25f1d3d670b8f7d58033d3db93",
+    "retrained-live/orders.json": "7e52a3409672a6015e3e19ba8254267958f8b49cccee8babbc36cf5c9d9ad658",
+    "retrained-live/verified.json": "9085dd8788a48205a7ff947c094086d4a462672ffaf819e401de850072338cb7",
+    "retrained-live/candidates.npz": "94c1c40d12bd9c2291f6375993c0b82fb4f43c25f1d3d670b8f7d58033d3db93",
+    "frontier/exact.npz": "b9c89f8ed295ccff2a8a0aac61d8643d5a93c49b9649ed2c8ca156f616772917",
+    "frontier/frontier.json": "9c83bfbe24b60270cc6b534c15d54407a961cb1c85b3c9f291e3cf7c71dc441c",
+    "frontier/frontier.npz": "6f01b15e2ee3b393bd9c2311801fc0e045813f28c81a85e41ac5c70449f2f9bc",
+    "frontier/ivf-deep.json": "583be23e7e6fec0ecf1bd292dcea090d40ac61f4ee9ef7cb43a5b00d9fe485ab",
+    "frontier/ivf-deep.npz": "d2116af98a5177dd827dd94ac0871296abdadc8ab53ca62b9202a813358e2ae1",
+    "frontier/ivf-tail.json": "13d9d72a097d8947013ea9960aae08a815b9840de0c46050b53d4c88deeaeb61",
+    "frontier/ivf-tail.npz": "f737cfcb49f8970ed89b64c578c9bdbc87d0e6f6bb2cd40f9afbe0854242f3c1",
+    "frontier/ivf.npz": "982d66796819c39637a27a9b820f576f4a722ada3d01f673678008c944520b2d",
+    "frontier/nested-2026082701.npz": "3d6016cdcffa4f24ebc0e6250b97475d6315a9fad89c29d5b41cb98127e36b49",
+    "frontier/nested-2026082702.npz": "5acdd00dd5f36ed7d11bbc0966ac372bb54a3e5d128950ff97dae1a347169463",
+    "frontier/nested-2026082703.npz": "90907a4a69fc6132b7f01040b7945578576135e00cfe2b5b0ff82f91eb3e8ef8",
+    "direct-all.json": "dfd07aea4f0784e7be206a3ef72e39a16f1195876965c4eda1c41a14e9f12a70",
+    "frontier/matched-work.json": "c03e26638c5a1725d4f4101ef73982b3f8785bf513e4257479d710657481e620"
+  }
+}

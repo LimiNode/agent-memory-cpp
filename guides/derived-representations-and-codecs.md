@@ -24,7 +24,7 @@ select a codec, change this contract or introduce a learned production path.
 | Projection key | `(scope, unit, kind, projection_revision)` in `unit_projections` | deterministic historical listing and delete semantics | Aspect/recipe identity is not yet a physical key; design only in this PR |
 | Dense API | `Embedding` is portable `std::vector<float>`; `ExactVectorIndex` consumes it | model, purpose, dimension, metric and normalization contracts | Persisted codec-neutral vector record and native compact scorer adapter |
 | Dense persistence | roadmap/manifest describe `embedding_meta` and `embedding_vectors` | multi-model and projection metadata | no general production implementation of THQ/LSQ/PLSQ/TQ/RSLM persistence |
-| Compact scorers | native/research implementations and receipts under `tools/agent-memory-bench` | codec descriptors, quality and storage evidence in research docs | extract one bounded library adapter; do not reopen algorithm discovery |
+| Compact scorers | native/research implementations; internal TQ1+PQ8 prepared-query kernel in the static library | codec descriptors, quality and storage evidence in research docs | installed codec adapter and persisted admission remain open; do not reopen algorithm discovery |
 | Text compression | optional Zstd direction and body/segment codec substrate | lossless digest/integrity expectations | measure adaptive row/block policy before selecting a default |
 | Provenance | source revisions, evidence anchors, derivation contract | exact input revisions, frontier and generation | generic publication manifest independent of graph adjacency |
 | Retrieval admission | lexical retrieval validates canonical revision/frontier | stale/access/incomplete outcomes | apply publication generation checks to lexical, dense and metadata hits |
@@ -401,6 +401,45 @@ cascade and Modern R4 may share encoded payloads but have separate routing and
 quality gates. THQ is not required by every route, and selecting an index must
 not change `KnowledgeUnit` or aspect identity.
 
+### Internal LSQ32 numerical kernel
+
+`PackedLsq32ScorerInternal` is an internal, non-installed static-library kernel,
+not an installed codec/index API or selected M1a profile. The fixed 384D,
+32-stage additive-cosine profile ports the qualified native full-corpus
+scorer's THQ-byte and full-stage-LUT reduction. The implementation and bounded
+replay are recorded in the
+[native LSQ note](experiments/2026-09-23-native-compressed-lsq-result.md#2026-12-14-internal-static-library-port).
+
+The immutable model owns FP32LE THQ centroids `[384][4]` and additive stage
+codebooks `[32][256][384]`, 12,589,056 logical bytes. These shared codebooks
+are not FP32 document payloads. SHA-256 of the exact implementation profile
+literal followed by THQ and stage bytes binds the actual model, dimensions,
+metric, layout and accumulation convention. No Faiss runtime or encoder is
+required. Original-coordinate finite, nonzero queries prepare 262,144 B of
+binary64 LUTs once; prepared queries do not borrow model/query storage.
+
+Each caller-owned 132-byte row co-locates THQ base `[96]`, additive codes
+`[32]` and positive finite FP32LE final reconstructed norm `[4]`. The 36 B LSQ
+side claim therefore depends on the additional 96 B THQ base; a detached norm
+must not be indexed independently of its code row. Batch identity, exact byte
+length, explicit row cap and every norm are validated before any output write.
+Scoring performs 128 LUT lookups per row, with no FP32 document reconstruction
+or successful-path allocation. It returns binary64 reconstructed cosine in
+caller row order, not a document ID or top-K result.
+
+The native full-flat runner additionally narrows its scores to FP32 for the
+heap. That selection boundary is separate from this kernel: callers must
+declare their precision and deterministic score/ID tie convention. Parity on
+a bounded supplied shortlist is not full-corpus selection parity.
+
+Co-location and a model digest do not authenticate row content, prove that a
+positive norm is honest, or bind canonical unit IDs, revision/generation,
+eligibility or freshness. Those remain reader/publication admission duties.
+This slice does not provide persisted adapter admission, MDBX/reopen/update/
+stale/crash/migration, fresh quality, route qualification, TQ1-only/LSQ48, or a
+production default. The fixed-size internal kernel cannot be substituted for
+those acceptance gates.
+
 Research status is recorded on four axes:
 
 1. research family closure;
@@ -442,6 +481,47 @@ historical measurements.
 These rows are intentionally split from crash/reopen/update correctness. A
 quality receipt, packed scorer parity result or MDBX footprint screen does not
 close the durable publication and migration gates.
+
+### Internal TQ1+PQ8 numerical kernel
+
+`PackedTq1Pq8ScorerInternal` is an internal, non-installed static-library port
+of the qualified candidate-gate scorer, not a selected product profile or a
+public codec/index API. Its source-bound replay and limits are in the
+[packed serving closure note](experiments/2026-09-26-packed-tq1-pq8-serving-closure.md#2026-12-14-internal-static-library-port).
+
+The fixed `native-direct-v1` profile accepts original-coordinate 384D finite,
+nonzero cosine queries. It prepares binary64 THQ/TQ/PQ LUTs once per query.
+Rows consist of a separate 96-byte packed THQ base and a 64-byte final-only
+payload: 48 sign bytes, FP32LE nonnegative residual scale, 8 PQ codes, and
+FP32LE positive final reconstructed norm. Low-order bits hold the earliest
+coordinates. The THQ base is a dependency, not optional or part of the 64 B
+claim. Shared centroids occupy 399,360 B; prepared LUTs occupy 311,296 B.
+
+The transform is the historical normalized Walsh-Hadamard transform over
+256+128 coordinate blocks, followed by each of the three fixed LCG64
+permutation/WHT rounds. The profile literal in the implementation freezes
+seeds, centroid, layout, double accumulation and the candidate-gate reduction
+order: THQ dot, plus sum(TQ LUT) times scale, then eight PQ dots, divided by
+the persisted final norm and query norm. This is a lossy reconstructed-vector
+cosine score, not FP32 teacher parity or the older full-flat reduction order.
+
+Identity is SHA-256 of that exact ASCII profile literal, then dimension-major
+THQ `[384][4]` and PQ `[8][256][48]` IEEE binary32 little-endian bytes.
+The immutable model owns validated centroids; the prepared query owns LUTs and
+identity independently of model/query lifetimes. Batch scoring requires this
+identity, exact buffer sizes and an explicit row cap (160 input bytes and 152
+LUT lookups per row), validates every sidecar before any output write and
+allocates no per-row memory. Results retain caller row order; candidate IDs,
+deduplication and deterministic score/ID tie-breaking remain the caller's
+selection responsibility.
+
+The digest check only binds the caller-admitted encoding profile/model. It
+does not authenticate row content, verify that a positive norm was honestly
+encoded, or prove revision, eligibility, freshness, publication or durability.
+Those checks belong to the future persisted adapter and retrieval coordinator.
+No encoder, DBI, migration, TQ1-only scorer, LSQ32 scorer or production default
+is added by this port. In particular TQ1-only needs its own intermediate norm;
+the PQ final norm must not be reused for it.
 
 ### Optional text compression gate
 

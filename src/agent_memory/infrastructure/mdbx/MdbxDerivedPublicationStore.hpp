@@ -23,6 +23,7 @@ class Transaction;
 namespace agent_memory {
 
     namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+    namespace experimental::episode_detail { class EpisodeDestination; }
 
     struct MdbxResourceFrontierSnapshot;
 
@@ -65,7 +66,7 @@ namespace agent_memory {
         bool relative_to_exe = false;
         std::int64_t max_dbs = kDefaultMdbxMaxDbs;
         std::shared_ptr<MdbxStorageContext> context;
-        /// Test-only fenced-write fault seam; production callers leave empty.
+        /// Test-only fenced/episode write fault seam; production callers leave empty.
         std::function<void(MdbxDerivedPublicationFaultPoint)> fault_injector;
     };
 
@@ -122,6 +123,8 @@ namespace agent_memory {
 
     private:
         friend struct mdbx_detail::BoundedDestinationReadAccess;
+        friend class experimental::episode_detail::EpisodeDestination;
+        void publish_with_transaction(DerivedPublicationRequest request, mdbxc::Transaction*);
         class Impl;
         std::unique_ptr<Impl> m_impl;
     };

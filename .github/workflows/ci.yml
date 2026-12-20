@@ -31,6 +31,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enforce production MDBX substrate
+        env:
+          DEBT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 tools/validate-mdbx-substrate.py --self-test
+          python3 tools/validate-mdbx-substrate.py --base "$DEBT_BASE"
+
       - name: Classify changed paths
         id: classify
         shell: bash

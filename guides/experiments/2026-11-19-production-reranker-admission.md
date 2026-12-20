@@ -247,3 +247,19 @@ validations; the late-duplicate path performs N validations and N-1 trusted
 copies as claimed. The validator preserves its earlier controls and adds
 fifteen closure mutations, including dirty-source evidence, missing profiled
 sources, stage nesting/depth, false memory/frequency claims and activation.
+
+## Continuity correction (2026-12-18)
+
+The receipt producer and validator now share one numerical contract for the
+bounded crossover diagnostic. The producer serializes
+`break_even.basis = "validated mean_ms_by_variant fields"`; the validator
+requires that declaration and computes the first observed crossover from the
+validated `mean_ms_by_variant` fields instead of re-summing JSON samples.
+Re-summing decimalized samples in Python could disagree with the producer's
+C++ `double` comparison at the `<=` boundary and produced the false diagnostic
+`break_even does not match observed mean crossovers`.
+
+The validator self-test includes a negative control that removes this basis and
+must reject the receipt. This is a validation-contract correction only: it does
+not rewrite the historical v1 receipt, alter benchmark samples, authorize
+dispatch, or change production defaults.
