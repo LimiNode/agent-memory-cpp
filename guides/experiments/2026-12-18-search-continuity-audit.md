@@ -197,7 +197,10 @@ queue before each merge and wait for post-main checks between them.
 | --- | --- | --- |
 | #795 → #817 | **REVIEW REQUIRED** | Bound coordinates and historical binary32 byte LUT are separate numerical policies. Keep each prospective tree, independent review and post-main check separate. |
 | Historical K8 / Modern R4 algorithmic replay | **LIVE — bounded** | Three exact parameter replays, three native orders, 2,128 work/rank rows; external full-ID coverage limited to A8192. |
-| Codec registry matched-pool comparison | **IN_PROGRESS — registry baseline exists** | Extend the existing codec report; quality, tail and native-cost rows still need one matched candidate population. |
-| Indexed reranker admission | **NOT_STARTED** | #850 is validator-only; prepare a separate research PR for linear/sorted/hash construction cost and crossover. |
-| Compact Storage / Population Witness (#844) | **HOLD** | Continue local-publication investigation with Storage; do not alter the global protocol or promise liveness. |
+| Matched codec comparison | **MEASURED — review pending** | [#829](https://github.com/LimiNode/agent-memory-cpp/pull/829): 14 scorers, 19,456 fixed positions each, cross-compiler parity; no promotion. |
+| Indexed reranker admission | **MEASURED — Draft** | [#851](https://github.com/LimiNode/agent-memory-cpp/pull/851) measures actual construction and retrieve paths, distinct from #850. No dispatch. |
+| Compact Storage / Population Witness (#844) | **LOCAL EXPERIMENT / integration HOLD** | Revision-scoped prototype on the #771 base: 768/768 publications per compiler under unrelated commits. Not a liveness proof. Independent roster, restore and unknown writer remain separate concerns; no change to #844. |
 | Product Search / release | **HOLD** | No production defaults, storage formats or public API changes are authorized by this research note. |
+
+See the [live routing controls](r4-routing-evidence-ledger.md#live-replay-and-matched-routing-frontier-2026-12-20)
+for the experimental boundary, inputs, replay commands and quality/cost comparisons.

@@ -176,7 +176,8 @@ codec source but **clips explicitly**: its K16 arm reports 0.990789 at
 the 5k target. That is a different scorer window, not a drop-in
 replacement for the A-based replay.
 
-Exact historical **live route replay remains open**. The checked local
+At the time of this inventory **live replay remained open**; see the
+[superseding bounded replay](#live-replay-and-matched-routing-frontier-2026-12-20). The checked local
 legacy roots and evidence inventory did not yield the original layout
 manifest `95886a3b62eb0c2fc9182b721e94a252097395edc34d7604f7d11872bb5c039c`,
 or the per-seed `occupied.u32le`, `address-offsets.u32le`,
@@ -220,6 +221,221 @@ performed.
 [r4-410-receipt]: 2026-09-15-r4-k1-seed-pareto.receipt.json
 [r4-local-receipt]: r4-historical-recovery.receipt.json
 [r4-fidelity]: 2026-09-29-fidelity-artifact-manifest.json
+
+## Live replay and matched routing frontier (2026-12-20)
+
+**Question.** Could the original topology, K8 gain and #407/#410 order
+be recovered from actual inputs, and does that explain the much smaller
+modern candidate budget? This supersedes the earlier missing-input status
+without changing the historical [read-only inventory][r4-local-receipt].
+It is measured component evidence, not independent product qualification.
+See the [source and artifact pins](r4-live-replay.receipt.json) and
+[continuity audit](2026-12-18-search-continuity-audit.md).
+
+### What was recovered
+
+#203 assigned documents before queries arrived. #217, #222 and #223
+concern scheduling, not those document assignments. The [#228 bank](2026-08-29-neuroute-address-multi-prototype-frontier.md)
+starts with the normalized address mean and then selects up to seven
+distinct members greedily minimizing maximum cosine to the prefix,
+breaking ties by corpus position. #239's actual-document family instead
+starts at the document nearest the centroid. [#267](2026-09-02-neuroute-local-k8-historical-replay.md)
+re-ranked **1,024 addresses** with local K8 before INT8 K32/R0, Hamming768
+and ADC64; its own configuration-trained bit schedulers are not #203.
+Its downstream chain was **not** regenerated here. The historical note's
+statement about missing checkpoints still applies to its #217/#223
+sources, not the recovered #203 assignments. #407/#410 do not use that chain.
+
+The original width-16 heads, per-scale thresholds and assignments were
+in the ignored width experiment directory, outside the initial inventory.
+**Original** and **refit** are different files. The refit used the stock
+[#203 width runner](../../tools/agent-memory-bench/run-neuroute-width-scale-budget.py)
+and [raw-Euclidean treatment](../../tools/agent-memory-bench/run-neuroute-training-sanity.py)
+on the V3 DE-25k source. Train/configuration/internal = 153/76/76; the
+152 queries are the latter two partitions in order, not a fresh test.
+Seeds 2026082701..03, 384→96→64→16 ReLU hidden layers, no batch norm.
+Fit unnormalized latent distances to
+`0.6 sqrt(16/384) sqrt(max(2-2cos,0))` by squared error for document
+and query-document positives, with variance/covariance regularization.
+Remine four source-distant documents from 32 latent neighbors at epochs
+20/40/60, not query negatives. AdamW 80 epochs, fixed 0.001, decay
+0.0001, batches 512 documents / 128 queries, 18 Torch threads.
+Threshold document logits at per-corpus medians, independently per seed.
+
+**Algorithmic replay:** all learned arrays match byte-for-byte, all nine
+mining hashes match, and model metadata agrees except elapsed time.
+All 3,000,000 DE-1M addresses and 75,000 DE-25k assignments agree.
+Training with the *transfer* DE-25k rather than V3 training matrix is a
+real negative control. Despite matching IDs and maximum coordinate change
+about 1.01e-7, 24,988/25,000 and 999,634/1M assignments change for the
+first seed. This measures sensitivity, not a relevance loss.
+
+**K8:** 454,322 / 446,322 / 457,455 active prototypes agree with the
+archived banks. The weighted fraction of teacher documents whose address
+is selected (weights 1/log2(rank+1), one-based) reproduces the #228
+internal mean over three seeds: K1 .636367/.799552 and K8
+**.834553/.924665** at 256/1,024 addresses. This is not Top-10 recall.
+
+**Exact live evidence, bounded:** rebuilt the postings, the first-16 mean,
+AoSoA32, FF32 INT8 stores and scales; ran the [#407 executable source][r4-407-native]
+and fused whole postings rather than reading a saved order as input.
+All three CR01 hashes match; FF8/16 clipping also gives the same orders
+between original and refit (nine comparisons; only FF32 has the external
+#407 anchor). All 2,128 one/two/three-seed work, teacher address and
+rank rows match #410. Stable tail, boundary ties, duplicate IDs and a
+short stream are checked independently.
+
+| Refined per seed | Occurrences | Hits / 1,520 | Independent anchor |
+| ---: | ---: | ---: | --- |
+| 8,192 | 762,082 | 1,509 | 760,000 early prefix IDs **and** complete later canonical ID/96 B stream, including 2,082 overshoot rows |
+| 16,384 | 762,100 | 1,516 | Orders, work and teacher ranks; no second full ID stream |
+
+The regenerated archives for both runs agree, SHA-256
+`94c1c40d12bd9c2291f6375993c0b82fb4f43c25f1d3d670b8f7d58033d3db93`.
+This does not recover the original layout manifest or assert a fresh
+teacher, hardware equivalence or availability of every scheduler.
+Changing **only** the A8192 FF32 soft target from 5,000 to 512 reduces
+the mean pool from 5,013.7 to 528.9, hits from 1,509 to 1,436, and nDCG
+from .65420 to .64715. It does not recreate ArguAna.
+
+### Matched cost controls
+
+All rows below gather FP32 documents and rank by dot then external ID.
+Exact rescoring of the million rows recovers every teacher rank. IVF
+here means a single spherical k-means index, 2,048 cells, 81,920 corpus
+samples, seed 20261220, 12 iterations and stable within-cell ordinals.
+It is neither the calibrated prototype-IVF nor the audit18 surrogate.
+All other arms combine three seeds using the same deduplication and
+posting order. Bank8 scans the actual #228 bank, not FF8. Nested
+K1→K8/16 gathers the prefixes of 8,192 normalized-mean selections;
+its scoring includes the mean again. All hard windows truncate **after**
+merging the last posting. The soft historical route does not truncate.
+
+| Route | Hard 528 hits | Hard 5k hits (internal /760) | nDCG / MRR at 5k | Route dots k | Model MiB | Serial p50/p95 ms |
+| --- | ---: | ---: | --- | ---: | ---: | --- |
+| Exact, no cut | — | 1,520 (760) | .65403 / .67784 | 1,000 full | 0 | 157 / 165 |
+| IVF2048 | 487 | 1,045 (521) | .56646 / .63254 | 2.0 | 3 | 8.6 / 11.8 |
+| Bank1 | 567 | 1,109 (577) | .57032 / .64075 | 195.3 | 286 | 47 / 51 |
+| Bank8 | 828 | 1,270 (666) | .62151 / .65837 | 1,358.1 | 1,989 | 246 / 263 |
+| Nested K8 | 830 | 1,269 (666) | .62151 / .65837 | 385.6 | 2,276 | 233 / 249 |
+| Nested K16 | 849 | 1,290 (677) | .63058 / .66440 | 511.9 | 3,369 | 344 / 366 |
+| FF8 A8192 | 1,321 | 1,384 (691) | .62775 / .65217 | 357.6 | 574 | 134 / 146 |
+| FF16 A8192 | 1,471 | 1,495 (746) | .65445 / .67850 | 435.9 | 850 | 164 / 174 |
+| FF32 A8192 | 1,439 | 1,509 (752) | .65420 / .67784 | 484.9 | 1,058 | 198 / 216 |
+| FF16 A16384 | **1,477** | 1,501 (750) | .65419 / .67850 | 694.0 | 850 | 286 / 300 |
+| FF32 A16384 | 1,437 | **1,516** (757) | .65420 / .67784 | 800.3 | 1,058 | 353 / 370 |
+
+**Quality target.** First *tested hard prefix* meeting 1,444 / 1,490 /
+1,505 of 1,520; entries are candidates (serial p50 ms), not tuned optima.
+
+| Route | ≥95% | ≥98% | ≥99% |
+| --- | ---: | ---: | ---: |
+| IVF2048 | 131,072 (186) | 262,144 (376) | 393,216 (613) |
+| FF8 A16384 | 16,384 (243) | — | — |
+| FF16 A8192 | 512 (154) | 2,048 (158) | — |
+| FF16 A16384 | 512 (276) | 1,024 (277) | 16,384 (309) |
+| FF32 A8192 | 1,024 (191) | 1,024 (191) | 2,048 (192) |
+| FF32 A16384 | 1,024 (345) | 1,024 (345) | 1,024 (345) |
+
+Bank1/8, both nested arms and FF8 A8192 miss 95% through 16,384.
+For IVF the retrospective teacher-position crossings are 88,530 /
+217,841 / 288,858. The extensions are **post hoc**, not blind tests.
+At a common median-time ceiling of 100 ms the best measured hit count
+is IVF at 65,536 (1,413); at 160 ms FF16 A8192 at 2,048 reaches 1,492,
+but exact already fits at 157.2 ms. At 200 ms FF32 A8192 at 5k reaches
+1,509, still below exact. These are discrete ceilings, not interpolated
+matches or proof of a faster production index.
+
+**Equal logical work.** Give IVF the same per-query number of 384-D
+dot slots as route plus 5,000 finals, spending 2,048 on its centroids.
+Locate teacher IDs in that exact ordered prefix without timing hypothetical
+scores. Positions reproduce all thirteen measured IVF cuts. At FF16
+A8192's average 440,886 slots, IVF can reach 1,511 vs 1,495. At FF32
+A8192's 489,916 it can reach 1,513 vs 1,509 (9 queries better, 5 worse);
+at FF32 A16384's 805,251, 1,519 vs 1,516. Bank8 alone exceeds exhaustive
+work. This **is not** equal bytes, cycles or wall time. One integer
+representative dot is not one random FP32 document fetch.
+
+**Equal final read budget.** Resident routes, six rotated arms × 152
+queries, sorted distinct 4 KiB aligned synchronous Windows reads
+(`FILE_FLAG_NO_BUFFERING`) from the original flat FP32 file. Stop before
+a row would exceed 1,024 pages (actual 1,023–1,024); every byte gathered
+was checked. Across 912 windows: 3,824,373,760 returned bytes.
+IVF / bank8 / nested8 / nested16 / FF16 / FF32 at A8192 where applicable:
+865 / 828 / 828 / 828 / 826 / 826 mean rows, **586 / 931 / 929 / 954 /
+1,484 / 1,501** hits; p50 read loop 208–210 ms, p95 222–225 ms.
+Excludes route I/O, sorting and reranking. OS requests, not attributable
+device-cache misses, flash reads or MDBX latency.
+
+**Time and space limits.** One local Xeon E5-2696 v3 Windows host,
+single-query CPU screen, BLAS limited to one thread for evaluation.
+FF uses the pinned C++17 AVX2 coarse + INT8 fine runner (one measured
+pass, both depths). Times sum the per-query seed/stage walls, including
+Python stable posting fusion, gather, NumPy final scan and tie handling,
+not loading, fitting, qrels, diagnostics or output. The other routes
+use NumPy. No native per-query CPU counter was available. Refit-run
+child process CPU for all three seeds including warmup, loads, both
+depths and output: 89.03 / 119.14 / 139.13 s for FF8/16/32. Do not divide
+these by 152 for latency. Mean measured CPU at 5k for IVF / bank1 /
+bank8 / nested8 / nested16 was 9 / 47 / 247 / 232 / 346 ms. Exact
+p50 CPU 156 ms. Not a controlled machine or CI timing gate.
+
+Model counts exclude the common 1,536,000,000 B final store, IDs,
+offsets, working space and posting tables (~3.8 MiB IVF, ~12.9 MiB
+three streams without occupied IDs). FF8/16 charge addressed prefixes;
+the diagnostic actually holds the FF32 file. Nested keeps a separate
+coarse bank and gathers selected vectors. The final FP32 gather alone
+uses 1,536 × K bytes before sorting temporaries. Example A8192 FF32
+soft 5k: 264 postings / 5,308 entries / 5,014 unique per query. Repeated
+IDs cost visits. Page counts in the grid are logical; process read bytes
+and faults are not the separate direct-read experiment.
+
+### Reproduce the bounded result
+
+Use the original offline archives above plus the #203 width experiment
+directory (models, result, evidence, manifest and assignments), V3 DE-25k
+training root and training-sanity result. The package does not contain
+corpus bytes or weights. Python 3.14.3 / Torch 2.12 CPU for refit;
+Python 3.11 / NumPy 2.4.6, threadpoolctl, psutil, Faiss CPU 1.15 for
+evaluation. Build `neuroute_r4_k1_coarse_refine.cpp` from #407 with
+GNU 15.2, nlohmann/json headers, `-std=c++17 -O3 -mavx2 -ffp-contract=off
+-DAGENT_MEMORY_NEUROUTE_K1_AOSOA_HAS_AVX2=1`. Do not replace it by the
+modern screen. From [the bench folder](../../tools/agent-memory-bench/)
+with absolute paths and fresh outputs:
+
+```text
+py -3.14 retrain-neuroute-k8.py --v3 V --training-result S --out T
+python measure-neuroute-k8.py --artifacts A --width W --trained T --out K
+python replay-neuroute-r4-live.py --artifacts A --width W --native EXE --out R
+python replay-neuroute-r4-live.py --artifacts A --width W --native EXE --out R --clipped
+python verify-neuroute-r4-live.py --artifacts A --width W --native EXE --run R
+```
+
+Repeat the last three with a separate run directory `T2` and
+`--trained T`. For existing outputs use `--check-existing` on training
+or `--check-only` on verification. The recorded refits came from direct
+stock `train_models` with widths=[16], all three seeds, then the wrapper's
+read-only check. The wrong-data fit adds `--seeds 2026082701 --control-scale
+A/legacy-tmp/native-ann-confirmation-v1` to that check.
+
+```text
+python check-neuroute-replay.py R T2 K
+python measure-neuroute-frontier.py --artifacts A --run R --k8 K --out F --prepare
+python measure-neuroute-frontier.py --artifacts A --run R --k8 K --out F --nested
+python measure-neuroute-frontier.py --artifacts A --run R --k8 K --out F
+```
+
+Then append, in separate invocations of the last command, `--deep-ivf`,
+`--deep-ivf tail`, `--paired`. Windows direct-read control:
+`python measure-neuroute-pages.py --artifacts A --run T2 --out F --receipt FILE`.
+R and T2 correspond to `native-live` and `retrained-live` in the pins.
+The grid stores per-query hits, nDCG, MRR, actual pool, visits, entries,
+route dots, final pages, total dots, route/fusion/gather/final wall and
+CPU in that order. Timing, ZIP, checkpoint metadata and binary hashes
+identify the recorded runs; compare arrays, ranks and work across rebuilds,
+not elapsed values. The recorded grid predates additional CLI options and
+overwrite checks. Keep deployment decisions separate from these diagnostics.
+
 
 ## Next-wave gate
 
