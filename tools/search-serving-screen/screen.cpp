@@ -7,10 +7,46 @@
 #include <thread>
 #include <windows.h>
 #include <psapi.h>
+#include <pdh.h>
+#include <pdhmsg.h>
 
 extern thread_local std::size_t allocations, requested;
 
 namespace screen {
+// OS physical-disk counters include all users of the selected disk. They
+// are deliberately not labelled as process-attributed or per-file bytes.
+struct Disk {
+    PDH_HQUERY query{};
+    PDH_HCOUNTER bytes{}, reads{};
+
+    explicit Disk(const std::string& instance) {
+        if (instance.empty()) return;
+        const auto prefix = std::string("\\PhysicalDisk(")+instance+")\\";
+        require(PdhOpenQueryA(nullptr,0,&query) == ERROR_SUCCESS, "disk query");
+        auto add = [&](const char* suffix, PDH_HCOUNTER* value) {
+            require(PdhAddEnglishCounterA(query,(prefix+suffix).c_str(),0,value) == ERROR_SUCCESS,
+                    "disk counter");
+        };
+        add("Disk Read Bytes/sec",&bytes);
+        add("Disk Reads/sec",&reads);
+    }
+
+    std::array<LONGLONG,2> sample() {
+        if (!query) return {};
+        require(PdhCollectQueryData(query) == ERROR_SUCCESS, "disk data");
+        auto value = [](PDH_HCOUNTER c) {
+            PDH_RAW_COUNTER counter{};
+            require(PdhGetRawCounterValue(c,nullptr,&counter) == ERROR_SUCCESS &&
+                    (counter.CStatus == PDH_CSTATUS_VALID_DATA || counter.CStatus == PDH_CSTATUS_NEW_DATA),
+                    "disk unavailable");
+            return counter.FirstValue;
+        };
+        return {value(bytes),value(reads)};
+    }
+
+    ~Disk() { if (query) PdhCloseQuery(query); }
+};
+
 struct Counters {
     PROCESS_MEMORY_COUNTERS_EX mem{};
     IO_COUNTERS io{};
@@ -133,6 +169,13 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
         res.push_back({"rrf",Stage::hybrid});
     }
     if (suite == "scan") return res;
+    if (suite == "lsq") return {{"lsq",Stage::additive}, {"lsq128",Stage::additive,128}};
+    if (suite == "compact") {
+        res.push_back({"int8x128",Stage::quant,128});
+        res.push_back({"int8x256",Stage::quant,256});
+        res.push_back({"thq128x8",Stage::compact,128,Algorithm::ivf,0,0,false,true});
+        return res;
+    }
     if (suite == "ref") {
         res.push_back({"exact_scalar",Stage::exact,0,Algorithm::ivf,0,0,true});
         res.push_back({"int8_scalar",Stage::quant,0,Algorithm::ivf,0,0,true});
@@ -143,6 +186,11 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
     if (grid)
         limits = nf ? std::vector<unsigned>{128,528,1024}
                     : std::vector<unsigned>{128,528,1024,5000};
+    if (suite == "ivf")
+        limits = {128,528,1024,2048,4096,8192,16384,32768,65536,131072,262144,393216};
+    if (suite == "quality") limits = {128,528,1024,5000,16384};
+    if (suite == "depth") limits = {528,5000};
+    if (suite == "conform") limits = {5000};
     for (auto cap : limits) {
         if (cap > n) continue;
         auto add = [&](std::string code, Algorithm alg, int depth) {
@@ -150,7 +198,7 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
             std::string label = code + "-" + std::to_string(depth)+"-"+std::to_string(cap);
             Arm a{label, Stage::ann, 0, alg, std::size_t(depth), cap};
             res.push_back(a);
-            if (suite == "ref") {
+            if (suite == "ref" || suite == "conform") {
                 a.name = label+"-ref";
                 a.reference = true;
                 res.push_back(a);
@@ -162,6 +210,14 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
         };
         add("ivf", Algorithm::ivf, 65536);
         add("bank8", Algorithm::bank8, 65536);
+        if (suite == "depth" || suite == "conform") {
+            for (int d : {32,128,512,2048,8192,16384}) {
+                if (suite == "conform" && d < 8192) continue;
+                add("ff16", Algorithm::ff16, d);
+                add("ff32", Algorithm::ff32, d);
+            }
+            continue;
+        }
         for (auto d : {primary,65536}) {
             if (d == 65536 && (!grid || !nf)) continue;
             add("ff16", Algorithm::ff16, d);
@@ -226,6 +282,9 @@ Json bench(const Json& request) {
     const fs::path dir = request.at("database").get<std::string>();
     const bool ram = dir.empty();
     const auto action = request.at("action").get<std::string>();
+    std::ifstream source(input/"manifest.json");
+    require(bool(source), "missing input manifest");
+    const auto manifest = Json::parse(source);
     require(action == "build" || action == "run", "unknown action");
     if (action == "build") {
         require(!ram && fs::create_directory(dir), "build into a fresh directory");
@@ -234,13 +293,14 @@ Json bench(const Json& request) {
     }
     const auto pack = request.at("block").get<Id>();
     const auto page = request.at("page").get<int>();
-    const auto manifest = Json::parse(std::ifstream(input/"manifest.json"));
     const auto n = manifest.at("n").get<Id>();
     const auto q = manifest.at("q").get<std::size_t>();
     const bool owning = request.value("owning", !SCREEN_BORROWED);
     require(owning || SCREEN_BORROWED, "unavailable substrate");
     Json report = {{"parameters", request}, {"population",n}, {"borrowed_build",SCREEN_BORROWED},
                    {"activation",false}};
+    Disk disk(request.value("disk",std::string{}));
+    const auto at_open = disk.sample();
     const auto start = Clock::now();
     Adc adc(load<Adc::Thresholds>(manifest.at("thresholds").get<std::string>(), dim));
     const auto transform = agent_memory::sha256("multilingual-e5-small:614241f6/unit-normalized/384");
@@ -249,8 +309,15 @@ Json bench(const Json& request) {
     Store store(n, pack, owning);
     store.expected.assign(reinterpret_cast<const char*>(fingerprint.data()), fingerprint.size());
     store.expected.append(reinterpret_cast<const char*>(profile.data()), profile.size());
-    store.open(dir,page);
+    if (request.contains("lsq")) {
+        require(manifest.contains("codes") && !manifest.at("nf").get<bool>(), "LSQ on foreign space");
+        store.read_lsq(request["lsq"].get<std::string>(), ram || action == "build");
+    }
+    store.open(dir,page,request.value("readahead",true));
     report["open_us"] = elapsed(start);
+    const auto opened = disk.sample();
+    report["disk_open_bytes"] = opened[0]-at_open[0];
+    report["disk_open_reads"] = opened[1]-at_open[1];
     if (action == "build" || ram) {
         store.ingest(manifest,input,adc,report);
         if (!ram) {
@@ -271,7 +338,13 @@ Json bench(const Json& request) {
     const auto before_routes = Clock::now();
     Router route;
     if (std::any_of(grid.begin(),grid.end(),[](const auto& a){return a.stage == Stage::ann;})) {
-        route.read(manifest,n);
+        auto need = [&](Algorithm a) {
+            return std::any_of(grid.begin(),grid.end(),[&](const auto& arm){
+                return arm.stage == Stage::ann && arm.algorithm == a;
+            });
+        };
+        route.read(manifest,n,need(Algorithm::ivf),need(Algorithm::bank8),
+                   need(Algorithm::ff16) || need(Algorithm::ff32));
         report["ivf"] = route.ivf.storage();
         for (auto& s : route.heads) report["heads"].push_back(s.storage());
     }
@@ -292,21 +365,53 @@ Json bench(const Json& request) {
     const auto warm = request.at("warm").get<std::size_t>();
     const auto count = request.value("count",q);
     require(reps > 0 && reps <= 100 && count && count <= q && warm <= q, "query schedule");
+    const auto at_prime = disk.sample();
+    report["disk_index_bytes"] = at_prime[0]-opened[0];
+    const auto prime = request.value("prime",Id{});
+    if (prime) {
+        require(prime < n && grid.size() == 1 && !ram, "invalid pre-touch");
+        const auto stage = grid.front().stage;
+        const auto column = stage == Stage::compact ? thq : stage == Stage::quant ? i8 :
+                            stage == Stage::additive ? lsq : fp;
+        Meter meter;
+        std::uint64_t total_touched = 0;
+        store.pinned(meter,[&](const Tx* tx) {
+            store.scan(column,tx,meter,[&](Id, const std::uint8_t* v, Id rows) {
+                for (std::size_t j = 0; j < rows*stride[column]; j += 512)
+                    total_touched += v[j];
+            }, prime);
+        });
+        report["pre_touch"] = {{"rows",prime},{"bytes",meter.bytes},{"sample",total_touched}};
+    }
     report["fields"] = {"query","hits","complete","pool","total","prepare","route","scan","final",
                         "output","records","bytes","owning","decoded","fp_dots","reused",
                         "coarse_dots","fine_dots","probes","entries","duplicates","coarse",
                         "refine","merge","model","allocations","allocated_bytes","writer_commits"};
     Background bg(store);
     if (request.value("writer",false)) bg.start();
+    if (suite == "conform") {
+        // Untimed: retain the exact ID prefixes for comparison with the
+        // independently remerged historical orders, not just final hits.
+        require(n == 1000000 && !bg.worker.joinable(), "historical scope");
+        for (const auto& arm : grid) {
+            require(arm.stage == Stage::ann && arm.cap == 5000, "select only historical routes");
+            for (std::size_t j = 0; j < count; ++j) {
+                route.route(queries[j].values,arm.algorithm,arm.depth,arm.cap,arm.reference);
+                report["pools"][arm.name].push_back(route.selected);
+            }
+        }
+    }
     for (const auto& a : grid)
         for (std::size_t j = 0; j < warm; ++j) engine.run(a,queries[j]);
     report["warm_commits"] = bg.writes.load();
+    report["disk_warm_bytes"] = disk.sample()[0]-at_prime[0];
     for (int pass = 0; pass < reps; ++pass) {
         std::rotate(grid.begin(),grid.begin()+1,grid.end());
         for (const auto& arm : grid) {
             std::vector<Measurement> raw;
             raw.reserve(count);
             const auto writes = bg.writes.load();
+            const auto prior_disk = disk.sample();
             const Counters before;
             const auto batch = Clock::now();
             for (std::size_t j = 0; j < count; ++j) {
@@ -318,6 +423,11 @@ Json bench(const Json& request) {
             }
             const auto wall = elapsed(batch);
             auto info = Counters().delta(before);
+            if (disk.query) {
+                const auto after = disk.sample();
+                info["disk_read_bytes"] = after[0]-prior_disk[0];
+                info["disk_reads"] = after[1]-prior_disk[1];
+            }
             info.update({{"wall_us",wall},{"pass",pass},{"arm",arm.name},
                          {"commits",bg.writes.load()-writes}});
             for (const auto& measurement : raw) info["samples"].push_back(sample(measurement));

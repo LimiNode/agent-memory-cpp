@@ -2,16 +2,55 @@
 
 namespace screen {
 
+// DE full-population flat-finalist-materialization-v2 only. The model
+// stays resident; the complete row payload is loaded only during import.
+void Store::read_lsq(const std::string& path, bool build) {
+    constexpr std::size_t book_bytes = 32*256*dim*4;
+    constexpr std::size_t start = 4000020, books = start+32000000;
+    constexpr std::size_t centers = books+book_bytes, norms = centers+6144;
+    require(fs::file_size(path) == norms+4000000 && n <= 1000000, "LSQ shape");
+    std::ifstream in(path, std::ios::binary);
+    auto slice = [&](std::size_t offset, std::size_t size) {
+        in.seekg(static_cast<std::streamoff>(offset));
+        std::string bytes(size, '\0');
+        require(bool(in.read(bytes.data(), size)), "LSQ slice");
+        return bytes;
+    };
+    if (build) {
+        const auto all = slice(0, norms+4000000);
+        const Adc::Digest digest{0x04,0xd4,0xa7,0x44,0x78,0x8e,0x57,0x89,
+                                 0xad,0x4e,0x92,0xf3,0xa1,0x51,0x22,0xf8,
+                                 0xb2,0xce,0x48,0xd3,0xad,0x82,0xe5,0x74,
+                                 0x4e,0x8c,0x64,0xcc,0xc2,0x64,0x56,0x98};
+        require(agent_memory::sha256(all) == digest, "wrong historical LSQ rows");
+        side.resize(36*n);
+        for (Id i = 0; i < n; ++i) {
+            require(!std::memcmp(all.data()+20+4*i, &i, 4), "LSQ permutation");
+            std::memcpy(side.data()+36*i, all.data()+start+32*i, 32);
+            std::memcpy(side.data()+36*i+32, all.data()+norms+4*i, 4);
+        }
+    }
+    model = std::make_unique<agent_memory::detail::PackedLsq32Model>(
+        slice(centers,6144),slice(books,book_bytes));
+    const auto& id = model->identity();
+    expected.append(reinterpret_cast<const char*>(id.data()), id.size());
+}
+
 void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json& result) {
     std::ifstream source(cfg.at("docs").get<std::string>(), std::ios::binary);
     std::ifstream expected_codes;
     if (cfg.contains("codes")) expected_codes.open(cfg.at("codes").get<std::string>(), std::ios::binary);
     constexpr Id chunk = 16384;
     Vector rows(chunk*dim), row(dim);
-    std::array<Bytes, 3> encoded;
+    std::array<Bytes, 4> encoded;
+    std::vector<Column> columns_to_load{fp, i8, thq};
+    if (model) columns_to_load.push_back(lsq);
     Json columns = Json::array();
-    if (!conn) for (auto col : {fp, i8, thq}) ram[col].resize(n*stride[col]);
-    for (auto col : {fp, i8, thq}) {
+    if (!conn) {
+        resident.resize(n*dim);
+        for (auto col : columns_to_load) if (col != fp) ram[col].resize(n*stride[col]);
+    }
+    for (auto col : columns_to_load) {
         encoded[col].resize(chunk*stride[col]);
         columns.push_back({{"stride",stride[col]}, {"block",block[col]}, {"encode_us",0.0},
                            {"write_us",0.0}, {"logical",stride[col]*n}});
@@ -24,10 +63,16 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
         if (cfg.contains("codes"))
             require(bool(expected_codes.read(reinterpret_cast<char*>(canonical.data()), count*thq_bytes)),
                     "missing THQ");
-        for (auto col : {fp, i8, thq}) {
+        for (auto col : columns_to_load) {
             auto start = Clock::now();
             if (col == fp) {
                 std::memcpy(encoded[fp].data(), rows.data(), count*fp_bytes);
+            } else if (col == lsq) {
+                for (Id i = 0; i < count; ++i) {
+                    auto* bytes = encoded[lsq].data()+i*stride[lsq];
+                    std::memcpy(bytes, encoded[thq].data()+i*thq_bytes, thq_bytes);
+                    std::memcpy(bytes+thq_bytes, side.data()+36*(begin+i), 36);
+                }
             } else if (col == i8) {
                 for (Id i = 0; i < count; ++i) {
                     const auto* v = rows.data()+i*dim;
@@ -67,6 +112,8 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
                         std::string(reinterpret_cast<const char*>(p), extent(col, begin+i)), tx);
                 }
                 tx.commit();
+            } else if (col == fp) {
+                std::copy_n(rows.data(), count*dim, resident.data()+dim*begin);
             } else {
                 std::memcpy(ram[col].data()+stride[col]*begin, encoded[col].data(), count*stride[col]);
             }
@@ -74,6 +121,7 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
         }
     }
     result["columns"] = columns;
+    std::string{}.swap(side);
     if (cfg.contains("lexical")) {
         std::ifstream data(input/"lexical.bin", std::ios::binary);
         auto read = [&](std::size_t multiplier) {

@@ -4,6 +4,7 @@
 #include "screen.hpp"
 
 #include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/index/PackedLsq32ScorerInternal.hpp>
 #include <agent_memory/index/Thq4IntervalAdcInternal.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
 
@@ -16,8 +17,8 @@ using Adc = agent_memory::detail::Thq4IntervalAdc;
 using Table = mdbxc::KeyValueTable<std::string, std::string>;
 using Tx = mdbxc::Transaction;
 using TxMode = mdbxc::TransactionMode;
-enum Column { fp, i8, thq };
-constexpr std::array<std::size_t, 3> stride{fp_bytes, i8_bytes, thq_bytes};
+enum Column { fp, i8, thq, lsq };
+constexpr std::array<std::size_t, 4> stride{fp_bytes, i8_bytes, thq_bytes, 132};
 
 inline std::string key(Id id) {
     std::string bytes(4, '\0');
@@ -35,20 +36,22 @@ struct Meter {
 
 struct Store {
     Id n;
-    std::array<Id, 3> block;
+    std::array<Id, 4> block;
     std::shared_ptr<mdbxc::Connection> conn;
-    std::array<std::unique_ptr<Table>, 3> cols;
+    std::array<std::unique_ptr<Table>, 4> cols;
+    std::unique_ptr<agent_memory::detail::PackedLsq32Model> model;
     std::unique_ptr<Table> words, meta;
-    std::array<Bytes, 3> ram;
+    std::array<Bytes, 4> ram;
+    Vector resident;
     std::unordered_map<std::string, std::string> lex;
     std::string expected;
     bool owning;
 
     Store(Id rows, Id pack, bool copy)
-        : n(rows), block{pack, 32, 128}, owning(copy) {
+        : n(rows), block{pack, 32, 128, 128}, owning(copy) {
         require(n && n <= 2000000 && pack && pack <= 256, "fixture extent");
     }
-    void open(const fs::path& dir, int page) {
+    void open(const fs::path& dir, int page, bool readahead = true) {
         if (dir.empty()) return;
         require(page == 256 || page == 4096, "unqualified page size");
         mdbxc::Config config;
@@ -56,11 +59,13 @@ struct Store {
         config.relative_to_exe = false;
         config.no_subdir = true;
         config.page_size = page;
+        config.readahead = readahead;
         config.size_upper = std::int64_t{5}<<30;
         config.max_dbs = 8;
         conn = mdbxc::Connection::create(config);
         for (auto col : {fp, i8, thq})
             cols[col] = std::make_unique<Table>(conn, "col"+std::to_string(col));
+        if (model) cols[lsq] = std::make_unique<Table>(conn, "col3");
         words = std::make_unique<Table>(conn, "words");
         meta = std::make_unique<Table>(conn, "fixture");
     }
@@ -122,10 +127,11 @@ struct Store {
     }
 
     template<class F>
-    void scan(Column col, const Tx* tx, Meter& m, F&& consume) const {
+    void scan(Column col, const Tx* tx, Meter& m, F&& consume, Id stop = 0) const {
         const auto pack = block[col];
+        const auto end = stop ? std::min(n, (stop+pack-1)/pack*pack) : n;
         if (!tx) {
-            for (Id i = 0; i < n; i += pack) {
+            for (Id i = 0; i < end; i += pack) {
                 m.bytes += extent(col, i);
                 ++m.records;
                 consume(i, ram[col].data()+i*stride[col], std::min(n-i, pack));
@@ -143,7 +149,7 @@ struct Store {
             return true;
         };
         auto& table = *cols[col];
-        const auto first = key(0), last = key((n-1)/pack);
+        const auto first = key(0), last = key((end-1)/pack);
 #if SCREEN_BORROWED
         if (!owning) {
             const auto result = table.for_each_range_view(first, last, m.budget,
@@ -159,7 +165,33 @@ struct Store {
                 return visit(k.data(), k.size(), v.data(), v.size());
             }, *tx), "owning scan failed");
         }
-        require(i == n, "short scan");
+        require(i == end, "short scan");
+    }
+
+    // Strictly ordered unique row IDs let a route read a block at most once.
+    // The consumer must not issue another read inside the callback.
+    template<class F>
+    void gather(Column col, const std::vector<Id>& rows, const Tx* tx, Meter& m, F&& use) const {
+        std::size_t j = 0;
+        while (j < rows.size()) {
+            const auto first = rows[j];
+            require(first < n && (j == 0 || rows[j-1] < first), "invalid sorted gather");
+            if (!tx || block[col] == 1) {
+                one(col, first, tx, m, [&](const std::uint8_t* v) { use(j, v); });
+                ++j;
+                continue;
+            }
+            const auto start = first-first%block[col];
+            require(point(*cols[col],key(first/block[col]),m,*tx,
+                [&](const std::uint8_t* v, std::size_t bytes) {
+                    require(bytes == extent(col, start), "invalid gather block");
+                    while (j < rows.size() && rows[j] < start+block[col]) {
+                        require(rows[j] < n && (j == 0 || rows[j-1] < rows[j]), "gather order");
+                        use(j, v+(rows[j]-start)*stride[col]);
+                        ++j;
+                    }
+                }), "missing gather block");
+        }
     }
 
     template<class F>
@@ -177,6 +209,8 @@ struct Store {
     }
 
     void ingest(const Json&, const fs::path&, const Adc&, Json&);
+    void read_lsq(const std::string& path, bool build);
+    std::string side;
 };
 
 } // namespace screen

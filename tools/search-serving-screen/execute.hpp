@@ -5,7 +5,7 @@
 #include <agent_memory/lexical/Lexical.hpp>
 
 namespace screen {
-enum class Stage { exact, quant, compact, ann, bm25, hybrid };
+enum class Stage { exact, quant, compact, ann, bm25, hybrid, additive };
 struct Arm {
     std::string name;
     Stage stage;
@@ -14,6 +14,7 @@ struct Arm {
     std::size_t depth = 0;
     std::size_t cap = 0;
     bool reference = false;
+    bool quant_final = false;
 };
 
 struct Result {
@@ -110,7 +111,11 @@ struct Engine {
         require(vector.size() == dim, "bad query");
         auto& compact = arm.shortlist == 256 ? wide : narrow;
         std::optional<Adc::RoutedPrepared> lut;
-        if (arm.shortlist) {
+        std::optional<agent_memory::detail::PackedLsq32Query> additive;
+        if (arm.stage == Stage::additive) {
+            require(bool(data.model), "missing LSQ model");
+            additive.emplace(data.model->prepare(vector));
+        } else if (arm.shortlist && arm.stage != Stage::quant) {
             lut = adc.prepare_routed_byte_lut(vector, transform, Adc::routed_lut_bytes);
             require(bool(lut), "ADC query rejected");
         }
@@ -127,6 +132,13 @@ struct Engine {
         };
         auto exact = [&](Id id) {
             auto fetch = [&]() {
+                if (!tx) {
+                    require(id < data.n, "invalid RAM row");
+                    ++m.records;
+                    m.bytes += fp_bytes;
+                    ++r.fp_dots;
+                    return dot.dot_product_values(vector.data(),data.resident.data()+dim*id,dim);
+                }
                 float value = 0;
                 data.one(fp, id, tx, m, [&](const std::uint8_t* v) { value = score(v); });
                 return value;
@@ -159,43 +171,64 @@ struct Engine {
             views.clear();
             require(values && values->size() == count, "short ADC tile");
             for (std::size_t j = 0; j < count; ++j) {
-                const auto row = routed ? router.selected[offset+j] : static_cast<Id>(offset+j);
+                const auto row = routed ? ids[offset+j] : static_cast<Id>(offset+j);
                 compact.offer(-(*values)[j], row);
             }
+        };
+        const auto inverse_q = (arm.stage == Stage::quant || arm.quant_final)
+            ? 1/std::sqrt(dot.dot_product_values(vector.data(), vector.data(), dim)) : 0.0f;
+        auto quantized = [&](const std::uint8_t* v) {
+            float inverse;
+            std::memcpy(&inverse, v+dim, sizeof(inverse));
+            m.decoded += sizeof(inverse);
+            return score_i8(reinterpret_cast<const std::int8_t*>(v),
+                            inverse, vector.data(), arm.reference)*inverse_q;
         };
         if (arm.stage == Stage::compact) {
             data.scan(thq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                 adc_block(v, count, first);
             });
+        } else if (arm.stage == Stage::additive) {
+            data.scan(lsq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+                std::array<double,128> scores{};
+                std::string_view packed(reinterpret_cast<const char*>(v),count*stride[lsq]);
+                additive->score_batch(data.model->identity(),packed,scores.data(),count,scores.size());
+                for (Id j = 0; j < count; ++j)
+                    (arm.shortlist ? compact : ten).offer(scores[j],first+j);
+            });
         } else if (arm.stage == Stage::quant) {
-            const auto inv = 1/std::sqrt(dot.dot_product_values(vector.data(), vector.data(), dim));
             data.scan(i8, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                 for (Id j = 0; j < count; ++j, v += i8_bytes) {
-                    float inverse;
-                    std::memcpy(&inverse, v+dim, sizeof(inverse));
-                    m.decoded += sizeof(inverse);
-                    const float value = score_i8(reinterpret_cast<const std::int8_t*>(v),
-                                                 inverse, vector.data(), arm.reference);
-                    ten.offer(value*inv, first+j);
+                    (arm.shortlist ? compact : ten).offer(quantized(v), first+j);
                 }
             });
         } else if (arm.stage == Stage::exact || arm.stage == Stage::hybrid) {
             auto& target = arm.stage == Stage::exact ? ten : narrow;
-            data.scan(fp, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
-                for (Id j = 0; j < count; ++j)
-                    target.offer(score(v+fp_bytes*j), first+j);
-            });
-        } else if (routed && arm.shortlist) {
-            for (std::size_t i = 0; i < r.pool; i += 128) {
-                const auto tile = std::min<std::size_t>(128, r.pool-i);
-                for (std::size_t j = 0; j < tile; ++j) {
-                    data.one(thq, router.selected[i+j], tx, m, [&](const std::uint8_t* v) {
-                        std::memcpy(scatter.data()+j*thq_bytes, v, thq_bytes);
-                        m.decoded += thq_bytes;
-                    });
+            if (!tx) {
+                std::array<float,128> scores{};
+                for (Id i = 0; i < data.n; i += 128) {
+                    auto count = std::min<Id>(128, data.n-i);
+                    dot.dot_products(vector.data(),data.resident.data()+dim*i,count,dim,scores.data());
+                    for (Id j = 0; j < count; ++j) target.offer(scores[j],i+j);
                 }
-                adc_block(scatter.data(), tile, i);
+                m.records += data.n;
+                m.bytes += data.n*fp_bytes;
+                r.fp_dots += data.n;
+            } else {
+                data.scan(fp, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+                    for (Id j = 0; j < count; ++j) target.offer(score(v+fp_bytes*j), first+j);
+                });
             }
+        } else if (routed && arm.shortlist) {
+            ids = router.selected;
+            std::sort(ids.begin(), ids.end());
+            data.gather(thq, ids, tx, m, [&](std::size_t offset, const std::uint8_t* v) {
+                const auto lane = offset%128;
+                std::memcpy(scatter.data()+lane*thq_bytes, v, thq_bytes);
+                m.decoded += thq_bytes;
+                if (lane == 127 || offset+1 == r.pool)
+                    adc_block(scatter.data(), lane+1, offset-lane);
+            });
         }
         if (arm.stage == Stage::bm25 || arm.stage == Stage::hybrid)
             lexical(q, tx, m, arm.stage == Stage::bm25 ? ten : lex);
@@ -208,7 +241,17 @@ struct Engine {
             else ids = router.selected;
             // Keep selection fixed and gather in key order for locality.
             if (!arm.reference) std::sort(ids.begin(), ids.end());
-            for (Id id : ids) ten.offer(exact(id), id);
+            if (arm.quant_final) {
+                data.gather(i8, ids, tx, m, [&](std::size_t j, const std::uint8_t* v) {
+                    ten.offer(quantized(v), ids[j]);
+                });
+            } else if (tx && !use_memo && !arm.reference) {
+                data.gather(fp, ids, tx, m, [&](std::size_t j, const std::uint8_t* v) {
+                    ten.offer(score(v), ids[j]);
+                });
+            } else {
+                for (Id id : ids) ten.offer(exact(id), id);
+            }
         } else if (arm.stage == Stage::hybrid) {
             std::unordered_map<Id, double> fused;
             for (auto* engine : {&narrow, &lex}) {

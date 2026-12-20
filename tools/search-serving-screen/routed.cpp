@@ -4,7 +4,7 @@
 
 namespace screen {
 
-void Stream::read(const Json& row, std::size_t n, bool is_ivf) {
+void Stream::read(const Json& row, std::size_t n, bool is_ivf, bool need_bank, bool need_ff) {
     auto cells = row.at("cells").get<Id>();
     require(cells > 0 && cells <= 65536, "cell count");
     auto counts = load<Id>(row.at("counts").get<std::string>(), cells);
@@ -24,13 +24,13 @@ void Stream::read(const Json& row, std::size_t n, bool is_ivf) {
         fine_starts.push_back(fine_starts.back()+std::min(count, Id{32}));
     }
     require(offsets.back() == n, "short postings");
-    if (!is_ivf)
+    if (need_bank)
         bank = load<float>(row.at("bank").get<std::string>(), bank_starts.back()*dim);
-    if (row.contains("fine")) {
+    if (need_ff && row.contains("fine")) {
         coarse = load<std::int8_t>(row.at("coarse").get<std::string>(), (cells+31)/32*32*dim);
         scales = load<float>(row.at("scale").get<std::string>(), dim);
         fine = load<std::uint8_t>(row.at("fine").get<std::string>(), fine_starts.back()*i8_bytes);
-    } else {
+    } else if (is_ivf || need_ff) {
         means = load<float>(row.at("mean").get<std::string>(), cells*dim);
     }
 }
@@ -42,10 +42,12 @@ Json Stream::storage() const {
             {"bank_bytes", bank.size()*4+bank_starts.size()*4}};
 }
 
-void Router::read(const Json& manifest, std::size_t n) {
-    ivf.read(manifest.at("ivf"), n, true);
+void Router::read(const Json& manifest, std::size_t n, bool need_ivf, bool need_bank, bool need_ff) {
+    population = n;
+    if (need_ivf) ivf.read(manifest.at("ivf"), n, true, false, false);
     for (std::size_t i = 0; i < heads.size(); ++i) {
-        heads[i].read(manifest.at("seeds").at(i), n, false);
+        if (need_bank || need_ff)
+            heads[i].read(manifest.at("seeds").at(i), n, false, need_bank, need_ff);
         orders[i].reserve(std::max(ivf.count(), heads[i].count()));
     }
 }
@@ -192,7 +194,7 @@ Work Router::route(const Vector& q, Algorithm alg, std::size_t depth, std::size_
     Work w;
     const auto streams = alg == Algorithm::ivf ? 1U : 3U;
     auto table = [&](unsigned s) -> const Stream& { return streams == 1 ? ivf : heads[s]; };
-    require(cap && depth && q.size() == dim && cap <= ivf.ids.size(), "invalid budget");
+    require(cap && depth && q.size() == dim && cap <= population, "invalid budget");
     for (unsigned s = 0; s < streams; ++s)
         rank_seed(q, alg, depth, reference, table(s), orders[s], w);
     const auto start = Clock::now();

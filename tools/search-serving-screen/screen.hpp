@@ -116,9 +116,9 @@ struct Stream {
     std::vector<std::int8_t> coarse;
     Vector scales;
     Bytes fine;
-    std::size_t count() const { return offsets.size()-1; }
+    std::size_t count() const { return offsets.empty() ? 0 : offsets.size()-1; }
     std::size_t extent(Id i) const { return offsets[i+1]-offsets[i]; }
-    void read(const Json&, std::size_t n, bool is_ivf);
+    void read(const Json&, std::size_t n, bool is_ivf, bool need_bank, bool need_ff);
     Json storage() const;
 };
 
@@ -136,7 +136,8 @@ struct Router {
     std::vector<float> scores;
     agent_memory::VectorSimilarityComputer dot;
     std::function<float(Id)> representative;
-    void read(const Json&, std::size_t n);
+    std::size_t population = 0;
+    void read(const Json&, std::size_t n, bool need_ivf, bool need_bank, bool need_ff);
     Work route(const Vector&, Algorithm, std::size_t depth, std::size_t cap, bool reference);
     void rank_seed(const Vector&, Algorithm, std::size_t depth, bool reference,
                    const Stream&, std::vector<Hit>&, Work&);

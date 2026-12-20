@@ -13,6 +13,7 @@ endif()
 set(core "${CMAKE_CURRENT_SOURCE_DIR}/../../src/agent_memory")
 add_executable(screen screen.cpp routed.cpp kernels.cpp storage.cpp allocations.cpp
     "${core}/domain/Sha256.cpp" "${core}/index/VectorSimilarityComputer.cpp"
+    "${core}/index/PackedLsq32ScorerInternal.cpp"
     "${core}/lexical/Lexical.cpp" "${core}/lexical/Tokenizer.cpp"
     "${core}/domain/Identifiers.cpp" "${core}/embedding/embedding_types.cpp"
     "${ADC_TREE}/src/agent_memory/index/Thq4IntervalAdcInternal.cpp")
@@ -24,7 +25,7 @@ target_include_directories(screen PRIVATE "${ADC_TREE}/src" ../../src)
 target_include_directories(screen SYSTEM PRIVATE "${JSON_HEADERS}" "${MANAGED_HEADERS}")
 target_link_libraries(screen PRIVATE mdbx::mdbx)
 if(WIN32)
-    target_link_libraries(screen PRIVATE psapi)
+    target_link_libraries(screen PRIVATE psapi pdh)
 endif()
 if(MSVC)
     target_compile_options(screen PRIVATE /utf-8 /fp:strict /Zc:__cplusplus /arch:AVX2 /W4 /Gy)
