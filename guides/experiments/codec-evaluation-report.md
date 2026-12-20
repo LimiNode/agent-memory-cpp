@@ -6,6 +6,10 @@ serving, and persistent MDBX layout. A check mark means that the cited receipt
 contains that measurement; `pending` means that no result is inferred from a
 different representation.
 
+For later results, corrections and the scope of each replay, consult the
+[evidence index](evidence-index.md). A result for a routed prototype is
+not a measurement of every router that shares its label.
+
 The serving comparison has three canonical modes: full-flat packed 1M,
 Prototype-IVF/balanced routed cascade, and Modern R4 cascade. Their exact
 contracts and planned matched matrix are in
