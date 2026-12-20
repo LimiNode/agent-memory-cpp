@@ -282,3 +282,37 @@ queue before each merge and wait for post-main checks between them.
 
 See the [live routing controls](r4-routing-evidence-ledger.md#live-replay-and-matched-routing-frontier-2026-12-20)
 for the experimental boundary, inputs, replay commands and quality/cost comparisons.
+
+### Review cut and preservation supplement (2026-12-20)
+
+The GitHub file list for #818 at `c69b3e68` used `fc77aa51` (97 files).
+The direct [comparison with the arithmetic base](https://github.com/LimiNode/agent-memory-cpp/compare/1682c0be6d183244401bb4eb4c32e19796cb8b0d...c69b3e68897b14658ee6013080a2a4ef7886160f)
+is **16** files, all in `guides/experiments` and `tools/agent-memory-bench`.
+All 81 additional paths, including 30 under `src/`, are unchanged relative
+to that base. Do not remove the earlier changes from main. This supplement
+only updates this note. Recheck the base and simulated merge before review.
+
+The offline `2026-12-20-search-serving-v1` workspace adds `original-heads.zip`
+(256,612,414 B, SHA-256 `efb551f2d0f9cc30233ebbd6e5d7a1313a9e09cfdc2919c95f905b77424c0768`).
+It contains the other nine #203 heads, all 48 original scheduler files
+(#217/221/223: 12/6/30) and six corresponding result/evidence records.
+Use it **with**, not in place of, the previously preserved
+`width16-original.tar.gz` (SHA-256 `1d1e6a8ccd9fd452bc89a634c662783927a5f3474a87833f970283a2a30e921d`).
+The combined `original-heads.json` (SHA-256
+`70a4ae4821573a5d186d3ebf288700b5a045f0d629b262429ead02b6e52f5d73`)
+records 78 checked members. No corpus, training claim for the other widths,
+or product model is added. Resolve the inputs per the routing ledger.
+
+Additional native Windows guard-page probes (GNU 15.2 and MSVC 19.44,
+Release, no contraction) exercised six widths and two impossible row
+counts per width, including the first size above vector capacity. #771
+threw 12/12 length errors on each compiler. Both #795 and #817 rejected
+12/12 without throwing in **each** of the scalar and bound paths; a
+wrong profile also failed before any protected input was read. These
+are preflight tests, not promises about out-of-memory conditions.
+On 8,193 deterministic 384D rows (seed 20261220, including a partial
+AVX2 block), the original FP32 SIMD **pair** lookup agreed with scalar
+pair lookup; #817's byte lookup agreed with the original four-accumulator
+**byte** lookup. The two reduction policies differed on 6,505 scores.
+Neither result asserts that the byte implementation dispatches to SIMD.
+No independent approval follows from these author checks.
