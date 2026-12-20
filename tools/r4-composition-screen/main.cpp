@@ -20,11 +20,11 @@
 #include <limits>
 #include <numeric>
 #include <optional>
-#include <string_view>
 #include <stdexcept>
 #include <string>
-#include <vector>
+#include <string_view>
 #include <unordered_set>
+#include <vector>
 
 namespace screen {
 using namespace agent_memory::detail;
@@ -39,6 +39,7 @@ constexpr std::size_t dim = 384;
 constexpr std::size_t limit = 1024;
 constexpr std::size_t target = 512;
 constexpr std::size_t visit_limit = 4096;
+constexpr auto de_transform = "DE1M-E5-frozen-byteLUT-research-v1";
 
 double us(Clock::time_point start) {
     return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
@@ -113,6 +114,13 @@ struct Inputs {
     std::vector<Ids> hidden;
     Topology ff, sign, ivf, surrogate;
     Id means = 0;
+
+    Inputs(Id count, Id queries_count, const Path& layer)
+        : n(count), q(queries_count), docs(load<float>(layer / "docs", n*dim)),
+          queries(load<float>(layer / "queries", q*dim)) {
+        for(const auto* values : {&docs, &queries})
+            for(float x : *values) check(std::isfinite(x), "nonfinite fixed-list input");
+    }
 
     Inputs(const Path& input, const Path& layers, const Path& route, const std::string& name) {
         std::ifstream in(route);
@@ -216,11 +224,12 @@ struct Layers {
     std::vector<double> tq_norm;
     std::vector<std::int8_t> codes;
 
-
-    Layers(const Inputs& data, const Path& layer, const Path& thresholds, const Path& base_table)
+    Layers(const Inputs& data, const Path& layer, const Path& thresholds, const Path& base_table,
+           const char* transform_name =
+               "intfloat/multilingual-e5-small:614241f622f53c4eeff9890bdc4f31cfecc418b3:passage:mean:l2:screen-v1")
         : input(data), centroids(load<float>(base_table, dim*4)),
           thq(load<Thq4IntervalAdc::Thresholds>(thresholds, dim)),
-          transform(agent_memory::sha256("intfloat/multilingual-e5-small:614241f622f53c4eeff9890bdc4f31cfecc418b3:passage:mean:l2:screen-v1")),
+          transform(agent_memory::sha256(transform_name)),
           profile(thq.profile_id(transform)),
           tq(centroids, load<float>(layer.parent_path() / "pq", 8*256*48)),
           lsq(bytes(centroids), bytes(load<float>(layer.parent_path() / "lsq32", 32*256*dim))),
@@ -799,11 +808,147 @@ void run(const Layers& data, std::ostream& out) {
         if(i%50 == 0) std::cerr << "completed " << i+1 << '/' << input.q << '\n';
     }
 }
+// Historical DE-1M diagnostics. This is not a new product entry point.
+constexpr Id query_count = 152;
+constexpr Id shortlist = 128;
+
+int filter(const Path& artifacts, const Path& root) {
+    const auto offsets = load<Id>(root / "offsets", query_count+1);
+    check(offsets.front() == 0 && offsets.back() == 762082 &&
+          std::is_sorted(offsets.begin(), offsets.end()), "invalid candidate ranges");
+    const auto ids = load<Id>(root / "ids", offsets.back());
+    const auto base = load<std::uint8_t>(
+        artifacts / "legacy/canonical-thq4-table-v1/thq4-document-codes.u8", 96000000);
+    const auto queries = load<float>(root / "pool/queries", query_count*dim);
+    const Thq4IntervalAdc adc(load<Thq4IntervalAdc::Thresholds>(
+        artifacts / "legacy-tmp/thq-full-scan-v1/thq4-quantile-thresholds.f32", dim));
+    const auto transform = agent_memory::sha256(de_transform);
+    const auto profile = adc.profile_id(transform);
+    std::ofstream out(root / "selection.txt");
+    out << std::setprecision(17);
+    for(Id i = 0; i < query_count; ++i) {
+        const auto start = offsets[i], stop = offsets[i+1];
+        check(stop-start >= 5000 && stop-start < 8192, "wrong final posting");
+        std::unordered_set<Id> unique;
+        for(Id j = start; j < stop; ++j)
+            check(ids[j] < 1000000 && unique.insert(ids[j]).second, "invalid fused id");
+        auto t = Clock::now();
+        const auto q = adc.prepare_routed_byte_lut(vector_at(queries, i), transform,
+                                                    Thq4IntervalAdc::routed_lut_bytes);
+        check(q.has_value(), "bad ADC query");
+        const auto prepare = us(t);
+        t = Clock::now();
+        std::vector<ByteView> rows;
+        rows.reserve(stop-start);
+        for(Id j = start; j < stop; ++j) rows.push_back({base.data()+96*ids[j], 96});
+        const auto scores = Thq4IntervalAdc::score_routed_byte_lut(*q, profile, rows, rows.size()*96);
+        check(scores && scores->size() == rows.size(), "ADC batch refused");
+        Hits hits;
+        for(Id j = start; j < stop; ++j) hits.push_back({-(*scores)[j-start], ids[j]});
+        keep(hits, shortlist);
+        out << i << ' ' << prepare << ' ' << us(t);
+        for(const auto hit : hits) out << ' ' << hit.id;
+        out << '\n';
+    }
+    check(static_cast<bool>(out.flush()), "selection write failed");
+    return 0;
+}
+
+int matched(const Path& artifacts, const Path& root) {
+    const auto layer = root / "pool";
+    const auto count = load<Id>(layer / "count", 1).front();
+    check(count >= shortlist && count <= query_count*shortlist, "invalid matched corpus size");
+    const auto ids = load<Id>(layer / "ranks", query_count*shortlist);
+    const Inputs data(count, query_count, layer);
+    Layers store(data, layer,
+                 artifacts / "legacy-tmp/thq-full-scan-v1/thq4-quantile-thresholds.f32",
+                 artifacts / "legacy/rslm1-faithful-closure-v1/thq4-centroids.f32", de_transform);
+    store.encode();
+    std::ofstream out(root / "matched.txt");
+    std::ofstream side(root / "side64.bin", std::ios::binary);
+    side.write(reinterpret_cast<const char*>(store.sides.data()), store.sides.size());
+    check(static_cast<bool>(side.flush()), "side output failed");
+    out << std::setprecision(17);
+    constexpr std::size_t arms = sizeof(finals)/sizeof(finals[0]);
+    for(Id i = 0; i < query_count; ++i) {
+        const auto first = ids.begin()+i*shortlist;
+        const Ids row(first, first+shortlist);
+        check(std::unordered_set<Id>(row.begin(), row.end()).size() == shortlist &&
+              *std::max_element(row.begin(), row.end()) < count, "invalid shortlist");
+        const Prepared query(store, i);
+        out << "P " << i;
+        for(double t : query.timings) out << ' ' << t;
+        out << '\n';
+        for(Id pass = 0; pass < 9; ++pass) {
+            for(std::size_t j = 0; j < arms; ++j) {
+                const auto arm = finals[(i+j+pass)%arms];
+                const auto start = Clock::now();
+                const auto top = ranked(query, arm.kind, row, 10);
+                const auto duration = us(start);
+                out << arm.name << ' ' << i << ' ' << pass << ' ' << duration;
+                for(auto hit : top) out << ' ' << hit.id << ' ' << hit.score;
+                out << '\n';
+            }
+        }
+    }
+    check(static_cast<bool>(out.flush()), "matched write failed");
+    // Independent decoder consumes all scores, including the 118 nonwinners.
+    // Keep diagnostic materialization outside the timed passes above.
+    std::ofstream oracle(root / "scores.f64", std::ios::binary);
+    for(Id i = 0; i < query_count; ++i) {
+        const auto first = ids.begin()+i*shortlist;
+        const Ids row(first, first+shortlist);
+        const Prepared query(store, i);
+        for(const auto& arm : finals) {
+            std::vector<double> all;
+            if(arm.kind == Kind::Shared) {
+                const auto hits = shared_int8(query, row, shortlist);
+                for(auto id : row) {
+                    const auto p = std::find_if(hits.begin(), hits.end(), [id](Hit h){ return h.id == id; });
+                    check(p != hits.end(), "missing shared score");
+                    all.push_back(p->score);
+                }
+            } else {
+                all = query.score(arm.kind, row);
+            }
+            oracle.write(reinterpret_cast<const char*>(all.data()), all.size()*sizeof(double));
+        }
+    }
+    check(static_cast<bool>(oracle.flush()), "score dump failed");
+    // Export actual scorer inputs so the flat read control can pack the
+    // individual row alternatives without substituting estimated norms.
+    const auto save = [&](const char* name, const auto& data) {
+        std::ofstream file(layer / name, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(data.data()), data.size()*sizeof(data[0]));
+        check(static_cast<bool>(file.flush()), "row dump failed");
+    };
+    save("tq_norm", store.tq_norm);
+    save("codes", store.codes);
+    save("scale", store.scales);
+    save("inverse", store.inverse);
+    save("norm", store.norms);
+    // Same prepared cosine kernel with unmodified archival sign/scale/PQ/norm rows.
+    store.sides = load<std::uint8_t>(layer / "historical-side", count*64);
+    std::ofstream archived(root / "historical-pq.f64", std::ios::binary);
+    for(Id i = 0; i < query_count; ++i) {
+        const auto first = ids.begin()+i*shortlist;
+        const auto scores = Prepared(store, i).score(Kind::PqCos, Ids(first, first+shortlist));
+        archived.write(reinterpret_cast<const char*>(scores.data()), scores.size()*sizeof(double));
+    }
+    check(static_cast<bool>(archived.flush()), "historical score dump failed");
+    return 0;
+}
+
+
 } // namespace screen
 
 int main(int argc, char** argv) {
     using namespace screen;
     try {
+        if(argc == 4 && std::string(argv[1]) == "--filter")
+            return filter(argv[2], argv[3]);
+        if(argc == 4 && std::string(argv[1]) == "--matched")
+            return matched(argv[2], argv[3]);
         check(argc == 8, "expected: source layers name routes thresholds centroids output");
         const auto start = Clock::now();
         const Path layer = Path(argv[2])/argv[3];
