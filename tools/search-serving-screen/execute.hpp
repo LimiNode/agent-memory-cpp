@@ -1,16 +1,18 @@
+#pragma once
 #ifndef AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_EXECUTE_HPP_INCLUDED
 #define AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_EXECUTE_HPP_INCLUDED
 
 #include "storage.hpp"
 #include <agent_memory/lexical/Lexical.hpp>
+#include <windows.h>
 
 namespace screen {
-enum class Stage { exact, quant, compact, ann, bm25, hybrid, additive };
+enum class Stage { Exact, Quant, Compact, Ann, Bm25, Hybrid, Additive };
 struct Arm {
     std::string name;
     Stage stage;
     std::size_t shortlist = 0;
-    Algorithm algorithm = Algorithm::ivf;
+    Algorithm algorithm = Algorithm::Ivf;
     std::size_t depth = 0;
     std::size_t cap = 0;
     bool reference = false;
@@ -58,6 +60,34 @@ struct Memo {
     }
 };
 
+// Gather visits a set of dense fixture IDs in key order. Only use the
+// bitmap if it fits within the byte size of a second ID list. Keep the
+// original route order intact for the independent prefix check.
+inline void gather_order(const std::vector<Id>& source, std::vector<Id>& sorted,
+                         std::vector<std::uint64_t>& bits, Id n) {
+    const auto words = n/64u + (n%64u != 0);
+    if (words*2 > source.size()) {
+        sorted = source;
+        std::sort(sorted.begin(), sorted.end());
+        return;
+    }
+    bits.assign(words, 0);
+    for (Id i : source) {
+        require(i < n, "foreign gather ID");
+        bits[i/64] |= std::uint64_t{1} << (i%64);
+    }
+    sorted.clear();
+    sorted.reserve(source.size());
+    for (Id i = 0; i < words; ++i) {
+        for (auto v = bits[i]; v; v &= v-1) {
+            DWORD pos;
+            BitScanForward64(&pos, v);
+            sorted.push_back(i*64+pos);
+        }
+    }
+    require(sorted.size() == source.size(), "duplicate gather ID");
+}
+
 struct Engine {
     Store& data;
     // Closed prefix fixture only. Walk-all applies the same predicate
@@ -73,6 +103,7 @@ struct Engine {
     std::vector<agent_memory::ByteView> views;
     Bytes scatter;
     std::vector<Id> ids;
+    std::vector<std::uint64_t> bits;
     Memo memo;
 
     Engine(Store& store, Router& r, const Adc& model, Adc::Digest space, std::uint64_t total)
@@ -106,7 +137,7 @@ struct Engine {
     void apply(const Arm& arm, const Query& q, const Tx* tx, Result& r) {
         auto& m = r.meter;
         const auto& vector = q.values;
-        const auto& dot = arm.reference && arm.stage == Stage::exact ? scalar : router.dot;
+        const auto& dot = arm.reference && arm.stage == Stage::Exact ? scalar : router.dot;
         const auto start = Clock::now();
         ten.reset();
         narrow.reset();
@@ -116,16 +147,16 @@ struct Engine {
         auto& compact = arm.shortlist == 256 ? wide : narrow;
         std::optional<Adc::RoutedPrepared> lut;
         std::optional<agent_memory::detail::PackedLsq32Query> additive;
-        if (arm.stage == Stage::additive) {
+        if (arm.stage == Stage::Additive) {
             require(bool(data.model), "missing LSQ model");
             additive.emplace(data.model->prepare(vector));
-        } else if (arm.shortlist && arm.stage != Stage::quant) {
+        } else if (arm.shortlist && arm.stage != Stage::Quant) {
             lut = adc.prepare_routed_byte_lut(vector, transform, Adc::routed_lut_bytes);
             require(bool(lut), "ADC query rejected");
         }
-        const bool routed = arm.stage == Stage::ann;
+        const bool routed = arm.stage == Stage::Ann;
         const bool use_memo = routed && !arm.reference && router.heads[0].fine.empty() &&
-            (arm.algorithm == Algorithm::ff16 || arm.algorithm == Algorithm::ff32);
+            (arm.algorithm == Algorithm::Ff16 || arm.algorithm == Algorithm::Ff32);
         if (use_memo) memo.reset(std::min<std::size_t>(data.n, 96*arm.depth+arm.cap));
         auto score = [&](const std::uint8_t* p) {
             alignas(32) float row[dim];
@@ -144,7 +175,7 @@ struct Engine {
                     return dot.dot_product_values(vector.data(),data.resident.data()+dim*id,dim);
                 }
                 float value = 0;
-                data.one(fp, id, tx, m, [&](const std::uint8_t* v) { value = score(v); });
+                data.one(Fp, id, tx, m, [&](const std::uint8_t* v) { value = score(v); });
                 return value;
             };
             return use_memo ? memo.lookup(id, fetch, r) : fetch();
@@ -179,7 +210,7 @@ struct Engine {
                 compact.offer(-(*values)[j], row);
             }
         };
-        const auto inverse_q = (arm.stage == Stage::quant || arm.quant_final)
+        const auto inverse_q = (arm.stage == Stage::Quant || arm.quant_final)
             ? 1/std::sqrt(dot.dot_product_values(vector.data(), vector.data(), dim)) : 0.0f;
         auto quantized = [&](const std::uint8_t* v) {
             float inverse;
@@ -188,27 +219,27 @@ struct Engine {
             return score_i8(reinterpret_cast<const std::int8_t*>(v),
                             inverse, vector.data(), arm.reference)*inverse_q;
         };
-        if (arm.stage == Stage::compact) {
-            data.scan(thq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+        if (arm.stage == Stage::Compact) {
+            data.scan(Thq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                 adc_block(v, std::min(count,eligible-first), first);
             },eligible);
-        } else if (arm.stage == Stage::additive) {
-            data.scan(lsq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+        } else if (arm.stage == Stage::Additive) {
+            data.scan(Lsq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                 std::array<double,128> scores{};
-                std::string_view packed(reinterpret_cast<const char*>(v),count*stride[lsq]);
+                std::string_view packed(reinterpret_cast<const char*>(v),count*stride[Lsq]);
                 additive->score_batch(data.model->identity(),packed,scores.data(),count,scores.size());
                 for (Id j = 0; j < count; ++j)
                     (arm.shortlist ? compact : ten).offer(scores[j],first+j);
             });
-        } else if (arm.stage == Stage::quant) {
-            data.scan(i8, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+        } else if (arm.stage == Stage::Quant) {
+            data.scan(I8, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                 count = std::min(count,eligible-first);
                 for (Id j = 0; j < count; ++j, v += i8_bytes) {
                     (arm.shortlist ? compact : ten).offer(quantized(v), first+j);
                 }
             },eligible);
-        } else if (arm.stage == Stage::exact || arm.stage == Stage::hybrid) {
-            auto& target = arm.stage == Stage::exact ? ten : narrow;
+        } else if (arm.stage == Stage::Exact || arm.stage == Stage::Hybrid) {
+            auto& target = arm.stage == Stage::Exact ? ten : narrow;
             if (!tx) {
                 std::array<float,128> scores{};
                 for (Id i = 0; i < eligible; i += 128) {
@@ -220,16 +251,15 @@ struct Engine {
                 m.bytes += eligible*fp_bytes;
                 r.fp_dots += eligible;
             } else {
-                data.scan(fp, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+                data.scan(Fp, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                     if (first >= eligible) return;
                     count = std::min(count,eligible-first);
                     for (Id j = 0; j < count; ++j) target.offer(score(v+fp_bytes*j), first+j);
                 },walk_all ? 0 : eligible);
             }
         } else if (routed && arm.shortlist) {
-            ids = router.selected;
-            std::sort(ids.begin(), ids.end());
-            data.gather(thq, ids, tx, m, [&](std::size_t offset, const std::uint8_t* v) {
+            gather_order(router.selected, ids, bits, data.n);
+            data.gather(Thq, ids, tx, m, [&](std::size_t offset, const std::uint8_t* v) {
                 const auto lane = offset%128;
                 std::memcpy(scatter.data()+lane*thq_bytes, v, thq_bytes);
                 m.decoded += thq_bytes;
@@ -237,29 +267,32 @@ struct Engine {
                     adc_block(scatter.data(), lane+1, offset-lane);
             });
         }
-        if (arm.stage == Stage::bm25 || arm.stage == Stage::hybrid)
-            lexical(q, tx, m, arm.stage == Stage::bm25 ? ten : lex);
+        if (arm.stage == Stage::Bm25 || arm.stage == Stage::Hybrid)
+            lexical(q, tx, m, arm.stage == Stage::Bm25 ? ten : lex);
         r.scan_us = elapsed(t);
         t = Clock::now();
         if (arm.shortlist || routed) {
             ids.clear();
-            if (arm.shortlist)
+            if (arm.shortlist) {
                 for (auto item : compact.finish()) ids.push_back(item.id);
-            else ids = router.selected;
-            // Keep selection fixed and gather in key order for locality.
-            if (!arm.reference) std::sort(ids.begin(), ids.end());
+                std::sort(ids.begin(), ids.end());
+            } else if (arm.reference) {
+                ids = router.selected;
+            } else {
+                gather_order(router.selected, ids, bits, data.n);
+            }
             if (arm.quant_final) {
-                data.gather(i8, ids, tx, m, [&](std::size_t j, const std::uint8_t* v) {
+                data.gather(I8, ids, tx, m, [&](std::size_t j, const std::uint8_t* v) {
                     ten.offer(quantized(v), ids[j]);
                 });
             } else if (tx && !use_memo && !arm.reference) {
-                data.gather(fp, ids, tx, m, [&](std::size_t j, const std::uint8_t* v) {
+                data.gather(Fp, ids, tx, m, [&](std::size_t j, const std::uint8_t* v) {
                     ten.offer(score(v), ids[j]);
                 });
             } else {
                 for (Id id : ids) ten.offer(exact(id), id);
             }
-        } else if (arm.stage == Stage::hybrid) {
+        } else if (arm.stage == Stage::Hybrid) {
             std::unordered_map<Id, double> fused;
             for (auto* engine : {&narrow, &lex}) {
                 int rank = 0;

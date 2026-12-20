@@ -18,9 +18,10 @@ add_executable(screen screen.cpp routed.cpp kernels.cpp storage.cpp allocations.
     "${core}/domain/Identifiers.cpp" "${core}/embedding/embedding_types.cpp"
     "${ADC_TREE}/src/agent_memory/index/Thq4IntervalAdcInternal.cpp")
 target_compile_features(screen PRIVATE cxx_std_17)
+set_target_properties(screen PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_definitions(screen PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     AGENT_MEMORY_NATIVE_FULL_CORPUS_HAS_AVX2=1 AGENT_MEMORY_THQ_FASTSCAN_HAS_AVX2=1
-    SCREEN_BORROWED=$<BOOL:${BORROWED}>)
+    AGENT_MEMORY_SCREEN_BORROWED=$<BOOL:${BORROWED}>)
 target_include_directories(screen PRIVATE "${ADC_TREE}/src" ../../src)
 target_include_directories(screen SYSTEM PRIVATE "${JSON_HEADERS}" "${MANAGED_HEADERS}")
 target_link_libraries(screen PRIVATE mdbx::mdbx)

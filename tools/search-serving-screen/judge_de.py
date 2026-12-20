@@ -7,6 +7,7 @@ import numpy as np
 
 from judge import read, rows, relevance
 from prepare_nf import require, sha
+from prepare_screen import check_order
 
 
 PIN = {"evaluation-query-ids.jsonl": "1a90547e872da84cd29d9eb02940813ae0471d914d5060ff100ad010f016d385",
@@ -38,6 +39,7 @@ def labels(root, order):
 
 def assess(root, files, out):
     manifest = read(Path(read(files[0])["parameters"]["input"])/"manifest.json")
+    check_order(manifest["ordinals"])
     judgments = labels(root,manifest["ordinals"])
     report = dict(pins=PIN, source=sha(Path(__file__)), inputs={}, sizes={})
     for f in files:

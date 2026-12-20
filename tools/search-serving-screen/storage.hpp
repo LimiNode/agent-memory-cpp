@@ -1,3 +1,4 @@
+#pragma once
 #ifndef AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_STORAGE_HPP_INCLUDED
 #define AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_STORAGE_HPP_INCLUDED
 
@@ -17,7 +18,7 @@ using Adc = agent_memory::detail::Thq4IntervalAdc;
 using Table = mdbxc::KeyValueTable<std::string, std::string>;
 using Tx = mdbxc::Transaction;
 using TxMode = mdbxc::TransactionMode;
-enum Column { fp, i8, thq, lsq };
+enum Column { Fp, I8, Thq, Lsq };
 constexpr std::array<std::size_t, 4> stride{fp_bytes, i8_bytes, thq_bytes, 132};
 
 inline std::string key(Id id) {
@@ -28,7 +29,7 @@ inline std::string key(Id id) {
 
 struct Meter {
     std::size_t bytes = 0, records = 0, copied = 0, decoded = 0;
-#if SCREEN_BORROWED
+#if AGENT_MEMORY_SCREEN_BORROWED
     mdbxc::ReadBudget budget{mdbxc::ReadLimits{4096, 32u<<20, 8000000,
                                                 std::size_t{16}<<30, 8200000}};
 #endif
@@ -63,9 +64,9 @@ struct Store {
         config.size_upper = std::int64_t{5}<<30;
         config.max_dbs = 8;
         conn = mdbxc::Connection::create(config);
-        for (auto col : {fp, i8, thq})
+        for (auto col : {Fp, I8, Thq})
             cols[col] = std::make_unique<Table>(conn, "col"+std::to_string(col));
-        if (model) cols[lsq] = std::make_unique<Table>(conn, "col3");
+        if (model) cols[Lsq] = std::make_unique<Table>(conn, "col3");
         words = std::make_unique<Table>(conn, "words");
         meta = std::make_unique<Table>(conn, "fixture");
     }
@@ -84,7 +85,7 @@ struct Store {
 
     template<class F>
     bool point(const Table& table, const std::string& id, Meter& m, const Tx& tx, F&& consume) const {
-#if SCREEN_BORROWED
+#if AGENT_MEMORY_SCREEN_BORROWED
         if (!owning) {
             auto status = table.with_value_view(id, m.budget, [&](mdbxc::MappedBytes value) {
                 ++m.records;
@@ -150,7 +151,7 @@ struct Store {
         };
         auto& table = *cols[col];
         const auto first = key(0), last = key((end-1)/pack);
-#if SCREEN_BORROWED
+#if AGENT_MEMORY_SCREEN_BORROWED
         if (!owning) {
             const auto result = table.for_each_range_view(first, last, m.budget,
                 [&](mdbxc::MappedBytes k, mdbxc::MappedBytes v) {

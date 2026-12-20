@@ -1,3 +1,4 @@
+#pragma once
 #ifndef AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_SCREEN_HPP_INCLUDED
 #define AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_SCREEN_HPP_INCLUDED
 
@@ -50,8 +51,8 @@ std::vector<T> load(const fs::path& path, std::size_t n) {
     return data;
 }
 
-enum class Mode { exact, compact, ann, automatic };
-enum class Algorithm { none, ivf, bank8, ff16, ff32 };
+enum class Mode { Exact, Compact, Ann, Automatic };
+enum class Algorithm { None, Ivf, Bank8, Ff16, Ff32 };
 struct Policy {
     Mode mode;
     Algorithm algorithm;
@@ -60,17 +61,17 @@ struct Policy {
 
 inline Mode resolve(Policy p, std::optional<std::size_t> eligible,
                     bool compact_current, bool ann_current) {
-    if (p.mode == Mode::exact) return Mode::exact;
-    ann_current = ann_current && p.algorithm != Algorithm::none;
-    if (p.mode == Mode::compact || p.mode == Mode::ann) {
-        require(p.mode == Mode::compact ? compact_current : ann_current, "unavailable requested input");
+    if (p.mode == Mode::Exact) return Mode::Exact;
+    ann_current = ann_current && p.algorithm != Algorithm::None;
+    if (p.mode == Mode::Compact || p.mode == Mode::Ann) {
+        require(p.mode == Mode::Compact ? compact_current : ann_current, "unavailable requested input");
         return p.mode;
     }
-    require(p.mode == Mode::automatic && eligible && p.exact_max <= p.compact_max,
+    require(p.mode == Mode::Automatic && eligible && p.exact_max <= p.compact_max,
             "unknown eligible count or invalid policy");
-    if (*eligible <= p.exact_max) return Mode::exact;
-    if (*eligible <= p.compact_max && compact_current) return Mode::compact;
-    if (*eligible > p.compact_max && ann_current) return Mode::ann;
+    if (*eligible <= p.exact_max) return Mode::Exact;
+    if (*eligible <= p.compact_max && compact_current) return Mode::Compact;
+    if (*eligible > p.compact_max && ann_current) return Mode::Ann;
     // Do not silently schedule an unbounded scan or build a missing index.
     throw std::runtime_error("auto strategy unavailable");
 }
@@ -85,30 +86,30 @@ struct Hit {
 
 class Best {
 public:
-    explicit Best(std::size_t size) : limit(size) {
+    explicit Best(std::size_t size) : m_limit(size) {
         require(size > 0, "empty top-k");
-        hits.reserve(size);
+        m_hits.reserve(size);
     }
-    void reset() { hits.clear(); }
+    void reset() { m_hits.clear(); }
     void offer(double score, Id id) {
         require(std::isfinite(score), "nonfinite score");
         Hit hit{score, id};
-        if (hits.size() < limit) {
-            hits.push_back(hit);
+        if (m_hits.size() < m_limit) {
+            m_hits.push_back(hit);
         } else {
-            if (!(hit < hits.front())) return;
-            std::pop_heap(hits.begin(), hits.end());
-            hits.back() = hit;
+            if (!(hit < m_hits.front())) return;
+            std::pop_heap(m_hits.begin(), m_hits.end());
+            m_hits.back() = hit;
         }
-        std::push_heap(hits.begin(), hits.end());
+        std::push_heap(m_hits.begin(), m_hits.end());
     }
     const std::vector<Hit>& finish() {
-        std::sort_heap(hits.begin(), hits.end());
-        return hits;
+        std::sort_heap(m_hits.begin(), m_hits.end());
+        return m_hits;
     }
 private:
-    std::size_t limit;
-    std::vector<Hit> hits;
+    std::size_t m_limit;
+    std::vector<Hit> m_hits;
 };
 
 float score_i8(const std::int8_t* v, float inverse_length, const float* query, bool scalar);

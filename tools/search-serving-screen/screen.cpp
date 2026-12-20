@@ -120,54 +120,65 @@ static void check_fine_boundary() {
 
 void controls(const fs::path& path) {
     check_fine_boundary();
+    {
+        std::vector<Id> sorted;
+        std::vector<std::uint64_t> bits;
+        const std::vector<Id> source{128,0,66,65,64,63};
+        gather_order(source,sorted,bits,129);
+        require(sorted == std::vector<Id>({0,63,64,65,66,128}), "bitmap order");
+        rejects([&] { gather_order({2,3,7,9,10,10},sorted,bits,129); });
+        rejects([&] { gather_order({2,3,7,9,10,129},sorted,bits,129); });
+        gather_order(source,sorted,bits,129);
+        require(sorted.front() == 0 && sorted.back() == 128, "stale gather state");
+    }
     Best best(2);
     best.offer(0, 3);
     best.offer(0, 1);
     best.offer(0, 2);
     const auto& sorted = best.finish();
     require(sorted[0].id == 1 && sorted[1].id == 2, "unstable tie");
-    Policy p{Mode::automatic, Algorithm::ff32, 500, 5000};
-    require(resolve(p, 300, false, false) == Mode::exact &&
-            resolve(p, 500, true, true) == Mode::exact &&
-            resolve(p, 501, true, true) == Mode::compact &&
-            resolve(p, 5000, true, true) == Mode::compact &&
-            resolve(p, 1000000, true, true) == Mode::ann, "boundary");
+    Policy p{Mode::Automatic, Algorithm::Ff32, 500, 5000};
+    require(resolve(p, 300, false, false) == Mode::Exact &&
+            resolve(p, 500, true, true) == Mode::Exact &&
+            resolve(p, 501, true, true) == Mode::Compact &&
+            resolve(p, 5000, true, true) == Mode::Compact &&
+            resolve(p, 1000000, true, true) == Mode::Ann, "boundary");
     rejects([&] { resolve(p, 5001, true, false); });
     rejects([&] { resolve(p, 501, false, true); });
     rejects([&] { resolve(p, std::nullopt, true, true); });
-    rejects([&] { resolve({Mode::automatic,Algorithm::ivf,100,10}, 1, true, true); });
-    rejects([&] { resolve({Mode::automatic,Algorithm::none,1,2}, 3, true, true); });
-    require(resolve({Mode::automatic,Algorithm::ivf,1,2}, 3, true, true) == Mode::ann,
+    rejects([&] { resolve({Mode::Automatic,Algorithm::Ivf,100,10}, 1, true, true); });
+    rejects([&] { resolve({Mode::Automatic,Algorithm::None,1,2}, 3, true, true); });
+    require(resolve({Mode::Automatic,Algorithm::Ivf,1,2}, 3, true, true) == Mode::Ann,
             "policy tied to one router");
-    p.mode = Mode::ann;
+    p.mode = Mode::Ann;
     rejects([&] { resolve(p, 300, true, false); });
-    p.mode = Mode::compact;
+    p.mode = Mode::Compact;
     rejects([&] { resolve(p, 300, false, true); });
-    p.mode = Mode::exact;
-    require(resolve(p, 1000000, true, true) == Mode::exact &&
-            resolve(p, std::nullopt, false, false) == Mode::exact, "exact changed");
+    p.mode = Mode::Exact;
+    require(resolve(p, 1000000, true, true) == Mode::Exact &&
+            resolve(p, std::nullopt, false, false) == Mode::Exact, "exact changed");
     auto dir = path/("controls-"+std::to_string(GetCurrentProcessId())+"-"+
                     std::to_string(Clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir), "control path");
-    Store store(3, 1, !SCREEN_BORROWED);
+    Store store(3, 1, !AGENT_MEMORY_SCREEN_BORROWED);
     store.open(dir, 4096);
     store.expected = "revision-no-1";
     {
         auto tx = store.conn->transaction(TxMode::WRITABLE);
         store.meta->insert_or_assign("input", store.expected, tx);
-        for (auto i : {0, 2}) store.cols[fp]->insert_or_assign(key(i), std::string(fp_bytes, 'x'), tx);
+        for (auto i : {0, 2}) store.cols[Fp]->insert_or_assign(key(i), std::string(fp_bytes, 'x'), tx);
         tx.commit();
     }
     Meter m;
     auto scan = [&] {
         store.pinned(m, [&](const Tx* tx) {
-            store.scan(fp, tx, m, [](Id, const std::uint8_t*, Id) {});
+            store.scan(Fp, tx, m, [](Id, const std::uint8_t*, Id) {});
         });
     };
     rejects(scan);
     {
         auto tx = store.conn->transaction(TxMode::WRITABLE);
-        store.cols[fp]->insert_or_assign(key(1), std::string(fp_bytes, 'x'), tx);
+        store.cols[Fp]->insert_or_assign(key(1), std::string(fp_bytes, 'x'), tx);
         tx.commit();
     }
     scan();
@@ -175,23 +186,23 @@ void controls(const fs::path& path) {
         std::thread writer([&] {
             auto tx = store.conn->transaction(TxMode::WRITABLE);
             store.meta->insert_or_assign("input", "changed", tx);
-            store.cols[fp]->insert_or_assign(key(1), "short", tx);
+            store.cols[Fp]->insert_or_assign(key(1), "short", tx);
             tx.commit();
         });
         writer.join();
-        store.one(fp, 1, reader, m, [](const std::uint8_t* v) { require(*v == 'x', "torn row"); });
+        store.one(Fp, 1, reader, m, [](const std::uint8_t* v) { require(*v == 'x', "torn row"); });
         require(store.meta->find("input", *reader) == store.expected, "torn input");
     });
     rejects(scan);
     store.expected = "changed";
     rejects(scan);
-#if SCREEN_BORROWED
+#if AGENT_MEMORY_SCREEN_BORROWED
     {
         Meter limited;
         limited.budget = mdbxc::ReadBudget({32, fp_bytes, 1, fp_bytes+4, 10});
         store.pinned(limited, [&](const Tx* tx) {
-            store.one(fp, 0, tx, limited, [](const std::uint8_t*) {});
-            rejects([&] { store.one(fp, 2, tx, limited, [](const std::uint8_t*) {}); });
+            store.one(Fp, 0, tx, limited, [](const std::uint8_t*) {});
+            rejects([&] { store.one(Fp, 2, tx, limited, [](const std::uint8_t*) {}); });
         });
         require(limited.budget.exhausted(), "cumulative read cap");
     }
@@ -200,8 +211,8 @@ void controls(const fs::path& path) {
 }
 
 std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
-    std::vector<Arm> res{{"exact",Stage::exact}, {"int8",Stage::quant},
-                         {"thq128",Stage::compact,128}, {"thq256",Stage::compact,256}};
+    std::vector<Arm> res{{"exact",Stage::Exact}, {"int8",Stage::Quant},
+                         {"thq128",Stage::Compact,128}, {"thq256",Stage::Compact,256}};
     const auto n = cfg.at("n").get<Id>();
     const bool nf = cfg.at("nf").get<bool>();
     if (suite == "unpacked") {
@@ -209,33 +220,33 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
         res.clear();
         for (auto depth : {8192u,16384u}) for (auto cap : {528u,5000u}) {
             const auto tail = "-"+std::to_string(depth)+"-"+std::to_string(cap);
-            res.push_back({"ff16fp"+tail, Stage::ann, 0, Algorithm::ff16, depth, cap});
-            res.push_back({"ff32fp"+tail, Stage::ann, 0, Algorithm::ff32, depth, cap});
+            res.push_back({"ff16fp"+tail, Stage::Ann, 0, Algorithm::Ff16, depth, cap});
+            res.push_back({"ff32fp"+tail, Stage::Ann, 0, Algorithm::Ff32, depth, cap});
         }
         return res;
     }
     if (nf) {
-        res.push_back({"bm25",Stage::bm25});
-        res.push_back({"rrf",Stage::hybrid});
+        res.push_back({"bm25",Stage::Bm25});
+        res.push_back({"rrf",Stage::Hybrid});
     }
     if (suite == "scan") return res;
     if (suite == "confirm") {
         require(n == 1000000 && !nf, "full DE confirmation only");
-        res.push_back({"int8x128",Stage::quant,128});
-        res.push_back({"lsq",Stage::additive});
-        res.push_back({"lsq128",Stage::additive,128});
+        res.push_back({"int8x128",Stage::Quant,128});
+        res.push_back({"lsq",Stage::Additive});
+        res.push_back({"lsq128",Stage::Additive,128});
     }
-    if (suite == "lsq") return {{"lsq",Stage::additive}, {"lsq128",Stage::additive,128}};
-    if (suite == "filter") return {{"exact",Stage::exact}};
+    if (suite == "lsq") return {{"lsq",Stage::Additive}, {"lsq128",Stage::Additive,128}};
+    if (suite == "filter") return {{"exact",Stage::Exact}};
     if (suite == "compact" || suite == "scope") {
-        res.push_back({"int8x128",Stage::quant,128});
-        res.push_back({"int8x256",Stage::quant,256});
-        res.push_back({"thq128x8",Stage::compact,128,Algorithm::ivf,0,0,false,true});
+        res.push_back({"int8x128",Stage::Quant,128});
+        res.push_back({"int8x256",Stage::Quant,256});
+        res.push_back({"thq128x8",Stage::Compact,128,Algorithm::Ivf,0,0,false,true});
         return res;
     }
     if (suite == "ref") {
-        res.push_back({"exact_scalar",Stage::exact,0,Algorithm::ivf,0,0,true});
-        res.push_back({"int8_scalar",Stage::quant,0,Algorithm::ivf,0,0,true});
+        res.push_back({"exact_scalar",Stage::Exact,0,Algorithm::Ivf,0,0,true});
+        res.push_back({"int8_scalar",Stage::Quant,0,Algorithm::Ivf,0,0,true});
     }
     require(suite == "primary" || suite == "grid" || suite == "ref" || suite == "conform" ||
             suite == "depth" || suite == "ivf" || suite == "quality" ||
@@ -257,9 +268,9 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
     for (auto cap : limits) {
         if (cap > n) continue;
         auto add = [&](std::string code, Algorithm alg, int depth) {
-            if (suite == "ivf" && alg != Algorithm::ivf) return;
+            if (suite == "ivf" && alg != Algorithm::Ivf) return;
             std::string label = code + "-" + std::to_string(depth)+"-"+std::to_string(cap);
-            Arm a{label, Stage::ann, 0, alg, std::size_t(depth), cap};
+            Arm a{label, Stage::Ann, 0, alg, std::size_t(depth), cap};
             res.push_back(a);
             if (suite == "ref" || suite == "conform") {
                 a.name = label+"-ref";
@@ -271,20 +282,20 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
                 res.push_back(a);
             }
         };
-        add("ivf", Algorithm::ivf, 65536);
-        add("bank8", Algorithm::bank8, 65536);
+        add("ivf", Algorithm::Ivf, 65536);
+        add("bank8", Algorithm::Bank8, 65536);
         if (suite == "depth" || suite == "conform") {
             for (int d : {32,128,512,2048,8192,16384}) {
                 if (suite == "conform" && d < 8192) continue;
-                add("ff16", Algorithm::ff16, d);
-                add("ff32", Algorithm::ff32, d);
+                add("ff16", Algorithm::Ff16, d);
+                add("ff32", Algorithm::Ff32, d);
             }
             continue;
         }
         for (auto d : {primary,65536}) {
             if (d == 65536 && (!grid || !nf)) continue;
-            add("ff16", Algorithm::ff16, d);
-            add("ff32", Algorithm::ff32, d);
+            add("ff16", Algorithm::Ff16, d);
+            add("ff32", Algorithm::Ff32, d);
         }
     }
     return res;
@@ -358,9 +369,9 @@ Json bench(const Json& request) {
     const auto page = request.at("page").get<int>();
     const auto n = manifest.at("n").get<Id>();
     auto q = manifest.at("q").get<std::size_t>();
-    const bool owning = request.value("owning", !SCREEN_BORROWED);
-    require(owning || SCREEN_BORROWED, "unavailable substrate");
-    Json report = {{"parameters", request}, {"population",n}, {"borrowed_build",SCREEN_BORROWED},
+    const bool owning = request.value("owning", !AGENT_MEMORY_SCREEN_BORROWED);
+    require(owning || AGENT_MEMORY_SCREEN_BORROWED, "unavailable substrate");
+    Json report = {{"parameters", request}, {"population",n}, {"borrowed_build",AGENT_MEMORY_SCREEN_BORROWED},
                    {"activation",false}};
     // Narrow pressure control: only this process, never the system file
     // cache. This is not a substitute for a dataset larger than host RAM.
@@ -420,14 +431,14 @@ Json bench(const Json& request) {
     }
     const auto before_routes = Clock::now();
     Router route;
-    if (std::any_of(grid.begin(),grid.end(),[](const auto& a){return a.stage == Stage::ann;})) {
+    if (std::any_of(grid.begin(),grid.end(),[](const auto& a){return a.stage == Stage::Ann;})) {
         auto need = [&](Algorithm a) {
             return std::any_of(grid.begin(),grid.end(),[&](const auto& arm){
-                return arm.stage == Stage::ann && arm.algorithm == a;
+                return arm.stage == Stage::Ann && arm.algorithm == a;
             });
         };
-        route.read(manifest,n,need(Algorithm::ivf),need(Algorithm::bank8),
-                   need(Algorithm::ff16) || need(Algorithm::ff32));
+        route.read(manifest,n,need(Algorithm::Ivf),need(Algorithm::Bank8),
+                   need(Algorithm::Ff16) || need(Algorithm::Ff32));
         report["ivf"] = route.ivf.storage();
         for (auto& s : route.heads) report["heads"].push_back(s.storage());
     }
@@ -437,7 +448,7 @@ Json bench(const Json& request) {
     auto matrix = load<float>(manifest.at("queries").get<std::string>(), q*dim);
     if (request.contains("held_queries")) {
         require(n == 1000000 && q == 32 && request.at("count") == 152 &&
-                (suite == "confirm" || suite == "ivf"), "confirmation scope");
+                (suite == "confirm" || suite == "ivf" || suite == "depth"), "confirmation scope");
         auto extended = load<float>(request.at("held_queries").get<std::string>(), 152*dim);
         require(std::equal(matrix.begin(), matrix.end(), extended.begin()), "different prefix");
         matrix.swap(extended);
@@ -473,8 +484,9 @@ Json bench(const Json& request) {
     if (prime) {
         require(prime < n && grid.size() == 1 && !ram, "invalid pre-touch");
         const auto stage = grid.front().stage;
-        const auto column = stage == Stage::compact ? thq : stage == Stage::quant ? i8 :
-                            stage == Stage::additive ? lsq : fp;
+        const auto preselect = stage == Stage::Ann && grid.front().shortlist;
+        const auto column = stage == Stage::Compact || preselect ? Thq :
+                            stage == Stage::Quant ? I8 : stage == Stage::Additive ? Lsq : Fp;
         Meter meter;
         std::uint64_t total_touched = 0;
         store.pinned(meter,[&](const Tx* tx) {
@@ -496,7 +508,7 @@ Json bench(const Json& request) {
         // independently remerged historical orders, not just final hits.
         require(n == 1000000 && !bg.worker.joinable(), "historical scope");
         for (const auto& arm : grid) {
-            require(arm.stage == Stage::ann && arm.cap == 5000, "select only historical routes");
+            require(arm.stage == Stage::Ann && arm.cap == 5000, "select only historical routes");
             for (std::size_t j = 0; j < count; ++j) {
                 route.route(queries[j].values,arm.algorithm,arm.depth,arm.cap,arm.reference);
                 report["pools"][arm.name].push_back(route.selected);

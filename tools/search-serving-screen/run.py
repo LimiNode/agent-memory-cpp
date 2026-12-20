@@ -9,7 +9,7 @@ import numpy as np
 
 from judge import read, rows, compare, summarize
 from prepare_nf import require, sha
-from prepare_screen import DE, LIVE, NF, NF_Q
+from prepare_screen import DE, LIVE, NF, NF_Q, check_order
 
 
 def validate_inputs(root):
@@ -31,8 +31,16 @@ def validate_inputs(root):
             require(Path(item[field]) == root/file, "misbound layout")
             expected.add(file)
     if nf:
+        terms = json.dumps(manifest["lexical"], sort_keys=True, separators=(",",":")).encode()
+        require(hashlib.sha256(terms).hexdigest() ==
+                "77efec3635e1a990e9fd5d4f3f04cdb47bc10d5ca059a0996a8cfa448ca73ece" and
+                manifest["hashes"]["lexical.bin"] ==
+                "406cc3dd48b363dbc9267b624b15dfddc3aea4e301f7c4210b5cbd3806b9a6b3",
+                "wrong lexical inputs")
         require(manifest["prefix_sha"] == NF and Path(manifest["thresholds"]) == root/"thresholds.f32"
                 and manifest["n"] == 3633, "different transfer fixture")
+    else:
+        check_order(manifest["ordinals"])
     require(set(manifest["hashes"]) == expected, "missing or extra layout")
     for name, digest in manifest["hashes"].items():
         require(Path(name).name == name and sha(root/name) == digest, "changed input: " + name)
@@ -43,6 +51,7 @@ def validate_inputs(root):
 def verify(root):
     digest = validate_inputs(root)
     manifest = read(root/"manifest.json")
+    require(sha(Path(manifest["docs"])) == manifest["docs_sha"], "wrong corpus bytes")
     docs = np.memmap(manifest["docs"], "<f4", "r", shape=(manifest["n"],384))
     require(hashlib.sha256(docs).hexdigest() == manifest["prefix_sha"], "wrong input population")
     if not manifest["nf"]:

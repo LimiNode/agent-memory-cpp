@@ -33,6 +33,15 @@ def duration(t):
     return round(time.perf_counter()-t, 6)
 
 
+def check_order(order):
+    # Bind qrel lookup to the first 32 held ordinals, not merely to
+    # another manifest repeating a (possibly reordered) index array.
+    require(len(order) == 32 and all(type(i) is int and 0 <= i < 305 for i in order) and
+            hashlib.sha256(np.asarray(order, dtype="<u4")).hexdigest() ==
+            "745f080cad9995a0ae9af47e2afb1024f165799df974e54345059f50854a721c",
+            "wrong held ordinals")
+
+
 def dump(root, name, data):
     path = root / name
     with path.open("xb") as f:
@@ -179,11 +188,11 @@ def prepare(args):
         report["lexical_s"] = duration(t)
     else:
         vectors = inputs/"e5/evaluation-document-vectors.f32"
-        if n == 1000000:
-            checked(vectors, DE)
+        checked(vectors, DE)
         query = checked(inputs/"e5/evaluation-query-vectors.f32", DE_Q)
         with np.load(checked(args.run/"candidates.npz", HOLD)) as frozen:
             held = frozen["held"][:32]
+        check_order(held.tolist())
         q = np.fromfile(query, "<f4").reshape(305, 384)[held]
         report.update(q=len(held), queries=dump(root, "queries.f32", q),
                       ordinals=held.tolist(), docs_sha=DE)

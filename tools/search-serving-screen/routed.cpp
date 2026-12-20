@@ -149,7 +149,7 @@ void Router::rank_seed(const Vector& q, Algorithm alg, std::size_t depth, bool r
     const auto n = s.count();
     list.resize(n);
     scores.resize(n);
-    if (alg == Algorithm::bank8) {
+    if (alg == Algorithm::Bank8) {
         for (Id cell = 0; cell < n; ++cell) {
             float best = -std::numeric_limits<float>::infinity();
             for (auto i = s.bank_starts[cell]; i < s.bank_starts[cell+1]; ++i) {
@@ -173,16 +173,16 @@ void Router::rank_seed(const Vector& q, Algorithm alg, std::size_t depth, bool r
         require(std::isfinite(scores[i]), "coarse score");
         list[i] = {scores[i], i};
     }
-    if (reference && depth < n && alg != Algorithm::ivf)
+    if (reference && depth < n && alg != Algorithm::Ivf)
         std::sort(list.begin(), list.end());
-    if (depth < n && alg != Algorithm::ivf) {
+    if (depth < n && alg != Algorithm::Ivf) {
         if (!reference) std::nth_element(list.begin(), list.begin()+depth, list.end());
         list.resize(depth);
     }
     w.coarse_us += elapsed(t);
     t = Clock::now();
-    if (alg == Algorithm::ff16 || alg == Algorithm::ff32) {
-        const std::size_t limit = alg == Algorithm::ff16 ? 16 : 32;
+    if (alg == Algorithm::Ff16 || alg == Algorithm::Ff32) {
+        const std::size_t limit = alg == Algorithm::Ff16 ? 16 : 32;
         for (auto& hit : list) {
             const auto used = std::min(limit, s.extent(hit.id));
             if (s.fine.empty()) {
@@ -202,7 +202,7 @@ void Router::rank_seed(const Vector& q, Algorithm alg, std::size_t depth, bool r
     }
     if (!reference) {
         std::make_heap(list.begin(), list.end(), lower_priority);
-    } else if (depth >= n || alg != Algorithm::bank8) {
+    } else if (depth >= n || alg != Algorithm::Bank8) {
         std::sort(list.begin(), list.end());
     }
     w.refine_us += elapsed(t);
@@ -211,7 +211,7 @@ void Router::rank_seed(const Vector& q, Algorithm alg, std::size_t depth, bool r
 Work Router::route(const Vector& q, Algorithm alg, std::size_t depth, std::size_t cap,
                    bool reference) {
     Work w;
-    const auto streams = alg == Algorithm::ivf ? 1U : 3U;
+    const auto streams = alg == Algorithm::Ivf ? 1U : 3U;
     auto table = [&](unsigned s) -> const Stream& { return streams == 1 ? ivf : heads[s]; };
     require(cap && depth && q.size() == dim && cap <= population, "invalid budget");
     for (unsigned s = 0; s < streams; ++s)

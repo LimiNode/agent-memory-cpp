@@ -43,12 +43,12 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
     constexpr Id chunk = 16384;
     Vector rows(chunk*dim), row(dim);
     std::array<Bytes, 4> encoded;
-    std::vector<Column> columns_to_load{fp, i8, thq};
-    if (model) columns_to_load.push_back(lsq);
+    std::vector<Column> columns_to_load{Fp, I8, Thq};
+    if (model) columns_to_load.push_back(Lsq);
     Json columns = Json::array();
     if (!conn) {
         resident.resize(n*dim);
-        for (auto col : columns_to_load) if (col != fp) ram[col].resize(n*stride[col]);
+        for (auto col : columns_to_load) if (col != Fp) ram[col].resize(n*stride[col]);
     }
     for (auto col : columns_to_load) {
         encoded[col].resize(chunk*stride[col]);
@@ -65,18 +65,18 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
                     "missing THQ");
         for (auto col : columns_to_load) {
             auto start = Clock::now();
-            if (col == fp) {
-                std::memcpy(encoded[fp].data(), rows.data(), count*fp_bytes);
-            } else if (col == lsq) {
+            if (col == Fp) {
+                std::memcpy(encoded[Fp].data(), rows.data(), count*fp_bytes);
+            } else if (col == Lsq) {
                 for (Id i = 0; i < count; ++i) {
-                    auto* bytes = encoded[lsq].data()+i*stride[lsq];
-                    std::memcpy(bytes, encoded[thq].data()+i*thq_bytes, thq_bytes);
+                    auto* bytes = encoded[Lsq].data()+i*stride[Lsq];
+                    std::memcpy(bytes, encoded[Thq].data()+i*thq_bytes, thq_bytes);
                     std::memcpy(bytes+thq_bytes, side.data()+36*(begin+i), 36);
                 }
-            } else if (col == i8) {
+            } else if (col == I8) {
                 for (Id i = 0; i < count; ++i) {
                     const auto* v = rows.data()+i*dim;
-                    auto* bytes = encoded[i8].data()+i*i8_bytes;
+                    auto* bytes = encoded[I8].data()+i*i8_bytes;
                     float peak = 0;
                     for (std::size_t d = 0; d < dim; ++d) peak = std::max(peak, std::abs(v[d]));
                     require(std::isfinite(peak) && peak > 0, "zero vector");
@@ -95,10 +95,10 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
                 for (Id i = 0; i < count; ++i) {
                     std::copy_n(rows.data()+i*dim, dim, row.begin());
                     auto code = adc.encode(row);
-                    std::memcpy(encoded[thq].data()+i*thq_bytes, code.data(), thq_bytes);
+                    std::memcpy(encoded[Thq].data()+i*thq_bytes, code.data(), thq_bytes);
                 }
                 if (cfg.contains("codes"))
-                    require(!std::memcmp(canonical.data(), encoded[thq].data(), count*thq_bytes),
+                    require(!std::memcmp(canonical.data(), encoded[Thq].data(), count*thq_bytes),
                             "THQ is not the historical row");
             }
             columns[col]["encode_us"].get_ref<double&>() += elapsed(start);
@@ -112,7 +112,7 @@ void Store::ingest(const Json& cfg, const fs::path& input, const Adc& adc, Json&
                         std::string(reinterpret_cast<const char*>(p), extent(col, begin+i)), tx);
                 }
                 tx.commit();
-            } else if (col == fp) {
+            } else if (col == Fp) {
                 std::copy_n(rows.data(), count*dim, resident.data()+dim*begin);
             } else {
                 std::memcpy(ram[col].data()+stride[col]*begin, encoded[col].data(), count*stride[col]);

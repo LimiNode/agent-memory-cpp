@@ -36,6 +36,11 @@ def check(source):
     bad_layout("changed input", lambda m: m["hashes"].update({"ivf.mean": "0"*64}))
     bad_layout("missing or extra", lambda m: m["hashes"].pop("ivf.mean"))
     bad_layout("wrong screen", lambda m: m.update(query_sha="0"*64))
+    bad_layout("wrong corpus bytes", lambda m: m.update(docs=m["queries"]))
+    if manifest["nf"]:
+        bad_layout("wrong lexical inputs", lambda m: m["lexical"].update(total=1))
+    else:
+        bad_layout("wrong held ordinals", lambda m: m["ordinals"].reverse())
 
     def corrupt(reason, change, routed=False):
         data = deepcopy(raw)
@@ -63,7 +68,7 @@ def check(source):
     other = deepcopy(accepted)
     other["exact"][0]["hits"][0][1] += 1
     expect("mismatch", lambda: compare(other, accepted))
-    print("positive cell verified, 15 rejected mutations")
+    print("positive cell verified, 17 rejected mutations")
 
 
 if __name__ == "__main__":
