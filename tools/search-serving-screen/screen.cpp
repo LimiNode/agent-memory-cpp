@@ -455,7 +455,8 @@ Json bench(const Json& request) {
         matrix = load<float>(request.at("test_b_queries").get<std::string>(), q*dim);
     } else if (request.contains("held_queries")) {
         require(n == 1000000 && q == 32 && request.at("count") == 152 &&
-                (suite == "confirm" || suite == "ivf" || suite == "depth"), "confirmation scope");
+                (suite == "confirm" || suite == "ivf" || suite == "depth" || suite == "scope"),
+                "confirmation scope");
         auto extended = load<float>(request.at("held_queries").get<std::string>(), 152*dim);
         require(std::equal(matrix.begin(), matrix.end(), extended.begin()), "different prefix");
         matrix.swap(extended);

@@ -465,15 +465,18 @@ def routes(directory, out, pins):
     table(out,"simd",results)
 
 
-def paired_latency(mode, n, data):
-    """Five repeated calls per topic, not 160 independent topics."""
+def paired_latency(mode, n, data, topics=range(32)):
+    """Five repeated calls per topic, not five independent observations."""
     def times(name):
         samples = data[name]
-        result = np.asarray([[s["total"] for s in samples if s["query"] == i] for i in range(32)])
-        require(result.shape == (32,5), "incomplete scoped times")
-        return result
+        series = {i:[] for i in topics}
+        for s in samples:
+            if s["query"] in series:
+                series[s["query"]].append(s["total"])
+        require(all(len(s) == 5 for s in series.values()), "incomplete scoped times")
+        return np.asarray(list(series.values()))
     exact = times("exact")
-    draws = np.random.default_rng(20261220).integers(32,size=(10000,32),dtype=np.int32)
+    draws = np.random.default_rng(20261220).integers(len(topics),size=(10000,len(topics)),dtype=np.int32)
     for arm in ("int8x128","thq128","thq256"):
         candidate = times(arm)
         delta = np.median(candidate,axis=1)-np.median(exact,axis=1)
@@ -481,7 +484,9 @@ def paired_latency(mode, n, data):
         yield dict(mode=mode,n=n,arm=arm,paired_us=np.median(delta),lo=lo,hi=hi,
                    topic_wins=int((delta < 0).sum()),
                    pass_wins=int((np.median(candidate,axis=0)<np.median(exact,axis=0)).sum()),
-                   exact_p95=np.percentile(exact,95),candidate_p95=np.percentile(candidate,95))
+                   exact_p50=np.median(exact),candidate_p50=np.median(candidate),
+                   exact_p95=np.percentile(exact,95),candidate_p95=np.percentile(candidate,95),
+                   exact_p99=np.percentile(exact,99),candidate_p99=np.percentile(candidate,99))
 
 
 def scoped(directory, out, pins):
@@ -508,6 +513,59 @@ def scoped(directory, out, pins):
                                   [""]*4,raw,control["exact"]))
     table(out,"eligible",result)
     table(out,"eligible-crossing",crossings)
+
+
+EXTENDED = (750,1000,1250,1500,12500,15000,17500,20000)
+
+
+def followup(directory, out, pins):
+    """Check the original 32 by identity; compare latency and overlap on the other 120."""
+    results = []
+    topics = range(32,152)
+    held = read(directory/"confirmed-main.request.json")["held_queries"]
+    for n in EXTENDED:
+        for mode in ("ram","view"):
+            name = f"extend-{mode}-{n}"
+            raw = record(directory,name,pins)
+            earlier = read(directory/f"scope-{mode}-{n}.json")
+            expected = dict(earlier["parameters"], warm=152, count=152, held_queries=held,
+                            output=raw["parameters"]["output"],
+                            only=["exact","int8x128","thq128","thq256"])
+            require(raw["parameters"] == expected and expected["eligible"] == n and
+                    raw["population"] == 1000000 and expected["suite"] == "scope" and
+                    expected["page"] == 4096 and expected["block"] == 1 and
+                    bool(expected["database"]) == (mode == "view") and raw["backend"] == "avx2" and
+                    raw["borrowed_build"] == 1 and not expected.get("owning"),
+                    f"different threshold trial {name}")
+            data = rows(raw)
+            for k in data:
+                require([b["pass"] for b in raw["batches"] if b["arm"] == k] == list(range(5)),
+                        "incorrect pass order")
+            original = rows(earlier)
+            require(data.keys() <= original.keys(), "missing original scope reference")
+            compare({k:[r for r in v if r["query"] < topics.start] for k,v in data.items()},original)
+            if mode == "ram":
+                control = data
+            else:
+                compare(data,control)
+                for k,v in data.items():
+                    require(all(a[f] == b[f] for a,b in zip(v,control[k],strict=True) for f in WORK),
+                            f"different work in range: {k}")
+
+            def selected(key):
+                return {s["query"]:{v[0] for v in s["hits"]}
+                        for s in data[key] if s["query"] in topics}
+            truth = selected("exact")
+            for r in paired_latency(mode,n,data,topics):
+                chosen = selected(r["arm"])
+                losses = [len(truth[i]-chosen[i]) for i in topics]
+                count = 10*len(topics)-sum(losses)
+                r.update(retained=count, affected=sum(v>0 for v in losses), worst=max(losses),
+                         passed=int(r["hi"] < 0 and r["pass_wins"] == 5 and
+                                    r["candidate_p95"] < r["exact_p95"] and
+                                    100*count >= 99*10*len(topics)))
+                results.append(r)
+    table(out,"eligible-validation",results)
 
 
 def measured_envelopes(confirmed_rows):
@@ -707,7 +765,7 @@ def check_receipts(directory, pins):
             continue
         name = file.removesuffix(".json")
         if name not in raw_files:
-            require(not (name.startswith(("confirmed-", "combined-", "final-",
+            require(not (name.startswith(("confirmed-", "combined-", "final-", "extend-",
                                           "recheck-gnu-", "recheck-ms-",
                                           "fine-", "scope-view-", "scope-ram-", "scope-filter-"))
                          or name.endswith("-1000000") and name != "edit-1000000"
@@ -749,6 +807,16 @@ def check_receipts(directory, pins):
                 and observed["runner"] == sha(Path(__file__).with_name("run.py"))
                 and read(directory/(ram+".stats.json"))["reference"] == pins["confirmed-main.json"],
                 "wrong matched executable or control")
+    for mode in ("ram","view"):
+        for n in EXTENDED:
+            cell = f"extend-{mode}-{n}"
+            reference = pins[f"extend-ram-{n}.json"]
+            receipt = read(directory/(cell+".receipt.json"))
+            require(bound[cell] == bound["extend-ram-750"] and
+                    receipt["runner"] == sha(Path(__file__).with_name("run.py")) and
+                    read(directory/(cell+".stats.json"))["reference"] == reference and
+                    receipt.get("matched") == (reference if mode == "view" else None),
+                    f"unbound scope follow-up: {cell}")
     for cells in (("combined-gnu-nf","combined-gnu-scope","combined-gnu-compact"),
                   ("combined-ms-nf","combined-ms-scope","combined-ms-compact"),
                   ("confirmed-main","confirmed-ivf","fine-view","de-ram-1000000"),
@@ -867,6 +935,7 @@ def report(directory, out):
     nf.update(read(directory/"nf-compact-stats.json")["arms"])
     de = confirmed(directory, out, pins)
     resident(directory, out, pins, de)
+    followup(directory, out, pins)
     touch_million(directory, out, pins)
     check_gathers(directory, out, pins)
     check_managed_revision(directory, pins)
