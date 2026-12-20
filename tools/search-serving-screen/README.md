@@ -8,6 +8,12 @@ No factory, service, schema, gitlink or automatic index builder is installed.
 This runner assumes trusted, closed experiment inputs. Do not point it at
 a live application environment.
 
+For the follow-up with the chain359 tree, two optimized exact controls,
+real compact-only databases, matched final scorers, isolated routers,
+prefix crossovers and three-source federation, use the separate
+[compact lab instructions](compact/README.md). Historical timings below
+do not include these later optimizations.
+
 ## Build and identity
 
 Use the tree containing this directory, the repository's existing kernels

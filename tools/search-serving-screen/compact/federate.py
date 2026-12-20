@@ -10,7 +10,7 @@ from prepare_nf import require, sha
 from prepare_screen import build_ivf, write_table, dump
 
 
-def build(root, source):
+def build(root, source, disjoint):
     import faiss
     faiss.omp_set_num_threads(1)
     rng = np.random.default_rng(20261221)
@@ -18,7 +18,9 @@ def build(root, source):
     ids = rng.permutation(3633)
     docs = np.fromfile(source["fp"], "<f4").reshape(-1,384)
     shards = []
-    for i, (start, end) in enumerate(((0, 2650), (2350, 3330), (3150, 3633))):
+    slices = ((0, 2650), (2650, 3330), (3330, 3633)) if disjoint else (
+             (0, 2650), (2350, 3330), (3150, 3633))
+    for i, (start, end) in enumerate(slices):
         folder = root/f"space-{i}"
         folder.mkdir(exist_ok=False)
         members = np.sort(ids[start:end])
@@ -41,7 +43,7 @@ def execute(args):
     root.mkdir(exist_ok=False)
     data = json.loads(args.cfg.read_bytes())
     check(data, "nf", LOCKS)
-    shards = build(root, data)
+    shards = build(root, data, args.disjoint)
     job = dict(shards=shards, books=data["books"])
     create = run(args.exe, build=True, input=data, **job)
     read = dict(build=False, queries=data["queries"], **job)
@@ -59,7 +61,7 @@ def execute(args):
     record(root/"samples.json", results)
     record(root/"receipt.json", dict(binary=sha(args.exe), script=sha(Path(__file__)),
            request=sha(root/"request.json"), results=sha(root/"samples.json"),
-           create=create, data=hashes, rejected_stale=True))
+           create=create, data=hashes, rejected_stale=True, disjoint=args.disjoint))
     for db, digest in zip(dbs, hashes, strict=True):
         dispose(db, digest)
     print("verified", len(shards), len(results["queries"]), results["process_with_report"]["peak_ws"])
@@ -67,6 +69,7 @@ def execute(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--disjoint", action="store_true", help="retain the first copy of each member")
     for k in ("exe", "cfg", "out"):
         p.add_argument(k, type=Path)
     execute(p.parse_args())

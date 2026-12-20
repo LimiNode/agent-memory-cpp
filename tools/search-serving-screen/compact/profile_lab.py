@@ -1,4 +1,5 @@
 """Cross-check every measured ranking against the frozen resident experiment."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -55,9 +56,14 @@ class Sessions:
     def inspect_drift(self, lab):
         base = Path(self.source["books"])/"base"
 
+        # A different valid-size table, not a short read or missing file.
+        original = base.read_bytes()
+        require(len(original) == 6144, "base extent")
+        altered = bytes([original[0] ^ 1])+original[1:]
+        foreign = hashlib.sha256(altered).hexdigest()
+
         def drift(path):
-            h = lab.digest(path)
-            return "0"*64 if path == base else h
+            return foreign if path == base else lab.digest(path)
 
         try:
             check(self.source, self.name, LOCKS, drift)
@@ -107,6 +113,12 @@ class Sessions:
         limits = [0] if solo else [128] if quant else [128, 256, 512]
         # Distinguish the very first call from the first of a later job.
         base = [job(k, n, count) for k in limits]
+        if profile == "direct":
+            require(spec["first"] == "adc" and not spec["split"] and
+                    spec["last"] in ("tq", "pq", "lsq32", "plsq4", "plsq6", "rslm1"),
+                    "co-located residuals only")
+            self.verify(folder, req, "none", [job(0, n, count)], suffix="-direct")
+            return
         if profile == "confirm":
             # One long-lived handle per sequence. Paired ABBA, including
             # first/last partial tiles. No other local experiments scheduled.
@@ -229,13 +241,16 @@ if __name__ == "__main__":
     p = options()
     p.add_argument("--oracle", type=Path, required=True)
     p.add_argument("--plan", choices=("smoke", "grid", "scale", "ann", "full", "pressure", "long", "combined",
-                                     "confirm", "depth"),
+                                     "confirm", "depth", "direct"),
                    required=True)
     p.add_argument("--count", type=int, default=152)
     p.add_argument("--page", type=int, default=4096)
     p.add_argument("--shapes", choices=SHAPES, nargs="+", required=True)
     args = p.parse_args()
     lab = Lab(args, ("serve",))
+    lab.record.update(profile_driver=sha(Path(__file__)))
     s = Sessions(lab)
     for name in args.shapes:
         lab.case(s.inputs, args.page, *SHAPES[name], callback=s.measure)
+    check(lab.source, s.name, LOCKS)  # bypass the cache after all reads
+    require(sha(args.oracle)==s.oracle_sha, "changed oracle")

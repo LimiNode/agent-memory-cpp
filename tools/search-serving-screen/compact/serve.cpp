@@ -10,10 +10,13 @@ struct Route {
     Algorithm algo;
     Id depth,cap;
 };
-Route route_spec(const std::string& tag) {
+Route route_spec(const std::string& tag,Id n) {
     if(tag=="none") return {Algorithm::None,0,0};
     if(tag=="ivf5k") return {Algorithm::Ivf,65536,5000};
     if(tag=="ivf393") return {Algorithm::Ivf,65536,393216};
+    if(tag=="ivf39" || tag=="ivf125") require(n>=5000 && n<=1000000,"prefix size");
+    if(tag=="ivf39") return {Algorithm::Ivf,65536,Id(std::uint64_t(n)*393216/1000000)};
+    if(tag=="ivf125") return {Algorithm::Ivf,65536,n/8};
     if(tag=="ivf1k") return {Algorithm::Ivf,256,1024};
     if(tag=="ff16") return {Algorithm::Ff16,8192,5000};
     if(tag=="ff8192") return {Algorithm::Ff32,8192,5000};
@@ -42,7 +45,7 @@ struct Pipeline {
     std::optional<Model> quant;
     std::optional<Filter> adc;
 
-    Pipeline(const Blocks& b,const Route& a,const Json& inputs,const fs::path& dir)
+    Pipeline(const Blocks& b,const Route& a,const Json& inputs,const fs::path& dir,bool filter)
         : db(b),method(a),final(dir,b.last) {
         const bool ivf=a.algo==Algorithm::Ivf;
         const bool ff=a.algo==Algorithm::Ff16 || a.algo==Algorithm::Ff32;
@@ -53,7 +56,7 @@ struct Pipeline {
             if(ff) for(const auto& head:r.heads)
                 require(!head.fine.empty() && head.means.empty(),"disabled FP32 fallback");
         }
-        if(db.first.kind==Kind::Adc) adc.emplace(dir);
+        if(filter && db.first.kind==Kind::Adc) adc.emplace(dir);
         if(db.first.kind==Kind::Int8 && db.pair()) quant.emplace(dir,db.first);
     }
 
@@ -194,7 +197,8 @@ struct Pipeline {
                 plan.limit<=5000 && (!plan.limit || (db.pair() && plan.limit>=10)) &&
                 (!plan.sweep || (plan.limit && method.cap && adc)) &&
                 (!plan.stage || (plan.limit && !method.cap && adc)) &&
-                (method.cap || plan.limit || !db.pair()) && (!quant || !method.cap),
+                (method.cap || plan.limit || !db.pair() || (db.last.residual && !db.split)) &&
+                (!quant || !method.cap),
                 "unsupported query shape");
         const auto start=Clock::now();
         Result x;
@@ -228,6 +232,20 @@ struct Pipeline {
                         float scores[256];
                         fp_batch(data,size,q.data(),fmt==Kind::Half,scores);
                         for(Id i=0; i<size; ++i) if(db.live(b,i)) best.offer(scores[i],pos+i);
+                    } else if(db.last.residual) {
+                        // Exhaustive: the base is a reconstruction input,
+                        // not a filter. Both planes share this one block.
+                        const auto* side=b+db.last_offset(pos);
+                        for(Id i=0; i<size; ++i) require(db.live(b,i),"unexpected hole");
+                        if(scorer.pq) {
+                            std::array<double,256> out;
+                            scorer.pq->score_batch(final.pq->identity(),str(data,size*96),
+                                                   str(side,size*64),out.data(),size,out.size());
+                            for(Id i=0; i<size; ++i) best.offer(out[i],pos+i);
+                        } else {
+                            for(Id i=0; i<size; ++i)
+                                best.offer(scorer.score(side+i*db.last.width,data+i*96),pos+i);
+                        }
                     } else {
                         for(Id i=0; i<size; ++i) if(db.live(b,i))
                             best.offer(scorer.score(data+i*db.first.width),pos+i);
@@ -252,6 +270,26 @@ Json result(const Result& x) {
             {"probes",x.route.probes},{"visits",x.route.entries}};
 }
 
+// Session-wide host activity only. This includes other processes; it is
+// neither a per-query attribution nor a reason to discard a slow sample.
+struct Activity {
+    std::uint64_t total, idle;
+    Activity() {
+        FILETIME i{}, k{}, u{};
+        require(GetSystemTimes(&i,&k,&u)!=0,"host times");
+        auto ticks=[](FILETIME t) {
+            return (std::uint64_t(t.dwHighDateTime)<<32)+t.dwLowDateTime;
+        };
+        total=ticks(k)+ticks(u);
+        idle=ticks(i);
+    }
+    Json since(const Activity& start) const {
+        // Windows updates these cumulative counters at tick granularity.
+        // Very short jobs can see no ticks, or an adjacent update.
+        return {{"total_ticks",total-start.total},{"idle_ticks",idle-start.idle}};
+    }
+};
+
 Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& drive) {
     Query plan{item.at("eligible"),item.at("limit"),item.at("sweep"),item.value("stage",false)};
     const auto count=item.at("count").get<Id>();
@@ -259,6 +297,7 @@ Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& 
     require(count && count<=queries.size()/dim && repetitions && repetitions<=512 &&
             repetitions*count<=8192,"query bounds");
     Json series;
+    const Activity host;
     const auto before=Counters();
     const auto initial=drive.sample();
     for(Id i=0; i<count*repetitions; ++i) {
@@ -276,6 +315,7 @@ Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& 
     }
     const auto end=drive.sample();
     return {{"params",item},{"samples",std::move(series)},{"process",Counters().delta(before)},
+            {"host",Activity().since(host)},
             {"drive_read",end[0]-initial[0]},{"drive_ops",end[1]-initial[1]}};
 }
 
@@ -287,7 +327,7 @@ Json serve(const Json& args) {
                 "unexpected serving input");
     }
     auto spec=args.at("spec");
-    const auto route=route_spec(args.at("route"));
+    const auto route=route_spec(args.at("route"),spec.at("rows"));
     const auto queries=args.at("q").get<Id>();
     require(queries && queries<=2048 && !args.at("jobs").empty(),"missing query");
     limit_ws(args.value("pressure",0u));
@@ -306,7 +346,10 @@ Json serve(const Json& args) {
     const auto opened=drive.sample();
     report["open_drive_bytes"]=opened[0]-prior[0];
     t=Clock::now();
-    Pipeline engine(db,route,inputs,args.at("books").get<std::string>());
+    const auto& jobs=args.at("jobs");
+    const bool filter=std::any_of(jobs.begin(),jobs.end(),
+        [](const Json& j){return j.at("limit").get<Id>()!=0;});
+    Pipeline engine(db,route,inputs,args.at("books").get<std::string>(),filter);
     report["load_us"]=elapsed(t);
     report["load"]=Counters().delta(after_open);
     report["models"]=engine.models();

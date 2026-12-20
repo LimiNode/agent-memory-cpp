@@ -92,6 +92,23 @@ def exercise(args, folder):
             must(sample["top"] == expected and sample["adc_tiles"] == (1 if i else 4) and
                  sample["copied"] == (96*n if i else 0), "borrowed/staged mismatch")
 
+    # A direct residual query still needs the base rows and the exact
+    # reconstruction centers, but no interval thresholds or FP32 column.
+    direct = folder/"direct"
+    direct.mkdir()
+    binary(direct/"base", struct.pack("<1536f", *([1.0]*4+[0.0]*1532)))
+    raw_tq = struct.pack("<48sfd", b"", 0.0, 1.0)*n
+    planes = dict(n=n, adc=bad["adc"], tq=binary(folder/"tq.side", raw_tq))
+    spec = dict(params, first="adc", last="tq", identity=hashlib.sha256(raw_tq).hexdigest())
+    paired_db = dict(spec=spec, dir=(folder/"direct-db").as_posix())
+    run(args.fixture, dict(paired_db, action="create", input=planes))
+    direct_request = dict(read, books=direct.as_posix(), **paired_db)
+    output = run(args.serve, direct_request)
+    must(not output["models"]["thresholds"] and
+         all(x["top"] == list(range(10)) and not x["adc_tiles"]
+             for x in output["series"][0]["samples"]), "exhaustive residual")
+    run(args.serve, dict(direct_request, jobs=[dict(job, limit=32)]), "wrong input extent")
+
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)

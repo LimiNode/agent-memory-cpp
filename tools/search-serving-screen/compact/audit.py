@@ -33,8 +33,8 @@ def expected(name, n):
     return cells
 
 
-def parse(path, name, n, q):
-    grid = expected(name, n)
+def parse(path, name, n, q, residual=False):
+    grid = ({("all", 0, k): n for k in FINAL[3:-1]} if residual else expected(name, n))
     result = {key: np.full((q, 15), -1, "<i4") for key in grid}
     for line in path.read_text().splitlines():
         p = line.split()
@@ -53,6 +53,9 @@ def parse(path, name, n, q):
         result[key][i] = (r, a, pool, probes, visits, *ids)
     for (route, limit, codec), table in result.items():
         require(np.min(table) >= 0, "incomplete rows")
+        if residual:
+            require(np.all(table[:, :2]==10), "unfiltered inputs")
+            continue
         matched = result[route, limit, "fp"]
         require(np.array_equal(matched[:, :5], table[:, :5]), "mixed candidates")
         if route != "int8" and not limit:
@@ -114,6 +117,11 @@ def run(cfg):
     q, n = {"sci": (300, 5183), "de": (152, 1000000), "nf": (323, 3633)}[name]
     files = [src/f"{name}-{a}.txt" for a in ("gnu", "ms")]
     g, m = [parse(p, name, n, q) for p in files]
+    if cfg.residual:
+        for arch, data in [("gnu",g), ("ms",m)]:
+            p = src/f"{name}-{arch}-residual.txt"
+            files.append(p)
+            data.update(parse(p, name, n, q, residual=True))
     mismatch = {k: (v != m[k]).any(axis=1).sum() for k, v in g.items()}
     print("cells", len(g), "cross-platform changed lists:", sum(mismatch.values()))
     if name == "de":
@@ -145,6 +153,7 @@ def run(cfg):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", choices=("sci", "de", "nf"))
+    parser.add_argument("--residual", action="store_true")
     for k in ("root", "judgments", "out"):
         parser.add_argument(k, type=Path)
     run(parser.parse_args())

@@ -3,8 +3,6 @@ import argparse
 import csv
 from pathlib import Path
 
-import pyarrow.parquet as pq
-
 from prepare_nf import encode, require, sha
 
 
@@ -16,6 +14,8 @@ PIN = {
 
 
 def collection(root):
+    import pyarrow.parquet as pq
+
     for name, digest in PIN.items():
         require(sha(root / name) == digest, name)
     corpus = pq.read_table(root / "corpus.parquet").to_pylist()

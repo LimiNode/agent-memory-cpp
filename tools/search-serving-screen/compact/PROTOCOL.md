@@ -96,3 +96,61 @@ an engineering repeat, not new independent quality evidence.
   scan, IVF393216 and FF32 A8192 (32 exposed topics). A later cut does
   not necessarily improve approximate quality. Treat the full FP32
   oracle as separate from both relevance judgments and timing samples.
+
+## Prefix indexes: secondary investigation
+
+For each retained prefix of 5k, 10k, 20k, 50k, 100k, 250k and 500k, bind
+the previous population-specific IVF and three R4 posting lists. Rebuild
+the packed K1 and FF32 views using the historical recipe. Compare direct
+optimized FP32 and INT8 with THQ128 to FP32, INT8 and PQ. Match each
+cascade to a cursor over that physical collection. For IVF, try 12.5%
+and 39.3216% of N (floor, not a probe count), sweep and grouped gathers.
+For FF32, cap A8192 at the available addresses and consume up to 5000
+unique documents. Mark any underfill as failure. Measure open, load,
+first call and repeated use separately.
+
+Use the exposed DE topics. Compare retention and ordering against the
+exact population-specific FP32 teacher. This is not a relevance test:
+prefix restriction can remove judged positives. Report all measured
+points. Screen at 99% and 95% retention with warm p50/p95 gains against
+both direct and compact scans as diagnostics, not service thresholds.
+No dispatch by N alone; also require the specific usable representation
+and index, a matching population and enough reuse to amortize load.
+After the 20k prefix direction reversed with block size, include **both**
+21-row and 128-row optimized FP32 layouts in the standalone comparisons.
+Require gains against both. This is a follow-up, not a held-out test.
+
+## Exhaustive residual control
+
+Separate the full *router* pool from an exhaustive scan of the entire
+population. Apply all six residual finals directly to every document, no
+ADC shortlist or FP32 original on the serving path. Require ordered parity
+on GNU and MSVC and compare physical scans of co-located planes against
+the resident single-row oracle. TQ1+PQ8 uses the #827 batch scorer here.
+Transfer uses the same books. Retain the original grids separately.
+
+## Post-hoc replica diagnostic
+
+The overlapping NFCorpus fixture strongly rewarded replica multiplicity
+under RRF. Retain the first copy of each member in physical order, use
+the resulting disjoint 2650/680/303 shards and the same depths, local
+budgets, embedding, calibration partition and fusion formulas. Check
+that a single best replica vote now equals RRF. Local IVF assignments
+can also change with the partition: compare against the **same-list**
+best-vote control, not just the new run. No new tuning.
+
+## Host sensitivity
+
+The serialized confirmation coincided with other work on the host;
+the 128-row original scan showed substantial drift across passes.
+Preserve the complete run. Repeat all five scalar-column / INT8
+cascade controls, both widths of THQ to FP32 and INT8, and both
+split PQ base widths on 4 KiB pages (152 topics). Include both FP32
+baselines again, CPU time relative to elapsed time, and host-wide
+activity. Keep both timings; no filtering by speed. Treat this as a
+test of engineering stability on one machine, not additional quality
+evidence or a fixed acceptance threshold.
+
+Run the same process-local 64 MiB limit as the original 15-profile
+screen on the four newly timed 128-row base layouts, 32 topics.
+The cap is not a storage-device or system-cache control.

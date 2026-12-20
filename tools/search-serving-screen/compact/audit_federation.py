@@ -144,12 +144,40 @@ def evaluate(cfg):
             receipt["request"] == sha(raw/"request.json"), "foreign inputs")
     memberships = [set(x["members"]) for x in json.loads((raw/"request.json").read_bytes())["shards"]]
     require(set.union(*memberships) == set(range(3633)), "uncovered corpus")
+    disjoint = receipt.get("disjoint", False)
+    require(list(map(len, memberships))==([2650,680,303] if disjoint else [2650,980,483]),
+            "unexpected placement")
     samples = json.loads((raw/"samples.json").read_bytes())["queries"]
-    _, _, truth = collection(cfg.corpus)
-    teacher = np.load(cfg.oracle)["all_0_fp"][:, 5:15].astype(int)
+    if cfg.projected:
+        # Text-free replay only; topics.py validates this projection
+        # against both independent per-topic result files.
+        nf = json.loads(cfg.corpus.read_bytes())["nf"]
+        truth = [{int(k):v for k,v in pairs.items()} for pairs in nf["grades"]]
+        require(len(set(nf["ids"])) == len(nf["ids"]) == 323, "wrong topics")
+    else:
+        _, _, truth = collection(cfg.corpus)
+    with np.load(cfg.oracle) as ref:
+        teacher = ref["all_0_fp"][:, 5:15].astype(int)
+        require(len(samples) == len(truth) == len(teacher) == 323 and
+                np.array_equal(quality(teacher, truth), ref["all_0_fp"][:, 16:18]),
+                "foreign federation labels")
     out = cfg.out
     out.mkdir(exist_ok=False)
     controls = contract_controls()
+    # This invariant uses no relevance labels. Check all 323 queries,
+    # including those reserved for calibration (not evaluation).
+    for i, sample in enumerate(samples):
+        for mode in ("mixed", "exact", "hetero"):
+            for shard, allowed in zip(sample[mode], memberships, strict=True):
+                ranked = shard["ranked"]
+                keys = {k for k,_ in ranked}
+                require(len(keys) == len(ranked) == 256 and keys <= allowed and
+                        all(np.isfinite(score) for _,score in ranked) and
+                        ranked == sorted(ranked,key=lambda p:(-p[1],p[0])), "invalid local list")
+        hits = [shard["ranked"] for shard in sample["exact"]]
+        top, _, _ = fuse(hits,10,"raw","exact",[])
+        require(top[:10] == teacher[i].tolist(),"local top K cannot reconstruct global order")
+    controls["exact_all"] = len(samples)
     evaluation = [i for i in range(len(samples)) if i % 5]
     qrels = [truth[i] for i in evaluation]
     gold = teacher[evaluation]
@@ -221,6 +249,9 @@ def evaluate(cfg):
                     timings.append(values)
                     rows.append(top)
                 grades = quality(np.array(rows), qrels)
+                if disjoint and case == "replica_control":
+                    require(np.array_equal(rows, raw_out[f"{mode}_{depth}_rrf"][:, 1:11]),
+                            "duplicate voting in partition")
                 delta = grades-target
                 raw_out[f"{mode}_{depth}_{case}"] = np.column_stack((evaluation, rows, grades, delta,
                                                  np.array([list(r.values()) for r in timings])))
@@ -250,4 +281,5 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("folder", "corpus", "oracle", "out"):
         p.add_argument(key, type=Path)
+    p.add_argument("--projected", action="store_true", help="use topics.py projection as corpus")
     evaluate(p.parse_args())

@@ -53,8 +53,11 @@ double dot(const float* x, const float* y, std::size_t n) {
 } // namespace
 
 void pack_half(const float* row, Byte* dest) {
+    const auto exponent = _mm_set1_epi16(0x7c00);
     for (std::size_t d = 0; d < dim; d += 8) {
         const auto v = _mm256_cvtps_ph(_mm256_loadu_ps(row+d),_MM_FROUND_TO_NEAREST_INT);
+        const auto invalid = _mm_cmpeq_epi16(_mm_and_si128(v,exponent),exponent);
+        require(!_mm_movemask_epi8(invalid),"nonfinite binary16 result");
         std::memcpy(dest+d*2,&v,16);
     }
 }
@@ -89,11 +92,29 @@ void half_tests() {
             if (bits&32768) rows[j] = -rows[j];
         }
         pack_half(rows.data(), half.data());
+        for (std::size_t j = 0; j < dim; j += 8) {
+            std::array<float,8> decoded;
+            _mm256_storeu_ps(decoded.data(), block<true>(half.data()+2*j));
+            require(!std::memcmp(decoded.data(), rows.data()+j, 8*sizeof(float)),
+                    "F16C decode or zero sign");
+        }
         for (std::size_t j = 0; j < dim; ++j) {
             unsigned bits = (first+j)&65535;
             if ((bits&0x7c00) != 0x7c00)
                 require(number<std::uint16_t>(half.data()+2*j)==bits,"F16C round trip");
         }
+    }
+    for (float v : {65536.0f,-65536.0f,std::numeric_limits<float>::infinity(),
+                   std::numeric_limits<float>::quiet_NaN()}) {
+        rows[dim-1]=v;
+        bool rejected=false;
+        try {
+            pack_half(rows.data(),half.data());
+        } catch(const std::runtime_error& e) {
+            if(std::string(e.what())!="nonfinite binary16 result") throw;
+            rejected=true;
+        }
+        require(rejected,"binary16 overflow accepted");
     }
     for (std::size_t j = 0; j < rows.size(); ++j) rows[j] = float(int(j%117)-58)/109;
     rows[0] = 1+1.0f/2048;

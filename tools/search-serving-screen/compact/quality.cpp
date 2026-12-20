@@ -148,6 +148,28 @@ void rerank(const Frame& f, const Vector& q, Id qi, const std::string& tag, cons
     }
 }
 
+void full_residual(const Json& cfg, Id count, std::ostream& out) {
+    const Id n=cfg.at("n"), total=cfg.at("q");
+    require(n && n<=1000000 && total<=2048 && count && count<=total,"wrong extent");
+    const auto queries=load<float>(cfg.at("queries").get<std::string>(),dim*total);
+    auto ord=load<Byte>(cfg.at("adc").get<std::string>(),n*96);
+    for (auto s:shapes) {
+        if(!s.residual || s.kind==Kind::TqIp) continue;
+        Column col(cfg.at("books").get<std::string>(),s);
+        col.rows=load<Byte>(cfg.at(s.name).get<std::string>(),n*s.width);
+        for(Id qi=0; qi<count; ++qi) {
+            const auto t=Clock::now();
+            Vector q(queries.begin()+qi*dim,queries.begin()+(qi+1)*dim);
+            Prepared prepared(col.model,q);
+            Best best(10);
+            for(Id i=0; i<n; ++i)
+                best.offer(prepared.score(col.at(i),ord.data()+i*96),i);
+            emit(out,qi,"all",0,s.name,best.finish(),elapsed(t),10,10,n,0,0);
+        }
+        std::cerr << "direct " << s.name << '\n';
+    }
+}
+
 void sample(Frame& f, Id qi, std::ostream& out) {
     const auto q=f.query(qi);
     auto start=Clock::now();
@@ -189,16 +211,22 @@ void sample(Frame& f, Id qi, std::ostream& out) {
 } // namespace
 
 int quality(int argc, char** argv) {
-    require(argc==3 || argc==4,"quality CONFIG NEW_FILE [COUNT]");
+    const bool direct=argc==5 && std::string(argv[4])=="residual";
+    require(argc==3 || argc==4 || direct,"quality CONFIG NEW_FILE [COUNT [residual]]");
     require(!fs::exists(argv[2]),"output already exists");
     Json cfg=Json::parse(std::ifstream(argv[1]));
-    Frame data(cfg);
-    const auto count=argc==4 ? std::stoul(argv[3]) : data.count;
-    require(count>0 && count<=data.count,"query count");
+    const auto total=cfg.at("q").get<Id>();
+    const auto count=argc>=4 ? std::stoul(argv[3]) : total;
+    require(count>0 && count<=total,"query count");
     std::ofstream out(argv[2]);
-    for (Id i=0; i<count; ++i) {
-        sample(data,i,out);
-        if (!(i%16)) std::cerr << "topic " << i << '\n';
+    require(bool(out),"quality output");
+    if(direct) full_residual(cfg,Id(count),out);
+    else {
+        Frame data(cfg);
+        for (Id i=0; i<count; ++i) {
+            sample(data,i,out);
+            if (!(i%16)) std::cerr << "topic " << i << '\n';
+        }
     }
     out.close();
     require(bool(out),"quality write");
@@ -209,7 +237,7 @@ int quality(int argc, char** argv) {
 int main(int argc, char** argv) try {
     screen::compact::half_tests();
     if (argc==2 && std::string(argv[1])=="check") {
-        std::cout << "All 63488 finite binary16 patterns and two halfway ties\n";
+        std::cout << "63488 finite binary16 patterns, signed zeros, two ties and four rejections\n";
         return 0;
     }
     return screen::compact::quality(argc,argv);

@@ -11,6 +11,18 @@ from prepare_nf import require, sha
 from profile_lab import expected, SHAPES
 
 
+def activity(series):
+    busy = ""
+    if "host" in series:
+        ticks = series["host"]
+        idle, total = ticks["idle_ticks"], ticks["total_ticks"]
+        if total and 0 <= idle <= total:
+            busy = 1-idle/total
+    elapsed_us = sum(s["us"] for s in series["samples"])
+    return dict(host_busy=busy, thread_ratio=sum(
+        s["thread_cpu_us"] for s in series["samples"])/elapsed_us)
+
+
 def model_cost(models):
     # The binary inputs have one count per cell. In memory there is
     # additionally a terminal offset, plus the generated prefix directories.
@@ -90,6 +102,7 @@ def inspect(item, path, source, gold, label, rows, orders):
                      peak_ws=turn["process"]["peak_ws"], faults=turn["process"]["faults"],
                      read=turn["process"]["process_read"], serve_sha=item["tools"]["serve"])
         require(all(0<s["us"] and np.isfinite(s["us"]) and s["records"]>0 for s in samples), "sample")
+        stats.update(activity(turn))
         # Always drop one job-start observation (including the first call).
         for field in ("us", "prep_us", "route_us", "adc_or_int8_us", "final_us",
                       "bytes", "records", "copied", "filter_records", "filter_bytes",
@@ -110,7 +123,7 @@ def collect(cfg):
     actual = []
     orders = {}
     evidence = {}
-    audit = cfg.root/("audit-"+cfg.source)
+    audit = cfg.audit or cfg.root/("audit-"+cfg.source)
     index = read(audit/"audit.json")
     require(not index["changed"] and
             all(sha(audit/k) == v for k, v in index["artifacts"].items()), "oracle drift")
@@ -155,4 +168,5 @@ if __name__ == "__main__":
     p.add_argument("source", choices=LOCKS)
     p.add_argument("out", type=Path)
     p.add_argument("batches", nargs="+")
+    p.add_argument("--audit", type=Path, help="override for audit.py --residual")
     collect(p.parse_args())
