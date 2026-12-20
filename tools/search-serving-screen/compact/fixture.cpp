@@ -223,7 +223,8 @@ int main() try {
         else mutate(db,args.at("reps"),report);
     }
     report["total_us"]=elapsed(start);
-    std::cout<<report.dump()<<"\n";
+    std::cout << report.dump() << '\n' << std::flush;
+    screen::require(bool(std::cout),"receipt write");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<"fixture: "<<e.what()<<'\n';

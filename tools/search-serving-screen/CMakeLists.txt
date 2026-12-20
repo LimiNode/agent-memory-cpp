@@ -118,8 +118,10 @@ if(PACKED_TREE OR REPLAY_TREE)
     endforeach()
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        set(SCREEN_PDH_INSTANCE "" CACHE STRING "Optional Windows physical disk for output tests")
         add_test(NAME compact_fixture COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/compact/check_fixture.py"
-            "$<TARGET_FILE:fixture>" "$<TARGET_FILE:serve>" "${CMAKE_CURRENT_BINARY_DIR}")
+            "$<TARGET_FILE:fixture>" "$<TARGET_FILE:serve>" "$<TARGET_FILE:physical>"
+            "${CMAKE_CURRENT_BINARY_DIR}" "--disk=${SCREEN_PDH_INSTANCE}")
     endif()
 endif()

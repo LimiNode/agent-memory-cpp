@@ -107,6 +107,32 @@ class Sessions:
         limits = [0] if solo else [128] if quant else [128, 256, 512]
         # Distinguish the very first call from the first of a later job.
         base = [job(k, n, count) for k in limits]
+        if profile == "confirm":
+            # One long-lived handle per sequence. Paired ABBA, including
+            # first/last partial tiles. No other local experiments scheduled.
+            require(not quick and count >= 32, "confirm on DE")
+            k = limits[0]
+            sizes = (100, 300, 500, 1000, 1250, 2000, 5000, 7500, 10000, 12500, 15000, 17500,
+                     20000, 25000, 50000, 100000, 250000, 500000, 750000, n)
+            self.verify(folder, req, "none",
+                        [job(k, size, 32, 4 if size <= 50000 else 1) for size in sizes],
+                        suffix="-ranges")
+            abba = (False, True, True, False)
+            if solo or quant:
+                self.verify(folder, req, "none", [job(k, n, count, 3)])
+            else:
+                self.verify(folder, req, "none", [dict(job(k, n, count), stage=s) for s in abba])
+                self.verify(folder, req, "ivf393", [job(k, n, count, sweep=s) for s in abba])
+                if spec["last"] in ("pq", "int8", "fp"):
+                    self.verify(folder, req, "ff8192", [job(k, n, count), job(0, n, count)])
+            return
+        if profile == "depth":
+            require(not quick and both and not quant, "ADC required")
+            for tag in ("none", "ivf393", "ff8192"):
+                jobs = [job(k, n, count, sweep=tag == "ivf393") for k in
+                        (32, 64, 128, 256, 512, 1024, 2048, 5000)]
+                self.verify(folder, req, tag, jobs, suffix="-depth")
+            return
         if profile == "combined":
             # Single import. Each session below still owns a new process and
             # its own environment, bindings, model load and first request.
@@ -187,6 +213,9 @@ class Sessions:
 # Heterogeneous widths, no duplicate base: the final byte code is a
 # separate plane only if there really is a second representation.
 SHAPES = {"fp": ("fp", "fp", 21, None), "half": ("half", "half", 21, None),
+          "fp128": ("fp", "fp", 128, None), "exact128": ("adc", "fp", 128, 21),
+          "base128": ("adc", "pq", 128, 63), "small": ("adc", "pq", 42, 4),
+          "adc-wide-int8": ("adc", "int8", 128, 21),
           "int8": ("int8", "int8", 21, None), "exact": ("adc", "fp", 42, 21),
           "int128": ("int8", "fp", 21, 21), "adc-int8": ("adc", "int8", 42, 21),
           "adc-half": ("adc", "half", 42, 21), "pair": ("adc", "pq", 25, None),
@@ -199,7 +228,8 @@ SHAPES = {"fp": ("fp", "fp", 21, None), "half": ("half", "half", 21, None),
 if __name__ == "__main__":
     p = options()
     p.add_argument("--oracle", type=Path, required=True)
-    p.add_argument("--plan", choices=("smoke", "grid", "scale", "ann", "full", "pressure", "long", "combined"),
+    p.add_argument("--plan", choices=("smoke", "grid", "scale", "ann", "full", "pressure", "long", "combined",
+                                     "confirm", "depth"),
                    required=True)
     p.add_argument("--count", type=int, default=152)
     p.add_argument("--page", type=int, default=4096)

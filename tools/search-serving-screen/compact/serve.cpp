@@ -22,7 +22,7 @@ Route route_spec(const std::string& tag) {
 }
 struct Query {
     Id eligible,limit;
-    bool sweep;
+    bool sweep, stage;
 };
 
 struct Result {
@@ -31,6 +31,7 @@ struct Result {
     Meter access;
     double prep=0, routing=0, filter=0, score=0, total=0;
     std::size_t lut=0, intermediate=0, records=0, base_bytes=0;
+    std::size_t tiles=0, tile_bytes=0;
 };
 
 struct Pipeline {
@@ -81,9 +82,11 @@ struct Pipeline {
             std::vector<agent_memory::ByteView> views;
             constexpr Id tile=512;
             views.reserve(tile);
+            x.tile_bytes=views.capacity()*sizeof(agent_memory::ByteView);
             x.prep+=elapsed(start);
             auto submit=[&](const Id* ids,Id pos) {
                 const auto scores=adc->batch(lut,views);
+                ++x.tiles;
                 require(scores.size()==views.size(),"short ADC result");
                 for(Id i=0; i<scores.size(); ++i)
                     best.offer(-scores[i],ids ? ids[i] : pos+i);
@@ -96,7 +99,23 @@ struct Pipeline {
                 }
                 submit(nullptr,pos);
             };
-            if(!method.cap) {
+            if(plan.stage) {
+                // Bounded copy control. Never keep a mapped pointer past the
+                // callback, even when multiple blocks share a score batch.
+                Bytes scratch(tile*96);
+                x.intermediate+=scratch.size();
+                db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* data,Id size) {
+                    for(Id j=0; j<size; ++j) {
+                        require(db.live(b,j),"unexpected hole");
+                        auto* dest=scratch.data()+views.size()*96;
+                        std::memcpy(dest,data+j*96,96);
+                        x.access.copied+=96;
+                        views.push_back({dest,96});
+                        if(views.size()==tile || pos+j+1==plan.eligible)
+                            submit(nullptr,Id(pos+j+1-views.size()));
+                    }
+                });
+            } else if(!method.cap) {
                 db.scan(pin,x.access,plan.eligible,accept);
             } else {
                 Ids sorted;
@@ -174,6 +193,7 @@ struct Pipeline {
         require(plan.eligible>=10 && plan.eligible<=db.n && (!method.cap || plan.eligible==db.n) &&
                 plan.limit<=5000 && (!plan.limit || (db.pair() && plan.limit>=10)) &&
                 (!plan.sweep || (plan.limit && method.cap && adc)) &&
+                (!plan.stage || (plan.limit && !method.cap && adc)) &&
                 (method.cap || plan.limit || !db.pair()) && (!quant || !method.cap),
                 "unsupported query shape");
         const auto start=Clock::now();
@@ -227,12 +247,13 @@ Json result(const Result& x) {
     return {{"top",x.top},{"us",x.total},{"prep_us",x.prep},{"route_us",x.routing},
             {"adc_or_int8_us",x.filter},{"final_us",x.score},{"lut",x.lut},
             {"listed_buffers",x.intermediate},{"bytes",x.access.bytes},{"records",x.access.records},
+            {"adc_tiles",x.tiles},{"adc_views",x.tile_bytes},
             {"filter_bytes",x.base_bytes},{"filter_records",x.records},{"copied",x.access.copied},
             {"probes",x.route.probes},{"visits",x.route.entries}};
 }
 
 Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& drive) {
-    Query plan{item.at("eligible"),item.at("limit"),item.at("sweep")};
+    Query plan{item.at("eligible"),item.at("limit"),item.at("sweep"),item.value("stage",false)};
     const auto count=item.at("count").get<Id>();
     const auto repetitions=item.at("reps").get<Id>();
     require(count && count<=queries.size()/dim && repetitions && repetitions<=512 &&
@@ -301,7 +322,8 @@ Json serve(const Json& args) {
 
 int main() try {
     auto output=screen::compact::serve(screen::Json::parse(std::cin));
-    std::cout<<output.dump()<<"\n";
+    std::cout << output.dump() << '\n' << std::flush;
+    screen::require(bool(std::cout),"receipt write");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<"serve: "<<e.what()<<'\n';

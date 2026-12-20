@@ -101,7 +101,8 @@ int main() try {
     report["before"]=pages(db);
     report["runs"]=probe(db,args.at("reps"),args.at("widths").get<Ids>(),drive);
     require(report.at("initial")==db.info(),"read advanced snapshot");
-    std::cout<<report.dump()<<"\n";
+    std::cout << report.dump() << '\n' << std::flush;
+    screen::require(bool(std::cout),"receipt write");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<"physical: "<<e.what()<<'\n';

@@ -90,7 +90,14 @@ class Lab:
                            if p.name in ("base", "thresholds") or p.suffix == ".book"}
         spec["identity"] = fingerprint(inputs)
         req = dict(spec=spec, dir=db.as_posix())
-        require(shutil.disk_usage(self.root).free > rows*300+268435456, "check free space")
+        # Refuse before creating the database. Per-group rounding is an
+        # estimate, not a promise of peak space on an arbitrary filesystem.
+        widths = dict(fp=1536, half=768, int8=388, adc=96, pq=64, tq=60, lsq32=36,
+                      plsq4=36, plsq6=52, rslm1=52)
+        logical = widths[first]+(widths[last] if first != last else 0)
+        blocks = (rows+a-1)//a + ((rows+b-1)//b if b else 0)
+        estimate = rows*(logical+2) + blocks*(page+32)
+        require(shutil.disk_usage(self.root).free > estimate + (256 << 20), "check free space")
         directory.mkdir(exist_ok=False)
         print(label, flush=True)
         create = run(self.exe["fixture"], action="create", input=source, **req)

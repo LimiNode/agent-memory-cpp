@@ -77,3 +77,22 @@ report any further improvements separately. Keep deployment decisions on hold.
 Use the current [owner contracts](../../../guides/derived-representations-and-codecs.md)
 and [federation roadmap](../../../guides/federated-retrieval-roadmap.md).
 Any deviations, missing data or failed controls belong in the results.
+
+## Engineering confirmation after the exploratory screen
+
+The original timings include overlapping local jobs. Keep those results.
+Use the same closed inputs for a separate, serialized host run. This is
+an engineering repeat, not new independent quality evidence.
+
+- Use the optimized batched FP32 (21 and 128 rows), FP16, INT8 and
+  INT8-to-FP32 control. Prefix timings use 32 topics and 20 sizes; full
+  sessions use the 152 exposed topics, three passes for direct scans.
+- For THQ to FP32, INT8 and PQ, compare a direct mapped block with an
+  owned 512-row buffer. For the larger IVF pool compare sorted point
+  gathers with a cursor sweep. Run each pair in ABBA order. No mapped
+  pointer outlives its callback. Report both the copied bytes and result
+  parity. Include a separate PQ page-size control.
+- For PQ, INT8 and PLSQ8x6 measure all eight cuts including 5000 on
+  scan, IVF393216 and FF32 A8192 (32 exposed topics). A later cut does
+  not necessarily improve approximate quality. Treat the full FP32
+  oracle as separate from both relevance judgments and timing samples.

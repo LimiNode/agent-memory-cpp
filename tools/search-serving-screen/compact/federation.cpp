@@ -255,7 +255,8 @@ Json process(const Json& cfg) {
 
 int main() try {
     auto output=screen::compact::process(screen::Json::parse(std::cin));
-    std::cout<<output.dump()<<"\n";
+    std::cout << output.dump() << '\n' << std::flush;
+    screen::require(bool(std::cout),"receipt write");
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<"federation: "<<e.what()<<'\n';

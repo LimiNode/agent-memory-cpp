@@ -50,14 +50,19 @@ def exercise(args, folder):
         wrong = dict(shape, identity="0"*64)
         db = folder/name/"data.mdb"
         before = db.read_bytes()
+        # A buffered stdout tail could disappear during MSVC/PDH teardown.
+        for reps in (1, 23):
+            output = run(args.physical, dict(fixture, reps=reps, widths=[32], disk=args.disk))
+            must(len(output["runs"]["scan"]) == reps, "lost physical receipt")
         run(args.serve, dict(query, spec=wrong), "stale fixture")
         run(args.fixture, dict(fixture, spec=wrong, action="mutate", reps=1), "stale fixture")
         run(args.serve, dict(query, input=inputs), "unexpected serving input")
         run(args.serve, dict(query, jobs=[dict(job, limit=1)]), "unsupported query shape")
+        run(args.serve, dict(query, jobs=[dict(job, stage=True)]), "unsupported query shape")
         run(args.serve, dict(query, route="ff8192"), "unexpected index")
         must(before == db.read_bytes(), "invalid request opened writable path")
         for iteration in range(2):
-            rows = run(args.serve, query)["series"][0]["samples"]
+            rows = run(args.serve, dict(query, disk=args.disk))["series"][0]["samples"]
             must(len(rows) == 2 and all(r["top"] == expected for r in rows), "ties or last partial block")
             if not iteration:
                 run(args.fixture, dict(fixture, action="mutate", reps=3))
@@ -75,12 +80,24 @@ def exercise(args, folder):
     run(args.serve, dict(read, jobs=[dict(job, limit=32)], **adc), "wrong input extent")
     binary(folder/"thresholds", b"\0"*4607)
     run(args.serve, dict(read, jobs=[dict(job, limit=32)], **adc), "wrong input extent")
+    # All codes identical; final scores have ties across physical boundaries.
+    books = folder/"valid"
+    books.mkdir()
+    binary(books/"thresholds", struct.pack("<3f", -1, 0, 1)*384)
+    expected = sorted(range(32), key=lambda x: (-(x % 13), x))[:10]
+    paired = [dict(job, limit=32, stage=s) for s in (False, True)]
+    series = run(args.serve, dict(read, jobs=paired, books=books.as_posix(), **adc))["series"]
+    for i, batch in enumerate(series):
+        for sample in batch["samples"]:
+            must(sample["top"] == expected and sample["adc_tiles"] == (1 if i else 4) and
+                 sample["copied"] == (96*n if i else 0), "borrowed/staged mismatch")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    for key in ("fixture", "serve", "root"):
+    for key in ("fixture", "serve", "physical", "root"):
         p.add_argument(key, type=Path)
+    p.add_argument("--disk", default="")
     cmd = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="compact-", dir=cmd.root) as place:
         exercise(cmd, Path(place))
