@@ -948,6 +948,19 @@ and [receipt](r4-matched-pools.receipt.json). Question: if the historical
 head is restored, does increasing address width or the number of probed
 cells restore quality at the *same* cost on another corpus?
 
+**Full layout cross-check.** [The #244–257 archive](2026-09-09-neuroute-r4-wave-evidence.md)
+also contains the [#245 result](2026-08-31-neuroute-r4-physical-layout.md)
+pinned by [#246](../../tools/agent-memory-bench/neuroute-r4-int8-kernel.example.json).
+Its layout digest is the missing manifest's `95886a3b…`. Gather the full
+DE matrix by each regenerated posting permutation, including tail rows.
+All three address-major FP32 and INT8 streams, and the common document-major
+INT8 stream, match the historical hashes (6,160,000,000 bytes). INT8 here
+stores offset codes +127 and an FP32 scale, 388 B. This is stronger than
+representative-prefix agreement but not a full external ID proof:
+415 groups (955 rows) have byte-identical FP32 vectors. Each group shares
+an address per seed, so swapping IDs within one could preserve both hashes.
+The original manifest remains missing.
+
 ### Isolate topology from final scoring
 
 [Transfer runner](../../tools/agent-memory-bench/r4_transfer_controls.py):
@@ -985,6 +998,76 @@ of refined cells changes the ranking of entire postings. On Cranfield
 isolate transfer under #829 arithmetic, not #407 INT8, and a width-head
 transfer also changes the training distribution. Neither one factor
 nor compression alone explains the historical vs modern gap.
+
+### Disjoint query transfer: MIRACL RU dev
+
+[Fixed grid](../../tools/agent-memory-bench/r4_transfer_ru.py) at
+`8d65649a`, one 22,607-document slice, 1,252 queries, 13,100 judgments.
+Separate from fitting: no identical document/query IDs or vector rows
+with the DE training inputs, nor query matches with the 7,988 extra
+training queries. This slice had prior use in the project. It is
+**not** a new project-blind set or evidence for full MIRACL. No
+retraining, choice of winner or sweep based on these judgments.
+
+Compare 256/2,048-cell spherical IVF (12 iterations, seed 20261220,
+corpus only) with the same #203 transfers. Same FP32 document dot for
+every final; exact ordered tens agree on 1,252/1,252 with reversed-column
+FP32 and FP64 scans. Sorted external ID resolves equal scores. K8 bank
+uses up to 8 prototypes per cell. Nested picks by normalized mean, then
+recomputes the maximum including that mean. FF uses the unnormalized
+prefix mean, then actual FP32 representatives (not #407 INT8). Merge
+three ranked streams as before, include the last posting before taking
+the hard prefix. All 40 windows tested; only 32 have full coverage.
+No exhaustive fallback or quality conditional on completion.
+
+Hits out of 12,520. Large = nDCG down ≥0.10 from exhaustive. Dots =
+mean route work **before** final FP32. Pages are logical 4 KiB pages
+for those final rows, not disk reads. CPU mean and wall p50/p95 in ms.
+
+| Route · bits / depth | Pool | Hits | nDCG / MRR | Large | Dots | Pages | CPU | Wall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact | 22,607 | 12,520 | .80145 / .81302 | 0 | 0 | 8,478 | 3.18 | 3.25 / 3.77 |
+| IVF256 | 528 | 9,643 | .68642 / .73741 | 310 | 256 | 564 | 0.61 | 0.64 / 0.73 |
+| IVF2048 | 528 | 11,653 | .78466 / .80350 | 62 | 2,048 | 572 | 1.02 | 1.14 / 1.31 |
+| IVF2048 | 5,000 | 12,449 | .79829 / .81014 | 7 | 2,048 | 4,270 | 6.86 | 6.95 / 7.85 |
+| FF32 · 8 / 64 | 528 | 6,616 | .59236 / .70886 | 646 | 6,904 | 626 | 6.35 | 6.26 / 7.23 |
+| FF32 · 8 / 64 | 5,000 | 10,734 | .74252 / .78255 | 225 | 6,904 | 4,599 | 12.02 | 11.74 / 13.57 |
+| Bank8 · 16 / 8192 | 528 | 12,190 | .80036 / .81299 | 8 | 67,757 | 611 | 16.57 | 16.11 / 20.04 |
+| Bank8 · 16 / 8192 | 5,000 | 12,515 | .80145 / .81302 | 0 | 67,757 | 4,564 | 31.79 | 30.72 / 41.21 |
+| Nested8 · 16 / 8192 | 528 | 12,190 | .80036 / .81299 | 8 | 91,473 | 611 | 57.15 | 56.58 / 62.46 |
+| Nested16 · 16 / 8192 | 528 | 12,190 | .80036 / .81299 | 8 | 91,537 | 611 | 56.06 | 56.21 / 59.95 |
+| FF16 · 16 / 8192 | 528 | 12,520 | .80145 / .81302 | 0 | 82,778 | 607 | 48.76 | 48.62 / 52.15 |
+| FF32 · 16 / 8192 | 528 | 12,520 | .80145 / .81302 | 0 | 82,778 | 607 | 51.47 | 50.37 / 59.96 |
+
+16-bit lists never exceed 16 rows. Thus FF16 and FF32 do the same work
+and return **all** exact tens at 528. They still require more dots than
+a full scan, plus gathering and fusion. At 5k Bank8 differs from exact
+on three ordered results with no change in either quality measure.
+For the 16-bit layout, storing three FP32 prefix banks and coarse
+matrices costs 171.5 MiB for FF16/32, vs 99.3 MiB for just Bank8,
+3 MiB for IVF2048, and a common 33.1 MiB final corpus. Matrix terms
+only; exclude IDs, offsets, working space and other arms.
+
+**Why A64 fails at 16 bits.** Post hoc, vary only L2 normalization
+and the mean's 16-row cap. Before refinement, of 192 chosen cells,
+173.6 are singletons without normalization vs 23.4 with. Merging all
+their documents yields mean 121.5 vs 547.2 unique, maximum 181 vs 801.
+This explains 0 vs 748 complete 528-prefixes (neither completes 5k).
+Removing the cap changes no counts. Normalizing the FF mean would
+change the algorithm, not repair an implementation discrepancy.
+
+One in-memory pass per arm, one thread, same Windows host under load.
+Wall covers scoring, sorting, gathers and Python fusion, not model
+construction, I/O, metric calculation or page accounting. Charge the
+common routing measurement to each budget. CPU is averaged because
+the Windows process counter advances in 15.625 ms steps. No native
+timing, fresh benchmark selection or cross-machine inference. Reproduce
+from the bench directory with the [pinned sources](r4-matched-pools.receipt.json),
+using the original RU E5 export plus V, N and W as above:
+
+```text
+python r4_transfer_ru.py --ru RU --de V/e5 --extra N/queries --width W --out RUOUT
+```
 
 ### What fixed access estimated
 
@@ -1035,12 +1118,12 @@ it is not another retrieval improvement. BestRank still trails two-way
 RRF on Cranfield. Use an explicit policy and child budget per node,
 and test families as well as duplicate inputs on unseen queries.
 
-
 ## Next-wave gate
 
-Only after this ledger and the clean #410 replacement are merged should the
-project start the native/full-corpus wave: 1M direct-ID tables, the four native
-INT8/THQ arms, shared document-major K16, full-corpus THQ Flow, asymmetric R4
-budgets, persistent posting layouts, held-out confirmation, and optional
-independently decodable compression controls.  The protocol is recorded in
-`2026-09-15-next-native-research-plan.md`.
+The [September plan](2026-09-15-next-native-research-plan.md) predates
+the native measurements. See the [subsequent serving studies](codec-evaluation-report.md#native-compressed-retrieval)
+and the live replays above before scheduling another run. Identity,
+posting order and packed scores are now checked on specific inputs.
+These results do not qualify persistent layouts, a new blind split or
+a default route. A future profile decision needs a declared workload,
+independent relevance labels and end-to-end costs on its actual storage.

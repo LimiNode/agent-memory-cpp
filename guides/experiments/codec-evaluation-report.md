@@ -17,12 +17,12 @@ production mode.
 
 | Arm | Algorithmic quality | Native compressed cascade | Full 1M flat | MDBX persistence |
 | --- | --- | --- | --- | --- |
-| LSQ32 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
+| LSQ32 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | [side only](#which-persistence-measurements-exist) |
 | LSQ48 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
 | PLSQ8x6x8 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
 | PLSQ8x4x8 | measured | candidate-local packed diagnostic | **measured (1M packed flat)** | pending |
-| TQ1 | measured | **packed 3-mode matrix (exact reconstructed norm)** | **measured (1M packed flat)** | pending |
-| TQ1+PQ8 | [matched diagnostics](#matched-final-scorers-2026-12-20); no new blind split | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
+| TQ1 | measured | **packed 3-mode matrix (exact reconstructed norm)** | **measured (1M packed flat)** | [side only](#which-persistence-measurements-exist) |
+| TQ1+PQ8 | [matched diagnostics](#matched-final-scorers-2026-12-20); no new blind split | **packed 3-mode matrix** | **measured (1M packed flat)** | [side only](#which-persistence-measurements-exist) |
 | RSLM1 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
 | INT8 reference | exact reconstructed-cosine control | exact reconstructed-cosine control | measured | measured |
 | INT8 matched R4 control | control | **measured (matched R4)** | n/a | n/a |
@@ -154,6 +154,26 @@ Even on DE, TQ1+PQ8 improves the mean while hurting 40 queries
 for LSQ32. Comparing only the combined means conceals the reversal.
 All arms retain per-query rankings, stage hits, nDCG and MRR offline.
 
+Of the other 290 ArguAna queries with the **same local Top-10 set**,
+44 lose nDCG and 39 gain. Sixteen of the 106 large drops are thus
+**order only**; 90 accompany a membership change. Zero final teacher
+loss is different again: 491 such queries, 26 large drops. One can
+replace a non-teacher without losing another teacher position.
+
+Descriptive paired sensitivity (10,000 resamples of whole queries per
+collection with replacement, NumPy default RNG reset to 20261220,
+2.5/97.5 percentiles of mean TQ1+PQ8 minus local FP32, absolute):
+
+| Split | nDCG@10 range | MRR@10 range |
+| --- | ---: | ---: |
+| DE (76 + 76) | −.00720 to +.02037 | −.00044 to +.03869 |
+| ArguAna | −.00754 to +.00507 | −.00853 to +.00550 |
+| Cranfield | −.02750 to −.00839 | −.05959 to −.01102 |
+
+This reweights the observed queries, not corpus construction, training,
+selection or dependencies among topics. It does not show equivalence
+on ArguAna or guarantee a DE improvement.
+
 ### Costs on the same DE shortlists
 
 Release, GNU 15.2 (no contraction) / MSVC 19.44 (strict), Xeon E5-2696 v3.
@@ -245,13 +265,138 @@ buffers used to benchmark several alternatives.
   residual table are identical across those two sources. Model identity
   must be checked before scoring; a norm check alone can miss a swap.
 
+### Same lists, same LSQ tables, different codes
+
+The name "strong" covers several experiments. Match by **model,
+assignment and denominator**, not by width. On the same 18,362
+documents the flat 1M experiment and the 25 September candidate
+experiment share one model file (`0f8fc9d3…`, distinct books per
+width). After joining by document ID, all repeated IDs have consistent
+codes and norms within each experiment. **Zero** full codes agree
+across those two experiments, at either width.
+
+The [25 September producer](https://github.com/LimiNode/agent-memory-cpp/blob/348efbd24e088e2e59728df622750f89fad7c8eb/tools/agent-memory-bench/run-thq-faiss-lsq-replay.py#L143-L146)
+used 25,000 training rows, 25 train iterations, 8 train ILS steps and
+effective seed 20260925 **plus width**. It encoded the sorted union
+with 16 ILS steps, 4 ICM iterations and 4 perturbations. The old
+receipt's single seed is not the effective per-width seed. Replacing
+just the LSQ sides and norms in the matched screen reproduced its
+152/152 ordered tens per width. The GNU and MSVC score streams agree
+bitwise; all 12 non-LSQ streams are unchanged. Independent binary64
+reconstruction differs by ≤2.34e-15. Timings above apply to flat.
+
+[Controlled re-encoding](../../tools/agent-memory-bench/r4_matched_books.py)
+uses the same 18,362 rows and 16/4/4 assignment settings for *both*
+book sets, seed 20260921, one CPU thread, no fitting. Only compare
+the two "new" rows within a width to isolate the books. Scores there
+are decoded for ranking; they are **not** native timings. "Changed"
+counts ordered tens vs the flat baseline, and "large" is vs matched
+FP32 as above.
+
+| Width | Stored or new assignments / books | Teacher hits | nDCG / MRR | Changed / large |
+| --- | --- | ---: | ---: | ---: |
+| 32 | 1M flat / 25 Sep | 1316 | .65516 / .68226 | 0 / 12 |
+| 32 | 25 Sep saved / 25 Sep | 1354 | .66021 / .69700 | 152 / 8 |
+| 32 | 22 Sep saved / 22 Sep | 1348 | .65726 / .68222 | 152 / 9 |
+| 32 | 26 Sep saved / screen | 1356 | .65934 / .68528 | 152 / 7 |
+| 32 | new / 25 Sep | 1353 | .65286 / .68150 | 151 / 8 |
+| 32 | new / screen | 1357 | .65035 / .68271 | 150 / 10 |
+| 48 | 1M flat / 25 Sep | 1317 | .63170 / .65927 | 0 / 19 |
+| 48 | 25 Sep saved / 25 Sep | 1370 | .64423 / .66986 | 152 / 14 |
+| 48 | 22 Sep saved / screen | 1359 | .66151 / .68585 | 152 / 8 |
+| 48 | new / 25 Sep | 1367 | .64522 / .67796 | 151 / 14 |
+| 48 | new / screen | 1369 | .66736 / .70146 | 152 / 6 |
+
+"Screen" is **not** a matched pair trained with one seed. LSQ48
+uses the [22 September books](2026-09-23-native-compressed-lsq.receipt.json)
+([producer](https://github.com/LimiNode/agent-memory-cpp/blob/b1c05cbfa26a5b27a4d79bdaea5491015c20bdbd/tools/agent-memory-bench/run-thq-faiss-lsq-replay.py),
+effective seeds 20260954/20260970). LSQ32 instead uses the
+[26 September fit](2026-09-24-source-bound-residual-replay.md)
+([producer](https://github.com/LimiNode/agent-memory-cpp/blob/8a16203bfc34aaeb23af13779221773da7ee19f8/tools/agent-memory-bench/run-thq-faiss-lsq-replay.py),
+seed 20260926). The dates label the outer seeds. The older 32/48 and
+later 32 payloads all reproduced 152/152 native ordered tens using
+the current GNU packed path (independent decode, max error <2.23e-15).
+Their native shortlists differ from #817 at query 37, ranks 89/90,
+not in membership. Both candidate ID sequences match A8192 including
+the last posting; do not compare a bare ID hash to an ID+THQ hash.
+
+**Failed equality check, explained:** the 26 September LSQ32 source
+saves FP32 norms after a binary64 reduction. The [packed writer](../../tools/agent-memory-bench/materialize-native-lsq-payload.py)
+recomputes them in FP32, not by copying that column. Both reductions
+of the same FP32 reconstruction reproduce their own bytes exactly.
+3,973 unique rows (4,182 occurrences) differ by up to two ULPs;
+the denominator change in isolation moves no rank there. Applying
+the same control to the older two payloads swaps one pair each
+below rank 10. Neither check relaxes the comparison for stored bytes.
+
+Replacing just the books in the **new** comparison changes 151/150
+ordered tens (32/48). No complete codeword is shared between the
+flat and screen books at either width. LSQ48 gains 0.02214 nDCG but
+only two teacher hits; LSQ32 gains four hits while nDCG falls 0.00251.
+A candidate-union fit or assignment is not a full-corpus benchmark.
+These are observed differences on an exposed split, not a selection.
+
+#### Recomputing the 1M flat streams
+
+For both flat streams all **2,000,000** archived norms agree exactly
+with FP32 base + Faiss-decoded FP32 residual, norm in binary64 rounded
+to binary32. This checks stored data independently of the search for codes.
+The old flat materializer SHA (`a2ca5b92…`) has not been recovered.
+The [byte check](../../tools/agent-memory-bench/r4_lsq_flat_replay.py)
+uses the later [materializer](../../tools/agent-memory-bench/materialize-native-flat-finalists.py)
+in memory: same two books, Faiss CPU 1.15.0, seed 74565,
+ILS/ICM/perturbations = 1/1/1, contiguous ID batches of 65,536,
+internal chunk 10,000. A 4,096-row call on the same initial input
+matches only 76 / 48 complete codes; batch boundaries matter.
+
+With unmodified worker pools on this Windows host (36 OpenMP,
+OpenBLAS 0.3.30 at 36 for Faiss and 0.3.31.188.0 at 24 for NumPy),
+both widths matched **1,000,000/1,000,000 codes and norms**, including
+the hashes of all four streams. This is a byte replay, not proof of
+the original generator, thread settings or portability.
+
+**Two refused controls.** Six OpenMP workers and six BLAS workers
+first failed at the block starting at 196,608. The diagnostic runner
+now checks all batches before returning failure. LSQ32 remained
+exact. LSQ48 failed for IDs 228245, 291069, 374254 with six BLAS
+workers, and 38735, 374254, 775103, 818973 with one. Even the isolated
+196,608 block changed when varying BLAS alone. Across the six unique
+IDs there are six A8192 and five A16384 occurrences, **zero** in
+the matched THQ128 and exact Top-10s. No effect on these lists
+does not establish equivalence for a full scan. Reproduce with
+`--blas-threads 6` and `--blas-threads 1` on the byte check below.
+The comparison accepts no differing symbol or norm bit.
+
+#### PLSQ: shared books, different assignments
+
+The [2 October candidate-local PLSQ gate](2026-10-02-native-plsq-packed-cascade.result.json)
+binds both `AMPLSQ01` payloads and their expected IDs. On the same held
+lists (align by ID at query 105), the current GNU packed path
+reproduces both 152/152 ordered tens. Independent additive decode
+agrees to 2.00e-15. PLSQ8×4 / 8×6 respectively: **1,364 / 1,382**
+teacher hits, .64913 / .65644 nDCG, .67184 / .68343 MRR and 11 / 10
+large drops vs local FP32. Relative to the 1M flat rows, the books are
+byte-identical but **no** full code agrees among 18,362 documents;
+150 / 149 final orders change. This comparison varies assignment, not
+just the arithmetic of the scorer.
+
+The [candidate producer](../../tools/agent-memory-bench/run-thq-faiss-plsq-replay.py)
+used 16/4/4 on the union. The flat generators for [8×4](https://github.com/LimiNode/agent-memory-cpp/blob/28184ce4c86c3fec82171f18cc0bfdb8fa9cbfd1/tools/agent-memory-bench/materialize-native-flat-finalists.py)
+and [8×6](https://github.com/LimiNode/agent-memory-cpp/blob/3f48a2510ed2395325d217475aad90064093aaec/tools/agent-memory-bench/materialize-native-flat-finalists.py)
+are identified by their source hashes. Using the later writer's
+`make_plsq` with 1/1/1, seed 74565 per split, four OpenMP workers and
+one BLAS worker, the 65,536-row calls reproduce **all** 1M codes and
+norms at each width. With only 4,096 rows in the first call, just
+243 / 112 codes agree. Reuse the exact row stream, not just its model.
+
 ### Historical payload checks
 
 The [earlier matched wave](../../tools/agent-memory-bench/run-native-finalist-serving-wave.py)
 used **predecoded** rows. All 152 ordered shortlists match; re-evaluating
 its preserved final rankings against the same labels gives these results.
-Do **not** substitute these for the packed runs or infer total row size
-from that wave's code-byte column.
+The separate packed checks above reproduce the candidate-local LSQ and
+PLSQ8×6 rankings. Do **not** transfer the older wave's timings or infer
+total row size from its code-byte column.
 
 | Archived scorer | Teacher hits | nDCG / MRR | Large drops vs local FP32 |
 | --- | ---: | ---: | ---: |
@@ -275,6 +420,39 @@ Before comparing scores align **by ID**; after alignment the original
 sides give 19,456 exact #819 matches. This is separate from the
 query-147 encoder difference above.
 
+### Prepared ADC cost and rank sensitivity
+
+Separate **local** arithmetic check on the clean #795 and #817 builds
+in the [installation receipt](2026-12-18-search-continuity-audit.md#clean-install-cross-check-2026-12-20).
+All 762,082 A8192 interval distances: both bound binary64 scans match
+their scalar oracles and each other bitwise. Against that stream the
+#817 routed binary32 LUT has maximum absolute difference 6.97e-8
+(max relative 2.52e-7). Sorting by distance then ID independently
+confirms the same Top-128 **sets** for all 152 queries. Bound matches
+all historical double orders; routed matches all screen orders, with
+only the query-105 difference above. This is not a bound for other
+profiles. A single-accumulator binary32 loop is not interchangeable.
+
+MSVC Release, same #817 binary for paired times. One warm pass and
+seven rotated passes on fixed prefixes. Median over queries of the
+per-query median of preparation + input assembly + scoring, in µs.
+Includes building the query profile and copying into a reused dense
+buffer (bound) vs building borrowed views (routed). Excludes file I/O,
+caller-side provenance checks, Top-K and diagnostics. Shared host under
+load; read these as directional, not a threshold for dispatch.
+
+| Rows | Bound p50 / p95 | Routed p50 / p95 | Routed faster / 152 |
+| ---: | ---: | ---: | ---: |
+| 128 | 118 / 176 | 174 / 491 | 0 |
+| 256 | 177 / 248 | 182 / 493 | 10 |
+| 512 | 285 / 355 | 229 / 540 | 133 |
+| 1,024 | 525 / 652 | 286 / 650 | 144 |
+| 2,048 | 998 / 1,153 | 495 / 885 | 152 |
+| 5,000 | 2,420 / 2,829 | 1,080 / 1,804 | 152 |
+
+At 512 rows the median improves but p95 worsens. At 128, scoring alone
+took median 54.1 vs 15.7 µs, while preparation took 62.0 vs 157.8 µs.
+This is the interval filter, not the centroid LUT for a residual codec.
 
 ### Reproduction and bounded conclusions
 
@@ -292,6 +470,7 @@ python r4_matched_de.py --artifacts A --candidates C --exe EXE --out M
 python r4_matched_controls.py C M --books A L
 python r4_matched_reads.py M P
 python r4_matched_books.py --artifacts A --matched M --candidates C --layers L --out B
+python r4_lsq_flat_replay.py A
 python r4_matched_tails.py S R Q
 python r4_transfer_controls.py --source S --width W --reference R --training T --out U
 python r4_matched_fusion.py S R F
@@ -348,7 +527,7 @@ are likewise left unreported when the source receipt did not bind them.
 | LSQ32 / LSQ48 | 32 / 48 | nDCG .657264 / .661515 | measured; budget-sensitive | — | FINALIST | native packed cascade exists; [LSQ note](2026-09-23-native-compressed-lsq-result.md) |
 | PLSQ8x4x8 / PLSQ8x6x8 | 36 / 52 | nDCG .649133 / .656438 | measured | — | CONTROL | packed candidate-local scorer measured; [packed PLSQ gate](2026-10-02-native-plsq-packed-cascade.md) |
 | TQ1 | 52 | nDCG .659176 | measured | — | CONTROL | packed TQ1/PQ8 scorer and parity gate measured; [TQ wave](2026-09-26-packed-tq1-pq8-serving-closure.md) |
-| TQ2 | — | — | — | — | DEFERRED | no native packed scorer or matched quality row; [TQ wave](2026-09-24-thq-tq1-residual-correction-next-wave.md) |
+| TQ2 | — | [matched predecoded](#historical-payload-checks) nDCG .65625 | — | — | DEFERRED | no matched packed cost; [TQ wave](2026-09-24-thq-tq1-residual-correction-next-wave.md) |
 | TQ+ | 56 | nDCG .657829 | measured | — | DEFERRED | quality control only until native TQ+ scorer exists; [follow-up](2026-09-22-faithful-binary-followups.md) |
 | RSLM1 / RSLM2 / RSLM3 / RSLM4 | 52 / 96 / 144 / 192 | RSLM1 nDCG .658220; later rows use separate persistable-gate metrics | measured / — | — | CONTROL | faithful RSLM1 packed candidate scorer measured; [packed RSLM1 gate](2026-10-02-native-rslm1-packed-cascade.md) |
 | RQ32 / RQ48 | 32 / 48 | nDCG range .651069–.659922 across seeds | measured | shared codebooks; sizes bound in source | CONTROL | additive-quantizer control, not a native winner; [RQ replay](2026-09-20-thq-faiss-additive-acceleration.md) |
@@ -377,8 +556,8 @@ was fast.
 | INT8 | measured control | **measured packed** | **measured packed** | control |
 | LSQ32 | measured packed | **measured packed** | **measured packed** | finalist |
 | LSQ48 | measured packed | **measured packed** | **measured packed** | finalist |
-| TQ1 | measured reconstructed-cosine packed | **measured packed (exact TQ norm)** | **measured packed (exact TQ norm)** | fresh packed decomposition pending |
-| TQ1+PQ8 | measured reconstructed-cosine packed | **measured packed** | **measured packed** | fresh packed decomposition pending |
+| TQ1 | measured reconstructed-cosine packed | **measured packed (exact TQ norm)** | **measured packed (exact TQ norm)** | [prototype quality](2026-10-03-fresh-packed-quality-and-layouts.md) |
+| TQ1+PQ8 | measured reconstructed-cosine packed | **measured packed** | **measured packed** | [prototype quality](2026-10-03-fresh-packed-quality-and-layouts.md) |
 | PLSQ8x6x8 | measured + independent replay | **measured packed** | **measured packed** | finalist |
 | RSLM1 | measured faithful packed | **measured packed** | **measured packed** | finalist |
 
@@ -515,18 +694,18 @@ the bounded durable-batch sweep separately varies commit granularity.
 | Durable batch sweep | measured, 1,024–1,000,000 documents per batch |
 | Concurrent generation publication | pending |
 | Cold OS-cache/restart/recovery | pending |
-| Finalist-specific MDBX layouts | pending until native scorers exist |
+| Finalist-specific MDBX layouts | [Later side-payload study](#which-persistence-measurements-exist); no end-to-end claim |
 
 See [`2026-09-30-native-mdbx-segment-sweep.md`](2026-09-30-native-mdbx-segment-sweep.md)
 and [`2026-10-01-native-mdbx-batch-sweep.md`](2026-10-01-native-mdbx-batch-sweep.md).
 
 ### Fresh quality oracle and packed MDBX prototype (2026-10-03)
 
-The untouched canonical DE-1M qrels are now opened after the serving freeze.
+The historical canonical DE-1M qrels were opened after the serving freeze.
 The exact FP32 reference covers all 305 queries and reports mean nDCG@10
-`0.6723946081` and mean MRR `0.6938856135`; this is the quality ceiling, not a
-codec result. Routed Prototype-IVF and Modern-R4 candidates still have to be
-regenerated on this query set. See
+`0.6723946081` and mean MRR `0.6938856135`; this is a teacher reference,
+not an upper bound on judged quality. Separate the [later prototype
+routes](#which-persistence-measurements-exist) from #407/#410. See
 [`2026-10-03-fresh-qrels-exact.result.json`](2026-10-03-fresh-qrels-exact.result.json).
 
 A separate prototype uses exact-oracle top-128 candidates to isolate MDBX
@@ -537,14 +716,34 @@ measured `116.8782 / 141.5308 / 151.5041 ms` at 384 MiB, with ordered parity
 latency evidence. See
 [`2026-10-03-mdbx-packed-int8-prototype.result.json`](2026-10-03-mdbx-packed-int8-prototype.result.json).
 
+### Which persistence measurements exist
+
+The [305-query quality summary](2026-10-03-fresh-packed-quality.result.json)
+and [later MDBX summary](2026-10-04-mdbx-finalist-storage-bakeoff.summary.json)
+share route hashes `abbfb94b…` and `8cd858dc…`. The latter, labeled
+`modern_r4`, is an [R4-shaped surrogate](2026-10-03-fresh-packed-quality-and-layouts.md),
+**not** the live #407/#410 order. The 305 rows include the German
+training and evaluation partitions; "fresh" is the historical name,
+not a new holdout. Full-rank MRR there is not MRR@10 here.
+
+The [MDBX bake-off](2026-10-04-mdbx-finalist-storage-bakeoff.md) stored
+LSQ32, TQ1 and TQ1+PQ8 **sides only** (36/52/64 B) or an independent
+392 B INT8 row. On the surrogate Top-128, median over three process
+runs of per-query transaction p50 for LSQ32 was 0.106 ms row-KV vs
+3.196 ms for 4,096-row segments. Median logical values returned:
+4,608 vs 13,123,584 B. These are not physical reads or full scoring
+costs. Reopening did not flush the OS cache. This updates the old
+"pending" label for those prototypes only. No propagation to complete
+generations, publication progress, crash recovery or the live route.
+
 ## Interpretation and next gates
 
-The evidence supports a research conclusion, not a product selection. The
-remaining work is ordered around one comparable three-mode bake-off, rather
-than promoting mixed-generation rows into a ranking:
+The historical three-mode receipts, later side-payload study and present
+fixed-list controls answer different questions. They do not establish an
+end-to-end ordering. Before selecting a product profile:
 
-1. complete and unify **all three serving modes** (full-flat packed 1M,
-   Prototype-IVF/balanced cascade, and Modern R4) for the frozen finalist set;
+1. bind all three serving modes (full-flat packed 1M, Prototype-IVF/balanced
+   cascade and Modern R4) to a common corpus and measured workload;
 2. freeze payloads, routes, scorer implementations, timing configuration and
    provenance manifests, then run independent audits over the raw evidence;
 3. regenerate routed fresh-qrels candidates against the established exact
