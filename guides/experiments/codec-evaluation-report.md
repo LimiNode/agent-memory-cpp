@@ -22,7 +22,7 @@ production mode.
 | PLSQ8x6x8 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
 | PLSQ8x4x8 | measured | candidate-local packed diagnostic | **measured (1M packed flat)** | pending |
 | TQ1 | measured | **packed 3-mode matrix (exact reconstructed norm)** | **measured (1M packed flat)** | pending |
-| TQ1+PQ8 | serving measured; comparable qrels unavailable | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
+| TQ1+PQ8 | [matched diagnostics](#matched-final-scorers-2026-12-20); no new blind split | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
 | RSLM1 | measured | **packed 3-mode matrix** | **measured (1M packed flat)** | pending |
 | INT8 reference | exact reconstructed-cosine control | exact reconstructed-cosine control | measured | measured |
 | INT8 matched R4 control | control | **measured (matched R4)** | n/a | n/a |
@@ -90,6 +90,230 @@ is a Draft navigation aid, not new qualification. For timing, distinguish
 direct packed computation from full/partial LUT preparation. Charge gathering,
 IDs, offsets, keys, revision checks, pages/cache misses and physical reads
 separately. They are **unmeasured** by these byte counts.
+
+## Matched final scorers (2026-12-20)
+
+**Question.** On identical eligible documents, does replacing FP32 by a
+smaller final scorer damage relevance, and what must actually be stored and
+read? We expected some teacher displacement even at unchanged nDCG.
+[Input and result pins](r4-matched-pools.receipt.json) ·
+[route and transfer controls](r4-routing-evidence-ledger.md#transfer-and-fusion-controls-2026-12-20).
+
+The [live DE route](r4-routing-evidence-ledger.md#live-replay-and-matched-routing-frontier-2026-12-20)
+uses the refit width-16 heads, A8192, three seeds, whole last posting
+(762,082 entries, not 760,000). #817's binary32 interval LUT selected the
+historical **ordered** 152 × 128 IDs exactly; 18,362 unique. Every finalist
+uses that same shortlist. Of 1,520 exact Top-10 positions, 11 are lost on
+routing and **zero more** to THQ128. Exact full nDCG@10 / MRR@10:
+0.65403 / 0.67784. No new blind set: 76 configuration + 76 internal.
+The two rightmost columns use separate, already exposed native #829
+streams: ArguAna (A, 1,401) and Cranfield (C, 225), frozen screen route,
+THQ128. They are **not** runs of the DE route on those collections.
+
+Absolute retention divides by 1,520; conditional by 1,509 surviving
+teachers, not by the overlap with a new local top ten. Relevance uses
+graded gain (2^grade − 1), binary on A/C, and the first positive for MRR.
+All drops are per-query nDCG@10 vs FP32 **on that shortlist**; large
+means at least 0.10 absolute. No selection margin was refit.
+
+| Final | DE teacher hits (absolute / conditional) | DE nDCG / MRR | DE worse / large | A / C nDCG | A / C large |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `fp` | 1509 (99.28% / 100.00%) | 0.65420 / 0.67784 | 0 / 0 | 0.39047 / 0.41669 | 0 / 0 |
+| `pq` | 1373 (90.33% / 90.99%) | 0.66053 / 0.69638 | 40 / 9 | 0.38936 / 0.39878 | 106 / 29 |
+| `tq` | 1367 (89.93% / 90.59%) | 0.65918 / 0.69315 | 39 / 12 | 0.38751 / 0.39784 | 118 / 36 |
+| `lsq32` | 1316 (86.58% / 87.21%) | 0.65516 / 0.68226 | 48 / 12 | 0.38572 / 0.40236 | 149 / 31 |
+| `lsq48` | 1317 (86.64% / 87.28%) | 0.63170 / 0.65927 | 58 / 19 | 0.38620 / 0.40417 | 123 / 26 |
+| `plsq4` | 1335 (87.83% / 88.47%) | 0.65475 / 0.67674 | 44 / 13 | 0.38396 / 0.39070 | 138 / 37 |
+| `plsq6` | 1365 (89.80% / 90.46%) | 0.65241 / 0.67733 | 43 / 6 | 0.38792 / 0.39919 | 116 / 27 |
+| `direct384` | 1504 (98.95% / 99.67%) | 0.65699 / 0.68198 | 3 / 0 | 0.39067 / 0.41791 | 3 / 0 |
+| `historical392` | 1504 (98.95% / 99.67%) | 0.65699 / 0.68198 | 3 / 0 | 0.39067 / 0.41791 | 3 / 0 |
+| `int8` | 1504 (98.95% / 99.67%) | 0.65699 / 0.68198 | 3 / 0 | 0.39067 / 0.41791 | 3 / 0 |
+| `ip8` | 1500 (98.68% / 99.40%) | 0.65618 / 0.68155 | 10 / 1 | 0.38992 / 0.41626 | 12 / 1 |
+| `rslm1` | 1358 (89.34% / 89.99%) | 0.65740 / 0.68204 | 51 / 7 | 0.38392 / 0.40113 | 139 / 35 |
+| `rslm1cos` | 1358 (89.34% / 89.99%) | 0.65822 / 0.68500 | 49 / 6 | 0.38312 / 0.40164 | 133 / 30 |
+| `thq` | 1236 (81.32% / 81.91%) | 0.63797 / 0.67253 | 62 / 26 | 0.38058 / 0.37627 | 214 / 55 |
+
+### What the averages miss
+
+On ArguAna the exact teacher loses 887 positions in routing and one at
+THQ128. TQ1+PQ8 then loses **1,312** of the remaining 13,122: 11,810
+of 14,010 overall (84.30%; conditional 90.00%). Yet mean nDCG changes from
+0.39046694 to 0.38935802 (−0.28% relative) and MRR from 0.31908387 to
+0.31766794. Counts for 0/1/2/3/4/5 *final* losses are
+491/593/247/58/9/3. Of 1,111 queries with changed Top-10 membership,
+795 have both metrics unchanged (within 1e-12). Across **all** queries,
+including order-only changes, nDCG is worse on 205 and better on 194;
+p05 delta −0.20025, worst −0.66667 at zero-based query 93 (MRR −0.85714).
+On Cranfield losses are 12 / 6 / 391; MRR falls from 0.62798 to 0.59370
+and nDCG is worse on 96, better on 51. A small mean change is neither a
+bound on an individual query nor a cross-corpus guarantee.
+
+Even on DE, TQ1+PQ8 improves the mean while hurting 40 queries
+(p05 −0.11087, worst −0.33333). LSQ32 has p05 −0.14253 and worst
+−0.36907. Split means for PQ are 0.65998 / 0.66107 vs 0.64822 / 0.66211
+for LSQ32. Comparing only the combined means conceals the reversal.
+All arms retain per-query rankings, stage hits, nDCG and MRR offline.
+
+### Costs on the same DE shortlists
+
+Release, GNU 15.2 (no contraction) / MSVC 19.44 (strict), Xeon E5-2696 v3.
+Compute columns in **microseconds**: p50 one-time LUT preparation / p50
+gather, score and Top-10 / p95 per-query sum. One warm pass and eight
+rotating timed passes per query, using each query's median; preparation
+once, fixed order. Common initial query copy and norms, side encoding,
+model construction, routing, I/O and instrumentation outside the scoring
+call are excluded. Zero preparation means no extra LUT. Research process
+holds several model/table alternatives at once. The upstream A8192 filter
+itself cost p50 148 + 1,168 µs GNU, 182 + 1,279 µs MSVC (prepare + gather,
+ADC and Top-128). Reusing its results avoids a second THQ pass.
+
+| Final | Full / extra B | GNU µs | MSVC µs | Pages / KiB | Read p50 / p95 ms | 1M pages¹ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fp` | 1536 / 1536 | 0.0 / 60.9 / 66.9 | 0.0 / 68.3 / 79.2 | 146.0 / 583.8 | 437.6 / 696.7 | 150.7 |
+| `pq` | 160 / 64 | 571.1 / 40.8 / 686.5 | 659.2 / 38.7 / 767.7 | 90.7 / 362.6 | 15.8 / 20.4 | 113.8 |
+| `tq` | 156 / 60 | 285.1 / 37.1 / 382.5 | 349.4 / 33.7 / 446.0 | 90.8 / 363.0 | 16.3 / 19.2 | 115.4 |
+| `lsq32` | 132 / 36 | 5841.1 / 32.7 / 6408.6 | 5807.0 / 30.3 / 6430.0 | 78.9 / 315.4 | 13.7 / 17.1 | 113.8 |
+| `lsq48` | 148 / 52 | 6032.8 / 37.0 / 6513.7 | 6183.0 / 34.9 / 6692.8 | 87.6 / 350.2 | 15.1 / 17.4 | 114.9 |
+| `plsq4` | 132 / 36 | 650.8 / 30.8 / 788.6 | 780.0 / 29.4 / 919.3 | 78.9 / 315.4 | 13.0 / 20.5 | 113.8 |
+| `plsq6` | 148 / 52 | 915.5 / 35.6 / 1103.7 | 1079.0 / 33.6 / 1288.3 | 87.6 / 350.2 | 14.4 / 20.6 | 114.9 |
+| `direct384` | 384 / 384 | 0.0 / 126.5 / 136.3 | 0.0 / 126.7 / 133.3 | 116.7 / 466.8 | 220.2 / 320.3 | 123.3 |
+| `historical392` | 392 / 392 | 0.0 / 53.8 / 57.2 | 0.0 / 56.5 / 59.1 | 120.3 / 481.1 | 208.3 / 292.3 | 126.8 |
+| `int8` | 388 / 388 | 0.0 / 55.8 / 59.9 | 0.0 / 58.4 / 60.8 | 120.1 / 480.5 | 232.8 / 460.1 | 127.3 |
+| `ip8` | 388 / 388 | 0.0 / 55.1 / 56.7 | 0.0 / 57.5 / 59.5 | 120.1 / 480.5 | 201.1 / 302.7 | 127.3 |
+| `rslm1` | 148 / 52 | 111.7 / 99.0 / 250.1 | 168.2 / 98.8 / 306.0 | 87.6 / 350.2 | 16.4 / 33.0 | 114.9 |
+| `rslm1cos` | 148 / 52 | 6.2 / 739.5 / 803.7 | 6.4 / 839.9 / 883.6 | 87.6 / 350.2 | 16.4 / 33.0 | 114.9 |
+| `thq` | 96 / 0 | 133.9 / 14.5 / 168.0 | 207.3 / 16.8 / 315.9 | 98.8 / 395.0 | 17.4 / 48.7 | 116.0 |
+
+**Separate access control.** The last three columns refer to the extra
+stream **alone** (THQ row shows the base). On a Windows HDD, 128 rows
+per query from the sorted union of 18,362, one synchronous unbuffered
+request per distinct 4 KiB page. Mean pages and actual KiB returned,
+including short last pages; p50 and p95 of read loop only. 13 physical
+layers × 152, 824,121,776 bytes, all gathers compared byte-for-byte.
+Both RSLM methods read the same layer. Repeated with the committed
+page helper after its digest changed; all 1,976 byte/page counts and
+input hashes agreed. Timings shown are from the pinned run.
+
+¹ Mean **projected**, not measured, pages at original 1M row ordinals.
+These are not MDBX, cold-device or end-to-end times. The packed files
+differ in size, locality and cache exposure; grouped layer order, device
+caching and concurrent host work confound times. If base rows were not
+retained, charge them again: 78.9 + 98.8 pages for split LSQ32 can exceed
+146.0 for FP32 even with far fewer logical bytes. Keeping the 128 selected
+bases costs 12,288 bytes per query before IDs. A contiguous 132-byte row
+would have a different access pattern; do not sum p95s.
+
+**Exact implementations.** [The private screen](../../tools/r4-composition-screen/main.cpp)
+uses FP32 input / binary64 dot (`fp`), symmetric signed INT8 cosine
+(#789 `direct384`, including identity checks), FP32-order inverse-norm
+cosine (`historical392`), binary64 dot divided by the query and stored
+FP32 code norms (`int8`), or scaled dot (`ip8`, not cosine). The latter
+two require one different FP32 scalar each. INT8 sides are generated
+from the selected rows, not read from an original 1M sidecar.
+
+`thq` ranks by negative squared distance to ordinal intervals. The
+other shared-base methods use centroid reconstruction. For this screen
+LSQ/PLSQ use additive cosine with packed final norms; PLSQ uses binary64
+LUTs (262,144 / 294,912 B), not the flat binary32 sizes above.
+`tq` is Walsh sign-residual cosine with an 8-byte norm and two binary64
+tables (294,912 B). `pq` is **TQ1+PQ8** with its own corrected norm,
+not generic PQ. `rslm1` uses an outer-scaled dot with a 196,608 B base
+table; `rslm1cos` directly computes the reconstructed norm without that
+table. Both retain two 16-bit scales and a 1,536 B rotated query.
+The table reports each logically required row, not the combined resident
+buffers used to benchmark several alternatives.
+
+### Equivalence and non-equivalence
+
+- All 272,384 final binary64 scores (14 × 19,456) were byte-identical
+  across compilers. An [independent decoder](../../tools/agent-memory-bench/r4_matched_oracle.py)
+  agreed on every ordered Top-10, without a rank tolerance. Absolute
+  score maxima: 0 for byte ADC and the FP32-order INT8 control,
+  ≤2.34e-15 for other FP/INT8/additive methods and ≤7.76e-9 for the
+  Walsh and RSLM methods. Numerical agreement is not a reviewer sign-off.
+- #827 supplies the TQ side encoder, not a released API. Against the
+  archived 64-byte sides all IDs, signs and PQ indices match. Scales
+  differ by one FP32 ULP on 3,743 rows, final norms on 4,166. Through
+  the same kernel only ranks 76/77 swap at query 147 (zero-based query,
+  one-based ranks), maximum score change 1.073e-7, no Top-10 change.
+- **Rejected setup:** the first local staging mixed flat LSQ side rows
+  with same-width screen tables. The corrected DE run extracts tables,
+  codes and norms from the same pinned flat payload. Substituting
+  the screen books in an independent reconstruction breaks the stored
+  norm by >1e-6 for 18,361/18,362 LSQ32 rows and every LSQ48 row. With
+  matching tables the maximum is <6.5e-8. Both PLSQ tables and the PQ
+  residual table are identical across those two sources. Model identity
+  must be checked before scoring; a norm check alone can miss a swap.
+
+### Historical payload checks
+
+The [earlier matched wave](../../tools/agent-memory-bench/run-native-finalist-serving-wave.py)
+used **predecoded** rows. All 152 ordered shortlists match; re-evaluating
+its preserved final rankings against the same labels gives these results.
+Do **not** substitute these for the packed runs or infer total row size
+from that wave's code-byte column.
+
+| Archived scorer | Teacher hits | nDCG / MRR | Large drops vs local FP32 |
+| --- | ---: | ---: | ---: |
+| LSQ32 / LSQ48 | 1,354 / 1,370 | 0.66021 / 0.69700 · 0.64423 / 0.66986 | 8 / 14 |
+| PLSQ8×6 | 1,382 | 0.65644 / 0.68343 | 10 |
+| TQ1 / TQ2 | 1,367 / 1,431 | 0.65918 / 0.69315 · 0.65625 / 0.67707 | 12 / 4 |
+| RSLM1 | 1,358 | 0.65822 / 0.68500 | 6 |
+| RSLM3 / RSLM4 | 1,464 / 1,461 | 0.65672 / 0.68148 · 0.65548 / 0.68573 | 2 / 4 |
+
+TQ1 and RSLM1 cosine reproduce all 152 ordered final tens; the additive
+families have different payloads. TQ2 and RSLM3/4 warrant consideration
+but their matched native **packed** cost is not established by this check.
+
+The [separate historical TQ1+PQ8 gate](https://github.com/LimiNode/agent-memory-cpp/blob/5891487ba276ded7a8d7b220c35f4acdabdd7e68/tools/agent-memory-bench/native-tq1-pq-direct-benchmark.cpp)
+used binary64 interval LUTs. Rebuilt that exact source and reproduced
+all 152 non-timing rows, including the final scores. Its THQ128 sets
+match #817 but only 151 orders match: at query 105, positions 121/122,
+#817's four-way FP32 reduction ties IDs 615897 and 868921 at
+0.1960043311 and orders by ID. The double path prefers 868921.
+Before comparing scores align **by ID**; after alignment the original
+sides give 19,456 exact #819 matches. This is separate from the
+query-147 encoder difference above.
+
+
+### Reproduction and bounded conclusions
+
+Use the [screen CMake project](../../tools/r4-composition-screen/CMakeLists.txt)
+in Release with explicit checkouts `PACKED_SOURCE=e715b727` (#827),
+`LSQ_SOURCE=1682c0be` (includes #823), `ADC_SOURCE=34d39cb2` (#817).
+The private ADC headers must agree. From the
+[bench directory](../../tools/agent-memory-bench/) using Python 3.11,
+NumPy 2.4.6, Faiss CPU 1.15.0, threadpoolctl, the original offline
+artifact tree A, refit `candidates.npz` C, #829 payload S, audit18
+native result folder R, screen layers L and training folder T:
+
+```text
+python r4_matched_de.py --artifacts A --candidates C --exe EXE --out M
+python r4_matched_controls.py C M --books A L
+python r4_matched_reads.py M P
+python r4_matched_books.py --artifacts A --matched M --candidates C --layers L --out B
+python r4_matched_tails.py S R Q
+python r4_transfer_controls.py --source S --width W --reference R --training T --out U
+python r4_matched_fusion.py S R F
+```
+
+W = original #203 width folder. Use fresh outputs. Run the first two
+commands per compiler, direct reads on Windows. The last three commands
+use the SHA-pinned pre-existing native logs, not a second fitted model.
+Compare scores, rankings, pool identities and work counts; do not
+require equal wall times or ZIP/container hashes on a new run.
+
+**Profiles worth testing, not shipping:** retain an FP32 reference.
+For strong teacher fidelity compare 384-byte direct INT8 with the
+392-byte inverse-norm variant; account for ID validation, not just
+the numeric loop. For compact sides compare TQ1+PQ8 and PLSQ8×6 at
+64 / 52 additional bytes; use PLSQ8×4 and LSQ32 as the 36-byte pair.
+The latter have very different table costs even with identical row
+width. Preparation dominates short lists: require genuine repeated
+use or lower setup cost before promoting a large-LUT cascade. Confirm
+tails and end-to-end costs on fresh data and actual storage; none of
+these diagnostics establishes a Product default.
+
 
 ## Algorithmic quality
 

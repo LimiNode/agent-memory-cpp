@@ -837,6 +837,102 @@ not elapsed values. The recorded grid predates additional CLI options and
 overwrite checks. Keep deployment decisions separate from these diagnostics.
 
 
+## Transfer and fusion controls (2026-12-20)
+
+Follow-up to #829 on the same exposed qrels, **not** a new holdout or
+a Product route. [Matched scorers](codec-evaluation-report.md#matched-final-scorers-2026-12-20)
+and [receipt](r4-matched-pools.receipt.json). Question: if the historical
+head is restored, does increasing address width or the number of probed
+cells restore quality at the *same* cost on another corpus?
+
+### Isolate topology from final scoring
+
+[Transfer runner](../../tools/agent-memory-bench/r4_transfer_controls.py):
+recompute corpus medians. Compare the locally learned 8-bit (#829)
+heads with the first 8 outputs of each original DE head and all 16
+outputs of those same heads. Truncation is **not** a trained 8-bit
+baseline. Same three seeds and actual-document ordering, stable seed
+fusion, eligibility exclusions, FP32 inputs with binary64 dots and exact
+reranking. Rebuilt all local layouts, checked every exhaustive Top-10
+and the entire native R4 soft-512 order for 1,401 + 225 queries. No
+THQ in this ablation. Exhaustive intermediates make this a quality and
+logical-work control only. Missing complete pools do not get a score.
+
+| Collection / FF32 | Depth per seed | Mean route dots | Soft 512 teacher hits | Hard 528 | Hard 5,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ArguAna, local 8 | 64 | 5,863 | 13,123 | 13,129 | incomplete |
+| ArguAna, transfer 8 | 64 | 4,763 | 11,152 | 11,138 | incomplete |
+| ArguAna, transfer 16 | 64 | 21,798 | incomplete | incomplete | incomplete |
+| ArguAna, local 8 | all | 22,080 | 12,592 | 12,598 | 14,009 |
+| ArguAna, transfer 8 | all | 19,996 | 11,303 | 11,294 | 13,991 |
+| ArguAna, transfer 16 | all | 47,614 | 14,010 | 14,010 | 14,010 |
+| Cranfield, local 8 | 64 | 1,764 | 2,238 | 2,238 | n/a |
+| Cranfield, transfer 8 | 64 | 1,738 | 2,219 | 2,219 | n/a |
+| Cranfield, transfer 16 | 64 | 4,269 | incomplete | incomplete | n/a |
+
+The 64-cell limit on the 16-bit layout is insufficient even for 512:
+**0/1,401** and **0/225** complete windows. ArguAna has only 8,674
+documents distributed among 7,397 / 7,116 / 7,079 occupied addresses.
+A8192 therefore means all cells, not 8,192 distinct cells; perfect
+retention costs more route dots than an exhaustive document scan,
+before finalization. Even at fixed local width, opening every address
+does not monotonically improve a *small* final pool. Changing the set
+of refined cells changes the ranking of entire postings. On Cranfield
+5,000 is impossible from a 1,400-document collection. These controls
+isolate transfer under #829 arithmetic, not #407 INT8, and a width-head
+transfer also changes the training distribution. Neither one factor
+nor compression alone explains the historical vs modern gap.
+
+### What fixed access estimated
+
+The audit18 fixed-access supplement is a **different selection algorithm**.
+Take up to 32 entries in depth/rank/stream order from 64 lists per
+partition. At 3,584 visits, pay for 2,048 eligible unique IDs chosen by
+equal-interval centers (`spread`) or frequency then ID (`votes`).
+Use paid scores to prioritize lists, visit 448 more entries, fill to
+512 with paid IDs, THQ to 128. On ArguAna FP32 final hits for R4 / IVF
+were 11,490 / 13,145 with spread and 12,613 / 13,463 with votes.
+For R4 the losses before the 128 cutoff change from 292 + 2,224 to
+292 + 1,097; the ordering heuristic materially affects the comparison.
+Neither #410 nor frozen #829 uses those sampling rules. Making the
+surrogate pay the same visit and refinement budget also removes its
+option to use only inexpensive centroids. Equal logical work here
+does not imply equal latency, device reads or optimal allocation.
+The supplement's PQ and LSQ32 columns use decoded screen references,
+not timed packed scorers. PQ denotes the TQ1+PQ8 composite, while
+LSQ32 uses a different book from #823. See the table swap control in
+the [codec report](codec-evaluation-report.md#equivalence-and-non-equivalence).
+
+### Rank-only fusion
+
+[Offline control](../../tools/agent-memory-bench/r4_matched_fusion.py),
+not a public combinator. Use the preserved prepared DAAT log, classic
+variant 0 (19 header fields, corpus N and DF, per-query exclusions).
+Use the same eligible windows of at most 100 per child: lexical, R4
+and IVF with TQ1+PQ8 on THQ128. Pair = lexical and R4, flat = all three,
+nested = merge the dense pair, truncate, then merge with lexical.
+At each node either keep best rank or sum exact rational 1/(60+rank);
+rank starts at one, break ties by document ordinal. Root returns 10.
+
+| Rule | Cranfield nDCG / MRR | ArguAna nDCG / MRR |
+| --- | ---: | ---: |
+| BM25 | 0.40474 / 0.62021 | 0.45847 / 0.37170 |
+| Pair BestRank | 0.42889 / 0.62731 | 0.46833 / 0.38307 |
+| Pair RRF | 0.44385 / 0.66492 | 0.44986 / 0.36881 |
+| Flat RRF | 0.43889 / 0.66100 | 0.42368 / 0.34333 |
+| RRF → 10 → RRF | 0.43688 / 0.66388 | 0.43455 / 0.34937 |
+| RRF → 100 → RRF | 0.44630 / 0.66610 | 0.44570 / 0.36205 |
+| BestRank → 100 → RRF | 0.44558 / 0.66304 | 0.45781 / 0.37307 |
+
+R4 shares 85.54 / 44.25 IDs with IVF but 43.70 / 28.08 with lexical
+on average (Cranfield / ArguAna). Shared evidence is not independent
+support. Copying R4 into the pair changes 225 / 1,393 ordered Top-10s
+under RRF, none under BestRank. A duplicate effectively reweights RRF;
+it is not another retrieval improvement. BestRank still trails two-way
+RRF on Cranfield. Use an explicit policy and child budget per node,
+and test families as well as duplicate inputs on unseen queries.
+
+
 ## Next-wave gate
 
 Only after this ledger and the clean #410 replacement are merged should the
