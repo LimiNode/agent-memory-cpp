@@ -30,6 +30,8 @@ void Stream::read(const Json& row, std::size_t n, bool is_ivf, bool need_bank, b
         coarse = load<std::int8_t>(row.at("coarse").get<std::string>(), (cells+31)/32*32*dim);
         scales = load<float>(row.at("scale").get<std::string>(), dim);
         fine = load<std::uint8_t>(row.at("fine").get<std::string>(), fine_starts.back()*i8_bytes);
+        for (Id cell = 0; cell < cells; ++cell)
+            interleave(fine.data()+fine_starts[cell]*i8_bytes, fine_starts[cell+1]-fine_starts[cell]);
     } else if (is_ivf || need_ff) {
         means = load<float>(row.at("mean").get<std::string>(), cells*dim);
     }
@@ -84,45 +86,57 @@ static void tiled(const Stream& s, const Vector& query, float* scores, bool refe
     }
 }
 
+// Reorder one posting in-place at load, not on disk. A tile stops at
+// row 16 so FF16 reads exactly the same representatives as FF32's first
+// half. A short tile has no padding; all 384 planes precede the scales.
+void interleave(std::uint8_t* src, std::size_t count) {
+    std::uint8_t tmp[16*i8_bytes];
+    while (count > 1) {
+        const auto n = std::min<std::size_t>(16,count);
+        std::memcpy(tmp,src,n*i8_bytes);
+        for (std::size_t j = 0; j < n; ++j) {
+            for (std::size_t d = 0; d < dim; ++d)
+                src[d*n+j] = tmp[j*i8_bytes+d];
+            std::memcpy(src+dim*n+j*4,tmp+j*i8_bytes+dim,4);
+        }
+        src += n*i8_bytes;
+        count -= n;
+    }
+}
+
 float fine_max(const std::uint8_t* src, const Vector& q, std::size_t count, bool reference) {
     float maximum = -std::numeric_limits<float>::infinity();
-    // Eight rows per vector. Gather four adjacent bytes once, consume
-    // them in the historical scalar order without horizontal reduction.
-    constexpr int stride = static_cast<int>(i8_bytes);
-    const auto offsets = _mm256_setr_epi32(0, stride, 2*stride, 3*stride,
-                                            4*stride, 5*stride, 6*stride, 7*stride);
-    while (!reference && count >= 2) {
-        // Replicate the last valid row for the unused lanes. Max is
-        // unchanged and neither a scale nor a word crosses this posting.
-        const auto lanes = static_cast<int>(std::min<std::size_t>(8,count));
-        const auto addresses = _mm256_min_epi32(offsets, _mm256_set1_epi32((lanes-1)*stride));
-        alignas(32) float values[8];
-        for (int i = 0; i < 8; ++i)
-            std::memcpy(values+i, src+std::min(i,lanes-1)*stride+dim, sizeof(float));
-        const auto scales = _mm256_load_ps(values);
-        auto sum = _mm256_setzero_ps();
-        for (std::size_t d = 0; d < dim; d += 4) {
-            auto words = _mm256_i32gather_epi32(reinterpret_cast<const int*>(src+d), addresses, 1);
-            for (int b = 0; b < 4; ++b) {
-                const auto value = _mm256_and_si256(words, _mm256_set1_epi32(255));
-                const auto f = _mm256_cvtepi32_ps(_mm256_sub_epi32(value, _mm256_set1_epi32(127)));
-                sum = _mm256_add_ps(sum, _mm256_mul_ps(_mm256_mul_ps(f, scales),
-                                                        _mm256_set1_ps(q[d+b])));
-                words = _mm256_srli_epi32(words, 8);
+    while (count) {
+        const auto n = std::min<std::size_t>(16,count);
+        alignas(32) float scales[16]{}, values[16]{};
+        std::memcpy(scales,src+n*dim,n*4);
+        if (reference || n == 1) {
+            for (std::size_t j = 0; j < n; ++j)
+                for (std::size_t d = 0; d < dim; ++d)
+                    values[j] += (static_cast<int>(src[d*n+j])-127)*scales[j]*q[d];
+        } else {
+            // At least two rows: even the final short eight-byte load
+            // stays in this tile (n*4 scale bytes follow the last plane).
+            // Zero scales on unused lanes; ignore them in the maximum.
+            const auto update = [](const std::uint8_t* p, __m256 scale, __m256 x, __m256 sum) {
+                const auto bytes = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
+                const auto code = _mm256_sub_epi32(_mm256_cvtepu8_epi32(bytes),_mm256_set1_epi32(127));
+                const auto decoded = _mm256_mul_ps(_mm256_cvtepi32_ps(code),scale);
+                return _mm256_add_ps(sum,_mm256_mul_ps(decoded,x));
+            };
+            auto lo = _mm256_setzero_ps(), hi = _mm256_setzero_ps();
+            const auto low = _mm256_load_ps(scales), high = _mm256_load_ps(scales+8);
+            for (std::size_t d = 0; d < dim; ++d) {
+                const auto x = _mm256_set1_ps(q[d]);
+                lo = update(src+d*n,low,x,lo);
+                if (n > 8) hi = update(src+d*n+8,high,x,hi);
             }
+            _mm256_store_ps(values,lo);
+            _mm256_store_ps(values+8,hi);
         }
-        _mm256_store_ps(values, sum);
-        maximum = std::max(maximum, *std::max_element(values, values+8));
-        src += lanes*stride;
-        count -= lanes;
-    }
-    for (std::size_t i = 0; i < count; ++i, src += stride) {
-        float scale;
-        std::memcpy(&scale, src+dim, sizeof(scale));
-        float dot = 0;
-        for (std::size_t d = 0; d < dim; ++d)
-            dot += (static_cast<int>(src[d])-127)*scale*q[d];
-        maximum = std::max(maximum, dot);
+        maximum = std::max(maximum, *std::max_element(values, values+n));
+        src += n*i8_bytes;
+        count -= n;
     }
     return maximum;
 }

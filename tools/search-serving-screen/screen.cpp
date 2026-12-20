@@ -104,8 +104,15 @@ static void check_fine_boundary() {
                 const float scale = 1.0f/static_cast<float>(j+1);
                 std::memcpy(row+dim,&scale,sizeof(scale));
             }
+            float expected = 0;
+            const float selected = 1.0f/static_cast<float>(winner+1);
+            for (std::size_t d = 0; d < dim; ++d)
+                expected += (127*selected)*query[d];
+            interleave(start,n);
             const auto ref = fine_max(start,query,n,true);
-            require(ref > 0 && fine_max(start,query,n,false) == ref, "wrong FF tail maximum");
+            require(ref == expected && fine_max(start,query,n,false) == ref, "wrong FF tail maximum");
+            if (n > 16 && winner >= 16)
+                require(fine_max(start,query,16,false) < 0, "FF16 admitted a later winner");
         }
     }
     require(VirtualFree(memory,0,MEM_RELEASE), "guard cleanup");

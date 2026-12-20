@@ -112,6 +112,7 @@ private:
 };
 
 float score_i8(const std::int8_t* v, float inverse_length, const float* query, bool scalar);
+void interleave(std::uint8_t*, std::size_t count);
 float fine_max(const std::uint8_t*, const Vector&, std::size_t, bool reference);
 
 struct Stream {
