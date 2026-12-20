@@ -21,6 +21,12 @@ DE_Q = "fa6c467e01bbe8a8e725d75fd5ac84c90008235be921c4a4d360d756d0d0d7b2"
 HOLD = "94c1c40d12bd9c2291f6375993c0b82fb4f43c25f1d3d670b8f7d58033d3db93"
 NF = "be1b7b6681726a9c0b1217272d4910208b8c97d9c174f82e4479cf7c4884d149"
 NF_Q = "7b85f791619e06b11e864d8188d2a6cbc44de1033e82e73cf99f7592c56dae06"
+LIVE = json.loads(Path(__file__).with_name("live_inputs.json").read_bytes())
+ORIGINAL_MEANS = {
+    2026082701: "0695dbf80776ed1168edfb928e77084eab34525647e59d3b6c550931af852896",
+    2026082702: "4e125a151697b9ba5a4f884c920e7a6d5c7e8709b78129ee25b63947785d1d4b",
+    2026082703: "96aed5b3c10f9b4c334b11c68c8fd43e0c4612ed28d39689be05b1d9c3cf543c",
+}
 
 
 def duration(t):
@@ -106,6 +112,8 @@ def make_routes(args, docs, nf):
         if n == 1000000:
             # The full-scale layout already exists and is pinned by #818.
             old = args.run / str(seed)
+            for name, digest in LIVE[str(seed)].items():
+                checked(old/name, digest)
             with np.load(old/"postings.npz") as p:
                 table = dict(p)
             a = np.empty(n, "<u4")
@@ -119,6 +127,16 @@ def make_routes(args, docs, nf):
         if n == 1000000:
             item.update(coarse=(old/"coarse.i8").as_posix(), scale=(old/"scale.f32").as_posix(),
                         fine=(old/"ff32.u8").as_posix(), reuse=True)
+            # Paired format control. Keep the same groups, representative IDs
+            # and posting order as the packed replay. No fitting on queries.
+            timing = time.perf_counter()
+            counts = np.minimum(table["counts"].astype(np.int64), 16)
+            ids = np.concatenate([table["order"][i:i+c]
+                                  for i,c in zip(table["starts"],counts,strict=True)])
+            first = np.r_[0, counts[:-1].cumsum()]
+            mean = (np.add.reduceat(docs[ids], first, axis=0)/counts[:, None]).astype("<f4")
+            require(hashlib.sha256(mean).hexdigest() == ORIGINAL_MEANS[seed], "changed coarse centers")
+            item.update(mean=dump(out, label+".mean", mean), control_s=duration(timing))
         else:
             item.update(mean=dump(out, label+".mean", table["mean"]), reuse=False)
         item.update(load_or_fit_s=fit, total_s=duration(t))

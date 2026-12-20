@@ -15,6 +15,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -30,7 +31,7 @@ constexpr std::size_t dim = 384;
 constexpr std::size_t fp_bytes = dim * sizeof(float);
 constexpr std::size_t i8_bytes = dim + sizeof(float);
 constexpr std::size_t thq_bytes = dim / 4;
-constexpr std::size_t k = 10;
+constexpr std::size_t top_k = 10;
 constexpr Id invalid_id = std::numeric_limits<Id>::max();
 inline void require(bool test, const char* message) {
     if (!test) throw std::runtime_error(message);
@@ -50,23 +51,26 @@ std::vector<T> load(const fs::path& path, std::size_t n) {
 }
 
 enum class Mode { exact, compact, ann, automatic };
-enum class Algorithm { ivf, bank8, ff16, ff32 };
+enum class Algorithm { none, ivf, bank8, ff16, ff32 };
 struct Policy {
     Mode mode;
     Algorithm algorithm;
     std::size_t exact_max, compact_max;
 };
 
-inline Mode resolve(Policy p, std::size_t eligible, bool compact_current, bool ann_current) {
+inline Mode resolve(Policy p, std::optional<std::size_t> eligible,
+                    bool compact_current, bool ann_current) {
     if (p.mode == Mode::exact) return Mode::exact;
+    ann_current = ann_current && p.algorithm != Algorithm::none;
     if (p.mode == Mode::compact || p.mode == Mode::ann) {
         require(p.mode == Mode::compact ? compact_current : ann_current, "unavailable requested input");
         return p.mode;
     }
-    require(p.exact_max <= p.compact_max, "inverted thresholds");
-    if (eligible <= p.exact_max) return Mode::exact;
-    if (eligible <= p.compact_max && compact_current) return Mode::compact;
-    if (eligible > p.compact_max && ann_current) return Mode::ann;
+    require(p.mode == Mode::automatic && eligible && p.exact_max <= p.compact_max,
+            "unknown eligible count or invalid policy");
+    if (*eligible <= p.exact_max) return Mode::exact;
+    if (*eligible <= p.compact_max && compact_current) return Mode::compact;
+    if (*eligible > p.compact_max && ann_current) return Mode::ann;
     // Do not silently schedule an unbounded scan or build a missing index.
     throw std::runtime_error("auto strategy unavailable");
 }

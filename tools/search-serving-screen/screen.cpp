@@ -100,12 +100,18 @@ void controls(const fs::path& path) {
             resolve(p, 1000000, true, true) == Mode::ann, "boundary");
     rejects([&] { resolve(p, 5001, true, false); });
     rejects([&] { resolve(p, 501, false, true); });
+    rejects([&] { resolve(p, std::nullopt, true, true); });
+    rejects([&] { resolve({Mode::automatic,Algorithm::ivf,100,10}, 1, true, true); });
+    rejects([&] { resolve({Mode::automatic,Algorithm::none,1,2}, 3, true, true); });
+    require(resolve({Mode::automatic,Algorithm::ivf,1,2}, 3, true, true) == Mode::ann,
+            "policy tied to one router");
     p.mode = Mode::ann;
     rejects([&] { resolve(p, 300, true, false); });
     p.mode = Mode::compact;
     rejects([&] { resolve(p, 300, false, true); });
     p.mode = Mode::exact;
-    require(resolve(p, 1000000, true, true) == Mode::exact, "exact changed");
+    require(resolve(p, 1000000, true, true) == Mode::exact &&
+            resolve(p, std::nullopt, false, false) == Mode::exact, "exact changed");
     auto dir = path/("controls-"+std::to_string(GetCurrentProcessId())+"-"+
                     std::to_string(Clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir), "control path");
@@ -164,11 +170,27 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
                          {"thq128",Stage::compact,128}, {"thq256",Stage::compact,256}};
     const auto n = cfg.at("n").get<Id>();
     const bool nf = cfg.at("nf").get<bool>();
+    if (suite == "unpacked") {
+        require(n == 1000000, "paired formats only on the historical layout");
+        res.clear();
+        for (auto depth : {8192u,16384u}) for (auto cap : {528u,5000u}) {
+            const auto tail = "-"+std::to_string(depth)+"-"+std::to_string(cap);
+            res.push_back({"ff16fp"+tail, Stage::ann, 0, Algorithm::ff16, depth, cap});
+            res.push_back({"ff32fp"+tail, Stage::ann, 0, Algorithm::ff32, depth, cap});
+        }
+        return res;
+    }
     if (nf) {
         res.push_back({"bm25",Stage::bm25});
         res.push_back({"rrf",Stage::hybrid});
     }
     if (suite == "scan") return res;
+    if (suite == "confirm") {
+        require(n == 1000000 && !nf, "full DE confirmation only");
+        res.push_back({"int8x128",Stage::quant,128});
+        res.push_back({"lsq",Stage::additive});
+        res.push_back({"lsq128",Stage::additive,128});
+    }
     if (suite == "lsq") return {{"lsq",Stage::additive}, {"lsq128",Stage::additive,128}};
     if (suite == "compact") {
         res.push_back({"int8x128",Stage::quant,128});
@@ -180,6 +202,9 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
         res.push_back({"exact_scalar",Stage::exact,0,Algorithm::ivf,0,0,true});
         res.push_back({"int8_scalar",Stage::quant,0,Algorithm::ivf,0,0,true});
     }
+    require(suite == "primary" || suite == "grid" || suite == "ref" || suite == "conform" ||
+            suite == "depth" || suite == "ivf" || suite == "quality" ||
+            suite == "confirm", "unknown suite");
     const auto primary = cfg["bits"].get<int>() == 8 ? 64 : 8192;
     const bool grid = suite == "grid";
     std::vector<unsigned> limits{std::min(n, Id{528})};
@@ -187,8 +212,11 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
         limits = nf ? std::vector<unsigned>{128,528,1024}
                     : std::vector<unsigned>{128,528,1024,5000};
     if (suite == "ivf")
-        limits = {128,528,1024,2048,4096,8192,16384,32768,65536,131072,262144,393216};
+        limits = {128,528,1024,2048,4096,8192,16384,32768,65536,98304,131072,
+                  147456,163840,180224,196608,212992,229376,245760,262144,
+                  294912,327680,360448,393216,458752,524288,655360,786432};
     if (suite == "quality") limits = {128,528,1024,5000,16384};
+    if (suite == "confirm") limits = {528,5000};
     if (suite == "depth") limits = {528,5000};
     if (suite == "conform") limits = {5000};
     for (auto cap : limits) {
@@ -284,7 +312,7 @@ Json bench(const Json& request) {
     const auto action = request.at("action").get<std::string>();
     std::ifstream source(input/"manifest.json");
     require(bool(source), "missing input manifest");
-    const auto manifest = Json::parse(source);
+    auto manifest = Json::parse(source);
     require(action == "build" || action == "run", "unknown action");
     if (action == "build") {
         require(!ram && fs::create_directory(dir), "build into a fresh directory");
@@ -294,11 +322,24 @@ Json bench(const Json& request) {
     const auto pack = request.at("block").get<Id>();
     const auto page = request.at("page").get<int>();
     const auto n = manifest.at("n").get<Id>();
-    const auto q = manifest.at("q").get<std::size_t>();
+    auto q = manifest.at("q").get<std::size_t>();
     const bool owning = request.value("owning", !SCREEN_BORROWED);
     require(owning || SCREEN_BORROWED, "unavailable substrate");
     Json report = {{"parameters", request}, {"population",n}, {"borrowed_build",SCREEN_BORROWED},
                    {"activation",false}};
+    // Narrow pressure control: only this process, never the system file
+    // cache. This is not a substitute for a dataset larger than host RAM.
+    if (request.value("limit_working_set", false)) {
+        require(!ram && action == "run" && request.contains("only"), "limit scope");
+        constexpr SIZE_T limit = SIZE_T{128} << 20;
+        const auto process = GetCurrentProcess();
+        SIZE_T low{}, high{};
+        DWORD flags{};
+        require(SetProcessWorkingSetSizeEx(process, 1<<20, limit, QUOTA_LIMITS_HARDWS_MAX_ENABLE) &&
+                GetProcessWorkingSetSizeEx(process, &low, &high, &flags) && high == limit &&
+                (flags & QUOTA_LIMITS_HARDWS_MAX_ENABLE), "process cap unavailable");
+        report["process_limit_bytes"] = high;
+    }
     Disk disk(request.value("disk",std::string{}));
     const auto at_open = disk.sample();
     const auto start = Clock::now();
@@ -328,6 +369,13 @@ Json bench(const Json& request) {
 
     auto suite = request.at("suite").get<std::string>();
     auto grid = arms(manifest, suite);
+    if (suite == "unpacked") {
+        // Only switch how the resident router scores. Both representations
+        // are bound to the same input fingerprint and managed document store.
+        for (auto& seed : manifest.at("seeds")) {
+            require(seed.contains("mean") && seed.erase("fine") == 1, "no paired centers");
+        }
+    }
     if (request.contains("only")) {
         const auto names = request.at("only").get<std::vector<std::string>>();
         grid.erase(std::remove_if(grid.begin(),grid.end(),[&](const auto& a) {
@@ -352,6 +400,14 @@ Json bench(const Json& request) {
     report["backend"] = std::string(agent_memory::vector_similarity_backend_name(route.dot.backend()));
     std::vector<Query> queries;
     auto matrix = load<float>(manifest.at("queries").get<std::string>(), q*dim);
+    if (request.contains("held_queries")) {
+        require(n == 1000000 && q == 32 && request.at("count") == 152 &&
+                (suite == "confirm" || suite == "ivf"), "confirmation scope");
+        auto extended = load<float>(request.at("held_queries").get<std::string>(), 152*dim);
+        require(std::equal(matrix.begin(), matrix.end(), extended.begin()), "different prefix");
+        matrix.swap(extended);
+        q = 152;
+    }
     for (std::size_t j = 0; j < q; ++j) {
         auto begin = matrix.begin()+j*dim;
         queries.push_back({Vector(begin,begin+dim),{}});

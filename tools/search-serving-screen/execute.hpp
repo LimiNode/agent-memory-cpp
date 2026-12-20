@@ -18,7 +18,7 @@ struct Arm {
 };
 
 struct Result {
-    std::array<Hit, k> hits{};
+    std::array<Hit, top_k> hits{};
     std::size_t size = 0, pool = 0;
     bool complete = true;
     Meter meter;
@@ -26,7 +26,7 @@ struct Result {
     double prep_us = 0, route_us = 0, scan_us = 0, final_us = 0, output_us = 0, total_us = 0;
     std::size_t fp_dots = 0, reused = 0;
     void finish(const std::vector<Hit>& top) {
-        size = std::min(top.size(), k);
+        size = std::min(top.size(), top_k);
         std::copy_n(top.begin(), size, hits.begin());
     }
 };
@@ -65,7 +65,7 @@ struct Engine {
     Adc::Digest transform, profile;
     std::uint64_t token_count;
     agent_memory::VectorSimilarityComputer scalar{false};
-    Best ten{k}, narrow{128}, wide{256}, lex{128};
+    Best ten{top_k}, narrow{128}, wide{256}, lex{128};
     std::vector<agent_memory::ByteView> views;
     Bytes scatter;
     std::vector<Id> ids;

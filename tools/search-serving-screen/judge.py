@@ -18,6 +18,8 @@ def rows(record):
     seen = set()
     populations = {}
     schedule = record["parameters"]
+    require(schedule["action"] == "run" and record["activation"] is False, "wrong experiment")
+    require(len(record["fields"]) == len(set(record["fields"])), "duplicate column")
     count = schedule.get("count", 323 if record["population"] == 3633 else 32)
     for batch in record["batches"]:
         name = batch["arm"]
@@ -28,25 +30,34 @@ def rows(record):
         for raw in batch["samples"]:
             r = dict(zip(record["fields"], raw, strict=True))
             i = r["query"]
-            require(i not in current and 0 <= i < count and r["total"] >= 0, "query schedule")
+            require(type(i) is int and i not in current and 0 <= i < count and
+                    math.isfinite(r["total"]) and r["total"] >= 0, "query schedule")
             current.add(i)
             hits = r["hits"]
             ids = [doc for doc, score in hits]
-            require(len(set(ids)) == len(ids) <= 10 and all(0 <= d < record["population"] for d in ids)
+            require(len(set(ids)) == len(ids) <= 10 and
+                    all(type(d) is int and 0 <= d < record["population"] for d in ids)
                     and all(math.isfinite(s) for d, s in hits) and
                     sorted(hits, key=lambda x: (-x[1], x[0])) == hits, "bad output")
             require(name == "bm25" or len(ids) == min(10, r["pool"] if "-" in name else 10),
                     "wrong result size")
+            require(type(r["complete"]) is bool, "missing coverage")
             if "-" in name:
                 cap = int(name.split("-")[2])
-                require(r["pool"] <= cap and r["complete"] == (r["pool"] == cap) and
+                require(0 <= r["pool"] <= cap <= record["population"] and
+                        r["complete"] == (r["pool"] == cap) and r["duplicates"] >= 0 and
                         r["entries"] == r["pool"]+r["duplicates"], "bad candidate coverage")
+            else:
+                require(r["complete"] and r["pool"] == 0, "incomplete scan")
             identity_key = (name, i)
             signature = [hits, r["pool"], r["complete"]]
             require(populations.setdefault(identity_key, signature) == signature, "unstable rank")
             result.setdefault(name, []).append(r)
         require(len(current) == count, "short run")
     require(result and len(seen) == len(result)*schedule["reps"], "missing pass")
+    if "only" in schedule:
+        require(len(schedule["only"]) == len(result) and set(schedule["only"]) == result.keys(),
+                "incomplete arm set")
     return result
 
 
