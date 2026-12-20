@@ -35,3 +35,15 @@ to different **German questions**, not relevance or answer quality.
   99% screen, not an activation rule. Include paired query bootstrap
   intervals as descriptive only. No replacement configuration if a
   screened candidate misses this target.
+
+## Similarity diagnostic, before ranking
+
+After embedding and before executing the transfer screen, the maximum
+cosine to the previous 305 German dev queries was .995778. Exact ID /
+normalized text and bitwise embedding disjointness do not exclude
+paraphrases. Preserve the full primary set and all fixed configurations.
+Additionally report overlap and worst losses on the subsets whose
+maximum cosine to dev is below .95 (699) and below .90 (678). No
+change to fitting, timing or the primary 99% screen. These cutoffs
+were chosen **after** looking at query similarity but not rankings;
+they do not guarantee semantic independence.
