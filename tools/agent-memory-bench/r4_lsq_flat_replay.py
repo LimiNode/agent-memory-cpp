@@ -91,7 +91,13 @@ def run(artifacts):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
-    parser.add_argument("--blas-threads", type=int, choices=(1, 6), default=1)
+    parser.add_argument("--blas-threads", type=int, choices=(1, 6),
+                        help="diagnostic override with six OpenMP workers; otherwise leave both pools untouched")
     args = parser.parse_args()
-    with threadpool_limits(6, user_api="openmp"), threadpool_limits(args.blas_threads, user_api="blas"):
+    if args.blas_threads is None:
+        # The available materializer does not set a worker limit. Record the
+        # actual pools, without assuming the archived host had these settings.
         run(args.artifacts)
+    else:
+        with threadpool_limits(6, user_api="openmp"), threadpool_limits(args.blas_threads, user_api="blas"):
+            run(args.artifacts)
