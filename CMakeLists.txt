@@ -219,6 +219,11 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitNumericKeyPilot.cpp
             src/agent_memory/infrastructure/mdbx/MdbxKnowledgeUnitTypedStore.cpp
     )
+    if(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION)
+        target_sources(agent_memory PRIVATE
+            src/agent_memory/infrastructure/mdbx/MdbxPopulationInternal.cpp)
+        target_compile_definitions(agent_memory PRIVATE AGENT_MEMORY_HAS_MDBX_POPULATION=1)
+    endif()
 
     agent_memory_provide_mdbx_containers(AGENT_MEMORY_MDBX_CONTAINERS_TARGET)
     add_library(agent_memory_mdbx_dependency INTERFACE IMPORTED GLOBAL)
@@ -2652,6 +2657,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "PackedLsq32ScorerInternal.hpp" EXCLUDE
         PATTERN "Thq4IntervalAdcInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
+        PATTERN "MdbxPopulationInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
         PATTERN "DurableRecordRecoveryInternal.hpp" EXCLUDE

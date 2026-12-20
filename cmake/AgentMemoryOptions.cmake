@@ -15,3 +15,10 @@ set(AGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR "" CACHE PATH
 set(AGENT_MEMORY_MDBX_DEPS_MODE "AUTO" CACHE STRING
     "MDBX dependency mode forwarded to mdbx-containers when added from source: AUTO|SYSTEM|BUNDLED")
 set_property(CACHE AGENT_MEMORY_MDBX_DEPS_MODE PROPERTY STRINGS AUTO SYSTEM BUNDLED)
+
+option(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION
+    "Build private managed M0 discovery population qualification" OFF)
+if(AGENT_MEMORY_EXPERIMENTAL_MDBX_POPULATION AND
+   (NOT AGENT_MEMORY_ENABLE_MDBX OR NOT AGENT_MEMORY_BUILD_RESEARCH_TESTS))
+    message(FATAL_ERROR "The private population profile requires MDBX and research tests")
+endif()
