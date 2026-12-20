@@ -49,11 +49,10 @@ def collection(root):
             [q[1] for q in queries], [qrels[q[0]] for q in queries])
 
 
-def prepare(root, model_dir, out):
+def encode(model_dir, out, inputs, jobs):
     import torch
     from transformers import AutoModel, AutoTokenizer
 
-    docs, queries, _ = collection(root)
     require(model_dir.name == E5 and sha(model_dir / "model.safetensors") ==
             "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477" and
             sha(model_dir / "tokenizer.json") ==
@@ -63,9 +62,9 @@ def prepare(root, model_dir, out):
     torch.use_deterministic_algorithms(True)
     tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
     model = AutoModel.from_pretrained(model_dir, local_files_only=True, use_safetensors=True).eval()
-    record = dict(model=E5, inputs=DIGESTS, torch=torch.__version__, source=sha(Path(__file__)), files={})
+    record = dict(model=E5, inputs=inputs, torch=torch.__version__, source=sha(Path(__file__)), files={})
     with torch.inference_mode():
-        for name, prefix, texts in (("queries", "query: ", queries), ("docs", "passage: ", docs)):
+        for name, prefix, texts in jobs:
             order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
             vectors = np.empty((len(texts), 384), dtype="<f4")
             for begin in range(0, len(texts), 16):
@@ -83,8 +82,14 @@ def prepare(root, model_dir, out):
             with dest.open("xb") as target:
                 vectors.tofile(target)
             record["files"][dest.name] = sha(dest)
-    (out / "inputs.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    with (out / "inputs.json").open("x", encoding="utf-8") as target:
+        print(json.dumps(record, indent=2), file=target)
     print(record)
+
+
+def prepare(root, model_dir, out):
+    docs, queries, _ = collection(root)
+    encode(model_dir, out, DIGESTS, (("queries", "query: ", queries), ("docs", "passage: ", docs)))
 
 
 if __name__ == "__main__":

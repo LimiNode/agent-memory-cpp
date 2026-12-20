@@ -446,7 +446,14 @@ Json bench(const Json& request) {
     report["backend"] = std::string(agent_memory::vector_similarity_backend_name(route.dot.backend()));
     std::vector<Query> queries;
     auto matrix = load<float>(manifest.at("queries").get<std::string>(), q*dim);
-    if (request.contains("held_queries")) {
+    if (request.contains("test_b_queries")) {
+        require(n == 1000000 && q == 32 && request.at("count") == 709 &&
+                !request.contains("held_queries") && request.at("warm") == 0 &&
+                request.at("reps") == 1 && (suite == "confirm" || suite == "ivf" || suite == "depth"),
+                "transfer scope");
+        q = 709;
+        matrix = load<float>(request.at("test_b_queries").get<std::string>(), q*dim);
+    } else if (request.contains("held_queries")) {
         require(n == 1000000 && q == 32 && request.at("count") == 152 &&
                 (suite == "confirm" || suite == "ivf" || suite == "depth"), "confirmation scope");
         auto extended = load<float>(request.at("held_queries").get<std::string>(), 152*dim);

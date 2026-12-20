@@ -78,6 +78,11 @@ def run(exe, plan, args):
     root = Path(plan["input"])
     require(not raw.exists() and raw.parent.exists(), "result already present or missing parent")
     receipt = dict(manifest=verify(root), exe=sha(exe), runner=sha(Path(__file__)))
+    if "test_b_queries" in plan:
+        receipt["test_b_queries"] = sha(Path(plan["test_b_queries"]))
+        require("held_queries" not in plan and receipt["test_b_queries"] ==
+                "2d2f9bb83fea9060a5f4c8775aede76ab1023fbd2e54ce93f3046bcbba20a97d",
+                "different out-of-sample queries")
     if "held_queries" in plan:
         receipt["held_queries"] = sha(Path(plan["held_queries"]))
         require(receipt["held_queries"] ==
@@ -88,6 +93,7 @@ def run(exe, plan, args):
             ref = read(path)
             require(ref["parameters"]["input"] == plan["input"] and
                     ref["parameters"].get("held_queries") == plan.get("held_queries") and
+                    ref["parameters"].get("test_b_queries") == plan.get("test_b_queries") and
                     ref["parameters"].get("eligible") == plan.get("eligible") and
                     ref["population"] == read(root/"manifest.json")["n"], "wrong comparison")
     if plan["action"] != "build" and plan["database"]:
