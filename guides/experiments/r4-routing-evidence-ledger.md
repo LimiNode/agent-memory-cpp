@@ -234,7 +234,7 @@ See the [source and artifact pins](r4-live-replay.receipt.json) and
 
 ### What was recovered
 
-#203 assigned documents before queries arrived. #217, #222 and #223
+#203 assigned documents before queries arrived. #217, #221, #222 and #223
 concern scheduling, not those document assignments. The [#228 bank](2026-08-29-neuroute-address-multi-prototype-frontier.md)
 starts with the normalized address mean and then selects up to seven
 distinct members greedily minimizing maximum cosine to the prefix,
@@ -242,9 +242,10 @@ breaking ties by corpus position. #239's actual-document family instead
 starts at the document nearest the centroid. [#267](2026-09-02-neuroute-local-k8-historical-replay.md)
 re-ranked **1,024 addresses** with local K8 before INT8 K32/R0, Hamming768
 and ADC64; its own configuration-trained bit schedulers are not #203.
-Its downstream chain was **not** regenerated here. The historical note's
-statement about missing checkpoints still applies to its #217/#223
-sources, not the recovered #203 assignments. #407/#410 do not use that chain.
+Its downstream chain was **not** regenerated here. The [original scheduling
+heads](#original-schedulers-separate-from-document-assignment) have now
+been recovered. That does not turn #267's 76-query reconstructions into
+those original models. #407/#410 do not use that chain.
 
 The original width-16 heads, per-scale thresholds and assignments were
 in the ignored width experiment directory, outside the initial inventory.
@@ -297,6 +298,92 @@ teacher, hardware equivalence or availability of every scheduler.
 Changing **only** the A8192 FF32 soft target from 5,000 to 512 reduces
 the mean pool from 5,013.7 to 528.9, hits from 1,509 to 1,436, and nDCG
 from .65420 to .64715. It does not recreate ArguAna.
+
+### Original schedulers: separate from document assignment
+
+The earlier inventory missed three archived runs. Their **next** Git
+contracts pin both results and evidence: listwise pins #217, decomposition
+pins #221, sequential-oracle pins #223. Checked those hashes, the six
+declared source hashes per run, the models and metadata. Ran the original
+evaluation code on DE-25k, DE-100k and DE-1M. Required equality of complete
+dataset objects and decisions, including per-query requested addresses,
+postings, Hamming768, ADC64, exact Top-10 digests and metrics. The frozen
+logits used by the first two evaluators remain inputs after their historical
+tolerance check; this is **not** retraining those scheduling heads.
+
+| Evaluation | Checkpoints verified / used | Partition | Scale × width × seed × policy/budget rows | Query rows |
+| --- | ---: | --- | ---: | ---: |
+| #217 task-aware, 14 and 16 bits | 12 / 12 | configuration | 180 | 13,680 |
+| #221 listwise, 16 bits | 6 / 6 | configuration | 36 | 2,736 |
+| #223 direct address, 16 bits | 30 / 6 | internal | 27 | 2,052 |
+
+The 18,468 rows reuse 76 queries per partition, not 18,468 independent
+queries. None of the three decisions licenses production selection.
+#222 analyzed scheduling losses rather than fitting a new encoder. #223
+kept the document topology fixed and trained a query MLP and a 65,536 ×
+64 table, not a document assignment network. The nested training pools
+start with 153 DE queries, then add up to 7,988 MIRACL training queries
+(ES/FR/RU); supervision is from an exact E5 Top-100, not new human grades.
+The selected direct-ID sizes were 8,141 for all seeds, centroid-initialized
+sizes 8,141 / 153 / 153. These were selected at the original 25k calibration,
+not for the K8 comparison below. No re-embedding or new model selection
+is claimed. Three swapped archive roots and five single-stage last-query
+digest mutations were refused locally.
+
+In #223 itself at 1M and 2,048 probes per seed, the mean across 3 ×
+76 internal rows is below. This is the archived **single-seed** cascade,
+not a matched candidate budget:
+
+| Scheduler | Candidates | Raw teacher | Hamming768 | ADC64 | Exact64 nDCG@10 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Occupied logit | 31,585 | .73640 | .72368 | .70482 | .58985 |
+| Direct ID | 35,727 | .72632 | .70965 | .69737 | .63155 |
+| Centroid-initialized ID | 43,698 | .69123 | .67675 | .66930 | .67535 |
+
+A higher judged nDCG did not imply better imitation of E5. The latter
+two rows also spent **more**, not fewer, candidates. #217 licensed
+a native follow-up only; #221 did not and #223 did not license a sequential
+follow-up.
+
+### Recovered schedulers before K8: new diagnostic
+
+This is **not** a rerun of #267's downstream cascade. Use the same 8,192
+occupied-address budget for all preselectors, re-rank to 1,024 by the exact
+K8 maximum, then apply #410's stable three-seed union and a **hard** prefix
+of 528 or 5,000 before FP32. Global K8 skips preselection. Reuse global
+per-address maxima for this quality-only test; check the centroid result
+against actual local gathers. No local-scan time is inferred. The ridge
+control uses #267's inverse-log formula on the first 76 K8 orders with
+complete boundary ties, not the original shortlist bytes. The table shows
+**internal 76** only. The address fraction refers to the global 1,024 per
+seed; hits are out of 760 after union and ranking.
+
+| Preselector | K8 overlap | Hits 528 | Hits 5,000 | nDCG / MRR at 5,000 |
+| --- | ---: | ---: | ---: | ---: |
+| `global` | 1.0 | 438 | 666 | 0.64744 / 0.67447 |
+| `ridge76` | 0.83646 | 415 | 639 | 0.63892 / 0.67055 |
+| `occupied` | 0.84955 | 441 | 661 | 0.64755 / 0.6747 |
+| `anchored_reachability` | 0.80338 | 428 | 652 | 0.64697 / 0.67392 |
+| `listwise_gain` | 0.85419 | 440 | 660 | 0.64515 / 0.67361 |
+| `cascade_aware` | 0.84431 | 440 | 661 | 0.64755 / 0.6747 |
+| `direct_id-153` | 0.29497 | 330 | 460 | 0.56977 / 0.6589 |
+| `direct_id-8141` | 0.72386 | 429 | 648 | 0.62409 / 0.66154 |
+| `centroid_initialized_id-153` | 0.36673 | 453 | 627 | 0.66489 / 0.69201 |
+| `centroid_initialized_id-8141` | 0.31281 | 450 | 621 | 0.64449 / 0.67196 |
+| `selected_centroid_id` | 0.34806 | 453 | 635 | 0.66242 / 0.69201 |
+| `centroid` | 0.99931 | 440 | 666 | 0.64744 / 0.67447 |
+
+All 152 query-level hit, nDCG and MRR triples for both controls at both
+prefixes match the separately measured frontier. The 20-arm archive
+also retains intermediate training sizes (512, 2,048, 4,096) and penalty
+controls. `selected_centroid_id` uses #223's actual sizes per seed. At
+5,000 on internal it loses 31 teacher hits against global K8 yet raises
+mean nDCG by .01498. There were 13 improvements, 6 losses (2 drops of at
+least .1, worst −.23720), and 57 unchanged. The centroid-only preselector
+matches global K8 nDCG on all 76 at that budget. More multilingual training
+helped direct ID here but was not a monotone win for centroid initialization.
+Neither this post hoc grid nor the historical calibration is an untouched
+test or a license to promote a learned route.
 
 ### Matched cost controls
 
@@ -363,7 +450,11 @@ a row would exceed 1,024 pages (actual 1,023–1,024); every byte gathered
 was checked. Across 912 windows: 3,824,373,760 returned bytes.
 IVF / bank8 / nested8 / nested16 / FF16 / FF32 at A8192 where applicable:
 865 / 828 / 828 / 828 / 826 / 826 mean rows, **586 / 931 / 929 / 954 /
-1,484 / 1,501** hits; p50 read loop 208–210 ms, p95 222–225 ms.
+1,484 / 1,501** hits. The original loop measured p50 208–210 ms,
+p95 222–225 ms. Because the read helper changed before publication,
+repeated this control with the committed script: all 912 windows matched
+on hits, quality, bytes, pages and rows; p50 197–199 ms, p95 207–219 ms.
+Both receipts are retained; elapsed time is not a parity invariant.
 Excludes route I/O, sorting and reranking. OS requests, not attributable
 device-cache misses, flash reads or MDBX latency.
 
@@ -435,6 +526,18 @@ CPU in that order. Timing, ZIP, checkpoint metadata and binary hashes
 identify the recorded runs; compare arrays, ranks and work across rebuilds,
 not elapsed values. The recorded grid predates additional CLI options and
 overwrite checks. Keep deployment decisions separate from these diagnostics.
+
+For the recovered scheduler experiments, use complete archived roots
+`P` (#217), `L` (#221), `N` (#223), with `result.json`, `evidence.json` and
+the original `heads/` or `models/`, plus **both** width 14 and width 16
+originals in W. X contains `native-live` (R) and `frontier` (F) from above.
+The scheduler check uses original evaluators; the K8 comparison verifies
+the order and teacher arrays without depending on timing or container dates.
+
+```text
+py -3.14 replay-neuroute-schedulers.py --width W --split V/v3-result/result.json --scales A/legacy-tmp/native-ann-confirmation-v1 --task P --listwise L --nonlinear N --out FILE
+python measure-neuroute-scheduler-k8.py --width W --artifacts A --replay X --task P --listwise L --nonlinear N --out DIR
+```
 
 
 ## Next-wave gate

@@ -14,7 +14,8 @@
         "refit": "1142b28d507fd3c240a5d2861ec6cfbbb803dbaaa8931c2e11f74f1b8051d9c0",
         "prototypes": "825498eff010f45d66865d5f96251833c553b3e365c5d954f2b51e7189fe7f5a",
         "addresses": "d60e3193ad89e9c518bd9c2c8f22201ce15ed691ea5fbdcc8526860c55ece929",
-        "order": "10069777e0e398c7c0e260392b47e37fefdfb8150ad4f3b11cac3a2783a59629"
+        "order": "10069777e0e398c7c0e260392b47e37fefdfb8150ad4f3b11cac3a2783a59629",
+        "posting_order": "95edf88afcfafaa7c036c54d070110286cb35b7ca7a059487218b1fa9700ef0b"
       },
       {
         "seed": 2026082702,
@@ -22,7 +23,8 @@
         "refit": "be4a037b455fcf44e5931d011b684635585591b9f43f85e527c7fc6b1e910de6",
         "prototypes": "b3ab04d3d68c4275d4ea189e72025cacb6301f694ed65a433f75691cf6425af0",
         "addresses": "21c57ed53bf6e3d310d836a6fba4d5c28ec2cd7dd0520c1e906073937b9bf053",
-        "order": "d366f2045967555d437da7fcb9e725d66b6c614568c5c1113d7c0098d13419c2"
+        "order": "d366f2045967555d437da7fcb9e725d66b6c614568c5c1113d7c0098d13419c2",
+        "posting_order": "cf4e2342c4079ee658c42f1ff7ba24482c1f5eebb70a848db8cede82fcc37581"
       },
       {
         "seed": 2026082703,
@@ -30,9 +32,11 @@
         "refit": "a3383b9c91603751e149f73acd23489ded823ed87260d8905666238721352df4",
         "prototypes": "35eb2e107d1e63ad62b9dc27d6cdbd1d9a7dc853514555650c21eae2520a9427",
         "addresses": "ce8dcfaad8bb614d85b66651496794bb6b8e96c6ce3c2ff7194da8108c2fdeb9",
-        "order": "4c46a0dda5d707dfbdd5bfff604b2037e6531a1b64b741df958f1c3d5b2b9352"
+        "order": "4c46a0dda5d707dfbdd5bfff604b2037e6531a1b64b741df958f1c3d5b2b9352",
+        "posting_order": "fd03d6b953bdcbfb0aceca6eec61e834aae720caac63616c8d1f61b2e33e5da8"
       }
-    ]
+    ],
+    "teacher": "bbb2e1b0010cf57eace33251d6844528eac54e9d699f8a9210c1128685e8594d"
   },
   "training_sources_sha256": {
     "diagnose-neuroute-v2-collisions.py": "f8b6d58b47d4fe3a649b8f983348e9e003c88c02e2f6cf71643ad57d82a0035f",
@@ -91,6 +95,46 @@
     "frontier/nested-2026082702.npz": "5acdd00dd5f36ed7d11bbc0966ac372bb54a3e5d128950ff97dae1a347169463",
     "frontier/nested-2026082703.npz": "90907a4a69fc6132b7f01040b7945578576135e00cfe2b5b0ff82f91eb3e8ef8",
     "direct-all.json": "dfd07aea4f0784e7be206a3ef72e39a16f1195876965c4eda1c41a14e9f12a70",
-    "frontier/matched-work.json": "c03e26638c5a1725d4f4101ef73982b3f8785bf513e4257479d710657481e620"
+    "direct-source-bound.json": "e180656556ab6f2410b6ab74da9c1599a5da77117a39bd8a308a64a0de3d57c0",
+    "frontier/matched-work.json": "c03e26638c5a1725d4f4101ef73982b3f8785bf513e4257479d710657481e620",
+    "schedulers.json": "9bbd384ebe95d280bd320cecea2baa9ca0a804dd8720816ebd992fd8bb68ec2f",
+    "schedulers-k8-2/comparison.json": "6f6c8959d0533e1c4990c104342d5ac57e0c1668540deb97281b23859cb133a8",
+    "schedulers-k8-2/orders.npz": "8bb70c268834ea941db604ba702b2cc856a95567c6c788f7735005fbe50c3152"
+  },
+  "scheduler_archives": {
+    "217": {
+      "checkpoints": 12,
+      "datasets_sha256": "68848b6f9eece73f30b5f1fe0c1560951c3d09e981a9e58fa2c1f98a6441ff9f",
+      "rows": 180,
+      "query_rows": 13680,
+      "production_selection_licensed": false,
+      "historical_result": "fb5e9926c1ec44b3820d3c27f49e2ca77096dfbee4378a15c13070bacf5ff39a",
+      "historical_evidence": "146c3059c92c78527be92aeebf8f118e861ba8f6482b9ed927ece6edc10d10de",
+      "source_count": 6,
+      "selected_models": 12
+    },
+    "221": {
+      "checkpoints": 6,
+      "datasets_sha256": "aaf8d00a0cfc3010e558cf66ac738d4f6d526abc8edf4239a72282f352fb42cb",
+      "rows": 36,
+      "query_rows": 2736,
+      "production_selection_licensed": false,
+      "historical_result": "79c9e261e5a2037a41a4f5e3ff846839f3622b36053d0f26a9fb2717230cb9ea",
+      "historical_evidence": "db677e801cb4240a26d4070afa525b6a370a346371f83be5de18d5e40df8aaab",
+      "source_count": 6,
+      "selected_models": 6
+    },
+    "223": {
+      "checkpoints": 30,
+      "datasets_sha256": "29f0f2ba99a3b8d979872c538451429058fbea42c8016ef5cfdc90e5652010a1",
+      "rows": 27,
+      "query_rows": 2052,
+      "production_selection_licensed": false,
+      "historical_result": "4a7054c126079545e95a12cb819c9c1fc166c172d4c4cf26f6349a8ab5dccec9",
+      "historical_evidence": "268d1f533a3bc3c0f138dc1712a8d27836b2b24c7271262e84991489cd512ebf",
+      "source_count": 6,
+      "selected_models": 6
+    },
+    "numpy": "2.4.6"
   }
 }

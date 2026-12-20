@@ -22,9 +22,12 @@ Retraining on the original German V3 split (153 train, 76 configuration,
 the elapsed-time metadata. The complete historical query slice is the
 last two groups in that order; it is **not** 152 new test queries.
 
-The supervised encoder assigns documents. K8 (#267 line) banks a normalized
-mean and up to seven greedy farthest exemplars. #217/#222/#223 address
-schedulers are different experiments. #407 instead starts with an actual
+The supervised encoder assigns documents. K8 (#228, later used in #267)
+banks a normalized mean and up to seven greedy farthest exemplars.
+#217/#221/#223 schedulers and #222's analysis are separate. The [original
+scheduler replay](r4-routing-evidence-ledger.md#original-schedulers-separate-from-document-assignment)
+verified all 48 checkpoints and reproduced 18,468 query rows with the
+historical model selections, not #267's reconstructions. #407 instead starts with an actual
 document closest to the centroid, selects up to 32 real representatives
 and coarsely scores the unnormalized mean of the first **16**. It refines
 against up to **32**, not 16. The repeated live computation from those
@@ -64,7 +67,8 @@ models, LUTs and named scoring paths. LSQ32 requires 132 B, **not** 32 B:
 the 36 B increment includes the norm and presumes exact reuse of a 96 B
 ordinal base. TQ1+PQ8 requires 160 B (64 B incremental). The historical
 thermometer stream used by the frozen prefix is not that 96 B base.
-TQ2/TQ+ remain unmatched; RQ, OPQ, generic PQ, RaBitQ, BBQ and QINCo2
+TQ2/TQ+ remain unmatched as native packed scorers; the TQ2 predecoded
+control is a separate result. RQ, OPQ, generic PQ, RaBitQ, BBQ and QINCo2
 controls do not stand in for the named composite scorers.
 
 Learned ADC, score-weighted residuals, and joint residual variants remain
@@ -148,7 +152,7 @@ push to main after merge. Success does not imply that every job ran.
    differences were CMake integration and, for #823, a shared guide. This
    check and the SDK runs below do not retroactively grant approval.
 
-Local MSVC x64 Release CTest logs and their limits:
+Original MSVC x64 Release CTest logs (not proof of installed archive provenance):
 
 | PR | Focused passing controls | What this does not prove |
 | --- | --- | --- |
@@ -156,7 +160,7 @@ Local MSVC x64 Release CTest logs and their limits:
 | #769 | Vector contracts, similarity, exact index and explicit cosine oracle (4) | No route selection or new distributed-generation/CAS guarantee. |
 | #789 | Shared INT8 (1): analytical directions, signed extremes, reversed-ID ties, bad last row | Symmetric codes only; positive scale cancels. Not the historical sidecar reduction. |
 | #819 | TQ1+PQ8 (1): transform, packed decode, shape, norm and scale refusal, ownership | Caller must bind both buffers to the same admitted generation. |
-| #823 | LSQ32 (1): asymmetric cosine, decoded oracle, invalid norms/model, budget and moves | [19,456 scores and 152 lists](2026-12-14-library-lsq32-port.receipt.json) are earlier replay evidence, not a second run. |
+| #823 | LSQ32 (1): asymmetric cosine, decoded oracle, invalid norms/model, budget and moves | [Original replay](2026-12-14-library-lsq32-port.receipt.json) predates the refreshed head; new replay below. |
 | #771 | THQ4 (1): strict ordinal vs thermometer, clamped intervals, padding and order | Scalar oracle lacks provenance. Impossible result capacity was missed; #795 adds the failing control and guard. |
 
 For every head above, the follow-up installed the Release build in a separate
@@ -166,6 +170,80 @@ no `*Internal*` headers. The JSON-enabled #789 consumer required the matching
 nlohmann_json package; configuration without that dependency failed as
 expected. Other local installs used JSON off. All used MDBX off. These
 are downstream smoke checks, not ABI or storage qualification.
+
+### Clean-install cross-check (2026-12-20)
+
+**Discard the earlier #769 install as head evidence.** Its archive
+(`fa8afa698284…`) predated the lexical update in that checkout. Linked
+against that archive, 1,758 of 3,084 IDFs differed from the high-precision
+control; 438 rounded to zero. The entire result stream matched compiling
+the pre-#790 `Lexical.cpp` blob `1529346f159a` under MSVC. At N=df=1,
+for example, 0.28768211603164673 vs 0.28768208622932434. The refreshed
+HEAD contains blob `ca5b6c82bd2d` like #790. An empty build directory
+and fresh install fixed the result without a source change. This was
+a local provenance failure, not evidence that the remote head regressed.
+
+To avoid depending on timestamps, built the six merge heads and both
+candidate heads **from empty directories**: MSVC 19.44 Release x64,
+research tests on, JSON/MDBX off. Checked clean worktree, head and tree,
+CMake home, CTest names, build vs installed library SHA-256, consumer's
+resolved package directory, header manifest and smoke executable.
+#769 reuses numerical primitives in ExactVectorIndex. The explicit-list
+scorer is compiled with its research control, not a new installed API.
+Shared INT8 and THQ4 are opt-in research components. TQ and LSQ internal
+headers are not SDK surface.
+
+| PR | Release controls | Installed library SHA-256 prefix | Installed consumer |
+| --- | ---: | --- | --- |
+| #790 | 4/4 | `bb9dc1a55ecc` | pass |
+| #769 | 8/8 | `c38181c03929` | pass |
+| #789 | 8/8 | `99e7c18a03ce` | pass |
+| #819 | 9/9 | `8cf5e93d1899` | pass |
+| #823 | 10/10 | `4450815f58fb` | pass |
+| #771 | 11/11 | `6a7accfeabec` | pass |
+| #795 | 11/11 | `a969ac64cea4` | pass |
+| #817 | 11/11 | `30199066c3a8` | pass |
+
+All 72 are **focused** CTest executions across revisions, not 72 distinct
+tests or a full suite. Same 161 installed headers on all eight (sorted
+manifest SHA-256 `4e46aa7327f274a14d226cf8e3364fcf674f7f906e0c8c01f502d540b509c930`).
+Archive hashes identify these local builds, not a reproducible-build guarantee.
+
+Numerical probes used seed 20261220, without dependence on those smoke
+tests:
+
+- 3,084 cases across powers of two through uint64 max, boundary and
+  sampled DF; unit TF and length ratio. Require equality with
+  `ln((2N+2)/(2df+1))` using 100-digit Decimal, rounded to binary32.
+  All positive; minimum 2.71e-20.
+- Cosine: 130 queries × 13 documents, dimensions 1–4,096, duplicates,
+  reverse insertion, zero vectors, K=1/3/10/13. Compare with integer dots
+  and Decimal norms; 754 returned items per path. Preserve the existing
+  public string-ID ties vs explicit numeric-ID ties. Maximum absolute
+  error 2.96e-8 (public) and 3.34e-16 (explicit). Identical public
+  result streams before and after #769.
+- 22,852 independently packed ADC rows, all combinations through seven
+  dimensions plus samples through 4,096, heterogeneous thresholds, ties,
+  and a one-byte-short budget at each of 14 dimensions. Scalar and bound
+  paths matched literal per-coordinate interval clamps. Reconstructed
+  all 14 profile digests separately from the domain tag, transform, LE
+  dimension and threshold bits; changed transforms were refused after
+  the creating model had gone out of scope.
+- Repeated packed replays against **the final #819 and #823 heads**.
+  Each matched all 19,456 historical scores with zero absolute error
+  and all 152 ordered Top-10s. The #823 library and native-control
+  binary64 streams both hash to `4bddcb98d2ee…`. For #819 also rebuilt
+  the historical standalone kernel at `5891487ba276` with GNU C++17
+  `-O3 -ffp-contract=off`: all 152 archived non-timing rows matched.
+  Compare by ID on the original payload, not a freshly encoded residual.
+- Shared INT8 scores matched the matched-pool run at all 19,456 positions
+  on #789, #771, #795 and #817. The corresponding interval scores also
+  matched at all positions on the three ADC heads. These are compatibility
+  checks, not a comparison of their relative search quality.
+
+The targeted probes and archived fixtures are local; no new install
+artifact, model or private corpus is distributed by this note. These
+checks do not supply the missing independent pre-merge decision.
 
 ## Prepared candidates (2026-12-20)
 
