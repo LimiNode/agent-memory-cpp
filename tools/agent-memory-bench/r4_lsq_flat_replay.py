@@ -2,12 +2,13 @@
 """Read-only, byte-exact check of LSQ32/48 document codes and norms by batch."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
 import faiss
 import numpy as np
-from threadpoolctl import threadpool_limits
+from threadpoolctl import threadpool_info, threadpool_limits
 
 from r4_matched_de import BASE, CORPUS, FLAT, digest, verified
 from r4_screen_build import load, require, sha
@@ -55,7 +56,9 @@ def run(artifacts):
     thq = artifacts / "legacy/canonical-thq4-table-v1/thq4-document-codes.u8"
     source = np.memmap(verified(thq, BASE), "u1", "r").reshape(len(docs), 96)
     report = {"runner": sha(Path(__file__)), "materializer": sha(Path(flat.__file__)),
-              "faiss": faiss.__version__, "threads": faiss.omp_get_max_threads()}
+              "faiss": faiss.__version__, "threads": faiss.omp_get_max_threads(),
+              "pools": [[p["internal_api"], p["version"], p["num_threads"]]
+                        for p in threadpool_info()]}
     for width in (32, 48):
         model, codes, norms = check(artifacts, width)
         centers = model["centroids"]
@@ -66,19 +69,29 @@ def run(artifacts):
         encoder = flat.make_lsq(model, width)
         require((encoder.encode_ils_iters, encoder.icm_iters, encoder.nperts) == (1, 1, 1),
                 "encoding settings changed")
+        mismatched = []
+        code_stream, norm_stream = hashlib.sha256(), hashlib.sha256()
         for start in range(0, len(docs), 65536):
             block = slice(start, start + 65536)
             values, lengths = generate(encoder, docs[block], source[block], centers)
-            require(values.tobytes() == codes[block].tobytes() and
-                    lengths.tobytes() == norms[block].tobytes(), f"LSQ{width} drift at {start}")
-        report[str(width)] = dict(matched=len(docs), batch_rows=65536, seed=encoder.random_seed,
-                                  chunk=encoder.chunk_size, same_codes_at_4096=same,
-                                  codes=digest(codes), norms=digest(norms))
-    print(json.dumps(report, indent=2))
+            code_stream.update(values.tobytes())
+            norm_stream.update(lengths.tobytes())
+            changed = np.any(values != codes[block], axis=1)
+            changed |= lengths.view("<u4") != norms[block].view("<u4")
+            mismatched.extend((start + np.flatnonzero(changed)).tolist())
+        report[str(width)] = dict(matched=len(docs)-len(mismatched), first_misses=mismatched[:8],
+                                  batch_rows=65536, seed=encoder.random_seed, chunk=encoder.chunk_size,
+                                  same_codes_at_4096=same, codes=code_stream.hexdigest(),
+                                  norms=norm_stream.hexdigest())
+    print(json.dumps(report, indent=2), flush=True)
+    require(all(report[key]["matched"] == len(docs) for key in ("32", "48")),
+            "LSQ replay differs: see first_misses; no tolerance")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
-    with threadpool_limits(6):
-        run(parser.parse_args().artifacts)
+    parser.add_argument("--blas-threads", type=int, choices=(1, 6), default=1)
+    args = parser.parse_args()
+    with threadpool_limits(6, user_api="openmp"), threadpool_limits(args.blas_threads, user_api="blas"):
+        run(args.artifacts)
