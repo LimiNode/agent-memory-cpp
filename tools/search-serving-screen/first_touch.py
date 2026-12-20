@@ -4,6 +4,7 @@ assuming this made the destination completely cold.
 """
 import argparse
 import ctypes
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -32,10 +33,12 @@ def fresh_copy(source, path):
     size = 4 << 20
     buf = ctypes.create_string_buffer(size+4095)
     address = (ctypes.addressof(buf)+4095) & ~4095
+    digest = hashlib.sha256()
     try:
         with source.open("rb") as stream:
             while chunk := stream.read(size):
                 require(len(chunk)%4096 == 0, "unaligned file")
+                digest.update(chunk)
                 ctypes.memmove(address, chunk, len(chunk))
                 written = w.DWORD()
                 if not write(handle, address, len(chunk), ctypes.byref(written), None):
@@ -44,6 +47,7 @@ def fresh_copy(source, path):
     finally:
         kernel.CloseHandle(handle)
     require(path.stat().st_size == source.stat().st_size, "copy extent")
+    return digest.hexdigest()
 
 
 def run(args):
@@ -58,7 +62,9 @@ def run(args):
     data = args.directory / "data.mdb"
     observed = args.directory.with_suffix(".json")
     require(not observed.exists() and not observed.is_symlink(), "destination present")
-    fresh_copy(Path(template["database"])/"data.mdb", data)
+    source = Path(template["database"])/"data.mdb"
+    require(source.stat().st_size == build["file_bytes"], "source extent")
+    copied = fresh_copy(source, data)
     request = dict(template, action="run", database=str(args.directory),
                    suite=reference["parameters"]["suite"],
                    disk=args.disk, only=[args.arm], count=1, warm=0, reps=2, prime=args.prime,
@@ -74,6 +80,7 @@ def run(args):
         print(batch["arm"], batch["pass"], batch["disk_read_bytes"], batch["disk_reads"],
               batch["faults"], batch["samples"][0][4])
     audit = dict(raw=sha(observed), reference=sha(args.reference), build=sha(args.build),
+                 copied_from=copied,
                  exe=sha(args.exe), source=sha(Path(__file__)))
     with observed.with_suffix(".first.json").open("x", encoding="utf-8") as f:
         print(json.dumps(audit, sort_keys=True), file=f)

@@ -8,7 +8,6 @@ import re
 import sys
 import time
 
-import faiss
 import numpy as np
 from threadpoolctl import threadpool_limits
 
@@ -78,6 +77,8 @@ def lexical(root, inputs):
 
 
 def build_ivf(docs, cells):
+    import faiss
+
     # Same fitting policy as the transfer control, blocked assignment to
     # bound the scratch size instead of forming an N x cells matrix.
     model = faiss.Kmeans(384, cells, niter=12, seed=20261220, spherical=True,
@@ -169,6 +170,8 @@ def make_routes(args, docs, nf):
 
 
 def prepare(args):
+    import faiss
+
     sys.path.insert(0, str(args.bench))
     root = args.out
     root.mkdir(exist_ok=False)
