@@ -118,6 +118,8 @@ static void check_fine_boundary() {
     require(VirtualFree(memory,0,MEM_RELEASE), "guard cleanup");
 }
 
+static void check_writes(const fs::path& dir);
+
 void controls(const fs::path& path) {
     check_fine_boundary();
     {
@@ -160,8 +162,22 @@ void controls(const fs::path& path) {
     auto dir = path/("controls-"+std::to_string(GetCurrentProcessId())+"-"+
                     std::to_string(Clock::now().time_since_epoch().count()));
     require(fs::create_directory(dir), "control path");
+    check_writes(dir);
+    Store reader(3, 1, !AGENT_MEMORY_SCREEN_BORROWED);
+    reader.open(dir, 4096, TxMode::READ_ONLY);
+    require(reader.conn->is_read_only(), "writable reader");
+    reader.expected = "changed";
+    Meter reads;
+    reader.pinned(reads, [&](const Tx* tx) {
+        reader.one(Fp, 0, tx, reads, [](const std::uint8_t* v) { require(*v == 'x', "lost row"); });
+    });
+    rejects([&] { Table missing(reader.conn, "absent"); });
+    std::cout << "controls: tie policy missing stale short concurrent-snapshot budget read-only-open\n";
+}
+
+static void check_writes(const fs::path& dir) {
     Store store(3, 1, !AGENT_MEMORY_SCREEN_BORROWED);
-    store.open(dir, 4096);
+    store.open(dir, 4096, TxMode::WRITABLE);
     store.expected = "revision-no-1";
     {
         auto tx = store.conn->transaction(TxMode::WRITABLE);
@@ -207,7 +223,6 @@ void controls(const fs::path& path) {
         require(limited.budget.exhausted(), "cumulative read cap");
     }
 #endif
-    std::cout << "controls: tie policy missing stale short concurrent-snapshot budget\n";
 }
 
 std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
@@ -400,8 +415,10 @@ Json bench(const Json& request) {
         require(manifest.contains("codes") && !manifest.at("nf").get<bool>(), "LSQ on foreign space");
         store.read_lsq(request["lsq"].get<std::string>(), ram || action == "build");
     }
-    store.open(dir,page,request.value("readahead",true));
+    const bool writable = action == "build" || request.value("writer",false);
+    store.open(dir,page,writable ? TxMode::WRITABLE : TxMode::READ_ONLY,request.value("readahead",true));
     report["open_us"] = elapsed(start);
+    if (store.conn) report["connection_read_only"] = store.conn->is_read_only();
     const auto opened = disk.sample();
     report["disk_open_bytes"] = opened[0]-at_open[0];
     report["disk_open_reads"] = opened[1]-at_open[1];

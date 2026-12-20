@@ -52,13 +52,16 @@ struct Store {
         : n(rows), block{pack, 32, 128, 128}, owning(copy) {
         require(n && n <= 2000000 && pack && pack <= 256, "fixture extent");
     }
-    void open(const fs::path& dir, int page, bool readahead = true) {
+    void open(const fs::path& dir, int page, TxMode access, bool readahead = true) {
         if (dir.empty()) return;
         require(page == 256 || page == 4096, "unqualified page size");
         mdbxc::Config config;
         config.pathname = (dir/"data.mdb").string();
         config.relative_to_exe = false;
         config.no_subdir = true;
+        // Opening table handles on a writable connection can itself
+        // commit, even if every subsequent query uses a read pin.
+        config.read_only = access == TxMode::READ_ONLY;
         config.page_size = page;
         config.readahead = readahead;
         config.size_upper = std::int64_t{5}<<30;
