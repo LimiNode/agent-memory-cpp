@@ -812,6 +812,41 @@ merging the last posting. The soft historical route does not truncate.
 | FF16 A16384 | **1,477** | 1,501 (750) | .65419 / .67850 | 694.0 | 850 | 286 / 300 |
 | FF32 A16384 | 1,437 | **1,516** (757) | .65420 / .67784 | 800.3 | 1,058 | 353 / 370 |
 
+**Why FF16 can beat FF32.** The [prefix replay](../../tools/agent-memory-bench/r4_prefix_pressure.py)
+holds fixed the first-16 coarse means, all three address sets, the physical
+order and the teacher. Increasing the fine maximum from 16 to 32 can only
+raise scores, and only on long lists. The replay verifies this at **every**
+refined address, remerges the streams by a different method and checks
+hard/soft hits and probe counts per query against the saved frontier.
+A changed set, a decreasing maximum and an impossible rise are rejected.
+
+| Depth | Raised addresses / comparisons | 128 | 528 | 1,024 | 5,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8,192 | 244,710 / 3,735,552 | 634 / 518 | 1,471 / 1,439 | 1,484 / 1,504 | 1,495 / 1,509 |
+| 16,384 | 532,882 / 7,471,104 | 613 / 502 | 1,477 / 1,437 | 1,490 / 1,511 | 1,501 / 1,516 |
+
+Columns give hard FP32 hits out of 1,520, FF16 / FF32. At 528 with
+A8192, FF32 wins 21 positions (all in slots >16 of promoted lists) but
+displaces 53 (all in the first 16 slots of unpromoted lists). 27 queries
+get worse and 14 better, worst −4. FF32 reads longer postings (19.78 vs
+17.43 entries per probe), fits fewer probes (28.57 vs 32.09) and visits
+more promoted lists (3.97 vs 0.22). Finishing its last posting recovers
+only five of the 53. A16384: +21/−61, again just five recovered.
+
+Counterfactuals separate the two effects. At **32 probes** A8192 FF32
+now reaches 1,505 vs 1,484, but reads 625.0 vs 546.3 distinct candidates.
+At 16 probes it still trails 1,001 vs 1,125: the order itself matters.
+Limiting each posting to 16 entries at hard 528 ties at 1,472 (1,479 at
+A16384) but excludes all later slots even at large budgets. This is a
+diagnostic, not a recommended cutoff. No relevance improvement follows
+from the teacher counts. With lists no longer than 16 the effect vanishes.
+
+Run `python tools/agent-memory-bench/r4_prefix_pressure.py RUN FRONTIER.npz OUT.json`
+on the retrained DE layout with both order streams. The output retains
+per-change query, row and retaining/losing [distinct rank, probe, slot, raised]
+(null if beyond the replay), input hashes and a cap-8 control. Local
+`pressure.json` SHA-256 `6ea129faa3f5f7b96f3a2f4b1440329c27d3e7ddfb27177a916f9c9c850af9b4`.
+
 **Quality target.** First *tested hard prefix* meeting 1,444 / 1,490 /
 1,505 of 1,520; entries are candidates (serial p50 ms), not tuned optima.
 

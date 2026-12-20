@@ -243,6 +243,36 @@ table. Both retain two 16-bit scales and a 1,536 B rotated query.
 The table reports each logically required row, not the combined resident
 buffers used to benchmark several alternatives.
 
+### Which profiles survive different constraints?
+
+The [two-report check](../../tools/agent-memory-bench/r4_matched_fronts.py)
+takes the frozen GNU and MSVC `matched.json` in that order. On the 14
+DE rows above, keep a point unless another is no worse on **all** named
+axes and strictly better on at least one. Maximize quality and retained
+teachers; minimize everything else. Cost is per query including preparation
+and selection, not the sum of quantiles, an isolated dot, or file I/O.
+
+| Axes | Non-dominated final scorers |
+| --- | --- |
+| Resident bytes, teacher hits | thq, plsq4, plsq6, tq, pq, direct384, fp |
+| Resident bytes, nDCG, MRR | thq, lsq32, rslm1cos, tq, pq |
+| Resident bytes, ≥0.10 nDCG losses | thq, lsq32, plsq6, rslm1cos, direct384 |
+| GNU and MSVC p95, teacher hits | ip8, historical392, fp |
+| GNU and MSVC p95, nDCG, ≥0.10 losses | ip8, historical392, rslm1, rslm1cos, tq, pq |
+
+**Use by stage.** Keep K8/FF and IVF centroids in routing, not in this
+final-score comparison. Prefer retained FP32 as the reference; symmetric
+INT8 is a high-retention control when row bytes matter. THQ as a shared
+preselector and THQ as a final are different trades. LSQ32 offers a
+36-byte increment and good judged means but its tables are expensive to
+build per request. TQ and TQ1+PQ8 warrant separate tests where an extra
+4 bytes resident or a larger table matters. These are empirical slices
+of the same exposed sample, not significance tests. A small timing change
+can exchange neighbors. None accounts for fetching the base, loading the
+model from cold storage or maintaining a third representation. The table
+does not qualify generic PQ, a different LSQ assignment, or a release
+default.
+
 ### Equivalence and non-equivalence
 
 - All 272,384 final binary64 scores (14 × 19,456) were byte-identical
