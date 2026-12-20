@@ -84,20 +84,25 @@ static void tiled(const Stream& s, const Vector& query, float* scores, bool refe
     }
 }
 
-static float fine_max(const std::uint8_t* src, const Vector& q, std::size_t count, bool reference) {
+float fine_max(const std::uint8_t* src, const Vector& q, std::size_t count, bool reference) {
     float maximum = -std::numeric_limits<float>::infinity();
     // Eight rows per vector. Gather four adjacent bytes once, consume
     // them in the historical scalar order without horizontal reduction.
     constexpr int stride = static_cast<int>(i8_bytes);
     const auto offsets = _mm256_setr_epi32(0, stride, 2*stride, 3*stride,
                                             4*stride, 5*stride, 6*stride, 7*stride);
-    while (!reference && count >= 8) {
+    while (!reference && count >= 2) {
+        // Replicate the last valid row for the unused lanes. Max is
+        // unchanged and neither a scale nor a word crosses this posting.
+        const auto lanes = static_cast<int>(std::min<std::size_t>(8,count));
+        const auto addresses = _mm256_min_epi32(offsets, _mm256_set1_epi32((lanes-1)*stride));
         alignas(32) float values[8];
-        for (int i = 0; i < 8; ++i) std::memcpy(values+i, src+i*stride+dim, sizeof(float));
+        for (int i = 0; i < 8; ++i)
+            std::memcpy(values+i, src+std::min(i,lanes-1)*stride+dim, sizeof(float));
         const auto scales = _mm256_load_ps(values);
         auto sum = _mm256_setzero_ps();
         for (std::size_t d = 0; d < dim; d += 4) {
-            auto words = _mm256_i32gather_epi32(reinterpret_cast<const int*>(src+d), offsets, 1);
+            auto words = _mm256_i32gather_epi32(reinterpret_cast<const int*>(src+d), addresses, 1);
             for (int b = 0; b < 4; ++b) {
                 const auto value = _mm256_and_si256(words, _mm256_set1_epi32(255));
                 const auto f = _mm256_cvtepi32_ps(_mm256_sub_epi32(value, _mm256_set1_epi32(127)));
@@ -108,8 +113,8 @@ static float fine_max(const std::uint8_t* src, const Vector& q, std::size_t coun
         }
         _mm256_store_ps(values, sum);
         maximum = std::max(maximum, *std::max_element(values, values+8));
-        src += 8*stride;
-        count -= 8;
+        src += lanes*stride;
+        count -= lanes;
     }
     for (std::size_t i = 0; i < count; ++i, src += stride) {
         float scale;

@@ -112,7 +112,8 @@ def verify(args):
     texts, queries, _ = collection(args.nf)
     idx, total = index(texts)
     n = len(texts)
-    require(profile["nf"] and n == record["population"] and len(by_name) == 42, "wrong grid")
+    expected = {"grid":42, "compact":9}.get(record["parameters"]["suite"])
+    require(profile["nf"] and n == record["population"] and len(by_name) == expected, "wrong grid")
     docs = np.fromfile(profile["docs"], "<f4").reshape(n, 384)
     vectors = np.fromfile(profile["queries"], "<f4").reshape(len(queries), 384)
     thresholds = np.quantile(docs, [.25, .50, .75], axis=0).T.astype("<f4")
@@ -138,6 +139,10 @@ def verify(args):
                 ids = ranked
             elif key == "int8":
                 ids, scores = order(signed, all_ids), signed
+            elif key.startswith("int8x"):
+                ids = order(exact, order(signed, all_ids)[:int(key[5:])])
+            elif key == "thq128x8":
+                ids, scores = order(signed, order(approx, all_ids)[:128]), signed
             elif key == "bm25":
                 ids, scores = lexical_order, bm25
             elif key == "rrf":

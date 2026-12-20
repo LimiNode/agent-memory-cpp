@@ -1,5 +1,7 @@
 // The historical AVX2 implementation has internal linkage in a stand-alone
 // benchmark. Keep it intact, isolated here; do not build a second dot loop.
+// The archived entry point is not part of this executable's interface.
+[[maybe_unused]] static int archived_full_corpus_main(int, char**);
 #define main archived_full_corpus_main
 #include "../agent-memory-bench/native-full-corpus-codec-benchmark.cpp"
 #undef main

@@ -85,7 +85,34 @@ void rejects(F fn) {
     throw std::runtime_error("accepted a negative control");
 }
 
+static void check_fine_boundary() {
+    SYSTEM_INFO sys{};
+    GetSystemInfo(&sys);
+    const auto page = sys.dwPageSize;
+    const auto usable = (32*i8_bytes+page-1)/page*page;
+    auto* memory = static_cast<std::uint8_t*>(
+        VirtualAlloc(nullptr,usable+page,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+    DWORD old{};
+    require(memory && VirtualProtect(memory+usable,page,PAGE_NOACCESS,&old), "guard unavailable");
+    const Vector query(dim, 0.125f);
+    for (std::size_t n = 1; n <= 32; ++n) {
+        auto* start = memory+usable-n*i8_bytes;
+        for (std::size_t winner = 0; winner < n; ++winner) {
+            for (std::size_t j = 0; j < n; ++j) {
+                auto* row = start+j*i8_bytes;
+                std::memset(row,j == winner ? 254 : 0,dim);
+                const float scale = 1.0f/static_cast<float>(j+1);
+                std::memcpy(row+dim,&scale,sizeof(scale));
+            }
+            const auto ref = fine_max(start,query,n,true);
+            require(ref > 0 && fine_max(start,query,n,false) == ref, "wrong FF tail maximum");
+        }
+    }
+    require(VirtualFree(memory,0,MEM_RELEASE), "guard cleanup");
+}
+
 void controls(const fs::path& path) {
+    check_fine_boundary();
     Best best(2);
     best.offer(0, 3);
     best.offer(0, 1);

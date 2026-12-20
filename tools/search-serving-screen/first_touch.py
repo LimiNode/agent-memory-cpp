@@ -50,25 +50,34 @@ def run(args):
     build = read(args.build)
     template = build["parameters"]
     require(template["action"] == "build" and args.directory.is_absolute(), "use absolute paths")
+    reference = read(args.reference)
+    prior = rows(reference)
+    require(args.arm in prior and reference["population"] == build["population"] and
+            reference["parameters"]["input"] == template["input"] and
+            not reference["parameters"].get("held_queries"), "wrong reference")
     data = args.directory / "data.mdb"
     observed = args.directory.with_suffix(".json")
     require(not observed.exists() and not observed.is_symlink(), "destination present")
     fresh_copy(Path(template["database"])/"data.mdb", data)
-    request = dict(template, action="run", database=str(args.directory), suite="primary",
+    request = dict(template, action="run", database=str(args.directory),
+                   suite=reference["parameters"]["suite"],
                    disk=args.disk, only=[args.arm], count=1, warm=0, reps=2, prime=args.prime,
                    readahead=args.readahead, output=str(observed))
     subprocess.run([args.exe, "-"], input=json.dumps(request), text=True, check=True)
     results = read(observed)
     sample = rows(results)
-    prior = rows(read(args.reference))
-    require(args.arm in prior and args.arm in sample, "unverified arm")
+    require(results["parameters"] == request and args.arm in sample, "unverified arm")
     compare(sample, prior)
     print("open, model, pretouch", results["open_us"], results["disk_open_bytes"],
           results["disk_index_bytes"], results["disk_warm_bytes"])
     for batch in results["batches"]:
         print(batch["arm"], batch["pass"], batch["disk_read_bytes"], batch["disk_reads"],
               batch["faults"], batch["samples"][0][4])
-    print("verified", sha(observed))
+    audit = dict(raw=sha(observed), reference=sha(args.reference), build=sha(args.build),
+                 exe=sha(args.exe), source=sha(Path(__file__)))
+    with observed.with_suffix(".first.json").open("x", encoding="utf-8") as f:
+        print(json.dumps(audit, sort_keys=True), file=f)
+    print("verified", audit["raw"])
 
 
 if __name__ == "__main__":
