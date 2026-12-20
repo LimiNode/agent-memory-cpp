@@ -1,6 +1,7 @@
 """Destructive cases in memory only. Use with the matched-DE raw artifacts."""
 import argparse
 from io import BytesIO
+import json
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +56,51 @@ def reject(call, text):
     raise AssertionError(text)
 
 
+def history(output, artifacts, candidates):
+    """Rescore archived rankings only. Predecoded rerank is not packed timing."""
+    from r4_matched_de import grades, hits, quality
+
+    legacy = artifacts / "legacy"
+    folder = legacy / "fidelity-heavy-batch-v1/native-matched-finalist-serving-v2"
+    source = verified(folder / "native-matched-finalist-serving.result.json",
+                      "342580568a9c36e55907b49194820d98ac658608b830222005accd7959044fe5")
+    labels = grades(artifacts / "legacy-tmp/native-ann-confirmation-v1/de-1m", candidates["held"])
+    ids = np.loadtxt(output / "selection.txt")[:, 3:].astype("<u4")
+    with np.load(output / "per-query.npz") as current:
+        fp = current["fp"][:, 3:13]
+        ref = quality(fp, labels)
+        for arm in json.loads(source.read_bytes())["arms"]:
+            key = arm["codec"]
+            path = verified(folder / (key + ".native.jsonl"), arm["native_jsonl_sha256"])
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+            require([r["query"] for r in records] == list(range(152)) and
+                    np.array_equal(ids, [r["thq4_top128_ids"] for r in records]), "archive pool drift")
+            top = np.asarray([r["top10_ids"] for r in records])
+            require(top.shape == (152, 10) and all(len(set(a)) == 10 and set(a) <= set(b)
+                    for a, b in zip(top, ids, strict=True)), "invalid archive winners")
+            scores = quality(top, labels)
+            tag = {"turboquant1": "tq", "rslm1": "rslm1cos"}.get(key)
+            if tag:
+                require(np.array_equal(top, current[tag][:, 3:13]), "historical order: " + key)
+            print(key, int(hits(candidates["teachers"], top).sum()), scores.mean(axis=0),
+                  "large drops", int((scores[:, 0] - ref[:, 0] <= -0.10).sum()))
+
+    # TQ closure used a binary64 interval LUT; #817 used the four-way
+    # binary32 sum. Show the one ordering difference before aligning by ID.
+    path = verified(legacy / "codec-serving-closure-output/tq1-pq8-64.native.jsonl",
+                    "5a8aa8d4d1e497f4dea625c891a585df8153fdc6b575950a1c1b895d0aeaf591")
+    data = [json.loads(line) for line in path.read_text().splitlines()]
+    before = np.array([r["thq4_top128_ids"] for r in data])
+    require(np.array_equal(np.sort(ids, axis=1), np.sort(before, axis=1)) and
+            np.argwhere(ids != before).tolist() == [[105, 120], [105, 121]], "TQ closure drift")
+    scores = np.asarray([r["tq1_pq8_scores"] for r in data])
+    now = rows(output / "historical-pq.f64", 128, "<f8")
+    ordered = np.take_along_axis(scores, np.argsort(before, axis=1), axis=1)
+    require(np.array_equal(ordered, np.take_along_axis(now, np.argsort(ids, axis=1), axis=1)),
+            "TQ archival score differs by ID")
+    print("19,456 historical TQ1+PQ8 scores match by ID; order changed at query 105")
+
+
 def run(candidates, output):
     arrays = pinned(candidates)
     for name, value in (("held", arrays["held"].reshape(-1, 1)),
@@ -88,3 +134,4 @@ if __name__ == "__main__":
     run(args.candidates, args.output)
     if args.books:
         check_books(args.output, *args.books)
+        history(args.output, args.books[0], pinned(args.candidates))
