@@ -60,6 +60,10 @@ struct Memo {
 
 struct Engine {
     Store& data;
+    // Closed prefix fixture only. Walk-all applies the same predicate
+    // before scoring but cannot seek past the non-matching rows.
+    Id eligible = data.n;
+    bool walk_all = false;
     Router& router;
     const Adc& adc;
     Adc::Digest transform, profile;
@@ -186,8 +190,8 @@ struct Engine {
         };
         if (arm.stage == Stage::compact) {
             data.scan(thq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
-                adc_block(v, count, first);
-            });
+                adc_block(v, std::min(count,eligible-first), first);
+            },eligible);
         } else if (arm.stage == Stage::additive) {
             data.scan(lsq, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
                 std::array<double,128> scores{};
@@ -198,26 +202,29 @@ struct Engine {
             });
         } else if (arm.stage == Stage::quant) {
             data.scan(i8, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+                count = std::min(count,eligible-first);
                 for (Id j = 0; j < count; ++j, v += i8_bytes) {
                     (arm.shortlist ? compact : ten).offer(quantized(v), first+j);
                 }
-            });
+            },eligible);
         } else if (arm.stage == Stage::exact || arm.stage == Stage::hybrid) {
             auto& target = arm.stage == Stage::exact ? ten : narrow;
             if (!tx) {
                 std::array<float,128> scores{};
-                for (Id i = 0; i < data.n; i += 128) {
-                    auto count = std::min<Id>(128, data.n-i);
+                for (Id i = 0; i < eligible; i += 128) {
+                    auto count = std::min<Id>(128, eligible-i);
                     dot.dot_products(vector.data(),data.resident.data()+dim*i,count,dim,scores.data());
                     for (Id j = 0; j < count; ++j) target.offer(scores[j],i+j);
                 }
-                m.records += data.n;
-                m.bytes += data.n*fp_bytes;
-                r.fp_dots += data.n;
+                m.records += eligible;
+                m.bytes += eligible*fp_bytes;
+                r.fp_dots += eligible;
             } else {
                 data.scan(fp, tx, m, [&](Id first, const std::uint8_t* v, Id count) {
+                    if (first >= eligible) return;
+                    count = std::min(count,eligible-first);
                     for (Id j = 0; j < count; ++j) target.offer(score(v+fp_bytes*j), first+j);
-                });
+                },walk_all ? 0 : eligible);
             }
         } else if (routed && arm.shortlist) {
             ids = router.selected;

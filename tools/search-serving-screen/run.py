@@ -79,6 +79,7 @@ def run(exe, plan, args):
             ref = read(path)
             require(ref["parameters"]["input"] == plan["input"] and
                     ref["parameters"].get("held_queries") == plan.get("held_queries") and
+                    ref["parameters"].get("eligible") == plan.get("eligible") and
                     ref["population"] == read(root/"manifest.json")["n"], "wrong comparison")
     if plan["action"] != "build" and plan["database"]:
         build = read(args.built)

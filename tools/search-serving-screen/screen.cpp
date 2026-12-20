@@ -226,7 +226,8 @@ std::vector<Arm> arms(const Json& cfg, const std::string& suite) {
         res.push_back({"lsq128",Stage::additive,128});
     }
     if (suite == "lsq") return {{"lsq",Stage::additive}, {"lsq128",Stage::additive,128}};
-    if (suite == "compact") {
+    if (suite == "filter") return {{"exact",Stage::exact}};
+    if (suite == "compact" || suite == "scope") {
         res.push_back({"int8x128",Stage::quant,128});
         res.push_back({"int8x256",Stage::quant,256});
         res.push_back({"thq128x8",Stage::compact,128,Algorithm::ivf,0,0,false,true});
@@ -451,6 +452,17 @@ Json bench(const Json& request) {
     const auto total = manifest.contains("lexical") ?
         manifest["lexical"]["total"].get<std::uint64_t>() : 0;
     Engine engine(store,route,adc,transform,total);
+    if (suite == "scope" || suite == "filter") {
+        const auto& eligible = request.at("eligible");
+        require(eligible.is_number_unsigned() && eligible.get<std::uint64_t>() < n,
+                "invalid eligible count");
+        engine.eligible = eligible.get<Id>();
+        engine.walk_all = suite == "filter";
+        require(n == 1000000 && engine.eligible >= top_k &&
+                (!engine.walk_all || !ram), "invalid eligible prefix");
+    } else {
+        require(!request.contains("eligible"), "scope unavailable");
+    }
     const auto reps = request.at("reps").get<int>();
     const auto warm = request.at("warm").get<std::size_t>();
     const auto count = request.value("count",q);

@@ -21,6 +21,10 @@ def rows(record):
     require(schedule["action"] == "run" and record["activation"] is False, "wrong experiment")
     require(len(record["fields"]) == len(set(record["fields"])), "duplicate column")
     count = schedule.get("count", 323 if record["population"] == 3633 else 32)
+    eligible = schedule.get("eligible",record["population"])
+    require(type(eligible) is int and 10 <= eligible <= record["population"] and
+            ("eligible" in schedule) == (schedule["suite"] in ("scope","filter")),
+            "wrong eligibility")
     for batch in record["batches"]:
         name = batch["arm"]
         identity = (name, batch["pass"])
@@ -36,7 +40,7 @@ def rows(record):
             hits = r["hits"]
             ids = [doc for doc, score in hits]
             require(len(set(ids)) == len(ids) <= 10 and
-                    all(type(d) is int and 0 <= d < record["population"] for d in ids)
+                    all(type(d) is int and 0 <= d < eligible for d in ids)
                     and all(math.isfinite(s) for d, s in hits) and
                     sorted(hits, key=lambda x: (-x[1], x[0])) == hits, "bad output")
             require(name == "bm25" or len(ids) == min(10, r["pool"] if "-" in name else 10),
