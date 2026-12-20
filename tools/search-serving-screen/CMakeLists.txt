@@ -49,3 +49,77 @@ else()
 endif()
 enable_testing()
 add_test(NAME self_check COMMAND screen check "${CMAKE_BINARY_DIR}")
+
+set(PACKED_TREE "" CACHE PATH "Packed producer tree at e715b727")
+set(REPLAY_TREE "" CACHE PATH "Matched #829 replay tree at a45bb118")
+if(PACKED_TREE OR REPLAY_TREE)
+    if(NOT STRICT_TABLES OR NOT CENTERED_FINE OR NOT EXISTS "${REPLAY_TREE}/tools/agent-memory-bench/Rslm1Transform.hpp")
+        message(FATAL_ERROR "Compact screen requires strict tables, centered FF and #829")
+    endif()
+    # Borrow the two private math headers only. Never shadow this tree's
+    # storage adapter (or other headers) with an entire earlier checkout.
+    set(adc_header "agent_memory/index/Thq4IntervalAdcInternal.hpp")
+    file(SHA256 "${PACKED_TREE}/src/${adc_header}" writer_header)
+    file(SHA256 "${ADC_TREE}/src/${adc_header}" reader_header)
+    if(NOT writer_header STREQUAL reader_header)
+        message(FATAL_ERROR "Mixed ADC headers")
+    endif()
+    foreach(header IN ITEMS "${adc_header}" "agent_memory/index/PackedTq1Pq8ScorerInternal.hpp")
+        configure_file("${PACKED_TREE}/src/${header}"
+                       "${CMAKE_CURRENT_BINARY_DIR}/private/${header}" COPYONLY)
+    endforeach()
+    function(compact_options target)
+        target_compile_features(${target} PRIVATE cxx_std_17)
+        set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/private" ../../src)
+        target_include_directories(${target} SYSTEM PRIVATE "${JSON_HEADERS}" "${MANAGED_HEADERS}"
+            "${REPLAY_TREE}/tools/agent-memory-bench")
+        target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+            AGENT_MEMORY_NATIVE_FULL_CORPUS_HAS_AVX2=1 AGENT_MEMORY_THQ_FASTSCAN_HAS_AVX2=1
+            AGENT_MEMORY_SCREEN_CENTERED=1 AGENT_MEMORY_SCREEN_STRICT=1 AGENT_MEMORY_SCREEN_BORROWED=1
+            AGENT_MEMORY_HAS_MDBX=1 MDBXC_SYNC_ENABLED=0)
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /utf-8 /fp:strict /Zc:__cplusplus /arch:AVX2 /W4 /Gy)
+            target_link_options(${target} PRIVATE /OPT:REF)
+        else()
+            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off -mavx2 -mf16c
+                -fno-fast-math -ffunction-sections -fdata-sections)
+            target_link_options(${target} PRIVATE -Wl,--gc-sections)
+        endif()
+    endfunction()
+    add_library(compact_math STATIC "${core}/domain/Sha256.cpp"
+        "${PACKED_TREE}/src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp"
+        "${ADC_TREE}/src/agent_memory/index/Thq4IntervalAdcInternal.cpp")
+    compact_options(compact_math)
+    add_executable(encode compact/encode.cpp)
+    compact_options(encode)
+    target_link_libraries(encode PRIVATE compact_math)
+    add_executable(tq_norm compact/tq_norm.cpp)
+    compact_options(tq_norm)
+    add_library(compact_scores STATIC compact/final.cpp routed.cpp kernels.cpp
+        "${core}/embedding/embedding_types.cpp"
+        "${core}/index/PackedLsq32ScorerInternal.cpp" "${core}/index/VectorSimilarityComputer.cpp")
+    compact_options(compact_scores)
+    target_link_libraries(compact_scores PUBLIC compact_math)
+    add_executable(quality compact/quality.cpp)
+    compact_options(quality)
+    target_link_libraries(quality PRIVATE compact_scores)
+    add_executable(thermometer compact/thermometer.cpp "${core}/index/BinarySignature.cpp")
+    compact_options(thermometer)
+    target_link_libraries(thermometer PRIVATE compact_scores)
+    add_test(NAME half_checks COMMAND quality check)
+    add_executable(routes compact/routes.cpp)
+    compact_options(routes)
+    target_link_libraries(routes PRIVATE compact_scores psapi pdh)
+    foreach(tool IN ITEMS fixture physical serve federation)
+        add_executable(${tool} compact/${tool}.cpp "${core}/infrastructure/mdbx/MdbxStorageContext.cpp")
+        compact_options(${tool})
+        target_link_libraries(${tool} PRIVATE compact_scores mdbx::mdbx psapi pdh)
+    endforeach()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME compact_fixture COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/compact/check_fixture.py"
+            "$<TARGET_FILE:fixture>" "$<TARGET_FILE:serve>" "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+endif()

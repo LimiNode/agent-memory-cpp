@@ -205,7 +205,9 @@ void Router::rank_seed(const Vector& q, Algorithm alg, std::size_t depth, bool r
         const std::size_t limit = alg == Algorithm::Ff16 ? 16 : 32;
         for (auto& hit : list) {
             const auto used = std::min(limit, s.extent(hit.id));
-            if (s.fine.empty()) {
+            if (s.fine.empty() && representative_group) {
+                hit.score=representative_group(s.ids.data()+s.offsets[hit.id],used,q);
+            } else if (s.fine.empty()) {
                 double best = -std::numeric_limits<double>::infinity();
                 for (std::size_t j = 0; j < used; ++j) {
                     const Id id = s.ids[s.offsets[hit.id]+j];

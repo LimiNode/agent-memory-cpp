@@ -1,0 +1,309 @@
+// Actual pinned serving, one isolated router per process. No document file,
+// encoder, fallback or database population operation on this path.
+#include "mapping.hpp"
+#include "../gather.hpp"
+#include <iostream>
+
+namespace screen::compact {
+namespace {
+struct Route {
+    Algorithm algo;
+    Id depth,cap;
+};
+Route route_spec(const std::string& tag) {
+    if(tag=="none") return {Algorithm::None,0,0};
+    if(tag=="ivf5k") return {Algorithm::Ivf,65536,5000};
+    if(tag=="ivf393") return {Algorithm::Ivf,65536,393216};
+    if(tag=="ivf1k") return {Algorithm::Ivf,256,1024};
+    if(tag=="ff16") return {Algorithm::Ff16,8192,5000};
+    if(tag=="ff8192") return {Algorithm::Ff32,8192,5000};
+    if(tag=="ff16384") return {Algorithm::Ff32,16384,5000};
+    throw std::invalid_argument("unsupported route");
+}
+struct Query {
+    Id eligible,limit;
+    bool sweep;
+};
+
+struct Result {
+    Ids top;
+    Work route;
+    Meter access;
+    double prep=0, routing=0, filter=0, score=0, total=0;
+    std::size_t lut=0, intermediate=0, records=0, base_bytes=0;
+};
+
+struct Pipeline {
+    const Blocks& db;
+    const Route method;
+    Router r;
+    Model final;
+    std::optional<Model> quant;
+    std::optional<Filter> adc;
+
+    Pipeline(const Blocks& b,const Route& a,const Json& inputs,const fs::path& dir)
+        : db(b),method(a),final(dir,b.last) {
+        const bool ivf=a.algo==Algorithm::Ivf;
+        const bool ff=a.algo==Algorithm::Ff16 || a.algo==Algorithm::Ff32;
+        require(a.cap<=b.n && (!a.cap || (ivf && inputs.contains("ivf")) ||
+                    (ff && inputs.contains("seeds"))),"missing route");
+        if(a.cap) {
+            r.read(inputs,b.n,ivf,false,ff);
+            if(ff) for(const auto& head:r.heads)
+                require(!head.fine.empty() && head.means.empty(),"disabled FP32 fallback");
+        }
+        if(db.first.kind==Kind::Adc) adc.emplace(dir);
+        if(db.first.kind==Kind::Int8 && db.pair()) quant.emplace(dir,db.first);
+    }
+
+    Json models() const {
+        Json info={{"codec",final.model_bytes()},{"thresholds",adc ? 4608 : 0},
+                   {"ivf",r.ivf.storage()}};
+        for(const auto& s:r.heads) info["heads"].push_back(s.storage());
+        return info;
+    }
+
+    // Consume a tile while the borrowed bytes are valid. Routed sparse
+    // gather copies a bounded tile before crossing to a different block.
+    Ids shortlist(const Vector& q,const Query& plan,const Pin& pin,Result& x) {
+        const auto start=Clock::now();
+        Best best(std::min(plan.limit,plan.eligible));
+        if(quant) {
+            Prepared p(*quant,q);
+            x.prep+=elapsed(start);
+            db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* v,Id take) {
+                for(Id j=0; j<take; ++j) if(db.live(b,j))
+                    best.offer(p.score(v+j*db.first.width),pos+j);
+            });
+        } else {
+            auto lut=adc->prepare(q);
+            x.lut+=Adc::routed_lut_bytes;
+            std::vector<agent_memory::ByteView> views;
+            constexpr Id tile=512;
+            views.reserve(tile);
+            x.prep+=elapsed(start);
+            auto submit=[&](const Id* ids,Id pos) {
+                const auto scores=adc->batch(lut,views);
+                require(scores.size()==views.size(),"short ADC result");
+                for(Id i=0; i<scores.size(); ++i)
+                    best.offer(-scores[i],ids ? ids[i] : pos+i);
+                views.clear();
+            };
+            auto accept=[&](Id pos,const Byte* b,const Byte* data,Id size) {
+                for(Id j=0; j<size; ++j) {
+                    require(db.live(b,j),"unexpected hole");
+                    views.push_back({data+j*96,96});
+                }
+                submit(nullptr,pos);
+            };
+            if(!method.cap) {
+                db.scan(pin,x.access,plan.eligible,accept);
+            } else {
+                Ids sorted;
+                std::vector<std::uint64_t> bits;
+                gather_order(r.selected,sorted,bits,db.n);
+                Bytes scratch(tile*96);
+                x.intermediate+=scratch.size()+sorted.capacity()*4+bits.capacity()*8;
+                auto append=[&](std::size_t k,const Byte* src) {
+                    auto* dest=scratch.data()+views.size()*96;
+                    std::memcpy(dest,src,96);
+                    x.access.copied+=96;
+                    views.push_back({dest,96});
+                    if(views.size()==tile || k+1==sorted.size())
+                        submit(sorted.data()+k+1-views.size(),0);
+                };
+                if(plan.sweep) {
+                    std::size_t k=0;
+                    db.scan(pin,x.access,db.n,[&](Id pos,const Byte* b,const Byte* data,Id count) {
+                        while(k<sorted.size() && sorted[k]<pos+count) {
+                            auto j=sorted[k]-pos;
+                            require(j<count && db.live(b,j),"sweep outside population");
+                            append(k,data+j*96);
+                            ++k;
+                        }
+                    });
+                    require(k==method.cap,"missed ADC candidates");
+                } else {
+                    db.read(pin,x.access,0,sorted,[&](std::size_t k,const Byte* b,Id start,Id j) {
+                        require(db.live(b,j),"missing candidate");
+                        append(k,b+db.offset(0,start)+j*96);
+                    });
+                }
+            }
+        }
+        Ids selected;
+        auto& hits=best.finish();
+        for(auto hit:hits) selected.push_back(hit.id);
+        x.intermediate+=hits.capacity()*sizeof(Hit);
+        x.base_bytes=x.access.bytes;
+        x.records=x.access.records;
+        return selected;
+    }
+
+    void finalists(const Pin& pin,const Prepared& p,const Ids& source,Best& best,Result& x) {
+        Ids ids;
+        std::vector<std::uint64_t> bits;
+        gather_order(source,ids,bits,db.n);
+        x.intermediate+=ids.capacity()*4+bits.capacity()*8;
+        // Bound temporary storage even when reranking the full IVF pool.
+        constexpr Id tile=2048;
+        Bytes ord;
+        if(db.last.residual && db.split)
+            ord.resize(std::min(ids.size(),std::size_t(tile))*96);
+        x.intermediate+=ord.size();
+        for(std::size_t first=0; first<ids.size(); first+=tile) {
+            Ids window(ids.begin()+first,ids.begin()+std::min(first+tile,ids.size()));
+            if(!ord.empty()) {
+                db.read(pin,x.access,0,window,[&](std::size_t k,const Byte* b,Id start,Id j) {
+                    require(db.live(b,j),"missing base");
+                    std::memcpy(ord.data()+96*k,b+db.offset(0,start)+96*j,96);
+                    x.access.copied+=96;
+                });
+            }
+            db.read(pin,x.access,db.split,window,[&](std::size_t k,const Byte* b,Id start,Id j) {
+                require(db.live(b,j),"missing final");
+                const Byte* base=nullptr;
+                if(db.last.residual) base=ord.empty() ? b+db.offset(0,start)+96*j : ord.data()+96*k;
+                auto row=b+db.last_offset(start)+db.last.width*j;
+                best.offer(p.score(row,db.last.residual ? base : nullptr),window[k]);
+            });
+        }
+    }
+
+    Result run(const Vector& q,Query plan) {
+        require(plan.eligible>=10 && plan.eligible<=db.n && (!method.cap || plan.eligible==db.n) &&
+                plan.limit<=5000 && (!plan.limit || (db.pair() && plan.limit>=10)) &&
+                (!plan.sweep || (plan.limit && method.cap && adc)) &&
+                (method.cap || plan.limit || !db.pair()) && (!quant || !method.cap),
+                "unsupported query shape");
+        const auto start=Clock::now();
+        Result x;
+        db.store.pinned(x.access,[&](const Pin* handle) {
+            const Pin& pin=*handle;
+            if(method.cap) {
+                auto t=Clock::now();
+                x.route=r.route(q,method.algo,method.depth,method.cap,false);
+                require(r.selected.size()==method.cap,"router underfill");
+                x.routing=elapsed(t);
+            }
+            Ids ids;
+            if(plan.limit) {
+                auto t=Clock::now();
+                ids=shortlist(q,plan,pin,x);
+                x.filter=elapsed(t);
+                require(ids.size()==std::min(plan.limit,method.cap ? method.cap : plan.eligible),
+                        "shortlist underfill");
+            }
+            auto t=Clock::now();
+            Best best(10);
+            Prepared scorer(final,q);
+            x.lut+=scorer.table_bytes();
+            x.prep+=elapsed(t);
+            if(plan.limit || method.cap) {
+                finalists(pin,scorer,plan.limit ? ids : r.selected,best,x);
+            } else {
+                db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* data,Id size) {
+                    const auto fmt=db.first.kind;
+                    if(fmt==Kind::Fp || fmt==Kind::Half) {
+                        float scores[256];
+                        fp_batch(data,size,q.data(),fmt==Kind::Half,scores);
+                        for(Id i=0; i<size; ++i) if(db.live(b,i)) best.offer(scores[i],pos+i);
+                    } else {
+                        for(Id i=0; i<size; ++i) if(db.live(b,i))
+                            best.offer(scorer.score(data+i*db.first.width),pos+i);
+                    }
+                });
+            }
+            for(const auto& hit:best.finish()) x.top.push_back(hit.id);
+            require(x.top.size()==10,"incomplete output");
+            x.score=elapsed(t);
+        });
+        x.total=elapsed(start);
+        return x;
+    }
+};
+
+Json result(const Result& x) {
+    return {{"top",x.top},{"us",x.total},{"prep_us",x.prep},{"route_us",x.routing},
+            {"adc_or_int8_us",x.filter},{"final_us",x.score},{"lut",x.lut},
+            {"listed_buffers",x.intermediate},{"bytes",x.access.bytes},{"records",x.access.records},
+            {"filter_bytes",x.base_bytes},{"filter_records",x.records},{"copied",x.access.copied},
+            {"probes",x.route.probes},{"visits",x.route.entries}};
+}
+
+Json time_session(Pipeline& engine,const Vector& queries,const Json& item,Disk& drive) {
+    Query plan{item.at("eligible"),item.at("limit"),item.at("sweep")};
+    const auto count=item.at("count").get<Id>();
+    const auto repetitions=item.at("reps").get<Id>();
+    require(count && count<=queries.size()/dim && repetitions && repetitions<=512 &&
+            repetitions*count<=8192,"query bounds");
+    Json series;
+    const auto before=Counters();
+    const auto initial=drive.sample();
+    for(Id i=0; i<count*repetitions; ++i) {
+        const auto offset=i%count*dim;
+        const Vector query(queries.begin()+offset,queries.begin()+offset+dim);
+        const auto prev=drive.sample();
+        const auto base=Counters();
+        auto x=engine.run(query,plan);
+        auto counters=Counters().delta(base);
+        const auto after=drive.sample();
+        counters.update(result(x));
+        counters["drive_read"]=after[0]-prev[0];
+        counters["drive_ops"]=after[1]-prev[1];
+        series.push_back(std::move(counters));
+    }
+    const auto end=drive.sample();
+    return {{"params",item},{"samples",std::move(series)},{"process",Counters().delta(before)},
+            {"drive_read",end[0]-initial[0]},{"drive_ops",end[1]-initial[1]}};
+}
+
+Json serve(const Json& args) {
+    for(const auto& item:args.items()) {
+        const auto& k=item.key();
+        require(k=="dir" || k=="spec" || k=="queries" || k=="q" || k=="books" ||
+                k=="disk" || k=="pressure" || k=="route" || k=="index" || k=="jobs",
+                "unexpected serving input");
+    }
+    auto spec=args.at("spec");
+    const auto route=route_spec(args.at("route"));
+    const auto queries=args.at("q").get<Id>();
+    require(queries && queries<=2048 && !args.at("jobs").empty(),"missing query");
+    limit_ws(args.value("pressure",0u));
+    const auto inputs=args.at("index");
+    require(inputs.size()==(route.cap ? 1u : 0u),"unexpected index");
+    auto q=load<float>(args.at("queries").get<std::string>(),queries*dim);
+    const auto disk=args.value("disk",std::string{});
+    Disk drive(disk);
+    const auto prior=drive.sample();
+    const auto before=Counters();
+    auto t=Clock::now();
+    Blocks db(spec,args.at("dir").get<std::string>(),TxMode::READ_ONLY);
+    Json report={{"open_us",elapsed(t)},{"initial",db.info()}};
+    const auto after_open=Counters();
+    report["open"]=after_open.delta(before);
+    const auto opened=drive.sample();
+    report["open_drive_bytes"]=opened[0]-prior[0];
+    t=Clock::now();
+    Pipeline engine(db,route,inputs,args.at("books").get<std::string>());
+    report["load_us"]=elapsed(t);
+    report["load"]=Counters().delta(after_open);
+    report["models"]=engine.models();
+    report["load_drive_bytes"]=drive.sample()[0]-opened[0];
+    for(const auto& item:args.at("jobs"))
+        report["series"].push_back(time_session(engine,q,item,drive));
+    report["after"]=pages(db);
+    require(report.at("initial")==db.info(),"moved fixture");
+    return report;
+}
+} // namespace
+} // namespace screen::compact
+
+int main() try {
+    auto output=screen::compact::serve(screen::Json::parse(std::cin));
+    std::cout<<output.dump()<<"\n";
+    return 0;
+} catch(const std::exception& e) {
+    std::cerr<<"serve: "<<e.what()<<'\n';
+    return 1;
+}

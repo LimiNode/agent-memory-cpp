@@ -44,7 +44,7 @@ inline double elapsed(Clock::time_point start) {
 template<class T>
 std::vector<T> load(const fs::path& path, std::size_t n) {
     require(n && n <= std::numeric_limits<std::size_t>::max()/sizeof(T) &&
-            fs::file_size(path) == n*sizeof(T), "wrong input extent");
+            fs::is_regular_file(path) && fs::file_size(path) == n*sizeof(T), "wrong input extent");
     std::vector<T> data(n);
     std::ifstream in(path, std::ios::binary);
     require(bool(in.read(reinterpret_cast<char*>(data.data()), n*sizeof(T))), "short read");
@@ -143,6 +143,7 @@ struct Router {
     std::vector<float> scores;
     agent_memory::VectorSimilarityComputer dot;
     std::function<float(Id)> representative;
+    std::function<float(const Id*,std::size_t,const Vector&)> representative_group;
     std::size_t population = 0;
     bool ordered_refine = false;
     void read(const Json&, std::size_t n, bool need_ivf, bool need_bank, bool need_ff);

@@ -89,7 +89,8 @@ struct Store {
         : n(rows), block{pack, 32, 128, 128}, owning(copy) {
         require(n && n <= 2000000 && pack && pack <= 256, "fixture extent");
     }
-    void open(const fs::path& dir, int page, TxMode access, bool readahead = true) {
+    void open(const fs::path& dir, int page, TxMode access, bool readahead = true,
+              bool standard_columns = true) {
         if (dir.empty()) return;
         require(page == 256 || page == 4096, "unqualified page size");
         mdbxc::Config config;
@@ -112,6 +113,7 @@ struct Store {
 #else
         conn = mdbxc::Connection::create(config);
 #endif
+        if (!standard_columns) return;
         for (auto col : {Fp, I8, Thq})
             cols[col] = std::make_unique<Table>(conn, "col"+std::to_string(col));
         if (model) cols[Lsq] = std::make_unique<Table>(conn, "col3");
