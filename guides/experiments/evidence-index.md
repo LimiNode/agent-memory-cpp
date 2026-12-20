@@ -40,7 +40,14 @@ Draft means the cited snapshot was under review, not a moving status feed.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ORACLE-INITIAL | Search | partial | preserved | superseded | - | ORACLE-CORRECTED | [September control](2026-09-12-semantic-k8-r4-spann-oracle.md): Euclidean training with raw dot probes; **not** cosine K-means. |
 | ORACLE-CORRECTED | Search | partial | preserved | research | ORACLE-INITIAL | - | [Corrected oracle](2026-09-12-semantic-k8-r4-spann-oracle-corrected.md): DE-1M, 152 queries, K=512, fixed nprobe, seed 20260912. Matched Euclidean vs normalized control, not a K8 implementation or hard budget. |
-| R4-DE | Search | partial | recovered-frozen | research | - | - | Draft #830: [historical orders](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/r4-routing-evidence-ledger.md), 152 DE-1M queries. Teacher Top-10 survival 0.992763 / 0.997368 at A=8192 / 16384. Full live route not recovered. |
+| R4-DE | Search | partial | recovered-frozen | superseded | - | R4-LIVE | Draft #830: [historical orders](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/r4-routing-evidence-ledger.md), 152 DE-1M queries. Teacher Top-10 survival 0.992763 / 0.997368 at A=8192 / 16384. Frozen-only limitation at that revision. |
+| R4-LIVE | Search | available | replayed | research | R4-DE | - | Draft #818: [original heads, K8 lineage and K1/FF32 replay](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/r4-routing-evidence-ledger.md). #203 refit, three seeds, full DE-1M postings, both #410 orders and 152 teacher pools checked. Not a blind transfer or product latency. |
+| R4-PREFIX | Search | available | replayed | research | - | - | Draft #829: [posting controls](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/r4-routing-evidence-ledger.md). A8192 FF16/32: 1471/1439 hits at hard 528 vs 1484/1504 at 1024. Same coarse sets, promoted long lists, not qrels. |
+| MATCHED-FINAL | Search | available | replayed | research | - | - | Draft #829: [14 finalists and Pareto slices](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/codec-evaluation-report.md#which-profiles-survive-different-constraints). Matched DE shortlists, tail losses, model and incremental bytes. Not the PACKED-305 route or a managed serving benchmark. |
+| OUTPUT-WINDOW | Search | available | replayed | research | - | - | Draft #851: [N and K](https://github.com/LimiNode/agent-memory-cpp/blob/e2abe76bf6365efb76df8b282de7b699fa85afd8/guides/experiments/2026-11-19-production-reranker-admission.md#minimum-admission-profile-20-december). 22 reverse-order cases per Windows compiler. Preserve linear admission for bounded returns; no automatic switch. |
+| ADC-BOUND | Search | available | replayed | candidate | - | - | Draft #795: [model-bound scan](https://github.com/LimiNode/agent-memory-cpp/blob/beddc1994bff7733ce09a63b3f247ddeca181d89/guides/experiments/2026-12-12-thq-model-bound-scan.md). Bind transform and thresholds. Reject impossible output counts **before** reserve or access, unlike the #771 base. Profile match is not row provenance. |
+| ADC-BYTE | Search | available | replayed | candidate | - | - | Draft #817 on ADC-BOUND: [384-D byte LUT](https://github.com/LimiNode/agent-memory-cpp/blob/34d39cb21973181edaa747281d8c526144afc5c7/guides/experiments/2026-09-21-thq-fastscan-v3.md). 96-byte ordinal rows, 98,304-byte table. Historical four-accumulator FP32 parity, not scalar FP64 equivalence or activation. |
+| SERVING-SCREEN | Search | available | replayed | research | - | - | Draft #852: [RAM and managed reads](https://github.com/LimiNode/agent-memory-cpp/blob/ab877bb2e048fd1957a7fb0fec13f99fe5a302b4/guides/experiments/2026-12-20-search-serving.md). 16 DE sizes through 1M, 323 judged NFCorpus queries, 709 new DE topics (teacher only). Eligible-range and first-access controls, not host-RAM exhaustion, production latency or automatic thresholds. |
 | R4-ARG | Search | partial | replayed | research | - | - | Draft #830: [fixed windows](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/2026-12-15-r4-retention-drift.md), ArguAna, 1401 queries. Stage losses are not relevance loss; no retraining or independent holdout. |
 | PACKED-305 | Search | partial | preserved | research | - | - | [Seven final scorers](2026-10-03-fresh-packed-quality-and-layouts.md), 305 DE-1M queries, 5000 IDs then THQ128. Here `modern_r4` is a surrogate. TQ1+PQ8 nDCG@10 0.656407, MRR over all 128 0.703905. |
 | FINALIST-LAYOUT | Storage | partial | preserved | research | - | - | [Row vs segment](2026-10-04-mdbx-finalist-storage-bakeoff.md), four payloads, three processes, OS cache not flushed. 4096 **rows per segment**, not a database page size. |
@@ -59,7 +66,12 @@ representatives. The mean uses at most 16. The [#410 orders](2026-09-15-r4-k1-se
 do not establish a K16 maximum or the older K8 lineage. The recovered
 A=8192 file has 760,000 IDs (5000/query); whole last postings add 2082
 occurrences, no extra teacher hits in this fixture. Representative lists
-cannot reconstruct missing full memberships.
+cannot reconstruct missing full memberships. **R4-LIVE** uses recovered
+training data and full layouts instead. Its [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/r4-live-replay.receipt.json)
+and [archive and ADC boundaries](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/2026-12-18-search-continuity-audit.md)
+identify the offline copies and frozen arithmetic heads. Submission for
+review is not an approval. For **MATCHED-FINAL** see the [pool pins](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/r4-matched-pools.receipt.json);
+the reranker record links both input digests and the measured runner revision.
 
 For **R4-ARG**, width 8, three seeds, 64 cells per seed, whole postings
 to a target of 512 unique IDs yielded 739,707 IDs across queries.
@@ -118,6 +130,20 @@ use the linked snapshot for inspection, not as proof of the executable.
   tree `f9d20bd254cd56e2149e5ebe0623b050badb4eea`; SHA-256 `a5dced43249cfbc8d86278dfe1e9eb9ce88b144d3d56ff9b13a4e21919593734`.
 - R4-DE: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/r4-historical-recovery.receipt.json)
   tree `4b06a7f0c656917949cb5c9eca5d688722ecc8bd`; SHA-256 `096dc049839b3dbe5c0e61630915fadaeec0fb1b959a8d40270fb9af1a2666a3`.
+- R4-LIVE: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/r4-live-replay.receipt.json)
+  tree `3005c350a24a68431ef25c0c4de4555682d313d0`; SHA-256 `74552b77e7a29bd9ec60da1c41d7acfa7d191fe52363592f81e2123281b73d8b`.
+- R4-PREFIX: [note](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/r4-routing-evidence-ledger.md)
+  tree `59dbe2a65cea5f7b856034c13b2442306175a672`; SHA-256 `42dad94ea2ae75f90653af333da1dfef58c3d3779c1e9af298807beab6b9ce16`.
+- MATCHED-FINAL: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/r4-matched-pools.receipt.json)
+  tree `59dbe2a65cea5f7b856034c13b2442306175a672`; SHA-256 `5501cb42603e5f6a7ed95da8823cd0d193f86f912a258024bdeb59f2ea5a37d0`.
+- OUTPUT-WINDOW: [note](https://github.com/LimiNode/agent-memory-cpp/blob/e2abe76bf6365efb76df8b282de7b699fa85afd8/guides/experiments/2026-11-19-production-reranker-admission.md)
+  tree `35fe1f3c28d3ac1c36671d9712a38f8e5723c9b5`; SHA-256 `88c0f35453f2c4b6d03de7d5b89890c3027ea2f19d094810e95ba5cb41d15bc0`.
+- ADC-BOUND: [note](https://github.com/LimiNode/agent-memory-cpp/blob/beddc1994bff7733ce09a63b3f247ddeca181d89/guides/experiments/2026-12-12-thq-model-bound-scan.md)
+  tree `f2ea6a1f1c413e9d529eae9963765b42b4d6bc72`; SHA-256 `70c7c1052a90e20be8bca621c70d3f1843019fa2703a70f96b32af21049ab0d2`.
+- ADC-BYTE: [note](https://github.com/LimiNode/agent-memory-cpp/blob/34d39cb21973181edaa747281d8c526144afc5c7/guides/experiments/2026-09-21-thq-fastscan-v3.md)
+  tree `74c8cd33633f332f39c9e975d84ae55c23d4b0fc`; SHA-256 `6bc01c174e0e189692923775a4b7d997311ac9cc69c69c72e47b131ce93c87c7`.
+- SERVING-SCREEN: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/ab877bb2e048fd1957a7fb0fec13f99fe5a302b4/guides/experiments/2026-12-20-search-serving.manifest.json)
+  tree `7e335ab497836ce93089df3feff25671def4abf3`; SHA-256 `a268f9ead1d1e0792fa37e1c46f7863681c5e4260d0c87aef6afc7d54d255e94`.
 - R4-ARG: [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/r4-frozen-stage.receipt.json)
   tree `4b06a7f0c656917949cb5c9eca5d688722ecc8bd`; SHA-256 `9d442ee7666c3d48fd0a08b7b4f1a1345f86eac6de8a036f944455023037d7f8`.
 - CURRENT-LAB: [note](https://github.com/LimiNode/agent-memory-cpp/blob/f05683c8d5cff05113c3095839d1af6bff616752/guides/experiments/2026-11-24-conversation-durable-current-plan.md)
