@@ -40,7 +40,11 @@ Draft means the cited snapshot was under review, not a moving status feed.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ORACLE-INITIAL | Search | partial | preserved | superseded | - | ORACLE-CORRECTED | [September control](2026-09-12-semantic-k8-r4-spann-oracle.md): Euclidean training with raw dot probes; **not** cosine K-means. |
 | ORACLE-CORRECTED | Search | partial | preserved | research | ORACLE-INITIAL | - | [Corrected oracle](2026-09-12-semantic-k8-r4-spann-oracle-corrected.md): DE-1M, 152 queries, K=512, fixed nprobe, seed 20260912. Matched Euclidean vs normalized control, not a K8 implementation or hard budget. |
-| R4-DE | Search | partial | recovered-frozen | research | - | - | Draft #830: [historical orders](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/r4-routing-evidence-ledger.md), 152 DE-1M queries. Teacher Top-10 survival 0.992763 / 0.997368 at A=8192 / 16384. Full live route not recovered. |
+| R4-DE | Search | partial | recovered-frozen | superseded | - | R4-LIVE | Draft #830: [historical orders](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/r4-routing-evidence-ledger.md), 152 DE-1M queries. Teacher Top-10 survival 0.992763 / 0.997368 at A=8192 / 16384. Frozen-only limitation at that revision. |
+| R4-LIVE | Search | available | replayed | research | R4-DE | - | Draft #818: [original heads, K8 lineage and K1/FF32 replay](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/r4-routing-evidence-ledger.md). #203 refit, three seeds, full DE-1M postings, both #410 orders and 152 teacher pools checked. Not a blind transfer or product latency. |
+| R4-PREFIX | Search | available | replayed | research | - | - | Draft #829: [posting controls](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/r4-routing-evidence-ledger.md). A8192 FF16/32: 1471/1439 hits at hard 528 vs 1484/1504 at 1024. Same coarse sets, promoted long lists, not qrels. |
+| MATCHED-FINAL | Search | available | replayed | research | - | - | Draft #829: [14 finalists and Pareto slices](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/codec-evaluation-report.md#which-profiles-survive-different-constraints). Matched DE shortlists, tail losses, model and incremental bytes. Not the PACKED-305 route or a managed serving benchmark. |
+| OUTPUT-WINDOW | Search | available | replayed | research | - | - | Draft #851: [N and K](https://github.com/LimiNode/agent-memory-cpp/blob/e2abe76bf6365efb76df8b282de7b699fa85afd8/guides/experiments/2026-11-19-production-reranker-admission.md#minimum-admission-profile-20-december). 22 reverse-order cases per Windows compiler. Preserve linear admission for bounded returns; no automatic switch. |
 | R4-ARG | Search | partial | replayed | research | - | - | Draft #830: [fixed windows](https://github.com/LimiNode/agent-memory-cpp/blob/667332b91af89377fc5f02bd50b3436eb472f07e/guides/experiments/2026-12-15-r4-retention-drift.md), ArguAna, 1401 queries. Stage losses are not relevance loss; no retraining or independent holdout. |
 | PACKED-305 | Search | partial | preserved | research | - | - | [Seven final scorers](2026-10-03-fresh-packed-quality-and-layouts.md), 305 DE-1M queries, 5000 IDs then THQ128. Here `modern_r4` is a surrogate. TQ1+PQ8 nDCG@10 0.656407, MRR over all 128 0.703905. |
 | FINALIST-LAYOUT | Storage | partial | preserved | research | - | - | [Row vs segment](2026-10-04-mdbx-finalist-storage-bakeoff.md), four payloads, three processes, OS cache not flushed. 4096 **rows per segment**, not a database page size. |
@@ -59,7 +63,12 @@ representatives. The mean uses at most 16. The [#410 orders](2026-09-15-r4-k1-se
 do not establish a K16 maximum or the older K8 lineage. The recovered
 A=8192 file has 760,000 IDs (5000/query); whole last postings add 2082
 occurrences, no extra teacher hits in this fixture. Representative lists
-cannot reconstruct missing full memberships.
+cannot reconstruct missing full memberships. **R4-LIVE** uses recovered
+training data and full layouts instead. Its [receipt](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/r4-live-replay.receipt.json)
+and [archive and ADC boundaries](https://github.com/LimiNode/agent-memory-cpp/blob/4810a84fd74bb343675a3bff6172a0a02cb47a68/guides/experiments/2026-12-18-search-continuity-audit.md)
+identify the offline copies and frozen arithmetic heads. Submission for
+review is not an approval. For **MATCHED-FINAL** see the [pool pins](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/guides/experiments/r4-matched-pools.receipt.json);
+the reranker record links both input digests and the measured runner revision.
 
 For **R4-ARG**, width 8, three seeds, 64 cells per seed, whole postings
 to a target of 512 unique IDs yielded 739,707 IDs across queries.
