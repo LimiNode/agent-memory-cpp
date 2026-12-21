@@ -56,3 +56,18 @@ Expected: access explains some apparent gains; a subject view helps implicit
 continuations but can over-resolve them, planning costs extra, and checking
 identifiers alone admits unsupported statements. A profile is a projection,
 not authority. Publish counterexamples and uncertainties as well as successes.
+
+## Exploratory additions after the core panel was frozen
+
+- 48 new wording challenges (transfer.tsv), not a random sample. Treat parent
+  pairs as independent counterfactuals, not one consistent family history.
+  Compare open extraction with a post-failure controlled-language/typed-input
+  license. Do not mix the corrected assertion gate into original rankings.
+- Probe origin/subject extraction by each local model, independently of
+  retrieval, on both panels. Supply an explicit finite role vocabulary, no
+  demonstrations or message labels, and include abstention. Compare only
+  those fields with the rule extractor; the LLM is not a trusted attestor.
+  Charge this diagnostic separately from end-to-end answering.
+- Absolute counts, errors and paired comparisons on the core panel precede
+  recommendations. A rejected correct answer is a cost. No rejected or
+  malformed answer is silently treated as a correct abstention.
