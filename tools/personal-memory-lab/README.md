@@ -177,6 +177,14 @@ The suggested line is not included in LLM quality counts.
   episode refusal at 65; if the library changes, reconsider this characterization
   rather than silently updating counts. The diagnostic page walk is a separate
   reader; it never replaces the history fed into the library.
+- With the same three paths, --witnesses produces a private, synthetic
+  81-row-per-snapshot ledger. Compare the delivered bytes, account,
+  conversation, observed and effective clocks, content and state revision
+  to the re-opened database. The native runner validates observer and LLM
+  role. The ledger contains no stale text. After scope checks, replay.py
+  counts invalidated requests [direct, including planner dependencies].
+  Counterfactual moved rows are traced to the original source. These are
+  “would withhold on reuse” counts, **not** history rewrites or live calls.
 - Run sensitivity.py FOLDER OUTPUT to vary the prefix, transport and transfer
   constraints post-hoc. This needs only one of the vectors.npz files.
 - Run tables.py OUT NAME for the extended comparisons. It checks the retained

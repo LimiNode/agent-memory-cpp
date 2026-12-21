@@ -13,6 +13,7 @@ from corpus import HERE, read
 from evaluate import analyze, load_vectors
 from local_model import digest, encode
 from native_queries import lines
+from native_replay import match_deliveries
 from plan_audit import compare as planning
 from review import review
 from roles import evaluate as attribution
@@ -47,9 +48,12 @@ def check(root, name):
     match(root / f"{name}-review.json", review(folder, read("review_" + name)))
     if control["input_violations"] or control["missing_sources"] or control["output_markers"]:
         raise ValueError(f"{name}: policy diagnostic")
+    current = match_deliveries(root, calls)
+    if current["delivered"] != control["consumed"]:
+        raise ValueError(f"{name}: native coverage mismatch")
     roles = [attribution(root / f"{name}-{kind}.jsonl.gz") for kind in ("roles", "pair")]
     print(name, "requests", len(calls), "delivered", control["consumed"],
-          "roles", [r["cost"]["calls"] for r in roles])
+          "roles", [r["cost"]["calls"] for r in roles], "invalidated", current["affected"])
     return load_vectors(folder)
 
 

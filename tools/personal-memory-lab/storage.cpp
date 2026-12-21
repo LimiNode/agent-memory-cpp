@@ -364,6 +364,48 @@ void boundary(const fs::path& path, const Message& prototype, bool cached) {
     std::cout << "old_snapshot=" << old_tail.commit_generation << " latest_rejects_old=1\n";
 }
 
+std::string body_digest(const std::string& body) {
+    std::string hex;
+    for (const auto byte : am::sha256(body)) {
+        hex.push_back("0123456789abcdef"[byte >> 4]);
+        hex.push_back("0123456789abcdef"[byte & 15]);
+    }
+    return hex;
+}
+
+// Private fixture ledger, never a provider payload. Recheck all roots on
+// the same writer-serialized thread. Do not retain bytes of refused rows.
+void witnesses(const char* phase, const std::vector<Message>& messages,
+               Sink& sink, ex::MdbxConversationEpisodeMemory& memory) {
+    for (std::size_t i = 1; i < messages.size(); ++i) {
+        const auto& m = messages[i];
+        const auto read = memory.inspect(sink.history(), auth, m.unit);
+        std::cout << "witness " << phase << ' ' << i << ' ' << m.unit.value();
+        if (read.status == State::Stale && !read.hit) {
+            std::cout << " stale\n";
+            continue;
+        }
+        check(read.status == State::Current && read.hit && read.hit->sources.size() == 1,
+              "unknown witness status");
+        const auto& source = read.hit->sources.front();
+        check(source.content == m.ref && source.state == m.ref && source.root == m.ref.entry &&
+              read.hit->unit == m.unit && read.hit->body == m.body, "invalid witness");
+        const auto record = sink.history().read_exact(auth, source.content);
+        check(record.status == am::ConversationReadStatus::Complete && record.records.size() == 1,
+              "missing witness metadata");
+        const auto& meta = record.records.front().envelope.metadata;
+        const auto role = m.account == "bot" ? am::ConversationLlmRole::Assistant : am::ConversationLlmRole::User;
+        check(meta.actor == m.speaker && meta.observer == am::ActorRef{"service", am::ActorId{std::uint64_t{1}}} &&
+              meta.llm_role == role && meta.ref == m.ref && meta.scope == auth.scope,
+              "witness attribution mismatch");
+        std::cout << " current " << source.content.conversation.id.value() << ' '
+                  << source.content.entry.value() << ' ' << source.content.revision.value() << ' '
+                  << source.state.revision.value() << ' ' << meta.actor->id.value() << ' '
+                  << meta.source_unix_us.value() << ' ' << meta.observed_unix_us.value() << ' '
+                  << body_digest(read.hit->body) << '\n';
+    }
+}
+
 // Lab storage-only publication. These two alternatives require separate
 // ordered sets. Neither a body nor its storage marker authorizes release.
 am::DerivedPublicationRequest proof(const Message& child, const Message& parent) {
@@ -375,13 +417,8 @@ am::DerivedPublicationRequest proof(const Message& child, const Message& parent)
     request.body = "IF accepted(son(p,ol)) AND accepted(daughter(ol,val)) THEN grandson(p,val)";
     request.dependency_frontier = "pm1-kinship-v1";
     for (const auto* m : {&child, &parent}) {
-        std::string hex;
-        for (const auto byte : am::sha256(m->body)) {
-            hex.push_back("0123456789abcdef"[byte >> 4]);
-            hex.push_back("0123456789abcdef"[byte & 15]);
-        }
         // Single-revision, first-generation episode fixtures.
-        request.inputs.push_back({m->unit, 1, 1, hex});
+        request.inputs.push_back({m->unit, 1, 1, body_digest(m->body)});
     }
     return request;
 }
@@ -450,6 +487,7 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
         std::cout << "with_episodes_file_bytes=" << fs::file_size(path) << '\n';
     }
     const auto support_checks = requests == "--supports";
+    const auto emit = requests == "--witnesses";
     std::vector<am::DerivedPublicationRequest> manifests;
     if (support_checks) {
         const auto env = open_db(path);
@@ -482,13 +520,15 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
             });
         }
         cross_chat(events, *sink, memory);
-        if (!requests.empty() && !support_checks) compare_bm25(requests, events, *sink, memory);
+        if (emit) witnesses("initial", events, *sink, memory);
+        else if (!requests.empty() && !support_checks) compare_bm25(requests, events, *sink, memory);
         const auto status = [&](am::KnowledgeUnitId unit) {
             return memory.inspect(sink->history(), auth, unit).status;
         };
         check(status(original) == State::Current && status(alternative) == State::Current, "not current");
         const auto old = events[32].ref;
         change.measure([&] { correct(*sink, events[32]); });
+        if (emit) witnesses("edited", events, *sink, memory);
         check(status(original) == State::Stale && status(alternative) == State::Current,
               "an independent support was lost or stale facts remained current");
         const auto historical = memory.inspect(sink->history(), auth, original, true);
@@ -497,6 +537,7 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
         const am::ConversationStoreAccess foreign{am::ScopeId{"other"}, "other"};
         check(memory.inspect(sink->history(), foreign, alternative).status == State::Denied, "scope leak");
         change.measure([&] { remove_source(*sink, events[33]); });
+        if (emit) witnesses("deleted", events, *sink, memory);
         check(status(alternative) == State::Stale && status(events[34].unit) == State::Current,
               "shared root not withdrawn locally");
     }
@@ -504,6 +545,7 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
         auto env = open_db(path);
         auto sink = am::open_mdbx_conversation_import_sink(env, profile);
         ex::MdbxConversationEpisodeMemory memory(env, "pm1_episodes");
+        if (emit) witnesses("reopened", events, *sink, memory);
         for (auto unit : {original, alternative, events[32].unit, events[33].unit}) {
             const auto result = memory.inspect(sink->history(), auth, unit);
             check(result.status == State::Stale && !result.hit, "stale episode revived on reopen");
