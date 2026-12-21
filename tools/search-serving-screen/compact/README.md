@@ -239,6 +239,14 @@ foreach ($arch in "gnu","ms") {
 python -B "$C/ordinal.py" audit . ordinal-summary
 python -B "$C/ordinal_reference.py" generate . bound ordinal-reference
 python -B "$C/ordinal_reference.py" verify . ordinal-reference ordinal-orders.json
+python -B "$C/widths.py" generate gnu bound wide-reference
+foreach ($arch in "gnu","ms") {
+    $build = if ($arch -eq "ms") {"ms/Release"} else {"gnu"}
+    foreach ($d in "sci","nf","de") {
+        python -B "$C/widths.py" $build $Stat "bound/$d.json" "wide-$d-$arch" --disk $Disk --reps 9 --edits 8
+    }
+}
+python -B "$C/widths.py" audit . wide-summary
 python -B "$C/lifecycle.py" bound/de.json life-ivf.json $Stock $Live $HistoricalBench --ivf
 $env:OPENBLAS_NUM_THREADS = "24"
 python -B "$C/lifecycle.py" bound/de.json life-r4-24.json $Stock $Live $HistoricalBench
@@ -273,6 +281,10 @@ and decodes the PQ correction in original coordinates with the #829
 transform. It checks ordered IDs, not bitwise score identity across
 formulas. Only this extra check needs the original documents; there
 is no access to them in the INT8 or PQ serving processes.
+The final INT8-only width check uses an untimed full thermometer
+oracle, the independent INT8 reduction and previously observed exact
+prefixes. Use a fresh build of the last revision for that control.
+It does not authorize emitting 5000 IDs from a production query.
 Federation uses a separate local
 workspace with explicit common columns in all three DBs. Their storage
 is **not** part of the compact-only single-source results.

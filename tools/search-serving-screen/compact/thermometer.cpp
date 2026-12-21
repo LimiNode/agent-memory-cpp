@@ -80,7 +80,43 @@ Json emit(Best& top, double us) {
     return js;
 }
 
-Json explore(const Json& cfg,Id levels,const fs::path& cuts) {
+// Independent, untimed oracle for the INT8-only follow-up. Materialize
+// genuine thermometer bits, never apply XOR to ordinal symbols. Save a
+// bounded ranking for each complete population and the 128-row prefixes
+// used by the earlier, directly accessible range control.
+Json ladder(const agent_memory::HammingDistanceComputer& hamming,
+            const Geometry& geo, const Document& query,
+            const std::vector<Word>& packed, Id n, Id topic) {
+    constexpr Id tile=512;
+    std::array<std::size_t,tile> d{};
+    Ids cuts;
+    if(topic<32 && n==1000000)
+        cuts={100,300,500,1000,1250,2000,5000,7500,10000,12500,15000,17500,
+              20000,25000,50000,100000,250000,500000,750000};
+    cuts.push_back(n);
+    Best best(std::min(n,Id(5000)));
+    Id start=0;
+    Json result;
+    for(Id end:cuts) {
+        while(start<end) {
+            const auto used=std::min(end-start,tile);
+            hamming.compute_distances(query.thermometer,packed.data()+start*geo.words,used,d.data());
+            for(Id i=0;i<used;++i) best.offer(-double(d[i]),start+i);
+            start+=used;
+        }
+        Best snapshot=best;
+        auto& hits=snapshot.finish();
+        Ids ranking;
+        for(auto hit:hits) {
+            ranking.push_back(hit.id);
+            if(end<n && ranking.size()==128) break;
+        }
+        result[std::to_string(end)]=std::move(ranking);
+    }
+    return result;
+}
+
+Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false) {
     const auto n=cfg.at("n").get<Id>();
     const auto count=cfg.at("q").get<Id>();
     require(n>=128 && n<=1000000 && count<=2048,"invalid population");
@@ -115,6 +151,10 @@ Json explore(const Json& cfg,Id levels,const fs::path& cuts) {
         t=Clock::now();
         Best first(128);
         const auto code=geo.encode(query.data());
+        if(wide) {
+            r["queries"].push_back(ladder(hamming,geo,code,packed,n,qi));
+            continue;
+        }
         for(Id i=0; i<n; i+=tile) {
             const auto used=std::min(n-i,tile);
             hamming.compute_distances(code.thermometer,packed.data()+i*geo.words,used,d.data());
@@ -160,8 +200,9 @@ int main(int argc,char** argv) try {
     require(argc==4 && !fs::exists(argv[3]),"thermometer CONFIG THREE_CUTS NEW_RECEIPT");
     auto cfg=Json::parse(std::ifstream(argv[1]));
     Json report;
-    report["3"]=compact::explore(cfg,3,argv[2]);
-    report["4"]=compact::explore(cfg,4,fs::path(cfg.at("books").get<std::string>())/"thresholds");
+    const bool wide=std::string(argv[2])=="--wide";
+    if(!wide) report["3"]=compact::explore(cfg,3,argv[2]);
+    report["4"]=compact::explore(cfg,4,fs::path(cfg.at("books").get<std::string>())/"thresholds",wide);
     std::ofstream out(argv[3]);
     out<<report.dump()<<'\n';
     out.close();

@@ -171,3 +171,21 @@ reference, ADC finals with the original audit, and every final across
 passes and compilers. Keep final and shortlist teacher survival,
 relevance, tail regressions, timing tails and paired time differences
 separate. No route, stage, selective range or revised default.
+
+## Follow-up to the 128-row control: INT8 only
+
+The DE GNU L1→FP32 full scan was faster than the routed candidates
+above. Test one compact-only path (THQ4 ordinal at 42 rows and INT8
+at 21, 4096 B pages), no new fits. Compare L1→INT8 at the original
+eight widths on every question of each of the same three datasets,
+one ascending and one descending pass per fresh process; cap at the
+population. Use the complete independent thermometer rankings down
+to 5000 and the binary32 INT8 oracle to verify every final. Separate
+the 128 setting from any post-hoc tradeoffs. These queries are seen.
+
+At 128 only, repeat the earlier 20 accessible DE prefix sizes on
+the 1M database (first 32 topics). Compare with the **two** earlier
+FP32 widths in **both** series plus a fresh exact 21-row control.
+This tests directly enumerable ranges, not sparse ACLs. Use the same
+pairing and tail diagnostics and report both builds. A fast pass of
+this control does not validate Auto, the new policy or new defaults.

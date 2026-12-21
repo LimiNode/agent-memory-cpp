@@ -246,8 +246,10 @@ struct Pipeline {
                 plan.limit<=5000 && (!plan.limit || (db.pair() && plan.limit>=10)) &&
                 (!plan.sweep || (plan.limit && method.cap && adc)) &&
                 (!plan.stage || (plan.limit && !method.cap && adc)) &&
-                (!(plan.ordinal_l1 || plan.trace) || (plan.limit==128 && adc &&
-                 plan.eligible==db.n && !method.cap && !plan.stage && !plan.sweep)) &&
+                (!(plan.ordinal_l1 || plan.trace) || (plan.limit && adc &&
+                 !method.cap && !plan.stage && !plan.sweep &&
+                 ((plan.limit==128 && plan.eligible==db.n) ||
+                  (plan.ordinal_l1 && !plan.trace && db.last.kind==Kind::Int8)))) &&
                 (method.cap || plan.limit || !db.pair() || (db.last.residual && !db.split)) &&
                 (!quant || !method.cap),
                 "unsupported query shape");

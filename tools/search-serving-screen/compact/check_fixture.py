@@ -111,6 +111,20 @@ def exercise(args, folder):
         must(r["shortlist"] == order and not r["lut"] and not r["adc_tiles"], "ordinal L1")
     for opt in (dict(limit=32), dict(eligible=n-1), dict(stage=True), dict(sweep=True)):
         run(args.serve, dict(exercise_l1, jobs=[dict(traced, **opt)]), "unsupported query shape")
+    # Wider untraced probes are restricted to the INT8 comparison.
+    prefix = dict(job, eligible=43, limit=32, ordinal_l1=True)
+    run(args.serve, dict(exercise_l1, jobs=[prefix]), "unsupported query shape")
+    identical = struct.pack("<384bf", 1, *([0]*383), 1.)*n
+    pair = dict(spec=dict(params, first="adc", last="int8"), dir=(folder/"int8").as_posix())
+    run(args.fixture, dict(pair, action="create", input=dict(
+        n=n, adc=(folder/"codes").as_posix(), int8=binary(folder/"int8.bin", identical))))
+    wide = dict(exercise_l1, jobs=[prefix, dict(prefix, limit=5000)], **pair)
+    partial, complete = run(args.serve, wide)["series"]
+    expected = sorted([k for k in order if k < 43][:32])[:10]
+    for group, target in ((partial, expected), (complete, list(range(10)))):
+        must(all(s["top"] == target and not s["adc_tiles"] and "shortlist" not in s
+                 for s in group["samples"]), "wrong INT8 range or limit")
+    run(args.serve, dict(wide, jobs=[dict(prefix, limit=5001)]), "unsupported query shape")
 
     # A direct residual query still needs the base rows and the exact
     # reconstruction centers, but no interval thresholds or FP32 column.
