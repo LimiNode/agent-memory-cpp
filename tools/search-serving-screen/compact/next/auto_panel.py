@@ -111,6 +111,42 @@ def group_name(shape):
     return f"{N}-4096-{a}-{b}-{x}-" + (str(y) if y else "together")
 
 
+def physical(root,shape):
+    folder=root/group_name(shape)
+    src=folder/"evidence.json"
+    info=read(src)
+    frozen=info["frozen"]
+    a,b,x,y=SHAPES[shape]
+    files=info["results"]
+    before=read(folder/"read.json")
+    writes=read(folder/"writes.json")
+    reopen=info["reopen"]
+    names={"read.json","writes.json","dev.json","german.json"}
+    if shape=="adc-int8":
+        names.update({"dev-control.json","german-control.json"})
+    require(set(files)==names and all(files[p]==sha(folder/p) for p in names),"altered physical evidence")
+    columns={"fp" if s=="half" else s for s in (a,b)}
+    inputs={k:frozen["payload"][k] for k in columns}
+    inputs["books"]=frozen["books"]
+    require(fingerprint(frozen)==info["inputs_lock"]==LOCKS["de"] and info["inputs"]==inputs and
+            fingerprint(inputs)==info["spec"]["identity"], "different physical source columns")
+    initial=before["initial"]
+    require(initial==info["create"]["initial"] and writes["after"]==reopen["initial"]
+            and all(initial[k]==writes["before"][k] for k in initial if k not in ("txn","file")),
+            "local state changed before mutation")
+    require(all(reopen["runs"][k][0]["checksum"]==v[0]["checksum"]
+                for k,v in before["runs"].items() if isinstance(v,list)), "reopen mismatch")
+    stats=dict(compiler=root.name,shape=shape,rows=N,file=initial["file"],active=initial["active"],
+               initial_txn=initial["txn"],writer_open_txn=writes["before"]["txn"],
+               final_txn=writes["after"]["txn"],evidence=sha(src))
+    for op in ("update","delete","reinsert"):
+        batch=writes[op]
+        require(batch and all(q["us"]>0 for q in batch),"invalid write sample")
+        stats[op+"_samples"]=len(batch)
+        stats[op+"_write"]=float(np.median([q["process_write"] for q in batch]))
+    return stats
+
+
 def collect(path, shape, tag, oracle, proof):
     folder = path / group_name(shape)
     src = folder / (tag + ".json")
@@ -126,6 +162,7 @@ def collect(path, shape, tag, oracle, proof):
             info["references"][tag] == proof and
             d["args"]["spec"] == spec == dict(rows=N, page=4096, first=a, last=b, a=x, b=y or x,
             split=y is not None, identity=fingerprint(info["inputs"])) and
+            d["args"]["q"] == (256 if tag=="german" else 152) and
             d["args"]["jobs"] == jobs and d["args"]["route"] == "none", "invalid provenance")
     series = d["receipt"]["series"]
     verified = verify(shape,jobs,series,oracle)

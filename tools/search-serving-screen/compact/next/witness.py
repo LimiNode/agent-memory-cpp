@@ -57,9 +57,11 @@ class Replay:
         self.baseline = judged(self.ref,self.labels)
         self.pools = {}
 
-    def add(self, name, rank, info, pool=None):
+    def add(self, name, rank, info, pool=None, *, topic_ids=False):
         check(rank,self.nq,self.n,10)
-        result = measures(rank, self.ref, self.labels, self.indices)
+        # R4 historical DE reports label the worst row by held-out source
+        # index. The geometry diagnostic uses the external topic ID.
+        result = measures(rank, self.ref, self.labels, self.ids if topic_ids else self.indices)
         require(all(v==info[k] for k,v in result.items()), ("unverified results",name))
         scores = judged(rank,self.labels)
         hits = intersection(rank,self.ref)
