@@ -104,6 +104,30 @@ if(PACKED_TREE OR REPLAY_TREE)
     add_executable(quality compact/quality.cpp)
     compact_options(quality)
     target_link_libraries(quality PRIVATE compact_scores)
+    set(HAMMING_TREE "" CACHE PATH "Optional research-only packed THQ4 kernel at aa8c885a")
+    if(HAMMING_TREE)
+        # Compile against the same ADC header as compact_math. Quoted includes
+        # in another source tree would otherwise pick its older class definition.
+        foreach(ext IN ITEMS cpp hpp)
+            set(hamming "agent_memory/index/Thq4OrdinalHammingInternal.${ext}")
+            configure_file("${HAMMING_TREE}/src/${hamming}"
+                           "${CMAKE_CURRENT_BINARY_DIR}/private/${hamming}" COPYONLY)
+        endforeach()
+        configure_file("${core}/index/BinarySignature.hpp"
+                       "${CMAKE_CURRENT_BINARY_DIR}/private/agent_memory/index/BinarySignature.hpp" COPYONLY)
+        add_library(ordinal STATIC
+            "${CMAKE_CURRENT_BINARY_DIR}/private/agent_memory/index/Thq4OrdinalHammingInternal.cpp"
+            "${core}/index/BinarySignature.cpp")
+        target_compile_features(ordinal PRIVATE cxx_std_17)
+        target_include_directories(ordinal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/private" ../../src)
+        target_link_libraries(ordinal PUBLIC compact_math)
+        add_executable(holdout compact/next/holdout.cpp)
+        compact_options(holdout)
+        target_link_libraries(holdout PRIVATE compact_scores ordinal)
+        add_executable(narrow compact/next/narrow.cpp)
+        compact_options(narrow)
+        target_link_libraries(narrow PRIVATE compact_scores ordinal)
+    endif()
     add_executable(thermometer compact/thermometer.cpp "${core}/index/BinarySignature.cpp")
     compact_options(thermometer)
     target_link_libraries(thermometer PRIVATE compact_scores)
@@ -116,6 +140,10 @@ if(PACKED_TREE OR REPLAY_TREE)
         compact_options(${tool})
         target_link_libraries(${tool} PRIVATE compact_scores mdbx::mdbx psapi pdh)
     endforeach()
+    if(TARGET ordinal)
+        target_compile_definitions(serve PRIVATE SCREEN_QUALIFY_PACKED_ORDINAL=1)
+        target_link_libraries(serve PRIVATE ordinal)
+    endif()
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         set(SCREEN_PDH_INSTANCE "" CACHE STRING "Optional Windows physical disk for output tests")
@@ -123,5 +151,11 @@ if(PACKED_TREE OR REPLAY_TREE)
             "${CMAKE_CURRENT_SOURCE_DIR}/compact/check_fixture.py"
             "$<TARGET_FILE:fixture>" "$<TARGET_FILE:serve>" "$<TARGET_FILE:physical>"
             "${CMAKE_CURRENT_BINARY_DIR}" "--disk=${SCREEN_PDH_INSTANCE}")
+        if(TARGET ordinal)
+            add_test(NAME heldout_fixture COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/compact/next/check_next.py"
+                "$<TARGET_FILE:encode>" "$<TARGET_FILE:holdout>" "$<TARGET_FILE:fixture>"
+                "$<TARGET_FILE:serve>" "${CMAKE_CURRENT_BINARY_DIR}")
+        endif()
     endif()
 endif()

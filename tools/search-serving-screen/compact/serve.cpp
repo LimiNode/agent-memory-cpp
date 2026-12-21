@@ -1,6 +1,9 @@
 // Actual pinned serving, one isolated router per process. No document file,
 // encoder, fallback or database population operation on this path.
 #include "mapping.hpp"
+#ifdef SCREEN_QUALIFY_PACKED_ORDINAL
+#include <agent_memory/index/Thq4OrdinalHammingInternal.hpp>
+#endif
 #include "../gather.hpp"
 #include <immintrin.h>
 #include <iostream>
@@ -119,6 +122,25 @@ struct Pipeline {
                     best.offer(p.score(v+j*db.first.width),pos+j);
             });
         } else if(plan.ordinal_l1) {
+#ifdef SCREEN_QUALIFY_PACKED_ORDINAL
+            const auto code=adc->engine.encode(q);
+            std::vector<std::uint16_t> distances;
+            distances.reserve(256);
+            x.intermediate+=distances.capacity()*sizeof(std::uint16_t)+code.capacity();
+            x.prep+=elapsed(start);
+            db.scan(pin,x.access,plan.eligible,[&](Id pos,const Byte* b,const Byte* data,Id size) {
+                require(size<=256,"large filter block");
+                distances.resize(size);
+                const std::size_t bytes=size*thq_bytes;
+                const auto used=thq4_ordinal_hamming({code.data(),code.size()},{data,bytes},
+                                                       dim,bytes,distances);
+                require(used==Thq4HammingBackend::Avx2,"expected AVX2");
+                for(Id j=0; j<size; ++j) {
+                    require(db.live(b,j),"unexpected hole");
+                    best.offer(-double(distances[j]),pos+j);
+                }
+            });
+#else
             OrderedLevels levels(adc->engine.encode(q));
             x.intermediate+=sizeof(levels);
             x.prep+=elapsed(start);
@@ -128,6 +150,7 @@ struct Pipeline {
                     best.offer(-double(levels.distance(data+96*j)),pos+j);
                 }
             });
+#endif
         } else {
             auto lut=adc->prepare(q);
             x.lut+=Adc::routed_lut_bytes;
@@ -242,6 +265,10 @@ struct Pipeline {
     }
 
     Result run(const Vector& q,Query plan) {
+        bool wide_final=db.last.kind==Kind::Int8;
+#ifdef SCREEN_QUALIFY_PACKED_ORDINAL
+        wide_final=wide_final || db.last.kind==Kind::Half || db.last.kind==Kind::Pq;
+#endif
         require(plan.eligible>=10 && plan.eligible<=db.n && (!method.cap || plan.eligible==db.n) &&
                 plan.limit<=5000 && (!plan.limit || (db.pair() && plan.limit>=10)) &&
                 (!plan.sweep || (plan.limit && method.cap && adc)) &&
@@ -249,7 +276,7 @@ struct Pipeline {
                 (!(plan.ordinal_l1 || plan.trace) || (plan.limit && adc &&
                  !method.cap && !plan.stage && !plan.sweep &&
                  ((plan.limit==128 && plan.eligible==db.n) ||
-                  (plan.ordinal_l1 && !plan.trace && db.last.kind==Kind::Int8)))) &&
+                  (plan.ordinal_l1 && !plan.trace && wide_final)))) &&
                 (method.cap || plan.limit || !db.pair() || (db.last.residual && !db.split)) &&
                 (!quant || !method.cap),
                 "unsupported query shape");
