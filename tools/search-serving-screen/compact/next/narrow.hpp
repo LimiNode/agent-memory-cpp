@@ -3,6 +3,7 @@
 #define AGENT_MEMORY_HEADER_TOOLS_SEARCH_SERVING_SCREEN_COMPACT_NEXT_NARROW_HPP_INCLUDED
 
 #include "../final.hpp"
+#include <agent_memory/domain/Sha256.hpp>
 #include <immintrin.h>
 
 namespace screen::compact::narrow {
@@ -113,7 +114,22 @@ struct Bank {
     }
 };
 
-inline Ids finish(Ids& pool, const Byte* rows, const Vector& q, Id expected=5000) {
+// Digest sorted IDs outside the query timer. This tests pool membership,
+// not the pre-sort enumeration order.
+inline std::string checksum(const Ids& pool) {
+    const auto* data=reinterpret_cast<const char*>(pool.data());
+    const auto hash=agent_memory::sha256({data,pool.size()*sizeof(Id)});
+    std::string text;
+    constexpr char digits[]="0123456789abcdef";
+    for(auto byte:hash) {
+        text.push_back(digits[byte>>4]);
+        text.push_back(digits[byte&15]);
+    }
+    return text;
+}
+
+template<class Reader>
+inline Ids finish_with(Ids& pool, Reader read_row, const Vector& q, Id expected) {
     require(pool.size()==expected,"short candidate pool");
     std::sort(pool.begin(),pool.end());
     require(std::adjacent_find(pool.begin(),pool.end())==pool.end(),"duplicate ANN candidate");
@@ -121,11 +137,15 @@ inline Ids finish(Ids& pool, const Byte* rows, const Vector& q, Id expected=5000
     const auto inv=1.0F/std::sqrt(fp_score(reinterpret_cast<const Byte*>(q.data()),q.data(),false));
     for(auto id:pool) {
         require(id<population,"invalid candidate");
-        best.offer(dot8(rows+id*i8_bytes,q)*inv,id);
+        best.offer(dot8(read_row(id),q)*inv,id);
     }
     Ids result;
     for(auto hit:best.finish()) result.push_back(hit.id);
     return result;
+}
+
+inline Ids finish(Ids& pool, const Byte* rows, const Vector& q, Id expected=5000) {
+    return finish_with(pool,[rows](Id id) { return rows+id*i8_bytes; },q,expected);
 }
 
 } // namespace screen::compact::narrow

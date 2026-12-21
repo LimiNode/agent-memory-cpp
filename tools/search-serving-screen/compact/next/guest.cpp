@@ -55,6 +55,42 @@ struct Mapping {
     }
 };
 
+// Diagnostic control for raw virtio page faults. The validated mapping
+// remains the source for the unrounded last page only. No queueing or
+// read cache across topics. Compare with the normal mapped path separately.
+struct PageRows {
+    static constexpr std::size_t page=4096, bytes=population*i8_bytes;
+    alignas(page) Byte buffer[page];
+    Byte split[i8_bytes];
+    Mapping& src;
+    std::size_t active=bytes;
+    std::size_t reads=0;
+    explicit PageRows(Mapping& column):src(column) {}
+
+    const Byte* part(std::size_t offset) {
+        const auto start=offset/page*page;
+        if(start+page>bytes) return src.data+offset;
+        if(active!=start) {
+            require(active==bytes || active<start,"out-of-order page");
+            require(pread(src.fd,buffer,page,static_cast<off_t>(start))==ssize_t(page),
+                    "direct page read");
+            active=start;
+            ++reads;
+        }
+        return buffer+offset%page;
+    }
+
+    const Byte* row(Id id) {
+        const auto offset=std::size_t(id)*i8_bytes;
+        const auto left=page-offset%page;
+        const auto* first=part(offset);
+        if(left>=i8_bytes) return first;
+        std::memcpy(split,first,left);
+        std::memcpy(split+left,part(offset+left),i8_bytes-left);
+        return split;
+    }
+};
+
 void restore(Bank& b,char drive) {
     std::ifstream in(std::string("/dev/vd")+drive,std::ios::binary);
     auto read=[&](auto& v,std::size_t count) {
@@ -122,6 +158,9 @@ int measure() {
     Id width=0,depth=0,count=0;
     std::ifstream plan("/plan");
     require(plan>>mode>>width>>depth>>count && count>0 && count<=256,"plan");
+    std::string source;
+    require(bool(plan>>source) && (source=="mapped" || source=="pages"),"reader");
+    const bool pages=source=="pages";
     const auto queries=load<float>("/queries",256*dim);
     const bool fp=mode=="fp", direct=fp || mode=="int8", l1=mode=="l1";
     const bool lists=mode=="lists";
@@ -137,6 +176,11 @@ int measure() {
     const auto before=state();
     const auto start=Clock::now();
     final.open('a',population*(fp ? fp_bytes : i8_bytes),direct);
+    if(pages) {
+        const auto flags=fcntl(final.fd,F_GETFL);
+        require(!direct && flags>=0 && fcntl(final.fd,F_SETFL,flags|O_DIRECT)==0,
+                "unsupported direct page reads");
+    }
     if(l1 || lists) {
         require(lists || (width>=10 && width<=2048),"invalid filter depth");
         base.open(lists ? 'c' : 'b',population*thq_bytes,true);
@@ -147,10 +191,11 @@ int measure() {
     }
     const auto load_us=elapsed(start);
     std::cout << "DATA " << Json{{"mode",mode},{"model",b.active()+(model?4608:0)},
-        {"before",before},{"loaded",state()},{"load_us",load_us}} << std::endl;
+        {"reader",source},{"before",before},{"loaded",state()},{"load_us",load_us}} << std::endl;
     for(Id i=0; i<count; ++i) {
         const Vector q(queries.begin()+i*dim,queries.begin()+(i+1)*dim);
         Ids top;
+        PageRows aligned(final);
         double route_us=0;
         const auto t=Clock::now();
         if(direct) {
@@ -160,11 +205,27 @@ int measure() {
             else if(lists) b.router.selected=list_scan(b,base.data,q,*model,width,depth);
             else b.run(q,depth);
             route_us=elapsed(t);
-            top=finish(b.router.selected,final.data,q,l1 ? width : (lists ? depth : 5000));
+            const auto planned=l1 ? width : (lists ? depth : 5000);
+            if(pages)
+                top=finish_with(b.router.selected,[&aligned](Id id) { return aligned.row(id); },q,planned);
+            else top=finish(b.router.selected,final.data,q,planned);
         }
         const auto total_us=elapsed(t);
         std::cout << "DATA " << Json{{"q",i},{"top",top},{"route_us",route_us},
+            {"set",checksum(b.router.selected)},{"pages",aligned.reads},
             {"total_us",total_us},{"after",state()}} << std::endl;
+    }
+    if(pages && count<=3) {
+        // Pilot only, after all query observations. One period of row
+        // alignment modulo 4096 and the final incomplete page.
+        PageRows test(final);
+        auto verify=[&](Id id) {
+            require(!std::memcmp(test.row(id),final.data+id*i8_bytes,i8_bytes),
+                    "split document mismatch");
+        };
+        for(Id j=0;j<1024;++j) verify(j);
+        for(Id j=population-16;j<population;++j) verify(j);
+        std::cout << "PAGE-CHECK 1040" << std::endl;
     }
     return 0;
 }

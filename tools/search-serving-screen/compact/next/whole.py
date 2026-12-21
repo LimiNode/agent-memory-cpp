@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 
 import guest
+import host_disk
 from host_disk import Drive
 from layout_lab import record
 from prepare_nf import require, sha
@@ -33,12 +34,14 @@ VOLUMES = {"fp":["fp"], "int8":["int8"], "l1":["int8","adc"],
 
 def run(args):
     case = SHAPES[args.case]
-    args.plan = list(map(str, (*case,args.count)))
+    require(not args.pages or (args.cache=="none" and args.case in ("a8192","l512","l2048","i393")),
+            "unknown page control")
+    args.plan = list(map(str, (*case,args.count,"pages" if args.pages else "mapped")))
     root = args.root.resolve()
     data = root/"guest"
     args.boot = data/"boot"
     args.qemu = root/"qemu/qemu-system-x86_64.exe"
-    args.exe = data/"probe8"
+    args.exe = data/"probe10"
     args.queries = root/"german/queries.f32"
     args.thresholds = root.parent/"compact21/layers/thresholds"
     args.slim = True
@@ -53,13 +56,16 @@ def run(args):
                   **{k:columns[k] for k in names})
     baseline = {k:sha(v) for k,v in inputs.items()}
     require(all(v==LOCK[k] for k,v in baseline.items()), "foreign VM inputs")
-    require(all(p.resolve().drive==root.drive for p in args.data)
-            and args.disk.endswith(root.drive), "mixed device")
-    dest = root/("vm-" + args.cache)
+    require(root.drive and all(p.resolve().drive==root.drive for p in args.data)
+            and root.drive in args.disk.split(), "mixed device")
+    count = 8 if args.cache=="none" else 32
+    group = "vm-" if args.count==count else f"pilot-{args.count}-"
+    dest = root/(group + args.cache + ("-pages" if args.pages else ""))
     dest.mkdir(exist_ok=True)
     args.log = dest/(args.case+".log")
     with tempfile.TemporaryDirectory(dir=dest) as scratch:
         args.initrd = Path(scratch)/"guest.gz"
+        tool = sha(args.exe)
         host = Drive(args.disk)
         try:
             before = host.sample()
@@ -68,10 +74,11 @@ def run(args):
         finally:
             host.close()
         result = dict(plan=args.plan, ram=args.ram, cache=args.cache, disk=args.disk,
-                      inputs=baseline, exe=sha(args.exe), log=sha(args.log),
+                      inputs=baseline, exe=tool, log=sha(args.log), pdh=sha(Path(host_disk.__file__)),
                       initrd=sha(args.initrd), runner=sha(Path(guest.__file__)),
                       script=sha(Path(__file__)), host={k:after[k]-v for k,v in before.items()})
-    require(all(sha(p)==baseline[k] for k,p in inputs.items()), "changed VM inputs")
+    require(tool==sha(args.exe) and all(sha(p)==baseline[k] for k,p in inputs.items()),
+            "changed VM inputs")
     print(result["host"])
     record(dest/(args.case+".json"),result)
 
@@ -83,4 +90,5 @@ if __name__=="__main__":
     p.add_argument("cache",choices=("writeback","none"))
     p.add_argument("count",type=int,choices=range(1,257))
     p.add_argument("--disk",required=True)
+    p.add_argument("--pages",action="store_true")
     run(p.parse_args())

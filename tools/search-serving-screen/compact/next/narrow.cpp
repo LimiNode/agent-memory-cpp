@@ -1,6 +1,5 @@
 // Compare the same postings and downstream scorer while shrinking the FF bank.
 #include "resident.hpp"
-#include <agent_memory/domain/Sha256.hpp>
 #include <iostream>
 
 namespace screen::compact::narrow {
@@ -99,20 +98,6 @@ void save(const Bank& b,const fs::path& path) {
     out.write(std::string(padding,'\0').data(),padding);
     out.close();
     require(bool(out),"guest export");
-}
-
-// Digest sorted IDs outside the query timer. This tests pool membership,
-// not the pre-sort enumeration order.
-std::string checksum(const Ids& pool) {
-    const auto* data=reinterpret_cast<const char*>(pool.data());
-    const auto hash=agent_memory::sha256({data,pool.size()*sizeof(Id)});
-    std::string text;
-    constexpr char digits[]="0123456789abcdef";
-    for(auto byte:hash) {
-        text.push_back(digits[byte>>4]);
-        text.push_back(digits[byte&15]);
-    }
-    return text;
 }
 
 void sample(const Json& cfg,const fs::path& dir, const std::string& method,

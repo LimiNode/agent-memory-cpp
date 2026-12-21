@@ -109,7 +109,7 @@ if __name__ == "__main__":
     p.add_argument("--queries", type=Path)
     p.add_argument("--thresholds", type=Path)
     p.add_argument("--cache", choices=("none","writeback"),default="none")
-    p.add_argument("--plan",nargs=4)
+    p.add_argument("--plan",nargs=5)
     p.add_argument("--ram", type=int, default=256)
     p.add_argument("--timeout", type=int, default=45)
     run(p.parse_args())
