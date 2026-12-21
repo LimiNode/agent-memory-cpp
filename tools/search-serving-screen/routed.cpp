@@ -238,6 +238,14 @@ Work Router::route(const Vector& q, Algorithm alg, std::size_t depth, std::size_
     require(cap && depth && q.size() == dim && cap <= population, "invalid budget");
     for (unsigned s = 0; s < streams; ++s)
         rank_seed(q, alg, depth, reference, table(s), orders[s], w);
+    merge_ranked(alg, cap, reference, w);
+    return w;
+}
+
+void Router::merge_ranked(Algorithm alg, std::size_t cap, bool reference, Work& w) {
+    require(cap && cap <= population, "invalid merge budget");
+    const auto streams = alg == Algorithm::Ivf ? 1U : 3U;
+    auto table = [&](unsigned s) -> const Stream& { return streams == 1 ? ivf : heads[s]; };
     const auto start = Clock::now();
     std::array<std::size_t, 3> pos{};
     selected.clear();
@@ -278,7 +286,6 @@ Work Router::route(const Vector& q, Algorithm alg, std::size_t depth, std::size_
         }
     }
     w.merge_us = elapsed(start);
-    return w;
 }
 
 } // namespace screen

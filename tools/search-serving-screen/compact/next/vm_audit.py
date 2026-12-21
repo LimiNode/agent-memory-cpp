@@ -84,23 +84,31 @@ def parse(path, label, setup, expected, teacher, pools, reader):
                 log=setup["log"])
 
 
+def check_plan(setup,name,cache,reader,count):
+    require(setup["cache"]==cache and setup["disk"] and
+            setup["plan"]==list(map(str,(*SHAPES[name],count,reader))), "different workload")
+
+
 def run(root):
     _, outputs=read(root,"german","gnu")
     fp=outputs["all",0,"fp"][:,2:]
     references={m:outputs["all",0,m][:,2:] for m in ("fp","int8")}
     for w in (512,1024,2048):
         references["l"+str(w)]=outputs["l1",w,"int8"][:,2:]
-    ref,_=fetch(root/"r4","gnu",[("ivf",0),("q4",32),("lists",196608),("lists",393216)],256)
+    ref,_=fetch(root/"r4","gnu",[("ivf",0),("q4",32),("step",32),("lists",196608),("lists",393216)],256)
     for n in (196608,393216):
         references["i"+str(n//1000)]=top(ref["lists",n,0])
     references["ivf"]=top(ref["ivf",0,0])
     for n in levels("q4"):
         references["a"+str(n)]=top(ref["q4",32,n])
+        references["s"+str(n)]=top(ref["step",32,n])
     links={"fp":("fp",0,0), "int8":("int8",0,0), "ivf":("ivf",0,0),
            "i196":("lists",196608,0), "i393":("lists",393216,0)}
     links.update({"a"+str(a):("q4",32,a) for a in levels("q4")})
+    links.update({"s"+str(a):("step",32,a) for a in levels("step")})
     links.update({"l"+str(w):("l1",w,0) for w in (512,1024,2048)})
     resident,_=fetch(root/"resident0","gnu",[("fp",0),("int8",0),("ivf",0),("q4",32),
+                     ("step",32),
                      ("l1",512),("l1",1024),("l1",2048),("lists",196608),("lists",393216)],64)
     pools={k:[q["set"] for q in resident[v][1]] for k,v in links.items()}
     checks={}
@@ -112,8 +120,7 @@ def run(root):
         result={}
         for name in (("l512","l2048","a8192","i393") if reader=="pages" else SHAPES):
             setup=json.loads((folder/(name+".json")).read_bytes())
-            require(setup["cache"]==cache and setup["disk"] and
-                    setup["plan"][-1]==("32" if cache=="writeback" else "8"), "different workload")
+            check_plan(setup,name,cache,reader,32 if cache=="writeback" else 8)
             binary.add((setup["exe"],setup["runner"],setup["script"],setup["pdh"],setup["disk"]))
             x=parse(folder/(name+".log"),name,setup,references[name],fp,pools[name],reader)
             print(policy,name,x["count"],round(x["rest"]["total_us"]["p50"]/1000),
@@ -122,6 +129,9 @@ def run(root):
         require(len(set(r["count"] for r in result.values()))==1, "uneven samples")
         checks[policy]=result
     require(len(binary)==1, "changing guest or launcher")
+    _, launch, script, pdh, _ = next(iter(binary))
+    require((launch,script,pdh)==tuple(sha(Path(__file__).with_name(k))
+            for k in ("guest.py","whole.py","host_disk.py")), "different launcher sources")
     return dict(binary=list(next(iter(binary))), results=checks)
 
 

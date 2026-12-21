@@ -118,6 +118,42 @@ foreach ($fit in "transport","fixed","base","joint","recenter") {
 python -B "$N/target_eval.py" . n-gnu/encode.exe fixed rotation
 ```
 
+Additional post hoc controls on the original DE training vectors, not
+reconstructed documents. Run after the preceding fits. These reuse the
+same query/label split and the **same frozen** FiQA document row IDs.
+
+```powershell
+$Train = "$Art/legacy-tmp/native-ann-confirmation-v1/de-1m/e5/train-vectors.f32"
+New-Item -ItemType Directory -Path source-fit
+foreach ($codec in "pq","lsq32","plsq4","plsq6") {
+    python -B "$N/source_fit.py" $Train ../compact21/layers $codec source-fit
+}
+foreach ($codec in "lsq32","plsq4","plsq6") {
+    python -B "$N/source_drift.py" ../compact21 $Legacy source-fit $codec
+}
+python -B "$N/matched_cuts.py" . $Train n-gnu/encode.exe n-gnu/holdout.exe n-ms/Release/holdout.exe cuts
+```
+
+- `source_fit` checks the original training SHA, fits the source THQ
+  centers with the archived cuts, reconstructs the residual training
+  matrix and trains each residual book separately. Compare the raw
+  float words and SHA, not just approximate scalar error. Preserve
+  divergent fits in the local work area; do not overwrite the originals.
+- `source_drift` verifies the actual wordwise difference, then evaluates
+  the old codes against the new book **for diagnosis only**, not as a
+  supported cross-model decode. Separately reassign with that book at
+  the original effort and effective seed. Check both against the saved
+  152 query outputs on exactly the original pool. A matching Top-10
+  does not imply matching code or model identity.
+- `matched_cuts` verifies the 100k DE prefix for the original cuts.
+  Then vary that sample (first 25k DE documents, separate DE train
+  vectors, FiQA sample). Fit centers and PQ on the same separate DE
+  train vectors for both DE alternatives. Reuse the earlier joint
+  fit for FiQA. Rebuild the packed representation offline. Contrast
+  the original selection IDs (reconstruction oracle) and native
+  reselection (both compilers; persist one matching pair of output
+  files). No adjusted result replaces the frozen-primary outcome.
+
 - `history`: conditional old/new 128, post-ADC full eligible population
   and exhaustive controls. Score the actual saved codes before changing
   any assignment. Do not compare conditional agreement to FP32 recall.
@@ -143,6 +179,7 @@ python -B "$N/target_eval.py" . n-gnu/encode.exe fixed rotation
 
 ```powershell
 python -B "$N/restore_fine.py" ../compact21 reps
+python -B "$N/scales.py" .
 python -B "$N/column.py" . lists
 python -B "$N/replicas.py" ../compact21 replica3.json
 python -B "$N/geometry.py" ../compact21 geometry
@@ -157,6 +194,10 @@ for arch, exe, runs in (("gnu", "n-gnu/narrow.exe", QUALITY),
     for mode, width in runs + LISTS:
         subprocess.run([exe, "german.json", "reps", mode, str(width), "256",
                         fname(out, arch, mode, width)], check=True)
+    dest=Path("scale-reference")
+    dest.mkdir(exist_ok=True)
+    subprocess.run([exe,"german.json","reps","native","32","256",
+                    fname(dest,arch,"native",32)],check=True)
 '@ | python -B -
 python -B "$N/banks.py" quality .
 python -B "$N/banks.py" run .
@@ -176,6 +217,28 @@ finalists, a hard cap, not the historical complete-last-posting rule.
 then L1-2048 and the same INT8 final. The all-lists control must agree
 with the unindexed scan.
 
+The supplemental `order` and `order4` controls first take all three
+coarse prefixes, mark the union of their fine representatives in a
+bitmap, then score each exactly once in ascending document/address
+order. Use the same heap comparator and merge routine as for the other
+banks. Compare sorted pool SHA-256, ordered top ten, evaluation, posting
+and probe counts, and allocated score/bitmap payloads against on-demand
+`memo` / `memo4`. Include the extra passes and heap work in total time.
+Do not treat the shared INT8 column as free in a profile without one.
+
+Additional step controls: `scales.py` rejects any mismatch between all
+384 centered bytes of **every** archived representative and the current
+document column. For a matching column only, export a four-byte routing
+multiplier per document, zero for non-representatives. It is not the
+inverse norm stored with a document. `step8` retains this multiplier
+but reduces eight-coordinate partial sums first. `step` transposes the
+selected documents eight at a time and preserves coordinate order and
+the placement of both multiplications. Require the exact native pool
+SHA and result IDs in `scale-reference`. `narrow --check-step` checks
+independently generated rows, all partial widths and untouched lanes.
+These experiments do not establish that other encoders, versions or
+profiles can share the same column.
+
 The federation control duplicates one of three independent physical
 source results at a time; it does not pretend a fourth live database
 was queried. Preserve original logical group, generation, space and
@@ -191,6 +254,27 @@ three/four/five-level marginal quantiles on the same first 100k DE
 documents as the earlier lab. Verify the three- and four-level
 128-prefix IDs, then score all four widths with one INT8 reference.
 Only transient unary bits in memory, no new storage layout or timings.
+
+### Baseline ISA dispatch (separate, untimed)
+
+With the same QEMU and Alpine inputs as below, build the exact #854
+kernel and test from its tree (`K`), not the AVX2-only resident screen.
+Use Linux GNU on the output volume, e.g. WSL:
+
+```sh
+g++ -std=c++17 -O3 -march=x86-64 -ffp-contract=off -fno-fast-math \
+  -static -I "$K/src" "$K/tests/index/thq4_ordinal_hamming_test.cpp" \
+  "$K/src/agent_memory/index/BinarySignature.cpp" \
+  "$K/src/agent_memory/index/Thq4IntervalAdcInternal.cpp" \
+  "$K/src/agent_memory/index/Thq4OrdinalHammingInternal.cpp" \
+  "$K/src/agent_memory/domain/Sha256.cpp" -o guest/test854
+```
+
+Then `python -B "$N/dispatch_guest.py" . dispatch`. Three diskless TCG
+boots, one unchanged binary. Check the actual guest flags and the
+backend chosen by the test. This verifies fallbacks under emulation,
+not latency or execution on physical vintage CPUs. No guest files are
+installed. This is separate from the WHPX memory screen.
 
 ### Whole guest (separate raw-column pressure test)
 
@@ -226,16 +310,17 @@ g++ -std=c++17 -O3 -mavx2 -mf16c -ffp-contract=off -fno-fast-math \
   "$CORE/agent_memory/index/VectorSimilarityComputer.cpp" "$CORE/agent_memory/index/BinarySignature.cpp" \
   n-gnu/private/agent_memory/index/Thq4OrdinalHammingInternal.cpp \
   "$ADC/src/agent_memory/index/Thq4IntervalAdcInternal.cpp" "$CORE/agent_memory/domain/Sha256.cpp" \
-  -o guest/probe10
+  -o guest/probe12
 ```
 
 ```powershell
 ./n-gnu/narrow.exe german.json reps q4 32 2 guest/gnu-q432.json guest/q432.bin
+./n-gnu/narrow.exe german.json reps step 32 2 guest/gnu-step32.json guest/step32.bin
 ./n-gnu/narrow.exe german.json reps ivf 0 2 guest/gnu-ivf0.json guest/ivf0.bin
 python -B "$N/column.py" . adc
 foreach ($policy in "writeback","none") {
     $count = if ($policy -eq "none") { 8 } else { 32 }
-    foreach ($case in "int8","l512","l1024","l2048","ivf","a8192","a16384","i196","i393") {
+    foreach ($case in "int8","l512","l1024","l2048","ivf","a8192","a16384","s8192","s16384","i196","i393") {
         python -B "$N/whole.py" . $case $policy $count --disk $Disk
     }
 }
@@ -261,6 +346,10 @@ concurrent host reads, seeks and readahead are not controlled. The
 recorded instance was `1 D:`; match it to your device. Compare the
 first query apart from the remaining 31 or 7. A small screen is not a
 p99 claim. Verify every guest ranking against its resident counterpart.
+The `a` pair uses the shared Q4 bank. The `s` pair uses the exact-order
+shared-document `step` control: advise sequential reads for the sorted
+representatives, then random access for the sorted INT8 rerank. Include
+the hint changes in query time. Use the same RAM cap regardless of bank.
 
 The supplemental `--pages` screen reacts to the sector splitting seen
 in a pilot. Keep the route and sorted candidate digest fixed and read
@@ -320,8 +409,11 @@ frontier cannot promote a configuration into the primary panel.
 ## Audit captured ranks and receipts
 
 The private review bundle contains no document/query text, model,
-embedded columns, database or executable. Use Python 3.11 and NumPy
-with the three screen directories on the module path. Invoke this
+embedded columns, database or executable. The reference replay uses
+Python 3.11.9, NumPy 2.4.6 and threadpoolctl 3.6.0 with the three screen
+directories on the module path. For isolated mode, install dependencies
+in the invoked interpreter or its virtual environment, not the user site.
+Invoke this
 from the receipt root in a clean directory, with a new output name:
 
 ```powershell
@@ -329,7 +421,7 @@ $env:PYTHONPATH = "$Src;$C;$N"
 python -B "$N/study.py" . tables
 ```
 
-`--parts fresh historic observed transfers federation geometry banks resident vm auto`
+`--parts fresh historic observed transfers source_fit source_drift cuts federation geometry banks dispatch resident vm auto`
 can select subsets. The receipt replay recomputes overlap, judgments and
 paired controls from stored row IDs where available, checks cross-build
 ranks and labeled per-query deltas, and binds raw series/logs to the

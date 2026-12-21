@@ -7,7 +7,7 @@ import subprocess
 import numpy as np
 
 from binding import check, LOCKS
-from layout_lab import record
+from layout_lab import fingerprint,record
 from metrics import intersection, measures, read
 from prepare_nf import require, sha
 
@@ -15,13 +15,20 @@ CUTS=(1,2,4,8,16,32)
 QUALITY=[("ivf",0),("coarse",0)] + [(method,w) for method in ("native","serial") for w in (16,32)]
 QUALITY += [(kind,w) for kind in ("q4","q8","reuse") for w in CUTS]
 QUALITY += [("memo",32), ("memo4",32)]
+ORDERED = [("order",32),("order4",32),("step",32),("step8",32)]
+STEP = "9a1a56ecf12d553bd99fcbac2f6694633ee2a9107f2a874b57291bca012bbba6"
+QUESTIONS = "f75730494122701144db76c4863efc659ec0765303f2530ad9502427a3c333a1"
+ASSETS = {"step.f32":STEP, "u32.ids":"cf130008eea203a32c80e562546b491e73fd13e1287aa337d70480872941ebaf",
+          "u32.codes":"d97d592cb912e1bd9505817e0906c950095ad53eccf8455614cc3c3f4d6efd49",
+          "lists.u8":"9484eaafd443062253e34743f21f09c1b61163875cb2966bc63b1bd97a0c517f"}
+QUALITY += ORDERED
 LISTS = [("lists",n) for n in (65536,196608,393216,1000000)]
 PAIRS = [("fp",0),("int8",0),("l1",512),("l1",1024),("l1",2048),
          ("ivf",0), *LISTS, ("coarse",0), ("native",16),("native",32),
          ("serial",16),("serial",32),("reuse",16),("reuse",32),("memo",32),
-         ("q8",32),("q4",16),("q4",32),("memo4",32)]
+         ("q8",32),("q4",16),("q4",32),("memo4",32),*ORDERED]
 SUBSET = [("ivf",0),("coarse",0), ("reuse",32), ("memo",32), ("q4",32), ("memo4",32),
-          ("q8",32), ("native",16), ("native",32), ("serial",16), ("serial",32)]
+          ("q8",32), ("native",16), ("native",32), ("serial",16), ("serial",32),*ORDERED]
 COUNT=64
 NAMES = ("gnu", "ms")
 BASE = ("fp","int8","l1","lists","ivf")
@@ -43,15 +50,14 @@ def run(args):
     cfg = json.loads((args.root / "german.json").read_bytes())
     # German topics differ deliberately, while all bound payloads are frozen.
     de = json.loads((args.root.parent / "compact21/de.json").read_bytes())
-    require(dict(de, queries=cfg["queries"], q=256)==cfg and
-            sha(Path(cfg["queries"]))=="f75730494122701144db76c4863efc659ec0765303f2530ad9502427a3c333a1",
-            "different topics or serving assets")
+    require(dict(de, queries=cfg["queries"], q=256)==cfg,"different serving assets")
     locks = check(de, "de", LOCKS)
     reps = args.root / "reps"
-    require(sha(reps / "u32.ids")=="cf130008eea203a32c80e562546b491e73fd13e1287aa337d70480872941ebaf"
-            and sha(reps / "u32.codes")=="d97d592cb912e1bd9505817e0906c950095ad53eccf8455614cc3c3f4d6efd49"
-            and sha(reps / "lists.u8")=="9484eaafd443062253e34743f21f09c1b61163875cb2966bc63b1bd97a0c517f",
-            "different representations")
+    def assets():
+        require(cfg==json.loads((args.root/"german.json").read_bytes()) and
+                sha(Path(cfg["queries"]))==QUESTIONS and
+                all(sha(reps/k)==v for k,v in ASSETS.items()),"changed inputs")
+    assets()
     exe = {"gnu":args.root / "n-gnu/narrow.exe", "ms":args.root / "n-ms/Release/narrow.exe"}
     binary = {k:sha(v) for k,v in exe.items()}
     for turn in (0,1):
@@ -64,7 +70,9 @@ def run(args):
                 subprocess.run([exe[arch],args.root/"german.json",reps,mode,str(width),str(COUNT),dest],
                                check=True, timeout=600)
                 require(binary[arch]==sha(exe[arch]),"changed runner")
-        record(output/"binding.json",dict(turn=turn, binary=binary, inputs=locks,
+        assets()
+        record(output/"binding.json",dict(turn=turn, binary=binary, inputs=locks, assets=ASSETS,
+               queries=QUESTIONS,
                results={p.name:sha(p) for p in output.glob("*.json")}))
     check(de,"de",LOCKS)
 
@@ -99,6 +107,20 @@ def same(left, right, field="pool_check"):
     require(not delta(left,right,"top") and not delta(left,right,field),"equivalence failure")
 
 
+def address_equivalence(src,a):
+    for mode,original in (("order","memo"),("order4","memo4")):
+        lhs,rhs=src[original,32,a],src[mode,32,a]
+        same(lhs,rhs,"set")
+        require(all(not delta(lhs,rhs,k) for k in ("fine","evaluated","probes","visits","memo_bytes"))
+                and lhs[0]["bytes"]==rhs[0]["bytes"],"changed work or footprint")
+    for mode in ("step","step8"):
+        lhs,rhs=src["order",32,a],src[mode,32,a]
+        require(all(not delta(lhs,rhs,k) for k in ("fine","evaluated","memo_bytes"))
+                and lhs[0]["bytes"]+4000000==rhs[0]["bytes"],"changed scaled access")
+    same(src["native",32,a],src["step",32,a])
+    same(src["q8",32,a],src["step8",32,a])
+
+
 def audit_quality(root):
     _, held = read(root, "german", "gnu")
     fp = held["all",0,"fp"][:,2:]
@@ -107,9 +129,23 @@ def audit_quality(root):
     q, hashes=fetch(root/"r4","gnu",QUALITY+LISTS,len(fp))
     cross, other=fetch(root/"r4","ms",SUBSET+LISTS,len(fp))
     hashes.update(other)
+    step=json.loads((root/"reps/step.json").read_bytes())
+    proof=json.loads((root/"reps/restored.json").read_bytes())
+    require(fingerprint(proof["source"])==LOCKS["de"] and
+            all(h==ASSETS[k] for k,h in proof["hashes"].items()) and
+            step["step"]==STEP and step["bytes"]==4000000 and step["rows"]==991442
+            and step["coordinates"]==991442*384 and step["changed_coordinates"]==0 and
+            step["inputs"]==dict(proof["hashes"],int8=proof["source"]["payload"]["int8"]),
+            "wrong scale provenance")
+    for arch,src in (("gnu",q),("ms",cross)):
+        frozen,extra=fetch(root/"scale-reference",arch,[("native",32)],len(fp))
+        hashes.update({"scale-reference/"+name:h for name,h in extra.items()})
+        for a in levels("native"):
+            same(src["native",32,a],frozen["native",32,a])
+            same(src["step",32,a],frozen["native",32,a],"set")
     checks={}
     for k,batch in cross.items():
-        field="set" if k[0]=="lists" else "pool_check"
+        field="set" if k[0]=="lists" or (k[0],k[1]) in ORDERED else "pool_check"
         checks[key(*k)]=dict(changed_pools=delta(q[k],batch,field),
                              changed_answers=delta(q[k],batch,"top"))
     # Compare both builds to the resident direct controls, not each other alone.
@@ -117,6 +153,7 @@ def audit_quality(root):
         require(np.array_equal(top(src["lists",1000000,0]), held["l1",2048,"int8"][:,2:]),
                 "full IVF walk differs from unindexed scan")
         for a in levels("native"):
+            address_equivalence(src,a)
             for w in (16,32):
                 same(src["native",w,a],src["serial",w,a])
             for old,new in (("reuse","memo"),("q4","memo4")):
@@ -132,10 +169,10 @@ def audit_quality(root):
             native=q["native",16 if w==16 else 32,a]
             m.update(native_width=native[0]["width"],changed_sum=delta(batch,native,"pool_check"),
                      changed_answers=delta(batch,native,"top"),fine=sum(v["fine"] for v in calls))
-        if mode in ("memo","memo4"):
+        if mode in ("memo","memo4") or (mode,w) in ORDERED:
             m.update(evaluations=sum(v["evaluated"] for v in calls),memo_bytes=calls[0]["memo_bytes"])
         stats[key(mode,w,a)]=m
-    return dict(hashes=hashes,results=stats,ms=checks)
+    return dict(hashes=hashes,results=stats,ms=checks,step=step)
 
 
 def pct(seq):
@@ -151,8 +188,19 @@ def audit_times(root):
         timings={}
         folder=root/("resident"+str(turn))
         stamp=json.loads((folder/"binding.json").read_bytes())
+        if not turn:
+            binaries=stamp["binary"]
+        require(stamp["turn"]==turn and stamp["assets"]==ASSETS and stamp["queries"]==QUESTIONS and
+                fingerprint(stamp["inputs"])==LOCKS["de"] and
+                stamp["binary"]==binaries and set(binaries)==set(NAMES) and
+                len(set(binaries.values()))==2 and len(stamp["results"])==len(NAMES)*len(PAIRS),
+                "changed resident workload")
         for arch in NAMES:
             data,hashes=fetch(folder,arch,PAIRS,COUNT)
+            for a in levels("order"):
+                address_equivalence(data,a)
+                same(data["step",32,a],data["native",32,a],"set")
+                same(data["step8",32,a],data["q8",32,a],"set")
             require(all(h==stamp["results"][k] for k,h in hashes.items()),"changed receipt")
             for mode,w,a in data:
                 if mode=="serial":
@@ -194,4 +242,5 @@ if __name__=="__main__":
         run(opt)
     else:
         output = (audit_quality if opt.action=="quality" else audit_times)(opt.root)
-        record(opt.root/("bank-"+opt.action+".json"),output)
+        name="bank-quality-v3.json" if opt.action=="quality" else "bank-times.json"
+        record(opt.root/name,output)

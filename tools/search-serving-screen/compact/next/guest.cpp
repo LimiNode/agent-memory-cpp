@@ -1,6 +1,7 @@
 // Linux test guest, PID 1 supplies read-only virtio disks. Measure the
 // complete configured guest, not a process-local resident-set target.
 #include "resident.hpp"
+#include "step.hpp"
 
 #include <fcntl.h>
 #include <linux/fs.h>
@@ -20,6 +21,11 @@ struct Mapping {
     Mapping()=default;
     Mapping(const Mapping&)=delete;
     Mapping& operator=(const Mapping&)=delete;
+    std::size_t mapped=0;
+    void sequential(bool on) const {
+        require(mapped && madvise(data,mapped,
+                                  on ? MADV_SEQUENTIAL : MADV_RANDOM)==0,"step hint");
+    }
     ~Mapping() {
         if(data) munmap(data,extent);
         if(fd!=-1) close(fd);
@@ -37,6 +43,7 @@ struct Mapping {
         constexpr std::size_t page=4096;
         require(sysconf(_SC_PAGESIZE)==page && size>=page && !data,"mapping shape");
         const auto pages=size/page*page;
+        mapped=pages;
         extent=(size+page-1)/page*page;
         // This raw virtio disk rounds up to sectors. Map only full pages
         // inside our reservation; supply the exact last partial page via
@@ -116,6 +123,21 @@ void restore(Bank& b,char drive) {
     stream(r.ivf,ivf ? 2048 : 0,true);
     const Id cells[]={65108,65039,65191};
     for(Id i=0; i<3; ++i) stream(r.heads[i],ivf ? 0 : cells[i],false);
+    if(b.mode=="step") {
+        require(b.width==32,"scale profile");
+        read(b.index,0);
+        read(b.data,4*population);
+        for(const auto& head:r.heads) {
+            for(Id i=0;i<head.count();++i) {
+                for(Id j=0;j<std::min<std::size_t>(32,head.extent(i));++j) {
+                    auto id=head.ids[head.offsets[i]+j];
+                    float v=number<float>(b.data.data()+4*id);
+                    require(v>0 && std::isfinite(v),"missing routing scale");
+                }
+            }
+        }
+        return;
+    }
     read(b.index,b.width ? population : 0);
     std::size_t unique=0;
     for(auto i:b.index) if(i!=invalid_id) require(i==unique++,"bad FF index");
@@ -164,7 +186,8 @@ int measure() {
     const auto queries=load<float>("/queries",256*dim);
     const bool fp=mode=="fp", direct=fp || mode=="int8", l1=mode=="l1";
     const bool lists=mode=="lists";
-    require(direct || l1 || lists || mode=="ivf" || mode=="coarse" ||
+    const bool step=mode=="step";
+    require(direct || l1 || lists || (step && !pages) || mode=="ivf" || mode=="coarse" ||
             mode=="q4" || mode=="q8","unsupported");
     require(!lists || (width>=2048 && width<=population && depth==2048),"list shape");
     require(!field("/proc/meminfo","SwapTotal:"),"swap enabled");
@@ -203,6 +226,11 @@ int measure() {
         } else {
             if(l1) b.router.selected=compact_scan(base.data,q,*model,width);
             else if(lists) b.router.selected=list_scan(b,base.data,q,*model,width,depth);
+            else if(step) {
+                final.sequential(true);
+                ordered(b,q,depth,final.data);
+                final.sequential(false);
+            }
             else b.run(q,depth);
             route_us=elapsed(t);
             const auto planned=l1 ? width : (lists ? depth : 5000);

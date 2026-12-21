@@ -217,6 +217,8 @@ class FitCheck:
 
 
 def transfers(root,out):
+    from effects import effects
+    contrasts={}
     panels,comparisons,quality=[],[],[]
     selection=load(root/"fiqa"/"selection.json")
     labels,ids=selection["qrels"],selection["ids"]
@@ -272,6 +274,10 @@ def transfers(root,out):
                                     for ref,hits in zip(fp,rank,strict=True)), "unexpected FP64 loss")
                     check=measures(rank,fp,labels,ids)
                     require(all(metric[k]==v for k,v in check.items()),"inconsistent quality")
+                    scorer=name.split(".")[0]
+                    if scorer in ("base","tq","pq","lsq32","plsq4","plsq6","rslm1") and suffix not in ("packed","dot"):
+                        require((mode,name) not in contrasts,"repeated contrast")
+                        contrasts[mode,name]=np.column_stack((present.sum(axis=1)/10,judged(rank,labels)))
                     if not name.endswith(".cos"):
                         continue
                     scores=judged(rank,labels)
@@ -292,18 +298,179 @@ def transfers(root,out):
                             hits=hits[i],ndcg=scores[i,0],mrr=scores[i,1],
                             delta_ndcg=scores[i,0]-truth[i,0],delta_mrr=scores[i,1]-truth[i,1]))
     write(out,"domain.csv",panels)
+    write(out,"effects.csv",effects(contrasts,ids))
     write(out,"domain-topics.csv",quality)
     write(out,"relative-to-transfer.csv",comparisons)
     record(out/"domain.json",sizes)
 
 
+TRAIN="1f581860cff679989f0661fb27623c650bc130e8ed4593b0abe08e5474c00b80"
+
+
+def source_fit(root,out):
+    expected={"pq":[8,20260924,25,3], "lsq32":[1,32,20260957],
+              "plsq4":[8,4,74565],"plsq6":[8,6,74565]}
+    import binding
+    from layout_lab import fingerprint
+    proof=load(root/"german-provenance.json")["frozen"]
+    require(fingerprint(proof)==binding.LOCKS["de"],"DE model binding")
+    books=proof["books"]
+    results=[]
+    for codec,knobs in expected.items():
+        fit=load(root/"source-fit"/(codec+".json"))
+        require(fit["rows"]==25000 and fit["codec"]==codec and fit["knobs"]==knobs and
+                fit["training"]==TRAIN and fit["thresholds"]==books["thresholds"] and
+                fit["base"]==books["base"] and fit["reference"]==books[codec+".book"] and
+                fit["omp"]==8 and fit["faiss"]=="1.15.0" and
+                fit["runner"]==sha(Path(__file__).with_name("source_fit.py")) and
+                (fit["fresh"]==fit["reference"])==(fit["equal"]==fit["total"]),"invalid source replay")
+        results.append(fit)
+    require(len({x["residual"] for x in results})==len({x["runner"] for x in results})==1,
+            "changed source residuals")
+    write(out,"source-fit.csv",results)
+
+
+def source_drift(root,out):
+    from witness import check
+    truth=Replay(root/"exposed-truth.json","de")
+    location=root/"source-fit"
+    rows=[]
+    with np.load(root/"history.npz",allow_pickle=False) as history:
+        pool=history["old"]
+        check(pool,truth.nq,truth.n,128)
+        require(np.array_equal(truth.ref,history["full.fp"]),"DE teacher")
+        for codec in ("lsq32","plsq4","plsq6"):
+            report=load(location/(codec+"-drift.json"))
+            ref=load(root/"assignment"/(codec+".json"))
+            path=location/(codec+"-drift.npz")
+            fit=location/(codec+".json")
+            require(report["codec"]==codec and report["docids"]==ref["union"] and
+                    report["gold"]==ref["results"]["gold"]["codes"] and
+                    report["predictions"]==sha(path) and report["fit"]==sha(fit) and
+                    report["omp"]==4 and report["faiss"]=="1.15.0" and
+                    report["runner"]==sha(Path(__file__).with_name("source_drift.py")) and
+                    (report["assigned"]==report["gold"])==(report["same_codes"]==18362)
+                    and 0<=report["same_codes"]<=18362,"invalid source assignments")
+            data=load(fit)
+            with np.load(path,allow_pickle=False) as result:
+                require(set(result.files)==set(report["profiles"])=={"saved","assigned"},"test arms")
+                for name in result.files:
+                    observed=result[name]
+                    check(observed,truth.nq,truth.n,10)
+                    compare=report["profiles"][name]
+                    require(np.all(intersection(observed,pool)==10) and
+                            compare["order"]==np.all(observed==history["saved."+codec],axis=1).sum(),
+                            "invalid source order")
+                    if data["equal"]==data["total"]:
+                        require(report["same_codes"]==compare["same_vector"]==18362 and
+                                compare["order"]==152,"different result on identical book")
+                    metrics=measures(observed,truth.ref,truth.labels,truth.indices)
+                    rows.append(dict(**display(codec+"."+name,metrics),**compare,
+                        same_codes=18362 if name=="saved" else report["same_codes"]))
+    write(out,"source-drift.csv",rows)
+
+
+def cuts(root,out):
+    d=root/"cuts"
+    rpt=load(d/"report.json")
+    inputs=load(root/"fiqa"/"selection.json")
+    ids,labels=inputs["ids"],inputs["qrels"]
+    pools,control=read(root,"fiqa","gnu")
+    fp=control["all",0,"fp"][:,2:]
+    base=load(root/"transport-simple/report.json")
+    fitted=load(root/"joint-simple/report.json")
+    require(rpt["source"]==TRAIN and rpt["source_base"]==base["centers"] and
+            rpt["cuts100"]==base["thresholds"] and rpt["de25_difference"]==1152 and
+            rpt["files"]==base["files"] and rpt["encoder"]==base["encoder"] and
+            rpt["teacher"]==base["teacher"] and rpt["predictions"]==sha(d/"predictions.npz"),
+            "cut control source")
+    models=rpt["profiles"]
+    require(len({x["t"] for x in models.values()}|{rpt["cuts100"]})==4 and
+            models["de25"]["train"]==models["prefix25"]["train"]==TRAIN and
+            models["fiqa25"]["train"]!=TRAIN,"cut inputs did not vary")
+    require(all(models["fiqa25"][k]==fitted[j] for k,j in
+                (("c","centers"),("t","thresholds"),("book","pq"),("side","side"),("packed","packed"))),
+            "different target refit")
+    results=[]
+    differences=[]
+    empty=load(root/"nonempty/blank.json")["empty"]
+    for tag in ("prefix25","de25","fiqa25"):
+        values,rows=read(d,tag,"gnu")
+        require([sha(d/(tag+"-gnu"+ext)) for ext in (".txt",".ranks")]==models[tag]["matched"]
+                and all(np.array_equal(rows["all",0,k],control["all",0,k])
+                        for k in ("fp","half","int8")),"different direct controls")
+        for (route,width,k),batch in rows.items():
+            if not width:
+                continue
+            j=("l1","adc").index(route)
+            pool=values[:,j,:width]
+            top=batch[:,2:]
+            scores=measures(top,fp,labels,ids)
+            hits=int(intersection(fp,pool).sum())
+            scores.update(filter_loss=fp.size-hits,final_loss=hits-scores["positions"],
+                          pool_ties=int(batch[:,0].sum()))
+            require(scores["final_loss"]>=0 and (k!="fp" or scores["final_loss"]==0),
+                    "rebuilt filter inconsistency")
+            if k!="pq":
+                direct=control["all",0,k][:,2:]
+                missing=~(direct[:,:,None]==pool[:,None,:]).any(axis=2)
+                scores.update(direct_order=int(np.all(top==direct,axis=1).sum()),
+                              direct_missed=fp.size-int(intersection(direct,pool).sum()))
+                blank=int(np.isin(direct[missing],empty).sum())
+            else:
+                blank=""
+            key=f"{route}.{width}.{k}"
+            before=control[route,width,k][:,2:]
+            different=np.any(top!=before,axis=1)
+            delta=judged(top,labels)-judged(before,labels)
+            for i,metric in enumerate(("ndcg","mrr")):
+                v=delta[:,i]
+                lo,hi=paired(v)
+                differences.append(dict(profile=tag,method=key,metric=metric,
+                    changed=int(different.sum()),blank_direct_misses=blank,
+                    delta=float(v.mean()),lo=lo,hi=hi,
+                    positive=int((v>0).sum()),negative=int((v<0).sum()),
+                    tail_loss_010=int((v<=-.10).sum()),worst=float(v.min()),
+                    worst_topic=ids[int(v.argmin())]))
+            results.append(dict(profile=tag,scope="refilter",**display(f"{route}.{width}.{k}",scores)))
+    with np.load(d/"predictions.npz",allow_pickle=False) as data:
+        require(set(data.files)==set(rpt["methods"]),"different cut controls")
+        for key in data.files:
+            tag,name=key.split("_",1)
+            rank=data[key]
+            require(rank.shape==fp.shape and rank.dtype==np.dtype("<u4") and
+                    rank.max()<57638 and np.all(np.diff(np.sort(rank,axis=1),axis=1)>0) and
+                    identity(rank)==rpt["methods"][key]["ids"],"invalid cut ranking")
+            scores=measures(rank,fp,labels,ids)
+            expected=rpt["methods"][key]
+            require(all(expected[k]==v for k,v in scores.items()),"changed cut scores")
+            if tag=="fiqa25":
+                require(expected==fitted["methods"][name],"different fixed-pool target result")
+            suffix=name.split(".")[-1]
+            if suffix not in ("cos","dot","packed"):
+                j=0 if suffix.startswith("l1") else 1
+                width=int(suffix[2 if j==0 else 3:])
+                pool=pools[:,j,:width]
+                require(width in (128,2048) and np.all(intersection(rank,pool)==10),
+                        "changed fixed pool")
+                hits=int(intersection(fp,pool).sum())
+                scores.update(filter_loss=fp.size-hits,final_loss=hits-scores["positions"])
+            results.append(dict(profile=tag,scope="fixed_or_full",**display(name,scores)))
+    write(out,"source-cuts.csv",results)
+    write(out,"cut-effects.csv",differences)
+
+
 def federation(root,out):
+    from layout_lab import fingerprint
+    from binding import LOCKS
     evidence=load(root/"replica3.json")
+    require(fingerprint(evidence["source"])==LOCKS["nf"],"different federation space")
     archive=root/"replica3.npz"
     require(sha(archive)==evidence["predictions"], "changed federation results")
     truth=Replay(root/"exposed-truth.json","nf")
     test=[g for i,g in enumerate(truth.labels) if i%5]
     rows=[]
+    contrasts=[]
     with np.load(archive,allow_pickle=False) as data:
         require(len(evidence["reports"])==4 and len(data.files)==96,"missing votes")
         for group,report in evidence["reports"].items():
@@ -312,6 +479,9 @@ def federation(root,out):
             for key,batch in report["results"].items():
                 depth,method=key.split(".")
                 results=data[group+"."+key]
+                reference=data[group+"."+depth+".fp"][0]
+                contrasts.append(dict(group=group,depth=depth,
+                                  **display(method,measures(results[0],reference,test,[x for j,x in enumerate(truth.ids) if j%5]))))
                 require(results.shape==(4,258,10) and results.dtype==np.dtype("<u4")
                         and results.max()<3633 and np.all(np.diff(np.sort(results,axis=2),axis=2)>0)
                         and len(batch)==4 and (method in ("raw","int8_raw64") or
@@ -323,6 +493,7 @@ def federation(root,out):
                             (group,key,rep,"replica result"))
                     rows.append(dict(group=group,depth=depth,policy=method,clone=rep,**table))
     write(out,"federation.csv",rows)
+    write(out,"federation-effects.csv",contrasts)
 
 
 def geometry(root,out):
@@ -353,13 +524,25 @@ def geometry(root,out):
 def banks(root,out):
     from banks import audit_quality
     data=audit_quality(root)
-    require(data==load(root/"bank-quality.json"),"unstable bank quality")
+    require(data==load(root/"bank-quality-v3.json"),"unstable bank quality")
     results=[]
     for name,q in data["results"].items():
         cross = {"compiler_"+k:v for k,v in data["ms"].get(name,{}).items()}
         results.append({k:v for k,v in dict(name=name,**q,**cross).items()
                         if k!="hit_hist"})
     write(out,"bank.csv",results)
+
+
+def dispatch(root,out):
+    from dispatch_guest import CASES, LOCK, verify
+    src=root/"dispatch"
+    info=load(src/"dispatch.json")
+    trials=[verify(src/(k+".log"),k) for k in CASES]
+    require(info["reports"]==trials and
+            info["launcher"]==sha(Path(__file__).with_name("dispatch_guest.py")) and
+            info["inputs"]=={k:LOCK[k] for k in ("boot","init","qemu")} and
+            all(len(info[k])==64 for k in ("image","exe","launcher")),"changed dispatch tests")
+    write(out,"dispatch.csv",[dict(exe=info["exe"],**r) for r in trials])
 
 
 def resident(root,out):
@@ -438,7 +621,7 @@ def auto(root,out):
     write(out,"startup.csv",startup)
 
 
-PARTS=[fresh,historic,observed,transfers,federation,geometry,banks,resident,vm,auto]
+PARTS=[fresh,historic,observed,transfers,source_fit,source_drift,cuts,federation,geometry,banks,dispatch,resident,vm,auto]
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("root",type=Path)

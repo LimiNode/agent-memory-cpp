@@ -11,6 +11,7 @@ from prepare_nf import require, sha
 
 
 LOCK = {
+    "step": "e7d40f3dd0061ea53bf5a99f3e453c655bd2e305d6788e4bf605a7c40ef56f70",
     "lists": "9484eaafd443062253e34743f21f09c1b61163875cb2966bc63b1bd97a0c517f",
     "boot": "8ce908a8cb28d55adcacacf8a16609fa400e07a8826f0084ae5b13b8cb91b9ab",
     "init": "e0e1b8ea4612f065cfc4c475c69e846d52039f2a08609d2205b882cb413c6ac2",
@@ -24,11 +25,13 @@ LOCK = {
     "ivf": "dd11ac2313012effcec1351ffd7c135f65ac946346835a98f1a41217f84a9b90",
 }
 SHAPES = {"i196":("lists",196608,2048), "i393":("lists",393216,2048),
+          "s8192":("step",32,8192), "s16384":("step",32,16384),
           "fp":("fp",0,8192), "int8":("int8",0,8192),
           "l512":("l1",512,8192), "l1024":("l1",1024,8192),
           "l2048":("l1",2048,8192), "ivf":("ivf",0,8192),
           "a8192":("q4",32,8192), "a16384":("q4",32,16384)}
 VOLUMES = {"fp":["fp"], "int8":["int8"], "l1":["int8","adc"],
+           "step":["int8","step"],
            "ivf":["int8","ivf"], "q4":["int8","q4"], "lists":["int8","ivf","lists"]}
 
 
@@ -41,13 +44,14 @@ def run(args):
     data = root/"guest"
     args.boot = data/"boot"
     args.qemu = root/"qemu/qemu-system-x86_64.exe"
-    args.exe = data/"probe10"
+    args.exe = data/"probe12"
     args.queries = root/"german/queries.f32"
     args.thresholds = root.parent/"compact21/layers/thresholds"
     args.slim = True
-    args.timeout = 1200
+    args.timeout = 2400
     args.ram = 368
     columns = dict(fp=data/"documents.f32", adc=data/"codes.u8", int8=root.parent/"compact21/de.int8",
+                   step=data/"step32.bin",
                    ivf=data/"ivf0.bin", q4=data/"q432.bin", lists=root/"reps/lists.u8")
     names = VOLUMES[case[0]]
     args.data = [columns[k] for k in names]

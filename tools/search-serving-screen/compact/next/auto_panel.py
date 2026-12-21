@@ -158,7 +158,8 @@ def collect(path, shape, tag, oracle, proof):
     jobs = plan(shape, info["reverse"])
     spec = info["spec"]
     a,b,x,y = SHAPES[shape]
-    require(d["queries"]==(FRESH if tag=="german" else info["frozen"]["payload"]["queries"]) and
+    require(info["auto"]==sha(Path(__file__)) and
+            d["queries"]==(FRESH if tag=="german" else info["frozen"]["payload"]["queries"]) and
             fingerprint(info["frozen"]) == info["inputs_lock"] == LOCKS["de"] and
             d["receipt"]["initial"] == info["create"]["initial"] and
             info["results"][src.name] == sha(src) and

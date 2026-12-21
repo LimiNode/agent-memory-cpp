@@ -148,6 +148,9 @@ struct Router {
     bool ordered_refine = false;
     void read(const Json&, std::size_t n, bool need_ivf, bool need_bank, bool need_ff);
     Work route(const Vector&, Algorithm, std::size_t depth, std::size_t cap, bool reference);
+    // Reuse the same stream priority and unique-posting cap after a joint
+    // refinement pass over all three already-selected coarse prefixes.
+    void merge_ranked(Algorithm, std::size_t cap, bool reference, Work&);
     void rank_seed(const Vector&, Algorithm, std::size_t depth, bool reference,
                    const Stream&, std::vector<Hit>&, Work&);
 };

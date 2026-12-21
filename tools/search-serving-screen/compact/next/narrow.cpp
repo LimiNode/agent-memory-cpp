@@ -1,5 +1,6 @@
 // Compare the same postings and downstream scorer while shrinking the FF bank.
 #include "resident.hpp"
+#include "step.hpp"
 #include <iostream>
 
 namespace screen::compact::narrow {
@@ -14,8 +15,10 @@ void build(Bank& b,const Json& cfg, const fs::path& dir, const std::string& mode
         r.read(cfg,population,mode=="ivf",false,mode=="native");
         return;
     }
-    const bool coarse=mode=="coarse", four=mode=="q4" || mode=="memo4";
-    require(coarse || mode=="serial" || mode=="q8" || four || mode=="reuse" || mode=="memo",
+    const bool coarse=mode=="coarse", four=mode=="q4" || mode=="memo4" || mode=="order4";
+    const bool shared=mode=="reuse" || mode=="memo" || mode=="order";
+    const bool step=mode=="step" || mode=="step8";
+    require(coarse || mode=="serial" || mode=="q8" || four || shared || step,
             "bad method");
     require(coarse ? !width : width && width<=32 && !(width&(width-1)),"bad prefix");
     r.population=population;
@@ -36,7 +39,16 @@ void build(Bank& b,const Json& cfg, const fs::path& dir, const std::string& mode
         }
     }
     b.unique=std::count(used.begin(),used.end(),true);
-    if(coarse || mode=="reuse" || mode=="memo") return;
+    if(coarse || shared) return;
+    if(step) {
+        require(width==32,"scale witness is FF32");
+        b.data=load<Byte>(dir/"step.f32",4*population);
+        for(Id i=0;i<population;++i) {
+            const auto v=number<float>(b.data.data()+4*i);
+            require(used[i] ? v>0 && std::isfinite(v) : v==0,"invalid routing scale");
+        }
+        return;
+    }
     b.index.assign(population,invalid_id);
     const auto stride=four ? bytes4 : i8_bytes;
     b.data.resize(b.unique*stride);
@@ -71,6 +83,44 @@ void build(Bank& b,const Json& cfg, const fs::path& dir, const std::string& mode
         }
     }
     require(next==b.unique,"missing historical representative");
+}
+
+// Test independent of private embeddings. Padded lanes must not write
+// past the selection. Adjacent columns carry different physical scales.
+void step_check() {
+    constexpr Id n=67;
+    Bytes docs(n*i8_bytes);
+    Bank b;
+    b.cache.resize(n);
+    b.data.resize(n*4);
+    Vector q(dim);
+    for(Id i=0;i<n;++i) {
+        const float scale=(i+1)*0.000317F;
+        std::memcpy(b.data.data()+4*i,&scale,4);
+        for(Id j=0;j<dim;++j)
+            docs[i*i8_bytes+j]=static_cast<Byte>(int((i*3+j*178+i*j)%255)-127);
+    }
+    for(Id t=0;t<32;++t) {
+        for(Id j=0;j<dim;++j) q[j]=(int((t*37+j*163)%509)-254)*0.001219F;
+        std::array<Id,8> ids{};
+        for(Id k=0;k<8;++k) ids[k]=(t*7+19*k)%n;
+        for(Id used=1;used<=8;++used) {
+            std::fill(b.cache.begin(),b.cache.end(),-9999.0F);
+            Vector scalar=b.cache;
+            for(Id i=0;i<used;++i) {
+                const Id id=ids[i];
+                const auto scale=number<float>(b.data.data()+id*4);
+                float dot=0;
+                for(Id j=0;j<dim;++j) {
+                    const int u=docs[id*i8_bytes+j];
+                    dot+=(u<128 ? u : u-256)*scale*q[j];
+                }
+                scalar[id]=dot;
+            }
+            step_batch(b,q,docs.data(),ids,used);
+            require(!std::memcmp(b.cache.data(),scalar.data(),n*4),"step reduction changed");
+        }
+    }
 }
 
 // Optional transient guest fixture. All lengths are private to the same
@@ -122,7 +172,7 @@ void sample(const Json& cfg,const fs::path& dir, const std::string& method,
     Json report={{"load_or_convert_us",elapsed(start)},{"method",method},{"width",width},
                  {"bytes",b.active()+(model ? 4608 : 0)},{"unique",b.unique},{"postings",b.postings}};
     if(!guest.empty()) {
-        require(method=="ivf" || method=="q4" || method=="q8" || method=="coarse",
+        require(method=="ivf" || method=="q4" || method=="q8" || method=="coarse" || method=="step",
                 "cannot export this method");
         save(b,guest);
     }
@@ -162,7 +212,8 @@ void sample(const Json& cfg,const fs::path& dir, const std::string& method,
         for(Id a:{8192,16384}) {
             if(method=="ivf" && a>8192) break;
             start=Clock::now();
-            Work work=b.run(q,a,rows.data());
+            Work work=(method=="order" || method=="order4" || method=="step" || method=="step8")
+                    ? ordered(b,q,a,rows.data()) : b.run(q,a,rows.data());
             auto route_us=elapsed(start);
             auto ans=finish(b.router.selected,rows.data(),q);
             auto time=elapsed(start);
@@ -186,6 +237,10 @@ void sample(const Json& cfg,const fs::path& dir, const std::string& method,
 
 int main(int argc,char** argv) try {
     using namespace screen;
+    if(argc==2 && std::string(argv[1])=="--check-step") {
+        compact::narrow::step_check();
+        return 0;
+    }
     require(argc==7 || argc==8,"narrow CONFIG REPRESENTATIVES METHOD PREFIX QUERIES OUTPUT [EXPORT]");
     compact::narrow::sample(Json::parse(std::ifstream(argv[1])),argv[2],argv[3],std::stoul(argv[4]),
                             std::stoul(argv[5]),argv[6],argc==8 ? argv[7] : "");
