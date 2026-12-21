@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -221,9 +222,151 @@ void compare_bm25(const fs::path& requests, const std::vector<Message>& messages
     std::cout << "matched_bm25=" << count << " hydrated=" << roots << '\n';
 }
 
-void run(const fs::path& path, std::vector<Message> events, const fs::path& requests) {
+// Diagnostic only. Do not feed a partial page or a filtered history facade back
+// into the stock episode recipe. Check the original evidence under one host lease.
+struct Walk {
+    bool complete = false;
+    bool same = false;
+    std::size_t visits = 0;
+    std::size_t pages = 0;
+    std::size_t decoded = 0;
+    std::size_t output = 0;
+};
+
+Walk paged(const am::IConversationHistory& history, const am::EntryRef& expected,
+           std::size_t visits = 2048, std::size_t page_size = 64) {
+    constexpr std::size_t decoded = 8U * 1024U * 1024U;
+    constexpr std::size_t output = 512U * 1024U;
+    Walk walk;
+    std::optional<am::ConversationContinuation> cursor;
+    unsigned matches = 0;
+    do {
+        if (walk.visits >= visits || walk.decoded >= decoded ||
+            walk.output >= output || walk.pages == 32) return walk;
+        const am::ConversationReadLimits limits{
+            page_size, output - walk.output, visits - walk.visits, decoded - walk.decoded};
+        const auto page = history.read_current(auth, expected.conversation, limits, cursor);
+        check(page.visited_records <= limits.max_visited_records &&
+              page.decoded_bytes <= limits.max_decoded_bytes &&
+              page.output_bytes <= limits.max_output_bytes, "charge outside budget");
+        ++walk.pages;
+        walk.visits += page.visited_records;
+        walk.decoded += page.decoded_bytes;
+        walk.output += page.output_bytes;
+        const auto wanted = page.continuation ? am::ConversationReadStatus::Partial
+                                              : am::ConversationReadStatus::Complete;
+        if (page.status != wanted || (page.messages.empty() && page.continuation)) return walk;
+        for (const auto& m : page.messages) {
+            if (m.origin.entry == expected.entry && m.status == am::ConversationMessageState::Live &&
+                m.state == expected && m.content_ref == expected && m.content && m.content->text)
+                ++matches;
+        }
+        cursor = page.continuation;
+    } while (cursor);
+    walk.complete = true;
+    walk.same = matches == 1;
+    return walk;
+}
+
+// Compare one long conversation to many independent short ones. A continuation
+// is not authority to mark either the first or the last message current.
+void boundary(const fs::path& path, const Message& prototype, bool cached) {
     am::ConversationDurableProfileOptions profile{
-        "pm1", {64, 256, 8, 1024U * 1024U, 256, 1024U * 1024U}, upper, growth};
+        "pm1", {64, 1024, 8, 2U * 1024U * 1024U, 1024, 2U * 1024U * 1024U}, upper, growth};
+    profile.other_profile_peak_dbis = 7;
+    if (cached) profile.max_current_cache_bytes = 8U * 1024U * 1024U;
+    auto env = open_db(path);
+    auto sink = am::create_mdbx_conversation_import_sink(env, profile);
+    const auto chat = prototype.conversation;
+    check(sink->create_conversation(auth, chat).status == am::ConversationWriteStatus::Applied,
+          "cannot create boundary conversation");
+    ex::MdbxConversationEpisodeMemory memory(env, "pm1_episodes");
+    am::EntryRef first, last_source;
+    am::KnowledgeUnitId original;
+    for (unsigned i = 1; i <= 512; ++i) {
+        auto m = prototype;
+        m.body = "source number " + std::to_string(i);
+        m.day = m.seen = i;
+        auto event = sink->import_observation(auth, observe(m, std::to_string(i)));
+        check(event.status == am::ConversationWriteStatus::Applied && event.ref, "boundary import failed");
+        if (i == 1) {
+            first = *event.ref;
+            original = memory.publish(sink->history(), auth, chat, {first.entry});
+        }
+        if (i != 1 && i != 16 && i != 32 && i != 63 && i != 64 && i != 65 &&
+            i != 128 && i != 256 && i != 320 && i != 341 && i != 342 && i != 384 && i != 512) continue;
+        last_source = *event.ref;
+        if (cached && i > 1) {
+            check(!paged(sink->history(), first, i - 1).same, "short cold allowance accepted");
+            const auto cold = paged(sink->history(), first);
+            const auto warm = paged(sink->history(), first);
+            std::cout << "cached=" << i << " cold_visits=" << cold.visits
+                      << " warm_visits=" << warm.visits << " pages=" << warm.pages
+                      << " output=" << warm.output << '\n';
+            check(cold.same && warm.same && cold.visits == i && warm.output == cold.output,
+                  "cached walk did not preserve the source or charges");
+        }
+        const auto page = sink->history().read_current(auth, chat, {64, 512*1024, 2048, 8*1024*1024});
+        const auto exact = sink->history().read_exact(auth, first, {});
+        check(exact.status == am::ConversationReadStatus::Complete && exact.records.size() == 1,
+              "history unexpectedly lost the first source");
+        const auto inspect = memory.inspect(sink->history(), auth, original);
+        const auto walk = paged(sink->history(), first);
+        const auto wide = paged(sink->history(), first, 2048, 512);
+        const auto last = paged(sink->history(), *event.ref);
+        std::cout << "walk=" << i << " pages=" << walk.pages << " visits=" << walk.visits
+                  << " decoded=" << walk.decoded << " output=" << walk.output
+                  << " first=" << walk.same << " last=" << last.same
+                  << " one_pass_visits=" << wide.visits << '\n';
+        check(wide.same && walk.same == last.same, "inconsistent walk");
+        check(walk.same == (cached || i <= 341), "unexpected diagnostic walk boundary");
+        if (!cached) check(!paged(sink->history(), first, walk.visits - 1).same, "short budget accepted");
+        const auto search = memory.search(sink->history(), auth, {original}, "source");
+        unsigned refused = 0;
+        for (auto key : {first.entry, event.ref->entry}) {
+            try {
+                const auto id = memory.publish(sink->history(), auth, chat, {key});
+                check(i <= 64 && id.value(), "publication admitted an incomplete fold");
+            } catch (const std::invalid_argument& error) {
+                if (std::string(error.what()) != "episode requires bounded live source evidence") throw;
+                ++refused;
+            }
+        }
+        std::cout << "messages=" << i << " page=" << page.messages.size()
+                  << " next=" << bool(page.continuation) << " denied_publish=" << refused
+                  << " current=" << (inspect.status == State::Current)
+                  << " unavailable=" << (inspect.status == State::Unavailable)
+                  << " visits=" << page.visited_records << '\n';
+        if (i <= 64) {
+            check(!page.continuation && !refused && inspect.status == State::Current &&
+                  search.hits.size() == 1, "unexpected refusal inside page");
+        } else {
+            check(page.continuation && refused == 2 && inspect.status == State::Unavailable &&
+                  !inspect.hit && search.status == ex::EpisodeSearchStatus::Unavailable &&
+                  search.hits.empty(), "incomplete fold was not fail-closed");
+        }
+    }
+    const am::ConversationReadLimits half{256, 512*1024, 2048, 8*1024*1024};
+    const auto old_page = sink->history().read_current(auth, chat, half);
+    check(old_page.continuation.has_value(), "expected an old snapshot");
+    auto changed = prototype;
+    changed.ref = last_source;
+    correct(*sink, changed);
+    const auto old_tail = sink->history().read_current(auth, chat, half, old_page.continuation);
+    check(old_tail.status == am::ConversationReadStatus::Complete && !old_tail.messages.empty() &&
+          old_tail.commit_generation == old_page.commit_generation &&
+          old_tail.messages.back().content_ref == last_source, "old continuation not pinned");
+    const auto stale = paged(sink->history(), last_source, 2048, 512);
+    const auto fresh = paged(sink->history(), changed.ref, 2048, 512);
+    check(stale.complete && !stale.same && fresh.same, "fresh correction not visible");
+    std::cout << "old_snapshot=" << old_tail.commit_generation << " latest_rejects_old=1\n";
+}
+
+void run(const fs::path& path, std::vector<Message> events, const fs::path& requests) {
+    const std::uint64_t copies = (events.size() - 1) / 81;
+    am::ConversationDurableProfileOptions profile{
+        "pm1", {64 * copies, 256 * copies, 8, 1024U * 1024U * copies,
+                256 * copies, 1024U * 1024U * copies}, upper, growth};
     profile.other_profile_peak_dbis = 7;
     Samples ingest, publish, inspect, change;
     am::KnowledgeUnitId original, alternative;
@@ -318,10 +461,30 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
 } // namespace
 
 int main(int argc, char** argv) try {
-    check(argc == 3 || argc == 4, "usage: pm1_storage messages.tsv scratch_directory [queries.tsv]");
+    check(argc >= 3 && argc <= 5, "usage: pm1_storage messages.tsv scratch_directory [queries.tsv [copies]]");
+    auto messages = load(argv[1]);
+    if (argc == 5) {
+        const auto copies = std::string(argv[4]);
+        check(copies == "1" || copies == "4" || copies == "16", "expected 1, 4 or 16 copies");
+        const auto original = messages;
+        for (int j = 1; j < std::stoi(copies); ++j) {
+            for (std::size_t i = 1; i < original.size(); ++i) {
+                auto m = original[i];
+                m.id += 81 * j;
+                m.chat += "-" + std::to_string(j);
+                m.conversation.id = am::ConversationId{m.conversation.id.value() + 100ULL * j};
+                m.day += 500 * j;
+                m.seen += 500 * j;
+                messages.push_back(m);
+            }
+        }
+    }
     auto dir = fs::path(argv[2]) / ("pm1-" + std::to_string(Clock::now().time_since_epoch().count()));
     check(fs::create_directory(dir), "scratch directory already exists");
-    run(dir / "control.mdbx", load(argv[1]), argc == 4 ? argv[3] : "");
+    if (argc == 4 && (std::string(argv[3]) == "--boundary" || std::string(argv[3]) == "--cached"))
+        boundary(dir / "control.mdbx", messages[1], std::string(argv[3]) == "--cached");
+    else
+        run(dir / "control.mdbx", std::move(messages), argc >= 4 ? argv[3] : "");
     std::cout << "pm1: PASS\n";
     return 0;
 } catch (const std::exception& e) {

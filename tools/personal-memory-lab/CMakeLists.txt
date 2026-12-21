@@ -15,3 +15,7 @@ if(MSVC)
 endif()
 add_test(NAME pm1_storage COMMAND pm1_storage
     "${CMAKE_CURRENT_SOURCE_DIR}/messages.tsv" "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME pm1_conversation_boundary COMMAND pm1_storage
+    "${CMAKE_CURRENT_SOURCE_DIR}/messages.tsv" "${CMAKE_CURRENT_BINARY_DIR}" --boundary)
+add_test(NAME pm1_cached_boundary COMMAND pm1_storage
+    "${CMAKE_CURRENT_SOURCE_DIR}/messages.tsv" "${CMAKE_CURRENT_BINARY_DIR}" --cached)
