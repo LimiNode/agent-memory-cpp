@@ -150,3 +150,16 @@ binary32 scores (16 queries x 5,000 codes, MT19937 seed 438) matched
 `make_tables` + `score_byte_unrolled4` from `04304e37`. Replacing the
 reduction with the historical one-accumulator `score_byte` changed 62,669
 values. This distinguishes reduction policies, not relevance.
+
+## 2026-12-21 — arithmetic policy on FMA-capable targets
+
+The independent interval oracle requires a rounded binary32 square
+followed by a separate binary32 addition. On GCC 15.2, a Haswell
+release build of the pre-fix tree with `-ffp-contract=fast` failed the
+isolated-entry test; the same sources with `-ffp-contract=off` passed.
+CMake now disables contraction and fast-math for the ADC translation
+unit and its oracle test on GNU/Clang, and selects `/fp:strict` for
+MSVC-style builds. Unrelated targets and installed consumers are
+unchanged. Standalone builds of these sources must use equivalent
+FP options and the normal floating-point environment. This does not
+reconfigure the caller's rounding mode or flush-to-zero settings.
