@@ -4,8 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
-from corpus import TASKS, read
-from evaluate import alternatives, analyze
+from corpus import TASKS, frontier, read
+from evaluate import alternatives, analyze, paired
 from interruption import read_trace
 from receipts import references
 from roles import evaluate as role_stats
@@ -65,6 +65,37 @@ def bottleneck(data):
                len(incomplete), sum(r["correct"] for r in incomplete)]
 
 
+def access_stratum(q, label):
+    """Cheapest transfer allowing a complete support, not a permission rule."""
+    if label["accepted"] == "?":
+        return "unknown"
+    local = {e.id for e in frontier(q, policy="same")}
+    authored = local | {e.id for e in frontier(q) if e.author == q.viewer}
+    for name, ids in (("local", local), ("own", authored)):
+        if any(roots <= ids for roots in alternatives(label)):
+            return name
+    return "other"
+
+
+def access_rows(data):
+    scope = {q.id: access_stratum(q, l) for q, l in zip(TASKS, read("oracle"), strict=True)}
+    for k in ORDER:
+        for kind in ("local", "own", "other"):
+            part = [r for r in data["samples"][k] if scope[r["id"]] == kind]
+            yield [k, kind, len(part), sum(r["complete"] for r in part),
+                   sum(r["correct"] for r in part), sum(r["C"]["backed"] for r in part)]
+
+
+def grounded(data):
+    for key in ("R0-same", "R2-R0", "R4-R0", "R5-R4", "formal-R4"):
+        trial, base = key.split("-")
+        a, b = [data["samples"][k] for k in (trial, base)]
+        stat = paired(*zip(*[(r["C"]["backed"] - s["C"]["backed"], r["family"])
+                             for r, s in zip(a, b, strict=True) if r["known"]]))
+        yield [key, stat["n"], stat["clusters"], f"{100 * stat['delta']:+.2f}",
+               " to ".join(f"{100 * x:+.2f}" for x in stat["ci95"])]
+
+
 def gates(data):
     for k in ORDER:
         for mode in ("C", "D", "E"):
@@ -117,6 +148,12 @@ def render(root, name):
     yield from table(["Route", "All roots", "Exact with all", "Missing roots",
                       "Exact despite missing"], bottleneck(data))
     yield from table(["Route", "Speaker", "Identity", "Time", "Story", "Inference", "Denied"], slices(data))
+    yield "## Post-hoc minimum necessary transfer on known tasks, fixed target sets"
+    yield ""
+    yield from table(["Route", "Stratum", "Known", "All roots", "Exact", "Backed"], access_rows(data))
+    yield "## Post-hoc paired C backed yield, percentage points on known tasks"
+    yield ""
+    yield from table(["Contrast", "N", "Families", "Delta", "95%"], grounded(data))
     yield "## Paired percentage points, cluster percentiles and wins/losses"
     yield ""
     yield from table(["Delta", "Recall", "95%", "W/L", "Answer", "95%", "W/L"], intervals(data))

@@ -198,6 +198,12 @@ The suggested line is not included in LLM quality counts.
   audit_calls.py includes late release mutations. A host must retain the
   actual sent object, not a purported transcript received from a model.
   The replay reconstructs this trusted manifest from the controlled logs.
+  The post-hoc access strata label known questions by the least transfer
+  necessary for any complete set: local, local plus the viewer's own group
+  messages, or also another author's message outside the destination.
+  This stratifies results already generated under each route's original
+  policy; it does not generate an authored-only treatment. Backed-yield
+  intervals are secondary, paired across known tasks only.
 - The larger study is not wired into default CI. Python tests require numpy,
   psutil and faiss-cpu. Replaying transcripts needs no llama.cpp or torch.
 
