@@ -185,3 +185,14 @@ The suggested line is not included in LLM quality counts.
   The replay reconstructs this trusted manifest from the controlled logs.
 - The larger study is not wired into default CI. Python tests require numpy,
   psutil and faiss-cpu. Replaying transcripts needs no llama.cpp or torch.
+
+For the retained (not newly generated) full evidence layout, run
+`python replay.py OUT`. It checks original request and selection equality,
+the scores, review mapping, permission mutations, common vectors and native
+log provenance. A checkout with automatic line-ending conversion may not
+match the UTF-8 byte receipts; use the exact bundled lab snapshot.
+Production substitutes must revalidate **all** sent dependencies, even
+uncited ones, in the intended audience. The explicit policy test additionally
+covers empty/default scope, membership, jurisdiction and missing trust.
+The two delivery phases here assume the host serialized the last check and
+handoff. This is not a production authority or an atomic provider protocol.

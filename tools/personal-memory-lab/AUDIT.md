@@ -39,3 +39,47 @@ provider serialization, output decisions and any retry. Agent Memory owns
 versioned evidence, compatible search, hydration and read statuses. Optional
 views must remain discardable; neither a person-specific database nor
 changing the global Search contract is assumed.
+
+## Minimal integration proposal, not a normative contract
+
+1. **Existing storage first.** Keep exact message origin, content **and**
+   state revision, conversation, observer, effective interval and observation
+   time. Do not overload `ActorRef` with role, identity resolution or grant.
+   Host-issued identity assertions need an authority, version and revocation
+   boundary. Model output may propose an alias, never grant it. Scope and
+   observer remain independent of current audience.
+2. **Project, do not overwrite.** If the optional component plans advance,
+   attach repeated (role, verified actor or unresolved mention) bindings
+   and an attributed statement to the existing unit. Represent `says`,
+   `quotes` and `not` with scoped children, not an unscoped negative bit.
+   Keep utterance author separate from quoted speaker and subject. Reserve
+   origin (self/third party/interpretation/hypothesis), modality, conditional
+   guard, contradictory units and producer/version. Extraction confidence
+   is not validation. Store alternative interpretations separately. An
+   unknown outcome and a denial are different values.
+3. **Support.** Use one bounded recipe and one ordered exact-root set per
+   proof. Support alternatives are disjunctions of complete conjunctions.
+   Retract stale alternatives, not all witnesses. Denied/unavailable inputs,
+   stale derivation or changed model cannot validate a conclusion. Recheck
+   grants on *every* input, before preparation, before a planner or model
+   receives a payload, and once more before release. Never expose a hidden
+   witness as a count, hint or explanation. Require a coherent host-issued
+   frontier for composition; today's episode API alone does not provide
+   cross-chat atomicity.
+4. **Read model.** A disposable view groups identity/aliases, interests,
+   employment, past events, intentions, relations, commitments, open threads
+   and unresolved reports. Derive a status from independently attributed
+   transitions. Do not equate an old intention with an outcome. Preserve the
+   flat route and hydrate roots even when navigation uses a view. For real
+   cache reuse bind principal, requested scopes, audience, usage, policy
+   version, identity mapping, source frontier and projection recipe. PM1
+   has constant mapping and recipe and uses full visible-row equality.
+5. **Last mile.** Bind the selection to the **final** provider request after
+   all clipping, citations to local slots and claim spans, then evidence
+   to current content/state. PM1 records the loopback HTTP request, not
+   the model's hidden attention. ADELIA must also check tool invocations
+   precede self-reports and that the operation succeeded; “retrieved” and
+   “saved” need different receipts. No message is sent proactively. A host
+   intent to continue, permission to reply, no mute, recency and a supported
+   scope are each necessary. The fixture's 30-day choice is not a library
+   default.
