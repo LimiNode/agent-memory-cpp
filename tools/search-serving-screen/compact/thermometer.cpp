@@ -121,9 +121,10 @@ Json ladder(const agent_memory::HammingDistanceComputer& hamming,
 // This path is not a timing implementation.
 Json ranges(const Json& cfg, const Geometry& geo, const Bytes& ord,
             const std::vector<Word>& packed, const Vector& q,
-            const agent_memory::HammingDistanceComputer& hamming) {
+            const agent_memory::HammingDistanceComputer& hamming, Id topics) {
     constexpr Id n=1000000, tile=512;
-    require(cfg.at("n")==n && geo.levels==4 && q.size()>=dim*32, "wrong range control");
+    require(cfg.at("n")==n && geo.levels==4 && topics>0 && topics<=q.size()/dim,
+            "wrong range control");
     const auto fp=load<Byte>(cfg.at("fp").get<std::string>(),n*fp_bytes);
     const auto i8=load<Byte>(cfg.at("int8").get<std::string>(),n*i8_bytes);
     const auto pq=load<Byte>(cfg.at("pq").get<std::string>(),n*64);
@@ -142,7 +143,7 @@ Json ranges(const Json& cfg, const Geometry& geo, const Bytes& ord,
         return answer;
     };
     Json reports;
-    for(Id qi=0; qi<32; ++qi) {
+    for(Id qi=0; qi<topics; ++qi) {
         Vector query(q.begin()+dim*qi,q.begin()+dim*(qi+1));
         const auto code=geo.encode(query.data());
         const auto lut=geo.lut(query.data());
@@ -197,7 +198,7 @@ Json ranges(const Json& cfg, const Geometry& geo, const Bytes& ord,
     return reports;
 }
 
-Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false,bool prefixes=false) {
+Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false,Id prefixes=0) {
     const auto n=cfg.at("n").get<Id>();
     const auto count=cfg.at("q").get<Id>();
     require(n>=128 && n<=1000000 && count<=2048,"invalid population");
@@ -222,7 +223,7 @@ Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false,bool
         require(load<Byte>(cfg.at("adc").get<std::string>(),n*96)==ord,"unexpected canonical bytes");
         canonical.emplace(cfg.at("books").get<std::string>());
     }
-    if(prefixes) return ranges(cfg,geo,ord,packed,q,hamming);
+    if(prefixes) return ranges(cfg,geo,ord,packed,q,hamming,prefixes);
     Json r={{"build_us",build},{"thermometer_width",geo.words*8},{"ordinal_width",96},
             {"kernel",std::string(agent_memory::hamming_distance_backend_name(hamming.backend()))}};
     constexpr Id tile=512;
@@ -283,7 +284,8 @@ int main(int argc,char** argv) try {
     auto cfg=Json::parse(std::ifstream(argv[1]));
     Json report;
     const bool wide=std::string(argv[2])=="--wide";
-    const bool prefixes=std::string(argv[2])=="--ranges";
+    const Id prefixes=std::string(argv[2])=="--all-ranges" ? cfg.at("q").get<Id>() :
+                      (std::string(argv[2])=="--ranges" ? 32 : 0);
     if(!wide && !prefixes) report["3"]=compact::explore(cfg,3,argv[2]);
     report["4"]=compact::explore(cfg,4,fs::path(cfg.at("books").get<std::string>())/"thresholds",
                                   wide,prefixes);

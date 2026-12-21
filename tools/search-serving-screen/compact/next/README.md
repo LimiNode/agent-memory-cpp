@@ -284,6 +284,8 @@ Do not start concurrent heavy runs or combine these times with the VM.
 ```powershell
 ./n-gnu/thermometer.exe ../compact21/de.json --ranges dev-oracle.json
 ./n-gnu/thermometer.exe german.json --ranges german-oracle.json
+./n-gnu/thermometer.exe ../compact21/de.json --all-ranges dev-full-oracle.json
+./n-gnu/thermometer.exe german.json --all-ranges german-full-oracle.json
 python -B "$N/auto_panel.py" n-gnu $Stat ../compact21/de.json auto-gnu --disk $Disk --reps 5 --edits 4 --inputs . --control old-gnu/serve.exe
 python -B "$N/auto_panel.py" n-ms/Release $Stat ../compact21/de.json auto-ms --disk $Disk --reps 5 --edits 4 --inputs . --control old-ms/Release/serve.exe --reverse
 ```
@@ -301,6 +303,19 @@ direct INT8 ×21. The paired statistic is over 31 topic medians with
 p99 separately. See [the plan](PROTOCOL.md) for the two overlap gates.
 The grid covers **directly accessible prefixes** of one fixed database,
 not arbitrarily filtered populations of the same size.
+
+Separate post hoc sensitivity: the first 32 GermanQuAD queries miss
+the observed failure at topic index 195. `--all-ranges` checks the same
+20 prefixes on all 152 + 256 topics. Its first 32 must agree with the
+predeclared panel and every full-population result with `holdout`.
+The secondary screen can only remove passes of the original speed and
+accuracy gates. It does not add timings or choose new budgets.
+The additional `frontier.csv` is descriptive: compare every cascade
+to FP32 on **all** topics, and the half / INT8 cascades also to their
+respective direct scorers. Require the speed gate against both FP32
+widths and INT8, and additionally direct FP16 when comparing to FP16.
+No prefix-by-prefix exhaustive PQ reference is assumed. The secondary
+frontier cannot promote a configuration into the primary panel.
 
 ## Audit captured ranks and receipts
 

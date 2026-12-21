@@ -42,14 +42,17 @@ def key(shape, trial):
     return f"{route}.{trial['limit']}.{final}"
 
 
-def gold(root, panel):
-    data = read(root / (panel + "-oracle.json"))["4"]
-    require(len(data)==32 and all(set(x)==set(map(str,PREFIXES)) for x in data), "bad prefix oracle")
+def gold(root, panel, full=False):
+    count = (152 if panel=="dev" else 256) if full else 32
+    data = read(root / (panel + ("-full" if full else "") + "-oracle.json"))["4"]
+    require(len(data)==count and all(set(x)==set(map(str,PREFIXES)) for x in data), "bad prefix oracle")
+    if full:
+        require(data[:32]==gold(root,panel),"changed primary timing controls")
     seen = set()
     for line in (root / (panel + "-gnu.txt")).read_text().splitlines():
         idx,r,w,k,tie,_,*values = line.split()
         i = int(idx)
-        if i>=32 or (k=="fp" and r!="all"):
+        if i>=count or (k=="fp" and r!="all"):
             continue
         row = data[i][str(N)]
         name = k if r=="all" else f"{r}.{w}.{k}"
@@ -58,7 +61,7 @@ def gold(root, panel):
         if r!="all":
             require(row[f"{r}.{w}.tie"] == int(tie), "different boundary tie")
         seen.add((i,name))
-    require(len(seen)==32*27, "missing controls")
+    require(len(seen)==count*27, "missing controls")
     return data
 
 

@@ -393,6 +393,7 @@ def vm(root,out):
 
 
 def auto(root,out):
+    from envelope import accuracy,frontier,join
     from auto_panel import audit,gold,group_name,physical,TOPICS,BASELINES,CASCADES
     from kernel_control import audit as controls
     checked=[]
@@ -412,6 +413,10 @@ def auto(root,out):
     write(out,"fixtures.csv",fixtures)
     audit(root,[root/"auto-gnu",root/"auto-ms"],out/"auto.json")
     source=load(out/"auto.json")
+    all_topics=accuracy(root)
+    write(out,"envelope.csv",all_topics)
+    write(out,"thresholds.csv",join(all_topics,source))
+    write(out,"frontier.csv",frontier(all_topics,source))
     curves=[]
     startup=[]
     for panel,entries in source["panels"].items():
