@@ -12,7 +12,7 @@ from prepare_nf import require,sha
 from whole import LOCK, SHAPES, VOLUMES
 
 
-def parse(path, label, setup, expected, teacher, pools, reader):
+def parse(path, label, setup, expected, teacher, pools, reader, ram=368):
     text = path.read_text(errors="replace")
     require("GUEST-EXIT-0" in text and "BEGIN-MEMORY" in text and "START-GUEST" in text and
             "Killed" not in text and "avx2" in text and "ERROR:" not in text, "failed guest")
@@ -20,7 +20,8 @@ def parse(path, label, setup, expected, teacher, pools, reader):
     meta,*rows=lines
     count=len(rows)
     mode,width,depth=SHAPES[label]
-    require(setup["log"]==sha(path) and setup["ram"]==368 and setup["ram"]*2**20<388000000 and
+    require(ram in (120,128,368) and setup["log"]==sha(path) and
+            setup["ram"]==ram and setup["ram"]*2**20<388000000 and
             meta["mode"]==mode and meta["reader"]==reader and
             setup["plan"]==list(map(str,(mode,width,depth,count,reader))) and
             set(setup["inputs"])==set(VOLUMES[mode]+["boot","init","qemu","queries","thresholds"])
@@ -34,7 +35,8 @@ def parse(path, label, setup, expected, teacher, pools, reader):
     start=meta["loaded"]
     states=[meta["before"],start,*[r["after"] for r in rows]]
     total=start["MemTotal:"]
-    require(300000<total<368*1024 and all(s["MemTotal:"]==total and not s["SwapTotal:"]
+    minimum=300000 if ram==368 else 60000
+    require(minimum<total<ram*1024 and all(s["MemTotal:"]==total and not s["SwapTotal:"]
             for s in states), "guest RAM or swap")
     disks="abc"[:len(VOLUMES[mode])]
     def io(old,new):
@@ -75,6 +77,7 @@ def parse(path, label, setup, expected, teacher, pools, reader):
                 available_after_load_kib=meta["loaded"]["MemAvailable:"],
                 min_available_kib=min(r["MemAvailable:"] for r in states),
                 load_us=meta["load_us"], model_reads=startup, first=data[0],
+                first_eight=data[:8],
                 rest={k:pct([s[k] for s in data[1:]]) for k in data[0]},
                 host=setup["host"], guest_bytes=guest, guest_kib=total,
                 observed_hits=int(score[:count].sum()),panel_hits=int(score.sum()),
@@ -89,7 +92,7 @@ def check_plan(setup,name,cache,reader,count):
             setup["plan"]==list(map(str,(*SHAPES[name],count,reader))), "different workload")
 
 
-def run(root):
+def run(root, allow_missing=False):
     _, outputs=read(root,"german","gnu")
     fp=outputs["all",0,"fp"][:,2:]
     references={m:outputs["all",0,m][:,2:] for m in ("fp","int8")}
@@ -113,25 +116,32 @@ def run(root):
     pools={k:[q["set"] for q in resident[v][1]] for k,v in links.items()}
     checks={}
     binary=set()
+    missing=[]
     for policy in ("writeback","none","none-pages"):
         cache=policy.split("-")[0]
         reader="pages" if policy=="none-pages" else "mapped"
         folder=root/("vm-"+policy)
         result={}
         for name in (("l512","l2048","a8192","i393") if reader=="pages" else SHAPES):
-            setup=json.loads((folder/(name+".json")).read_bytes())
+            receipt=folder/(name+".json")
+            if allow_missing and not receipt.exists():
+                missing.append([policy,name])
+                continue
+            setup=json.loads(receipt.read_bytes())
             check_plan(setup,name,cache,reader,32 if cache=="writeback" else 8)
             binary.add((setup["exe"],setup["runner"],setup["script"],setup["pdh"],setup["disk"]))
             x=parse(folder/(name+".log"),name,setup,references[name],fp,pools[name],reader)
             print(policy,name,x["count"],round(x["rest"]["total_us"]["p50"]/1000),
                   round(x["rest"]["issued"]["p50"]/1e6,2),x["host"]["bytes"],x["guest_bytes"])
             result[name]=x
-        require(len(set(r["count"] for r in result.values()))==1, "uneven samples")
+        require(not result or len(set(r["count"] for r in result.values()))==1, "uneven samples")
         checks[policy]=result
     require(len(binary)==1, "changing guest or launcher")
     _, launch, script, pdh, _ = next(iter(binary))
     require((launch,script,pdh)==tuple(sha(Path(__file__).with_name(k))
             for k in ("guest.py","whole.py","host_disk.py")), "different launcher sources")
+    if allow_missing:
+        return dict(binary=list(next(iter(binary))), results=checks, missing=missing)
     return dict(binary=list(next(iter(binary))), results=checks)
 
 
@@ -139,5 +149,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("root",type=Path)
     p.add_argument("output",type=Path)
+    p.add_argument("--partial",action="store_true",help="audit only present cases and list omissions")
     args=p.parse_args()
-    record(args.output,run(args.root))
+    record(args.output,run(args.root,args.partial))

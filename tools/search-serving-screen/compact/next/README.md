@@ -16,6 +16,9 @@ Use the [parent lab's](../README.md#builds-and-smoke-tests) exact toolchains,
 paths, explicit tree heads and `$opts`. Keep the library and submodule
 pins unchanged. This screen was stacked on #852 `644aacf47cbe57534c0eda7c4355a4cb3c62456d`.
 Set `$Hamming` to #854 `aa8c885a3d9e36953c810c42708a72555bffef87`.
+That is the measured implementation. The later #854 `315c39f2` only
+reorders a CMake registration line to avoid a textual conflict with the
+corrective ADC policy; it does not change the measured kernel source.
 `HAMMING_TREE` adds a **private** copy of the #854 implementation using
 the same #817 ADC header as the rest of the screen. The control builds
 leave the option unset. Always use separate clean build directories.
@@ -139,6 +142,15 @@ python -B "$N/matched_cuts.py" . $Train n-gnu/encode.exe n-gnu/holdout.exe n-ms/
   matrix and trains each residual book separately. Compare the raw
   float words and SHA, not just approximate scalar error. Preserve
   divergent fits in the local work area; do not overwrite the originals.
+- The post hoc `plsq6_blas_control.py` checks the single diverged
+  sixth split with eight Faiss threads and 1 vs 36 BLAS threads.
+  Copy the script byte-for-byte into the new D: scratch directory
+  before running it: outputs are intentionally local to the script,
+  never the source checkout. Give `--train`, `--thresholds`, `--base`,
+  `--historical`, `--reproduced` their frozen input paths; invoke
+  separate processes with `--blas 1` and `--blas 36`. Do not run
+  it concurrently with serving measurements. It is not a replay of
+  all eight split allocations in the original wrapper.
 - `source_drift` verifies the actual wordwise difference, then evaluates
   the old codes against the new book **for diagnosis only**, not as a
   supported cross-model decode. Separately reassign with that book at
@@ -360,6 +372,31 @@ estimate of seek cost alone. A two-topic pilot additionally checks all
 1,024 possible row alignments and the last 16 documents after timing.
 These pilots use separate folders and are never included in the 8/32
 series. The reference set digests come from the resident runs.
+An additional **post hoc** screen in `lowram.py` freezes just
+direct INT8, Hamming-2048 and IVF393216, eight of those same topics,
+both cache policies and a whole-guest limit of 120 MiB. It requires
+measured MemTotal **below the 96 MB THQ column**, checks the exact
+resident pools and top tens and stays separate from the primary
+28 cells. Use new verified ADC, list-order and IVF copies after the
+large FP32 copy is no longer needed; regeneration can change host
+allocation extents. Run `lowram.py run <absolute-run-root>`, then
+`lowram.py audit <absolute-run-root> --out lowram.json`. This is a
+sensitivity check, not an independent panel or a controlled physical
+placement comparison across RAM caps.
+The preceding 128 MiB qualification attempt is preserved verbatim in
+`lowram128.py`, its six raw cases and protocol. MemTotal was just
+larger than the 96,000,000-byte column; the strict audit failed with
+`THQ still fits: do not claim the intended pressure`. It is a
+negative control for achieving the intended memory condition, not a
+failed search algorithm. Do not mix its timings into the qualified
+120 MiB series or weaken the condition to turn it into a pass.
+If validating a checkpoint before generating the large FP32 copy,
+`vm_audit.py <run-root> vm-partial.json --partial` lists the missing
+cells but fully checks every present receipt against the canonical
+workload. Do not include an incomplete matrix as a full replay.
+The primary report also publishes the same eight query IDs for each
+policy (including first-use separately). Do not divide whole-boot
+counts across cache policies with different query counts.
 
 ## Physical Auto diagnostic
 
@@ -418,10 +455,10 @@ from the receipt root in a clean directory, with a new output name:
 
 ```powershell
 $env:PYTHONPATH = "$Src;$C;$N"
-python -B "$N/study.py" . tables
+python -B "$N/study.py" "$Work" tables
 ```
 
-`--parts fresh historic observed transfers source_fit source_drift cuts federation geometry banks dispatch resident vm auto`
+`--parts fresh historic observed transfers source_fit source_drift source_blas cuts federation geometry banks dispatch resident vm lowram auto`
 can select subsets. The receipt replay recomputes overlap, judgments and
 paired controls from stored row IDs where available, checks cross-build
 ranks and labeled per-query deltas, and binds raw series/logs to the

@@ -2480,6 +2480,20 @@ saved model. This does not make the models interchangeable, and does
 not isolate the cause of the one-split training divergence. The exact
 archived book and settings still reproduce the original codes.
 
+A subsequent controlled single-split experiment varies **only the BLAS
+thread limit** (Faiss OMP remains eight) in separate processes, holding
+the residual SHA, seed, tuning, binary and library fixed. With BLAS=1
+all 73,728 words match the new sixth split; with BLAS=36 all match the
+archived split. Both cross-comparisons differ in every word with the
+same max error .0063970564. Thus the split is sensitive to the
+BLAS execution policy, and this control reproduces each endpoint
+without changing the algorithm. The archived full wrapper did not
+record its BLAS policy, and the isolated split does not repeat its
+allocation history: do not claim historical process reconstruction
+from this control. Record the native Faiss and OpenBLAS digests and
+thread policies in future fits. These fit times were not measured in
+isolation and are not compared as throughput.
+
 On FiQA (648 judged queries) hold IDs, metric, transforms and evaluation
 fixed. Five fit variants separate the original DE model, new residual
 books only, a base refit with prior cuts, a new base with target cuts,
@@ -2507,7 +2521,7 @@ MRR, per-topic losses and fit membership in separate columns.
 An additional post hoc control rebuilds both THQ filtering and PQ8.
 First 25k DE cuts, followed by fitting centers/PQ on the same separate DE
 training rows, produce Hamming-2048→PQ8 4,738 hits vs 4,795 with the
-original offsets, but nDCG changes by +.01060 [.00402,.01744], with
+original configuration, but nDCG changes by +.01060 [.00402,.01744], with
 114 improving, 78 degrading and 32 losing at least .10 against the
 original model. Changing to cuts from those separate 25k DE training
 rows gives +.00161 [−.00557,.00865]. These are related contrasts on
@@ -2517,3 +2531,192 @@ at 2048. Against direct INT8, order agreement rises from 637 to
 646/648 for Hamming and from 642 to 648/648 for ADC. Keep the primary
 transported-model results; never choose cut populations on query
 judgments. No codec is promoted or excluded by this experiment.
+
+### Isolated resident serving measurements
+
+Two full, opposite-order passes on the same host, 64 of the frozen
+GermanQuAD queries, no concurrent training/builds. Report medians of
+queries 1–63; record query 0, column loading and model conversion
+separately. This is RAM serving, not an MDBX timing or a p99 guarantee.
+
+| Method | GNU p50 ms, forward / reverse | MSVC p50 ms, forward / reverse | Full 256-query FP32 hits |
+| --- | ---: | ---: | ---: |
+| Optimized FP32 | 156.92 / 147.03 | 168.86 / 156.65 | 2,560 |
+| Direct INT8 | 92.21 / 91.05 | 106.02 / 103.98 | 2,522 |
+| Hamming-512 → INT8 | 16.25 / 16.06 | 19.43 / 19.79 | 2,510 |
+| Hamming-1024 → INT8 | 16.86 / 16.82 | 20.20 / 20.61 | 2,517 |
+| Hamming-2048 → INT8 | 18.20 / 18.24 | 21.16 / 20.86 | 2,521 |
+| IVF393216 → Hamming2048 → INT8 | 9.50 / 9.45 | 11.10 / 10.35 | 2,502 |
+| R4 FF32 A16384 native → INT8 | 78.04 / 80.32 | 81.01 / 81.20 | 2,509 |
+| R4 FF32 A16384 step → INT8 | 68.49 / 67.56 | 73.80 / 73.88 | 2,509 |
+
+R4 step uses 91.82 MB of router data plus 4.125 MB query scratch,
+against 1,124.00 MB native; both use the same 388 MB INT8 document
+column. It preserves current native candidate pools and answers, not
+just approximate recall. FF32 remains a fine-representative count,
+not floating-point bit width. Under these RAM conditions, reducing the
+bank does not make R4 faster than the unindexed compact cascade. The
+IVF screen is faster but has a distinct routing-loss tail; it is not a
+quality-equivalent substitute. All p95/p99, first-use and load figures,
+both turns and compiler-specific series remain in `ram.csv`.
+
+### ADC corrective verification, not integration
+
+The bound query copy failure on #795 was reproduced: after allocation
+failure, old costs could be accepted under the replacement profile.
+The fix `6defc29d` makes copy assignment all-or-nothing. Its isolated
+allocation test fails on the previous source and passes on corrected
+GCC and MSVC Debug/Release. This does not make concurrent mutation safe.
+
+For #817, Haswell with contraction enabled made the independent byte
+oracle fuse a multiply-add that the historical materialized-loss LUT
+does not fuse. Scoped strict flags in `e3c72478` preserve the stated
+policy; the actual GitHub candidate `085938fb` has tree
+`b1633c04750cad485ca1e150f1fdf24479039544`. A CMake build of the exact
+committed source slice with upstream `-ffp-contract=fast` confirms
+`-fno-fast-math -ffp-contract=off` last for ADC and its test. Both
+CTest cases pass. New source-slice review checks pass GCC ASan+UBSan
+for seeds 123 and 456. These are author tests, not GitHub APPROVED.
+
+Existing search measurements still identify #817 `34d39cb2` and
+the separately scoped #854 source. Their standalone CMake already
+used strict arithmetic. Do not retroactively label those binaries
+as the corrective candidate. The new #817 CI first failed only after
+two macOS jobs received no hosted runner; its gate correctly refused.
+Retain attempt one and report the single infrastructure retry
+separately. Attempt two also failed to acquire the core macOS runner:
+30 successful jobs, one cancelled and the gate failed; packaging is
+8/8 successful. No further retries or gate changes were made. A fresh
+source-only review of the exact #795 and effective #817 candidate found
+no blockers, but is not a GitHub APPROVED review or CI replacement.
+The subsequent #854 `315c39f2` only moves a CMake registration line;
+its GNU/MSVC Hamming CTest passes and the corrected combined tree is
+`144938d34901acc5a62067a469f4567ec16b8b97`. It does not relabel old
+timings as measurements of a new source. No merge or product/default
+admission is made here.
+
+### Whole-machine pressure and physical I/O (primary 28 cells)
+
+One vCPU, 368 MiB including kernel and cache, no swap, measured
+MemTotal about 335,100 KiB. INT8 is 388 MB, FP32 1,536 MB.
+All 28 canonical cells pass resident-pool, answer, memory, swap and
+launcher checks. These are **raw virtio columns, not MDBX timings**.
+R4 Q4 here is four-bit representative quantization; it is not the
+two-bit packed ordinal representation of four-level THQ4.
+
+Median elapsed ms for topics 1–31 (writeback) and 1–7 (none):
+query zero and model loading stay separate. Use the same first eight
+topics in `vm-matched-eight.csv` for direct cache-policy comparisons.
+
+| Method | Host-cache-eligible p50 ms | Unbuffered p50 ms | Unbuffered model/map setup ms |
+| --- | ---: | ---: | ---: |
+| FP32 | 3,763 | 23,846 | 3 |
+| Direct INT8 | 781 | 9,413 | 2 |
+| Hamming-512 → INT8 | 158 | 5,086 | 6 |
+| Hamming-1024 → INT8 | 274 | 7,272 | 4 |
+| Hamming-2048 → INT8 | 441 | 8,557 | 5 |
+| IVF5000 → INT8 | 681 | 11,169 | 227 |
+| IVF393216 → Hamming2048 → INT8 | 421 | 9,177 | 251 |
+| R4 Q4 FF32 A16384 → INT8 | 1,541 | 12,691 | 8,557 |
+| R4 step FF32 A16384 → INT8 | 1,748 | 15,996 | 2,585 |
+
+Direct INT8 reads 2,997,694,976 physical-drive bytes in the unbuffered
+boot versus zero observed in writeback; FP32 12,187,881,984 versus
+44,544. These are whole-boot, whole-drive counters, not per-query or
+per-process media reads. Other host activity and hardware disk cache
+are not controlled. File placement differs too: disposable FP32 has
+**18** NTFS extents, the original INT8 **998**, with 4 KiB clusters.
+Do not assign every latency difference to codec arithmetic.
+
+Page-aligned controls preserve all answers and pool digests.
+Hamming-2048 changes 8,557 → 7,962 ms while median issued bytes rise
+7.91 → 8.53 MB. R4 Q4 A8192 changes 12,704 → 8,182 ms, with nearly
+unchanged 21.42 / 21.45 MB, and whole-boot host read operations
+343,274 → 49,284. Reading once per page changes both request size
+and guest cache reuse, not just seek cost. This is not a new MDBX reader.
+
+The reduced R4 bank makes the route feasible, not the fastest here.
+Step depends on the shared INT8 column, which is not free for another
+compact-only final. The 96 MB THQ column can still fit under this
+guest cap. Report the lower-RAM check separately; this is not evidence
+for multi-gigabyte cold code columns.
+
+### Strict lower-RAM boundary control
+
+Post hoc, same first eight topics, binary and candidate pools. The
+initial 128 MiB attempt measured 94,008–94,032 KiB MemTotal: just
+**above** the 96,000,000-byte THQ column. Its strict qualification
+failed and is preserved, including the unchanged launcher, six raw
+cases and failure log. The condition was not weakened.
+
+The distinct 120 MiB screen has about 87.88–87.90 MB visible RAM,
+zero swap, and checks the same pool/answer digests in all six cases.
+Here THQ exceeds **total** visible RAM, not merely available cache.
+The INT8 file stays the same; regenerated THQ/list copies can change
+physical allocation between the primary and this extra screen.
+
+| Strategy | Writeback p50 ms | Unbuffered p50 ms | Whole unbuffered boot reads |
+| --- | ---: | ---: | ---: |
+| Direct INT8 | 1,097 | 9,925 | 2,997,672,448 B |
+| Hamming-2048 → INT8 | 697 | 10,475 | 730,123,264 B |
+| IVF393216 → Hamming2048 → INT8 | 685 | 10,449 | 518,479,872 B |
+
+These are medians of seven warmed topics, not a significance claim.
+Both compact variants issue fewer bytes but do **not** show a latency
+advantage in this HDD screen over sequential INT8. R4 step's 91.82 MB
+router alone exceeds this visible memory; it is not measured here.
+Memory residency, physical access and I/O shape belong in the policy
+decision, not just collection size. This does not select defaults.
+
+### Completed physical Auto panels
+
+Seven disposable million-row MDBX layouts per compiler, 20 directly
+accessible population prefixes, MIRACL dev and GermanQuAD, four shortlist
+widths and both filters. All 232,960 timed-panel rankings match their
+separate oracle. Both optimized FP32 block widths (21 and 128) and
+direct INT8 are mandatory competitors. These are native MDBX results,
+unlike the raw-column VM screen above. First use, environment opening,
+model loading, p50/p95/p99 and physical update probes are separate in
+`startup.csv`, `auto.csv` and `fixtures.csv`.
+
+The following are observed grid points, not defaults or interpolated
+crossovers. Each entry is **first pass / first uninterrupted suffix**.
+The speed gate requires lower p50 and p95 plus a negative paired upper
+bound against all three controls on all four compiler/query panels.
+Quality is checked on all 152 + 256 topics, not only the timed first 32;
+its gate below is at least 99% aggregate Top-10 overlap with **direct
+INT8**, not with original FP32.
+
+| Filter → INT8 | Speed | Speed + ≥99% INT8 overlap | Speed + identical INT8 order |
+| --- | ---: | ---: | ---: |
+| Hamming-512 | 12,500 / 12,500 | 12,500 / 500,000 | none |
+| Hamming-1024 | 17,500 / 17,500 | 17,500 / 17,500 | none |
+| Hamming-2048 | 100,000 / 100,000 | 100,000 / 100,000 | 250,000 / none |
+| ADC-512 | 100,000 / 100,000 | 100,000 / 100,000 | none |
+| ADC-1024 | 100,000 / 100,000 | 100,000 / 100,000 | 100,000 / 500,000 |
+| ADC-2048 | 250,000 / 250,000 | 250,000 / 250,000 | 250,000 / 250,000 |
+
+The full-prefix check removes all perfect passes of Hamming-1024 and
+ADC-512 that the first 32 topics suggested. Hamming-2048 has only the
+250k perfect pass; the new million-row query failure is retained.
+Shortlist 128 is fast earlier but never passes the perfect gate, and
+Hamming-128 never passes the 99% overlap gate. `thresholds.csv` keeps
+every pass, failure, first point and suffix, including p99 separately.
+
+The secondary `frontier.csv` does not replace these primary gates.
+Against FP32 itself, Hamming-512/1024/2048 → FP16 first passes the 99%
+gate at 12,500/17,500/25,000, with the same suffix points; none preserves
+every FP32 order. Hamming-2048 → INT8 passes that FP32 gate at 100k only,
+without a suffix. The TQ1+PQ8 cascade has no FP32-99% passing point in
+this transported-model screen. Different teachers must not be collapsed
+into one quality-equivalent strategy.
+
+The process-ABBA inline/kernel control preserves every output but does
+**not** show an end-to-end speed improvement from the checked #854
+interface over the existing local inline ordinal implementation.
+Kernel/local p50 ratios are 1.027–1.081 on GNU and 1.085–1.174 on MSVC;
+all 16 paired median differences are positive. The kernel provides
+checked reuse and scalar/runtime dispatch, not a measured serving win
+over the already optimized inline control. No causal overhead breakdown
+was measured. Startup query sizes differ by design (GNU starts at 100,
+MSVC at one million); `first_plan` accompanies every first-use latency.

@@ -370,6 +370,53 @@ def source_drift(root,out):
     write(out,"source-drift.csv",rows)
 
 
+def source_blas(root,out):
+    fit=load(root/"source-fit/plsq6.json")
+    books=load(root/"german-provenance.json")["frozen"]["books"]
+    expected=dict(train=TRAIN,thresholds=books["thresholds"],base=books["base"],
+                  historical=books["plsq6.book"],reproduced=fit["fresh"],
+                  pyd="31bf800d7899fd93538c02b556422017da73187fc25d56a9b174116f1aa5b3d5")
+    tuning=dict(train_iters=25,train_ils_iters=8,encode_ils_iters=16,
+                icm_iters=4,nperts=4,random_seed=74565)
+    panels=[]
+    models=set()
+    variants={}
+    for threads in (1,36):
+        receipt=load(root/"plsq6-blas-control"/f"split6-omp8-blas{threads}.json")
+        require(receipt["runner_sha256"]==sha(Path(__file__).with_name("plsq6_blas_control.py")) and
+                receipt["inputs"]==expected and receipt["residual_sha256"]==fit["residual"] and
+                receipt["tuning"]==tuning and receipt["omp"]==8 and
+                receipt["blas_threads"]==threads and receipt["stages"]==6 and
+                receipt["group_zero_based"]==5 and receipt["dimensions"]==48 and
+                receipt["rows"]==25000 and receipt["nbits"]==8 and receipt["faiss"]=="1.15.0",
+                "different BLAS experiment")
+        require(receipt["threadpool_started"]==receipt["threadpool_after_fit"] and
+                any(t["internal_api"]=="openblas" and t["num_threads"]==threads and
+                    t["filepath"]=="libopenblas.dll" for t in receipt["threadpool_started"]),
+                "missing runtime BLAS control")
+        models.add((receipt["faiss_openblas_sha256"],receipt["split_sha256"]))
+        groups=receipt["groups"]
+        own="reproduced" if threads==1 else "historical"
+        other="historical" if threads==1 else "reproduced"
+        require(set(groups)=={own,other} and
+                groups[own]["reference_group_sha256"]==receipt["book_sha256"] and
+                groups[own]["equal_words"]==groups[own]["words"]==73728 and
+                groups[own]["unequal_by_stage"]==[0]*6 and groups[own]["max_abs"]==0 and
+                groups[other]["words"]==73728 and groups[other]["equal_words"]==0 and
+                groups[other]["unequal_by_stage"]==[12288]*6 and
+                groups[other]["max_abs"]==0.006397056393325329,
+                "changed split result")
+        variants[threads]=groups
+        for model,v in groups.items():
+            panels.append(dict(blas_threads=threads,reference=model,**v,
+                               output=receipt["book_sha256"],source=receipt["runner_sha256"]))
+    require(len(models)==1,"different BLAS library or training split")
+    for model in ("historical","reproduced"):
+        require(variants[1][model]["reference_group_sha256"]==
+                variants[36][model]["reference_group_sha256"],"different reference split")
+    write(out,"source-blas.csv",panels)
+
+
 def cuts(root,out):
     d=root/"cuts"
     rpt=load(d/"report.json")
@@ -564,15 +611,88 @@ def vm(root,out):
     data=run(root)
     require(data==load(root/"vm.json"),"unverified guest results")
     rows=[]
+    matched=[]
+    topics=load(root/"german/selection.json")["ids"]
     for policy,methods in data["results"].items():
         for key,r in methods.items():
             row=dict(cache=policy,method=key,
-                     **{k:v for k,v in r.items() if not isinstance(v,dict)})
+                     **{k:v for k,v in r.items() if not isinstance(v,(dict,list))})
             row.update({"host_"+k:v for k,v in r["host"].items()})
             row.update({"first_"+k:v for k,v in r["first"].items()})
             row.update({s+"_"+p:v for s,values in r["rest"].items() for p,v in values.items()})
             rows.append(row)
+            require(len(r["first_eight"])==8,"unmatched warm/cache diagnostic")
+            for idx,trial in enumerate(r["first_eight"]):
+                matched.append(dict(cache=policy,method=key,topic=topics[idx],
+                                    query_index=idx,first=idx==0,**trial))
     write(out,"vm.csv",rows)
+    write(out,"vm-matched-eight.csv",matched)
+    allocation=load(root/"host-extents.json")
+    require({v["name"]:v["bytes"] for v in allocation}==
+            {"documents.f32":1536000000,"de.int8":388000000},"different allocation sample")
+    placement=[]
+    for v in allocation:
+        cursor=0
+        sizes=[]
+        for extent in v["extents"]:
+            require(extent["vcn"]==cursor and extent["clusters"]>0 and extent["lcn"]>=0,
+                    "invalid logical allocation")
+            cursor+=extent["clusters"]
+            sizes.append(extent["clusters"]*4096)
+        require(cursor==(v["bytes"]+4095)//4096,"different NTFS allocation unit")
+        placement.append(dict(name=v["name"],bytes=v["bytes"],cluster_bytes=4096,
+                              extents=len(sizes),smallest=min(sizes),largest=max(sizes)))
+    write(out,"host-layout.csv",placement)
+
+
+def lowram(root,out):
+    from lowram import audit
+    import lowram128
+    try:
+        lowram128.audit(root)
+    except ValueError as error:
+        require(str(error)=="THQ still fits: do not claim the intended pressure",
+                "unexpected qualification failure")
+    else:
+        raise ValueError("the archived negative control no longer fails")
+    boundary=[]
+    proto=load(root/"lowram-protocol.json")
+    require(proto["ram"]==128 and proto["count"]==8 and
+            proto["source"]==sha(Path(lowram128.__file__)),"different negative protocol")
+    for policy in ("writeback","none"):
+        for name in ("int8","l2048","i393"):
+            directory=root/("lowram128-"+policy)
+            info=load(directory/(name+".json"))
+            log=directory/(name+".log")
+            text=log.read_text(errors="replace")
+            meta=json.loads(next(line[5:] for line in text.splitlines() if line.startswith("DATA ")))
+            total=meta["loaded"]["MemTotal:"]*1024
+            require(info["log"]==sha(log) and info["script"]==proto["source"] and
+                    info["exe"]==proto["binary"] and info["ram"]==128 and
+                    "GUEST-EXIT-0" in text and not meta["loaded"]["SwapTotal:"] and
+                    total>=96000000,"invalid boundary control")
+            boundary.append(dict(cache=policy,method=name,ram_mib=128,
+                                 visible_bytes=total,thq_bytes=96000000,qualified=False))
+    write(out,"lowram-boundary.csv",boundary)
+    data=audit(root)
+    require(data==load(root/"lowram.json"),"unverified lower-RAM screen")
+    rows=[]
+    samples=[]
+    topics=load(root/"german/selection.json")["ids"]
+    for policy,methods in data["results"].items():
+        for key,r in methods.items():
+            row=dict(cache=policy,method=key,
+                     **{k:v for k,v in r.items() if not isinstance(v,(dict,list))})
+            row.update({"host_"+k:v for k,v in r["host"].items()})
+            row.update({"first_"+k:v for k,v in r["first"].items()})
+            row.update({s+"_"+p:v for s,values in r["rest"].items() for p,v in values.items()})
+            rows.append(row)
+            require(len(r["first_eight"])==8,"unmatched lower-RAM samples")
+            for idx,trial in enumerate(r["first_eight"]):
+                samples.append(dict(cache=policy,method=key,topic=topics[idx],
+                                    query_index=idx,first=idx==0,**trial))
+    write(out,"lowram.csv",rows)
+    write(out,"lowram-topics.csv",samples)
 
 
 def auto(root,out):
@@ -606,6 +726,7 @@ def auto(root,out):
         for k,r in entries["start"].items():
             startup.append(dict(panel=panel,profile=k,**{x:r[x] for x in
                                 ("open_us","load_us","checked","first_us","reverse")},
+                                first_plan=json.dumps(r["first_plan"],sort_keys=True,separators=(",",":")),
                                 file=r["initial"]["file"],active=r["initial"]["active"]))
         for size,v in entries["sizes"].items():
             for method,r in v.items():
@@ -621,7 +742,7 @@ def auto(root,out):
     write(out,"startup.csv",startup)
 
 
-PARTS=[fresh,historic,observed,transfers,source_fit,source_drift,cuts,federation,geometry,banks,dispatch,resident,vm,auto]
+PARTS=[fresh,historic,observed,transfers,source_fit,source_drift,source_blas,cuts,federation,geometry,banks,dispatch,resident,vm,lowram,auto]
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("root",type=Path)
