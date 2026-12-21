@@ -17,6 +17,23 @@ class Attestation:
     polarity: bool = True
 
 
+def reviewed_claim(proposal, cited, visible, reviewed):
+    """Only for a single, host-typed proposition with an explicit attestor.
+
+    Here relation includes the predicate value. The proposal is not itself
+    a trusted annotation. A conflicting visible review cannot be omitted by
+    the model. This does not resolve competing speakers or change history.
+    """
+    def statement(a):
+        return a.relation, a.actors, a.origin, a.source.author
+
+    if not proposal.polarity or proposal.source.deleted or proposal.source not in cited:
+        return False
+    relevant = [a for a in reviewed if not a.source.deleted and a.source in visible
+                and statement(a) == statement(proposal)]
+    return proposal in relevant and all(a.polarity for a in relevant)
+
+
 def controlled(f):
     """Recognize only complete, unambiguous forms in the controlled vocabulary.
 

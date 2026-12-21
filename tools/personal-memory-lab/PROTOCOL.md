@@ -93,3 +93,13 @@ withdrawal of evidence seen by the planner but absent from the final four.
 Those are processing dependencies, not valid final citations. Compare a
 last-prompt-only check with a staged check, preserving the original scores.
 No claim of concurrent revocation during generation.
+
+### Post-hoc meaning controls
+
+Give D and E the first listed exact answer and each complete support. Try
+a single insufficient but authorized source instead; separately swap answers
+within a fixed name and fact vocabulary. These probes are not LLM trials.
+Also challenge the *content* instead of the slot: same speaker, similar terms
+but changed assertion. Preserve failures of E. Contrast with a host-reviewed,
+revision-bound proposition rather than silently tuning E on the negatives.
+Such a check measures correct use of an attestation, not its creation.

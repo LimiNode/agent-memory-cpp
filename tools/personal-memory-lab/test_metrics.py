@@ -3,8 +3,9 @@
 import math
 import unittest
 
-from corpus import read
-from evaluate import judge, paired, ranking
+from corpus import NAMES, TASKS, frontier, read
+from evaluate import alternatives, judge, paired, ranking
+from receipts import norm, references, verify
 from test_lab import fixture
 
 
@@ -34,6 +35,37 @@ class Metrics(unittest.TestCase):
     def test_pairs(self):
         # Within-cluster pairs cancel, even if a single question is extreme.
         self.assertEqual(paired([1, -1, 1, -1], ["a", "a", "b", "b"])["ci95"], [0, 0])
+
+    def test_receipt_limits_on_the_original_panel(self):
+        # Use the oracle to manufacture evaluations, never as verifier input.
+        vocabulary = set(NAMES.values()) | {
+            "да", "нет", "внук", "Барсик", "Шарик", "Альфа", "Бета", "Гамма",
+            "в Перми", "в Уфе", "скрипка", "труба"}
+        counts = dict(supports=0, admitted=0, wrong_source=0, wrong_answer=0)
+        for q, label in zip(TASKS, read("oracle"), strict=True):
+            targets = alternatives(label)
+            keys = label["accepted"].split("|")
+            invalid = {norm(x) for x in vocabulary} - {norm(y) for y in keys}
+            for roots in targets:
+                args = (q.id, sorted(roots))
+                refs = list(range(1, len(roots) + 1))
+                if keys != ["?"]:
+                    counts["supports"] += 1
+                    counts["admitted"] += verify(*fixture(*args, keys[0], refs)).status == "admit"
+                for answer in sorted(invalid):
+                    pair = fixture(*args, answer, refs)
+                    self.assertEqual(references(*pair).status, "admit")
+                    self.assertEqual(verify(*pair).status, "unproved", (q.id, roots, answer))
+                    counts["wrong_answer"] += 1
+            if keys != ["?"]:
+                for event in frontier(q):
+                    if {event.id} in targets:
+                        continue
+                    pair = fixture(q.id, [event.id], keys[0])
+                    self.assertEqual(references(*pair).status, "admit")
+                    self.assertEqual(verify(*pair).status, "unproved", (q.id, event.id))
+                    counts["wrong_source"] += 1
+        self.assertEqual(counts, dict(supports=67, admitted=19, wrong_source=1162, wrong_answer=2340))
 
     def test_role_formats(self):
         from roles import ask, decode, pair_prompt
