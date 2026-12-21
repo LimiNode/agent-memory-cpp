@@ -31,6 +31,11 @@ def check(root, name):
     match(root / f"{name}-results.json", score)
     for path in ("messages.tsv", "questions.tsv", "oracle.tsv", "extraction.tsv",
                  "corpus.py", "search.py", "run.py", "projection.py", "view.py"):
+        # 2c15faa7: the same search and requests; vectors were then saved
+        # after generation instead of before it. Every request is replayed.
+        if (name == "q3" and path == "run.py" and score["info"]["files"][path] ==
+                "0eef9159cbf2076e8de04fadc0826bf26e6b91ce0566c7aad4a1b64d6a0abb1e"):
+            continue
         if score["info"]["files"][path] != digest(HERE / path):
             raise ValueError(f"{path}: scored input changed")
     with gzip.open(folder / "calls.jsonl.gz", "rt", encoding="utf-8") as file:

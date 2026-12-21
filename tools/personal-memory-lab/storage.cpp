@@ -1,4 +1,6 @@
 // Separate lab control: no production changes and no direct MDBX operations.
+#include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxConversationEpisodeMemory.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
 #include <agent_memory/lexical/ExactLexicalIndex.hpp>
@@ -362,6 +364,51 @@ void boundary(const fs::path& path, const Message& prototype, bool cached) {
     std::cout << "old_snapshot=" << old_tail.commit_generation << " latest_rejects_old=1\n";
 }
 
+// Lab storage-only publication. These two alternatives require separate
+// ordered sets. Neither a body nor its storage marker authorizes release.
+am::DerivedPublicationRequest proof(const Message& child, const Message& parent) {
+    am::DerivedPublicationRequest request;
+    request.scope_id = auth.scope;
+    request.publication_id = "pm1-grandchild-" + std::to_string(child.id);
+    request.kind = am::ProjectionKind::Summary;
+    request.generation = request.output_revision = 1;
+    request.body = "IF accepted(son(p,ol)) AND accepted(daughter(ol,val)) THEN grandson(p,val)";
+    request.dependency_frontier = "pm1-kinship-v1";
+    for (const auto* m : {&child, &parent}) {
+        std::string hex;
+        for (const auto byte : am::sha256(m->body)) {
+            hex.push_back("0123456789abcdef"[byte >> 4]);
+            hex.push_back("0123456789abcdef"[byte & 15]);
+        }
+        // Single-revision, first-generation episode fixtures.
+        request.inputs.push_back({m->unit, 1, 1, hex});
+    }
+    return request;
+}
+
+unsigned matches(const am::MdbxDerivedPublicationStore& store,
+                 const std::vector<am::DerivedPublicationRequest>& outputs) {
+    using Status = am::DerivedPublicationReadStatus;
+    unsigned n = 0;
+    for (const auto& item : outputs) {
+        const auto read = [&](const am::ScopeId& scope, const auto& roots, const std::string& frontier) {
+            return store.read(scope, item.publication_id, roots, frontier);
+        };
+        auto reversed = item.inputs;
+        std::reverse(reversed.begin(), reversed.end());
+        check(read(auth.scope, reversed, item.dependency_frontier).status == Status::StoredMismatch &&
+              read(auth.scope, item.inputs, "pm1-v2").status == Status::StoredMismatch &&
+              read(am::ScopeId{"other"}, item.inputs, item.dependency_frontier).status ==
+                  Status::ScopeMismatch, "publication lost scope, order or recipe");
+        const auto result = read(auth.scope, item.inputs, item.dependency_frontier);
+        check(result.status == Status::StoredMatch && result.publication &&
+              !result.publication->fenced_admission && result.publication->request.body == item.body,
+              "storage-only publication changed");
+        ++n;
+    }
+    return n;
+}
+
 void run(const fs::path& path, std::vector<Message> events, const fs::path& requests) {
     const std::uint64_t copies = (events.size() - 1) / 81;
     am::ConversationDurableProfileOptions profile{
@@ -402,6 +449,18 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
                                      {events[34].ref.entry, events[33].ref.entry});
         std::cout << "with_episodes_file_bytes=" << fs::file_size(path) << '\n';
     }
+    const auto support_checks = requests == "--supports";
+    std::vector<am::DerivedPublicationRequest> manifests;
+    if (support_checks) {
+        const auto env = open_db(path);
+        am::MdbxDerivedPublicationStoreOptions options;
+        options.context = env;
+        options.table_prefix = "pm1_episodes";
+        am::MdbxDerivedPublicationStore store(options);
+        manifests = {proof(events[32], events[33]), proof(events[34], events[33])};
+        for (const auto& item : manifests) store.publish(item);
+        check(matches(store, manifests) == 2, "proof publication failed");
+    }
     {
         auto env = open_db(path);
         auto sink = am::open_mdbx_conversation_import_sink(env, profile);
@@ -423,7 +482,7 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
             });
         }
         cross_chat(events, *sink, memory);
-        if (!requests.empty()) compare_bm25(requests, events, *sink, memory);
+        if (!requests.empty() && !support_checks) compare_bm25(requests, events, *sink, memory);
         const auto status = [&](am::KnowledgeUnitId unit) {
             return memory.inspect(sink->history(), auth, unit).status;
         };
@@ -448,6 +507,14 @@ void run(const fs::path& path, std::vector<Message> events, const fs::path& requ
         for (auto unit : {original, alternative, events[32].unit, events[33].unit}) {
             const auto result = memory.inspect(sink->history(), auth, unit);
             check(result.status == State::Stale && !result.hit, "stale episode revived on reopen");
+        }
+        if (support_checks) {
+            am::MdbxDerivedPublicationStoreOptions options;
+            options.context = env;
+            options.table_prefix = "pm1_episodes";
+            am::MdbxDerivedPublicationStore store(options);
+            check(matches(store, manifests) == 2, "lost historical publication marker");
+            std::cout << "matching_stored_manifests=2 complete_current_supports=0\n";
         }
         cross_chat(events, *sink, memory);
     }
