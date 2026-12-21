@@ -131,9 +131,9 @@ add_library(agent_memory STATIC
 )
 
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4OrdinalHammingInternal.cpp)
     target_sources(agent_memory PRIVATE src/agent_memory/index/SharedInt8ScoringInternal.cpp)
     target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4IntervalAdcInternal.cpp)
-    target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4OrdinalHammingInternal.cpp)
 endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
