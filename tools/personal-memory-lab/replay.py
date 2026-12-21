@@ -25,7 +25,9 @@ from sensitivity import controls, expiry
 
 
 def match(path, content):
-    if encode(json.loads(path.read_bytes())) != encode(content):
+    # Compare exactly what the original create-only writer serializes.
+    # Loading first would sort day keys as strings (365 before 7).
+    if path.read_bytes() != encode(content) + b"\n":
         raise ValueError(f"{path.name}: replay mismatch")
 
 

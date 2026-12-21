@@ -10,6 +10,20 @@ from test_lab import fixture
 
 
 class Metrics(unittest.TestCase):
+    def test_numeric_day_receipt_requires_exact_bytes(self):
+        from unittest.mock import Mock
+        from replay import match
+        day = {7: [16], 30: [16], 365: [62]}
+        path = Mock()
+        original = b'{"7": [16], "30": [16], "365": [62]}\n'
+        path.read_bytes.return_value = original
+        match(path, day)
+        for variant in (original.replace(b"62", b"16"), original.rstrip(),
+                        b'{"30": [16], "365": [62], "7": [16]}\n'):
+            path.read_bytes.return_value = variant
+            with self.assertRaises(ValueError):
+                match(path, day)
+
     def test_gain(self):
         target = dict(supports="10+20/30+40")
         top = ranking([40, 30, 20, 10], target)
