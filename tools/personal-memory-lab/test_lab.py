@@ -212,6 +212,38 @@ class Contract(unittest.TestCase):
 
 
 class Delivery(unittest.TestCase):
+    def test_self_reports_bind_this_result_not_the_last_success(self):
+        from release import action_receipt, bind
+        q, row = fixture(29, [28, 1], "Барсик")
+        cat, report = EVENTS[27], EVENTS[0]
+        sent = bind(q, row)
+        item = dict(request=q, call="a", action="search", status="ok", returned=(cat, report),
+                    start=2, finish=3)
+
+        def claim(verb, journal, source=cat, **options):
+            return action_receipt(q, "a", 4, journal, verb, source, sent, **options)
+
+        self.assertTrue(claim("checked", [item]))
+        empty = dict(item, returned=(), status="not_found")
+        self.assertTrue(claim("checked", [empty]))
+        self.assertFalse(claim("provided", [empty]))
+        self.assertTrue(claim("provided", [item], report))
+        self.assertFalse(claim("authored", [item], report))
+        self.assertTrue(claim("authored", [item]))
+        self.assertFalse(claim("authored", [item], revoked={"club"}))
+        self.assertFalse(claim("provided", [dict(item, returned=(report,))]))
+        self.assertFalse(claim("provided", [dict(item, returned=(EVENTS[1],))], EVENTS[1]))
+        for invalid in [[], [item, item], [dict(item, finish=4)],
+                        [dict(item, start=3)], [dict(item, request=TASKS[27])],
+                        [dict(item, call="b"), dict(item, status="failed")]]:
+            self.assertFalse(claim("checked", invalid))
+        self.assertFalse(claim("saved", [item]))
+        save = dict(item, action="write", committed=True, returned=(cat,))
+        self.assertTrue(claim("saved", [save]))
+        self.assertFalse(claim("saved", [dict(save, committed=False)]))
+        self.assertFalse(claim("saved", [dict(save, status="failed")]))
+        self.assertFalse(claim("provided", [save]))
+
     def test_planner_dependencies_are_not_answer_citations(self):
         from release import bind, plan_current, plan_dependency, release, staged
         q, first = fixture(29, [1, 28], "Барсик")

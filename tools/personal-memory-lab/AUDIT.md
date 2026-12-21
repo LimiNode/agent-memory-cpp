@@ -33,6 +33,34 @@ no end-to-end guarantee in this tree, **not** a request for a new DTO.
   Opening evidence is not proving a claim. Compare with a flat route on the
   same material and verify downstream answers.
 
+### Which parts of the references transfer?
+
+The V8 section numbers below refer to the **design**, not to independently
+qualified features of its implementation.
+
+| Reference concept | Existing seam or lab check | Limit / decision |
+|---|---|---|
+| V8 §10 slot alternatives and coverage | Unbound actor in club, unresolved pronouns, separate permitted sources, host account map | Keep multiple interpretations as leads. No selected identity follows from a high similarity score or repeated display name. No CSP required for this test. |
+| V8 §11 access to nested structure vs standing as a fact | Quote/forward anchors plus scoped SAY and NOT projection in PM1 | Retrieval of a quotation licenses attribution only. The statement and its embedded content need separate support. This distinction is additional to audience authorization. |
+| V8 §13 temporal license | Observation and source clocks; ordered changes for work and open topics | A notification date is not a transition date. PM1 has integer days, not a calendar, timezone, fuzzy interval or general relative-date resolver. |
+| V8 §16 complete premise paths and conflicts | Ordered derived roots, two alternative publications, visible opposing review | A shared original is a common failure point. Do not count path multiplicity as independent confirmation. A hypothesis competing with a report need not be a contradiction. |
+| V8 §§18–19 query vs materialized conclusion, supersession | Planner prompt is not evidence; old episodes become stale and exact history survives | Recheck every premise and interpretation before materializing or releasing. Replaying a query is not permission to promote its premise. No open rule registry, migration engine or cyclic inference assumed. |
+| ACTA [Juniper v2](https://github.com/Devilumen/devcore-acta/blob/47530e21893ef5a7153977e5bb499acba9be4de8/examples/memory_receipts/agent_v2.yaml) | ADELIA-side operation and evidence receipts in `release.py` | A lookup returning no rows licenses “checked”, not “remembered”. Returned, included, user-authored, supported and committed are different tests. Recalled text never authorizes tools. |
+
+PM1 starts with simple operation order as a negative control and also checks
+one exact request/invocation/result before a self-report. Missing, duplicate,
+wrong-request, failed, unfinished and uncommitted operations do not justify
+success. PM1 does not run ACTA's service or execute generated actions. A
+trusted journal, single request identity and host authority are inputs;
+production needs unique invocation identities even for repeated identical
+queries. A result returned by a tool may be absent from the model input.
+
+Two native paths (32,33) and (34,33) share 33. A separate typed fixture
+adds a fourth witness (901) for the other relationship: four possible paths
+but at most two with disjoint original messages. Losing 32 and 33 still
+leaves (34,901); changing 901 invalidates it. This is independence of **root
+sets**, not statistical independence of people or accounts.
+
 The host (ADELIA) supplies authenticated identities, audience, use/purpose,
 consent, revocations and clocks; it owns extraction models, initiative,
 provider serialization, output decisions and any retry. Agent Memory owns

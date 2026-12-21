@@ -71,6 +71,29 @@ class InferenceAdmission(unittest.TestCase):
         self.assertFalse(roots(self.permits + [denied], [*self.parents, correction]))
         self.assertEqual(roots(self.permits + [denied], self.parents), {(32, 33), (34, 33)})
 
+    def test_alternatives_are_not_independent_votes(self):
+        from itertools import combinations
+        # A separate speaker's typed statement about the middle edge. This
+        # is deliberately not another pass of the extractor over row 33.
+        extra = replace(self.parents[1], id=901, account="ir", text="Ольга — дочь Валентины.")
+        facts = [*self.facts, replace(self.facts[1], source=extra, origin="report")]
+        reviews = [*self.permits, replace(self.permits[1], source=extra, origin="report")]
+
+        def sets(visible):
+            return {frozenset(s.id for s in p.roots) for p in licensed(facts, visible, reviews)}
+
+        shared = sets(self.parents)
+        self.assertEqual(len(shared), 2)
+        self.assertTrue(all(33 in s for s in shared))
+        all_sets = sets([*self.parents, extra])
+        self.assertEqual(len(all_sets), 4)
+        self.assertEqual(sum(a.isdisjoint(b) for a, b in combinations(all_sets, 2)), 2)
+        self.assertFalse(any(not (a & b or b & c or a & c)
+                             for a, b, c in combinations(all_sets, 3)))
+        self.assertEqual(sets([self.parents[2], extra]), {frozenset((34, 901))})
+        self.assertFalse(sets([self.parents[2], replace(extra, rev=2)]))
+        self.assertFalse(sets([self.parents[2]]))
+
     def test_not_licensed_by_tokens_alone(self):
         for text in ("Я сын Ольги?", "Я сын Ольги. Это неправда.",
                      "Я не сын Ольги.", "Я сын Ольги, возможно.",

@@ -50,6 +50,32 @@ def staged(q, answer, sent, plan, latest=EVENTS, revoked=frozenset()):
     return release(q, answer, sent, latest, revoked)
 
 
+def action_receipt(q, call, before, journal, claim, source=None, sent=None,
+                   latest=EVENTS, revoked=frozenset()):
+    """ACTA-style synthetic result check. The host owns the request and log.
+
+    An authored row is not proof of endorsement or truth. This only tests
+    self-reports about operations, never instructions to execute them.
+    """
+    entries = [r for r in journal if r["request"] == q and r["call"] == call]
+    if len(entries) != 1 or q.chat in revoked:
+        return False
+    item = entries[0]
+    if not item["start"] < item["finish"] < before:
+        return False
+    if claim == "checked":
+        return item["action"] == "search" and item["status"] in {"ok", "not_found"}
+    if (item["status"] != "ok" or source not in item["returned"]
+            or source not in frontier(q, latest, revoked=revoked)):
+        return False
+    if claim == "saved":
+        return item["action"] == "write" and item["committed"]
+    if (item["action"] != "search" or not sent or sent["request"] != q
+            or source not in sent["sources"]):
+        return False
+    return claim == "provided" or (claim == "authored" and source.author == q.viewer)
+
+
 
 def replay(calls):
     """Retained replies; withhold if any input audience or source changes."""
