@@ -47,7 +47,7 @@ class Local:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         req = urllib.request.Request(self.base + path, data=body,
                                      headers={"Content-Type": "application/json"})
-        with opener.open(req, timeout=180) as resp:
+        with opener.open(req, timeout=1200) as resp:
             return json.load(resp)
 
     def complete(self, prompt, mode="C", schema=SCHEMA):
@@ -87,7 +87,7 @@ def serve(server, model, slots=4):
     proc = subprocess.Popen(command, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         llm = Local(f"http://127.0.0.1:{port}", proc.pid)
-        while time.perf_counter() - start < 120 and proc.poll() is None:
+        while time.perf_counter() - start < 600 and proc.poll() is None:
             try:
                 if llm.request("/health").get("status") == "ok":
                     break

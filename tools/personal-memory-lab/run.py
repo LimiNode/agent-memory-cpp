@@ -121,14 +121,15 @@ def run(args):
                             if arm == "R5" and q.question != TASKS[q.id - 1].question)
             record(planning, sink)
             enc.warm("query: " + s for s in plans.values() if s)
+            # Preserve the input geometry even on a later transport interruption.
+            np.savez(out / "vectors.npz", texts=np.array(list(enc.cache)),
+                     matrix=np.stack(list(enc.cache.values())))
             answers = [job for job in jobs if job[2] != "plan"]
             randomizer.shuffle(answers)
             record(answers, sink)
         capture(out / "cost.json", dict(server_cpu_s=cpu(llm.process) - before,
                 wall_s=time.perf_counter() - start, server_sampled_rss=llm.peak,
                 process_rss=psutil.Process().memory_info().rss, embeddings=enc.samples))
-    np.savez(out / "vectors.npz", texts=np.array(list(enc.cache)),
-             matrix=np.stack(list(enc.cache.values())))
 
 
 if __name__ == "__main__":
