@@ -1,6 +1,12 @@
 # Smallest coherent Search profile — design for review
 
 20 December 2026. **Proposal, not a normative API or release change.**
+
+21 December update: all earlier crossover numbers describe the **old**
+physical baseline. Do not calibrate policy with them. Use the
+[blocked and compact comparison](../../tools/search-serving-screen/compact/README.md)
+and [new evidence](2026-12-20-search-serving.md#compact-only-follow-up).
+The implementation-linked matrix below extends this proposal in place.
 Approval of an arithmetic kernel says nothing about authorization,
 coverage, freshness, durability or a default retrieval policy.
 
@@ -123,8 +129,13 @@ cache is proposed.
 
 ### What to calibrate, not defaults
 
-For a **warm, seekable** range on the measured host, start a validation
-sweep around L = 1,000–1,500 eligible rows with signed INT8 followed
+The following calibration describes the **earlier** runner. It is not
+portable even within this project. The [blocked follow-up](2026-12-20-search-serving.md#compact-only-follow-up)
+changed the reference, so discard this mapped L for that path.
+Start from the measured layout and both optimized controls.
+
+For a **warm, seekable** range on the original runner, the initial
+sweep used L = 1,000–1,500 eligible rows with signed INT8 followed
 by 128 original scores. For contiguous RAM the same pair first changes
 order around 15,000–17,500. Include 20,000: at 17,500 the original
 p95 favored exact, and the [120-topic follow-up](2026-12-20-search-serving.md#follow-up-on-the-remaining-120-dev-topics)
@@ -274,11 +285,11 @@ are not interchangeable.
 | Final or intermediate | Training / build and compatible bytes per row | Query inputs / score, update constraint | Existing implementation evidence |
 | --- | --- | --- | --- |
 | FP32 | None, 1536 original bytes | D here, all eligible rows for Exact; replacement needs original. No THQ. | [VectorSimilarityComputer](../../src/agent_memory/index/VectorSimilarityComputer.cpp), ExactVectorIndex. |
-| FP16 | No fit. IEEE binary16 nearest-even, 768 | F16C expand, FP32 accumulation D. Re-encode changed original; lossy, not Exact or FF16. No THQ. | Research follow-up only; finite/range and precision control required. |
+| FP16 | No fit. IEEE binary16 nearest-even, 768 | F16C expand, FP32 accumulation D. Re-encode changed original; lossy, not Exact or FF16. No THQ. | [F16C dot and bounds checks](../../tools/search-serving-screen/compact/final.cpp), research only. Reject non-finite or overflowing output. |
 | INT8 | No fit. Max-abs/127, zero point 0, signed 384 + 4 inverse-length here | C; new code and inverse together. D instead needs a scale. No THQ. Distinguish shared 384, historical 392 and normalized 388. | [Shared core](../../src/agent_memory/index/SharedInt8ScoringInternal.hpp) and [bench shim](../../tools/search-serving-screen/kernels.cpp); not one wire format. |
 | THQ3/4 thermometer Hamming | Per-dimension cutoffs/transform and thermometer packing, 2/3 bits per coordinate = 96/144 | XOR+popcount against same encoded query, lower distance first. Not raw Hamming of ordinal IDs. Replace code when source changes. | [Full](../../tools/agent-memory-bench/native_thq_full_scan.cpp) and [IVF](../../tools/agent-memory-bench/native_thq_ivf_bakeoff.cpp) historical controls; no blanket THQ5 support. |
 | THQ4 interval ADC | 3 ordered thresholds per coordinate, B ordinals; 4608 threshold bytes. THQ3 packed also occupies 96 but is not B. | Query intervals; lower penalty first, **not cosine**. #795 profile-bound binary64 and #817 binary32 four-accumulator byte LUT are distinct; bind transform/profile before scoring. | [ADC](https://github.com/LimiNode/agent-memory-cpp/blob/34d39cb21973181edaa747281d8c526144afc5c7/src/agent_memory/index/Thq4IntervalAdcInternal.hpp) research dependency, not a production pin. |
-| TQ1 | B + 48 sign bytes + 4 residual scale (148), fixed signed rotation | D on reconstructed base + correction. C needs exact reconstructed norm available or computed. Cannot reuse PQ final norm. | [Matched native](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/tools/r4-composition-screen/main.cpp), rotation part of identity. |
+| TQ1 | B + 48 sign bytes + 4 residual scale (148), fixed signed rotation | D on reconstructed base + correction. C here adds its own binary64 reconstructed length (156 total). Cannot reuse PQ final norm. | [Matched native](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/tools/r4-composition-screen/main.cpp), [norm calculation](../../tools/search-serving-screen/compact/tq_norm.cpp). Rotation is part of identity. |
 | TQ1+PQ8 | B + above + eight learned 48-D subspace indices and 4 final norm (160); 399360 model bytes with centers | C via prepared LUT; update all fields together. 64-byte side is **not** standalone. | [Internal kernel](../../src/agent_memory/index/PackedTq1Pq8ScorerInternal.hpp); encoder in separate research tree, not the public library. |
 | LSQ32 | B + 32 additive indices + 4 norm (132), 32×256×384 FP32 codebook | C, full-stage binary64 LUT. Update with same assignment policy; 12589056 model bytes with centers. | [Internal kernel](../../src/agent_memory/index/PackedLsq32ScorerInternal.hpp), not interchangeable with another 32-stage book. |
 | PLSQ8×4 / 8×6 | B + eight independent 48-D subspaces × 4/6 stages of 256 choices + 4 norm (132/148) | C, split-specific LUT. Keep split order, book, assignment recipe, norm and arithmetic together. | Matched native; 1579008 / 2365440 model bytes with centers. Not unsplit LSQ. |
@@ -296,6 +307,52 @@ these are existing research/native candidates and specific persistence
 experiments, **not** release qualification. LSQ48, TQ2, TQ+, LTHQ,
 low-bit/nonlinear alternatives and external quantizers retain their
 historical evidence, not new profile claims.
+
+The [source-bound tables](../../tools/search-serving-screen/compact/materialize_de.py),
+[cross-domain encoders](../../tools/search-serving-screen/compact/transfer.py),
+[direct scorer implementations](../../tools/search-serving-screen/compact/final.cpp)
+and [real block reader](../../tools/search-serving-screen/compact/serve.cpp)
+provide reproducible examples. The descriptor needs the **exact** served
+rows as well as model hashes. In particular, reassigning by another
+equally plausible fitting recipe is not a storage-layout change.
+
+The follow-up [mapped comparison](2026-12-20-search-serving.md#same-stored-ordinals-two-different-shortlists)
+adds one **implementation** of thermometer distance for B: encode
+the query under those same four levels and sum per-level absolute
+differences over the packed ordinals. This is equivalent to Hamming
+over the corresponding 144-byte thermometer rows, not their layout
+or identity. It reuses B and needs no extra stored column. It is
+a different stage scorer from interval ADC; it cannot be selected
+silently when ADC is required. Raw XOR/popcount on B is invalid.
+Changing the scorer requires a fresh quality and budget decision;
+it does not retrain the cutoffs. The 96-byte three-level thermometer
+layout is still **not** B.
+
+### Fitting is not assigning rows
+
+The four fit receipts were checked against their model files and
+**16,908,288 bytes** of extracted tables against the actual DE serving
+books (not just equal dimensions). The transfer sets use the same
+books. Keep these knobs on the producer side, not in every query.
+
+| Producer | Fit identity in this screen | Separate assignment or serving choice |
+| --- | --- | --- |
+| THQ | Thresholds per coordinate; the archived four-level cuts match .25/.50/.75 quantiles of the first 100k DE documents. Residual reconstruction uses **different** training statistics: conditional means on 25k. Three-level .333/.667 cuts use a separate fit. | Compare strictly greater than each threshold. Ordered levels permit exact thermometer distance by L1; bitwise XOR needs actual thermometer bits. Neither operation infers interval penalties. |
+| TQ1+PQ8 | Canonical THQ centers, fixed TQ1 rotation and sign correction, **second residual** on 25k. K-means per 48-D subspace, 256 centroids, 25 iterations, 3 restarts, seed 20260924 + 1009 × zero-based subspace. | Encode once against the pinned book. Store norm of the **full** reconstruction; same signs do not bind the norm. |
+| LSQ32 | Faiss 1.15.0, 25k residuals and 25k base fit, seed 20260925, 25 training and 8 training-ILS iterations, ICM 4, perturbations 4. | Historical fit receipt lists 16 encoding ILS iterations; the DE **flat** replay uses 1 ILS, 1 ICM and 1 perturbation. |
+| PLSQ8×4 / 8×6 | Same counts, residual training independently on eight coordinate splits, seed 74565 per split, 8 Faiss threads. | Same flat vs fit distinction; do not use the single 384-D optimizer or interchange 4- and 6-stage rows. |
+
+The historical [flat replay](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/tools/agent-memory-bench/r4_lsq_flat_replay.py)
+matched all 1M LSQ32 rows with 65,536-row batches (encoder seed
+74565, chunk 10,000). Encoding only the first 4096 preserved just
+76 of those codes. The analogous split checks preserved 243 and 112.
+The [transfer producer](https://github.com/LimiNode/agent-memory-cpp/blob/a45bb1188162a08e8cc2888652cef2eb403f6626/tools/agent-memory-bench/r4_screen_layers.py)
+instead assigns fixed additive tables using seed 20260921, 16 ILS,
+4 ICM and 4 perturbations. That is a cross-dataset **and assignment**
+change; do not attribute every difference to language. A compatible
+decoder is not a guarantee of byte-identical single-row re-encoding.
+Version the producer recipe, make per-row determinism a separate
+decision and preserve previously published codes where required.
 
 ### Minimal typed extension, for owner review before implementation
 
@@ -346,6 +403,63 @@ Review examples (type-level intent, **not declarations**):
   bitwise Hamming, a missing PQ side, mismatched base/model, a
   representative fallback without originals, or implicit fallback from
   an explicit profile must be rejected. Extra FP32 is not an error.
+
+### Field ownership for the DTO review
+
+Review notation only; angle brackets indicate a type choice, not
+exported names or a proposed wire grammar. No second request, provider
+registry, result type, query language or implicit builder.
+
+| Owner | Smallest field group to discuss | Invalid example |
+| --- | --- | --- |
+| Installed `RetrievalRequest` | Keep `query`, `limit` (K), `metadata_filters`. Resolve an allowed profile from the owning plan/context. | An index budget that silently overrides K or skips a filter. |
+| Roadmap `MemoryProfileSpec.dense_index_config` | Descriptor instances: scoped encoding and layout enums, typed layout parameters, versioned space and dependencies, optional original-source binding. A residual descriptor refers to the exact base instance. | A 64-byte PQ side alone, or replacing its ordinal base by thermometer bits. |
+| Dense build recipe | Optional build variant: IVF{nlist, fit recipe or fitted model reference} or R4{assignment model, seeds, address recipe, bank variant}. The bank variant selects either K1+fine{stored prefix, packing} or prototype bank{recipe, width}. | Selecting both a bank enum and a contradictory payload variant. |
+| Mutable index owner | No new training parameters per edit. Resolve expected source and route generation, predecessor, immutable descriptor and required incoming data. Treat model replacement as a different operation. | Removing the old posting by quantizing a lossy decoded vector. |
+| Retrieval plan | Scoped strategy Exact, CompactScan, ANN or Auto; optional typed route variant IVF{optional probe ceiling} or R4{address budget, optional fine prefix}; reference the corresponding build. No redundant algorithm enum. | Fine width larger than stored prefix, IVF probes on R4 or claiming a probe limit the provider cannot enforce. |
+| Stages and common envelope | Ordered list of (scoped scorer, typed descriptor references, optional output bound); use a variant only for scorer-specific settings. Unique route cap, visits and scratch plus roadmap I/O budget shared across stages. | Making the route cap a probe count, or multiplying byte limits per stage. |
+| Auto only | Deployment-calibrated plan choices constrained by quality and availability, direct access shape, expected reuse and policy budgets. | Hidden construction or a switch on total database size alone. |
+
+Do **not** reinterpret the roadmap's five `DenseIndexMode` values
+as these four execution strategies or reserve their numeric order
+for serialization. In particular `BinaryOnly` is not a synonym for
+any compact scorer. The existing `SimilarityMetric` values are
+Cosine, DotProduct and Euclidean. Do not equate any of these with
+interval penalties or assume Euclidean support from normalized dot
+tests. A model trained with a Euclidean loss does not grant Euclidean
+query semantics. Existing encoder/model identifiers can identify
+artifacts; they are not an untyped algorithm switch.
+
+For example, the **same built** IVF2048 artifact can be used with
+route cap 5000 and stages ADC→128 then PQ→K, or with a different
+cap and PQ→K directly. Neither plan needs a different cascade class.
+A JSON object selecting IVF at build time carries its list count;
+a query selecting that build carries supported probe constraints,
+the unique cap and stage limits, never an alternative list count.
+Reject contradictory fields during loading just as for typed C++.
+For the present runner leave the probe ceiling absent. Count the
+actual lists visited, not the mnemonic in a CLI name. These field
+groups and examples are inputs to the development owner's review,
+not permission to implement them.
+
+At the C++17 boundary the choice is structural. Use `enum class` for
+a closed set with no distinct payloads (strategy, built-in layout,
+encoding, scorer). Where payloads differ, use the alternative itself
+as the discriminator, e.g. `std::variant<IvfBuild, R4Build>` **or**
+no index in the build owner, independently of
+`std::variant<IvfQuery, R4Query>` **or** no route in the query plan.
+These are type sketches, not new installed names. For an IVF-only
+build the query cannot select R4. In R4 the prototype-bank alternative
+does not take an FF refinement limit. An installed model reference
+must also match the owning descriptor and generation; the variant
+alone does not prove that. The same checked stage list can serve:
+
+| Stored instances | Requested work (K = 10) | Validation |
+| --- | --- | --- |
+| B, INT8; no index | CompactScan, thermometer distance on B → 128, INT8 → K | Admit if coverage and budgets match; no second thermometer row. |
+| Same | CompactScan, interval ADC on B → 512, INT8 → K | Same storage, different scorer and budget; never substitute the preceding plan. |
+| Same | ANN(IVF), cap 5000 or Exact | Reject: no matching index or original values, respectively. |
+| B, PQ side bound to B, fitted IVF | ANN(IVF), cap 5000, interval ADC → 512, PQ → K | Existing index, bounded refinement. Reject a side bound to a different B even at identical width. |
 
 ### Publication and federation handoff
 

@@ -1388,3 +1388,801 @@ Explicit Exact stays exact. Keep ANN budget, quality and algorithm
 selection independent. No automatic index construction. No claims
 about completeness under concurrent source mutation, larger-than-RAM
 storage, release readiness or a reason to change a default.
+
+## Compact-only follow-up
+
+Research only, extending the [chain359 comparison](#activation-bound-serving-and-density).
+The [question and control ledger](../../tools/search-serving-screen/compact/PROTOCOL.md),
+[runner and reproduction notes](../../tools/search-serving-screen/compact/README.md)
+and [parameter and representation matrix](2026-12-20-search-profile-proposal.md#algorithm-inventory-for-the-configuration-owner)
+belong together. These results do not authorize a new API, storage
+format, dependency pin, merge, activation, policy threshold or release.
+
+- Historical runner at `ab877bb2`; port of `search-chain359.patch` at
+  `ecca052d`. Preserve both. The comparisons below use **batched,
+  optimized FP32** on the **same managed MDBX** path, not the original
+  one-key-per-row baseline. Compare both 21- and 128-row blocks.
+- Separate a complete scan of the population, a complete pass over
+  an ANN pool, a shortlist cut and the final ten. A zero cut in
+  the raw data means direct final scoring, not zero candidates.
+  Residuals still read the base even when not using ADC. An INT8-only
+  database does not magically supply an FP32 final. No original
+  document vectors are passed to compact-only serving processes.
+- Decimal MB, elapsed milliseconds unless specified. The inputs are
+  **not** bigger than physical RAM. Isolated processes separate open,
+  load, first search and later calls. First use is not a cache flush.
+  Windows x64, AVX2/F16C, one query at a time, synchronous disposable
+  data on the same local HDD. Time excludes offline encoding, access
+  checks, document reads, federation and embedding. No security,
+  concurrent currentness or durability claim.
+
+### Where the routing bytes went
+
+One fresh process per condition on DE-1M. Sizes below are **router
+only**, without the serving column. `routes-full-m2.json` reports GNU
+post-load private bytes (not RSS); warm route p50 after call one.
+The isolated ranking control stops at **5,000** distinct documents,
+not 393,216. K1 retrieves 8,192 addresses per seed for fine scoring.
+Timing includes candidate enumeration, not final scoring.
+
+| Variant | Input read MB | Private MB | Load ms | First ms | Warm p50 / p95 / p99 | Teacher positions in pool / 1520 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Idle | 0 | 1.17 | — | — | — | — |
+| IVF2048 | 7.15 | 8.52 | 6.9 | 0.27 | 0.19 / 0.41 / 0.60 | 1118 |
+| R4 FF32 | 1122.44 | 1130.60 | 1581 | 48.15 | 45.00 / 47.71 / 49.78 | 1509 |
+| FF32 with IVF loaded | 1129.59 | 1137.80 | 1537 | 47.70 | 45.42 / 49.28 / 52.07 | 1509 |
+| FF32 shared INT8 tiles | 476.46 | 483.39 | 687 | 82.16 | 78.44 / 83.82 / 88.51 | 1509 |
+| FF16 from FF32 bank | 1122.44 | 1130.59 | 1581 | 41.66 | 40.31 / 44.38 / 47.59 | 1495 |
+| FF16 expanded on load | 457.13 | 912.23 | 1589 | 43.16 | 40.31 / 42.21 / 45.03 | 1495 |
+| FF16 shared INT8 tiles | 457.13 | 464.21 | 649 | 70.21 | 67.45 / 72.29 / 76.45 | 1495 |
+| Bank8 FP32 | 2098.82 | 2108.86 | 1465 | 191.52 | 182.55 / 195.32 / 203.70 | 1270 |
+
+Subtract idle: the incremental private costs were 7.35 MB (IVF),
+1129.44 MB (FF) and 1136.64 MB (both). This accounts for essentially
+the **difference** between 25 and 1153 MB in the older whole-process
+observation, not all its bytes. The two absolute measurements use
+different harnesses. A single observed open or load is not an estimate
+of the distribution. Sharing the model across searches matters.
+
+The fine bank dominates. FF32 has 2,666,557 occurrences × 388 B
+(1034.6 MB), 991,442 unique rows, 736,272 present in all three seeds.
+FF16 has 2,104,812 occurrences, 942,121 unique. Centroids, IDs, scales,
+ordering, postings and counts still matter. The shared representation
+uses independent fine INT8 rows and address indirection; these are not
+the cosine INT8 document bytes. Deduplication preserved **all 760,000
+positions** per depth. On GNU the first scalar shared FF32 took
+235.6 ms median, on-demand tiling 78.4 vs prepacked 45.0; on MSVC
+98.0 vs 46.7. Reducing memory did not reduce latency. In the first
+run, replacing fine INT8 by shared binary16 raised FF32 private bytes
+to 861 MB vs 483 MB shared INT8 and took 133 ms; all 152 ordered pools
+changed even with the same aggregate teacher count (1509). FF16 and
+FP16 are unrelated. Bank8 needs 195,338 FP32 means and 1,162,761
+exemplar occurrences (692,212 unique documents). It is not a cheap FF8
+and is not a compact-only router if FP32 exemplars are forbidden.
+
+### What must survive deletion of originals
+
+1. **Read**: complete matching codes and side information, compatible
+   query, model, route bytes and generation suffice for the measured
+   compact finals. Distinguish original *document* vectors from fitted
+   FP32 centroids and books, incoming embeddings and query scratch.
+2. **Maintain**: an incoming original and a frozen descriptor can
+   produce a new slot. Remove old membership by the authoritative
+   reverse mapping, not by reassigning a lossy reconstruction.
+   Deletion or a byte-identical update need not recover the old
+   embedding. Discarding a representation may make re-entry impossible
+   without new input. Maintaining an IVF posting and selecting a new
+   exemplar for a changed R4 bank are different operations.
+3. **Rebuild**: fixed IVF2048 on 65,536 DE rows changed assignments
+   for 0 / 7 / 178 / 7738 rows using FP32 / binary16 / normalized INT8 /
+   normalized THQ centers. With a 16,384-row training sample and 256
+   new centers, training and assigning on the same representation kept
+   1217 / 1225 / 1218 / 1194 teacher positions out of 1520 at budget
+   5000. At 512 the counts were 585 / 577 / 576 / 530. This supports
+   an experiment with a *new* generation, not exact restoration.
+4. **R4**: with the three fixed heads and historical medians the same
+   input sequence changed at least one address in 0 / 4533 / 124196 /
+   989500 of 1M documents. Even the FP32 positive control first failed
+   (six differing assignments with one BLAS thread). Only interpret the
+   lossy comparisons after exact reference recovery on this host
+   (NumPy 2.4.6, 24 OpenBLAS threads). The thread count is not a
+   portable recipe or a runtime setting.
+
+Retain source bytes or reproducible original embeddings externally when
+the promised migration requires them. Otherwise explicitly require
+re-embedding or refuse. Do not silently substitute a lossy decoder,
+publish a stale route or introduce a generic recovery subsystem.
+
+### Matched finals and judged transfer
+
+MIRACL DE-1M dev (152 exposed queries, first 32 development only),
+SciFact (5183 docs, 300 judged questions, **new transfer**) and
+NFCorpus (3633 docs, 323 previously seen). Same E5 revision, no
+fit or cutoff selection on transfer labels. Ship neither text nor
+encoders. Test-b remains the **previously used** unlabeled control;
+the old report of 709 matched INT8→FP32 outputs was not treated as
+new validation. No classifier, automatic fallback or production tuning.
+
+Each cell: FP32 top-ten **members retained**, nDCG@10, MRR@10 and
+number of queries losing ≥0.10 nDCG against exhaustive FP32. Count
+membership, exact **ordered** tens and label changes separately.
+After the three direct controls and INT8→FP32, every row uses the
+same THQ4 interval ADC shortlist of 128, including those with no
+FP32 final. THQ left 1520 / 2978 / 3132 teacher positions; further
+loss is in the final, not routing. A larger cascade can lose relevant
+documents even when all reference neighbors survive preselection.
+
+| Ranking | DE / 1520 | SciFact / 3000 | NFCorpus / 3230 |
+| --- | --- | --- | --- |
+| FP32 | 1520 · 0.6540 · 0.6778 · 0 | 3000 · 0.6770 · 0.6451 · 0 | 3230 · 0.3124 · 0.5089 · 0 |
+| FP16 | 1518 · 0.6540 · 0.6778 · 0 | 2997 · 0.6770 · 0.6452 · 0 | 3230 · 0.3125 · 0.5090 · 0 |
+| INT8 | 1515 · 0.6568 · 0.6820 · 0 | 2976 · 0.6777 · 0.6460 · 0 | 3182 · 0.3129 · 0.5090 · 0 |
+| INT8→FP32 (128) | 1520 · 0.6540 · 0.6778 · 0 | 3000 · 0.6770 · 0.6451 · 0 | 3230 · 0.3124 · 0.5089 · 0 |
+| → FP32 | 1520 · 0.6540 · 0.6778 · 0 | 2978 · 0.6770 · 0.6452 · 0 | 3132 · 0.3132 · 0.5114 · 0 |
+| → FP16 | 1518 · 0.6540 · 0.6778 · 0 | 2975 · 0.6771 · 0.6453 · 0 | 3132 · 0.3133 · 0.5114 · 0 |
+| → INT8 | 1515 · 0.6568 · 0.6820 · 0 | 2956 · 0.6778 · 0.6461 · 0 | 3099 · 0.3136 · 0.5113 · 0 |
+| → TQ1 cosine | 1376 · 0.6584 · 0.6931 · 13 | 2329 · 0.6568 · 0.6305 · 30 | 2415 · 0.3011 · 0.4948 · 21 |
+| → TQ1+PQ8 | 1383 · 0.6605 · 0.6964 · 9 | 2373 · 0.6634 · 0.6372 · 28 | 2460 · 0.3019 · 0.4967 · 22 |
+| → LSQ32 | 1324 · 0.6542 · 0.6821 · 13 | 2246 · 0.6600 · 0.6314 · 30 | 2326 · 0.3003 · 0.4982 · 25 |
+| → PLSQ8×4 | 1342 · 0.6544 · 0.6765 · 13 | 2287 · 0.6605 · 0.6291 · 28 | 2366 · 0.3004 · 0.4994 · 24 |
+| → PLSQ8×6 | 1371 · 0.6507 · 0.6761 · 8 | 2418 · 0.6722 · 0.6425 · 20 | 2512 · 0.3051 · 0.5023 · 14 |
+| → RSLM1 | 1365 · 0.6572 · 0.6820 · 7 | 2311 · 0.6582 · 0.6262 · 32 | 2444 · 0.3053 · 0.5015 · 21 |
+| → TQ1 dot | 1271 · 0.6293 · 0.6689 · 30 | 1922 · 0.6138 · 0.5827 · 61 | 1963 · 0.2830 · 0.4622 · 51 |
+
+- Direct FP16 retained the complete order on 150/152, 280/300 and
+  306/323 queries. On NFCorpus it preserved **every member** yet changed
+  17 orders. F16C conversion, FP32 accumulation, exact half encoding
+  checks, tie order, tails and malformed inputs are in the standalone
+  controls. Direct INT8 retained 115, 156 and 170 orders. Reranking 128
+  INT8 candidates on originals gave all 775 orders back in this screen;
+  it requires **both** columns, not a compact-only store.
+- TQ1+PQ8 on DE at 128: 40 nDCG losses, 36 wins; mean change
+  +0.00643, paired topic bootstrap interval [−0.0065, +0.0212],
+  worst −0.3333 (`de:10570817#0`). On SciFact −0.01360
+  [−0.0267, −0.0004], worst −0.5 (`1107`); on NFCorpus −0.01056
+  [−0.0198, −0.0022], worst −1.0 (`PLAIN-3026`). The intervals
+  summarize sampling of these topics, not a test of equivalence or
+  multiple-comparison-adjusted inference. There is no single winner
+  across domains, tails, semantic metrics, model size and teacher overlap.
+- Compare to **matched** FP32 to isolate final changes. For example
+  TQ1+PQ8 on NFCorpus lost 672 additional teacher positions after
+  preselection (3132→2460), not 770 from the final alone. The raw
+  report records both comparisons, separate MRR changes and worst
+  query IDs. Flat LSQ/PLSQ assignments are bound separately from the
+  historical subset; this run did not refit them on relevance labels.
+
+### Route cap, intermediate limit and final K
+
+The following are **diagnostics, not optima**. For each family take
+the smallest cut maximizing total teacher positions on the original
+32 exposed DE queries. Score the next 120 separately. Use the same
+route IDs per cell. Do not select a width on transfer qrels. Direct
+rescoring of every routed member is an additional comparator.
+
+| Source | FP32 / FP16 / INT8 | TQ1 cosine | TQ1+PQ8 | LSQ32 | PLSQ8×4 | PLSQ8×6 | RSLM1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full scan | 128 | 64 | 128 | 128 | 64 | 128 | 128 |
+| FF32 A8192 or A16384, FF16 A8192 | 64 | 32 | 64 | 64 | 32 | 64 | 64 |
+| IVF393216 | 128 | 32 | 128 | 32 | 64 | 128 | 128 |
+| IVF5000 | 32 | 32 | 32 | 32 | 32 | 32 | 32 |
+
+The last row reflects a **routing ceiling**, not evidence for a tiny
+high-quality shortlist: only 1118/1520 teachers in that IVF pool.
+A change from 128 to 256 on NFCorpus scan + PQ made 12 queries worse
+and 13 better in teacher hits; two worse and two better in nDCG.
+More ADC survivors cannot restore missing routed rows. More survivors
+can displace good results with a noisy final. The eight cuts (32, 64,
+128, 256, 512, 1024, 2048, 5000) are not independent replications.
+
+Continuation check against #829: all 9 × 152 ordered tens at A8192
+and ADC128 matched, and all 18,362 distinct selected 64-byte PQ sides
+matched byte for byte. The old group-complete pools exceeded 5000 on
+145 queries; this comparison **does not** equate those pools with
+today's hard cap. No substitution of older timings.
+
+### Physical layout: the best scan is not the best update
+
+A 52-cell probe on 65,537 DE rows (two page sizes, 101 probes,
+60 mutations per cell) preceded the million-row fixtures. E.g. on
+4 KiB, moving FP32 from individual rows to blocks of 21/128 reduced
+the median payload traversal from 22.33 to 9.14/8.70 ms, but exposed
+0.197→4.03/22.42 MB to get the same 128 random rows and raised
+process writes from 20,704 to 49,376/217,312 B per update. Sorting
+5,000 IDs inside the read reduced the 128-row gather from 2.65 to
+1.25 ms including sort. This can save seeks without shrinking all
+exposed blocks. The fixture scans the first plane for a checksum,
+**not** a dot product or full device read. Each random probe consumes
+both planes when present, preserving membership and checksum.
+
+DE-1M follow-up, medians (first ordinary observation dropped);
+file/active are **DB only**. A grouped read includes sorting. Exposed
+bytes count key/value views, not bytes touched on the drive. The first
+and final planes are co-located for the PQ 25-row block and separate
+for the other cascades below.
+
+| 4 KiB unless noted | File / active MB | Traverse ms | 128 grouped µs / MB | 5000 random → grouped ms | Edit / delete / reinsert µs | Edit process B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FP32 ×21 | 1577.06 / 1561.26 | 143.18 | 180 / 4.13 | 4.58 → 4.00 | 896 / 895 / 913 | 49376 |
+| FP32 ×128 | 1577.06 / 1568.15 | 133.35 | 138 / 24.97 | 3.82 → 3.19 | 2158 / 1996 / 2007 | 217312 |
+| FP16 ×21 | 788.53 / 781.06 | 72.32 | 152 / 2.07 | 3.75 → 3.23 | 733 / 742 / 752 | 32992 |
+| INT8 ×21 | 402.65 / 390.97 | 41.03 | 137 / 1.04 | 3.57 → 3.08 | 714 / 717 / 719 | 24800 |
+| INT8 + FP32 21/21 | 1962.93 / 1952.22 | 40.31 | 405 / 5.17 | 11.86 → 10.24 | 1180 / 1158 / 1165 | 65760 |
+| ADC + INT8 42/21 | 503.32 / 488.93 | 11.62 | 281 / 1.56 | 7.51 → 6.40 | 911 / 963 / 936 | 37088 |
+| ADC + PQ 25 | 167.77 / 164.57 | 17.51 | 151 / 0.51 | 3.33 → 2.96 | 716 / 726 / 725 | 20704 |
+| ADC + PQ 42/63 | 167.77 / 163.28 | 12.16 | 229 / 1.04 | 6.26 → 5.05 | 917 / 921 / 892 | 32992 |
+| ADC + PQ 128/63 | 201.33 / 193.46 | 10.79 | 203 / 2.08 | 5.59 → 4.43 | 947 / 962 / 964 | 45280 |
+| ADC + PQ 25, 256 B | 167.77 / 164.68 | 16.82 | 124 / 0.51 | 3.06 → 2.78 | 722 / 822 / 840 | 5856 |
+| ADC + PQ 42/63, 256 B | 167.77 / 163.38 | 11.23 | 227 / 1.04 | 6.27 → 5.36 | 1115 / 1165 / 1444 | 11232 |
+
+The values point to different choices for repeated scans, sparse
+gathers and frequent writes. Size the first and final planes separately
+if the workload warrants the extra lookup. Do not duplicate the base.
+Single-slot changes are physical COW replacements, deletion and reuse
+of a fixed slot, **not** payload reclamation, ANN posting updates,
+model retraining or transactional publication. Median process write
+bytes were the same for all three events in these rows. The probes
+also checked live read pins across a concurrent change, the new snapshot
+and later reopen. The packed directory test below is separate.
+
+Two paired ABBA tests on 152 DE topics:
+
+- Full scan: direct mapped ADC beat copying to a 512-row scratch
+  buffer by median paired 6.59 ms [5.91,7.52] for split PQ 42/63,
+  11.04 [10.45,11.57] for 128/63, 9.37 [8.86,10.12] for INT8
+  42/21. The copy moves 96,000,000 extra bytes even though it
+  reduces the number of arithmetic batches. No mapped view escapes.
+- At IVF393216 a **sweep** with membership selection beat ordered
+  points on all 151 paired topics for split 42/63, median paired
+  −7.79 ms [−8.12,−7.46]. This is plausible: almost every group
+  contains a hit (23,800 vs 23,811 median first-plane records).
+  For 128/63 the gain fell to 2.96 ms. INT8 42/21
+  gained 7.81 ms in the median but p99 got **worse**, 59→76 ms.
+  Paired intervals resample topics after collapsing repeated costs,
+  excluding topic zero on each pass. They do not measure host drift.
+
+The separate, earlier 15-profile run capped each serving process
+at **64 MiB** and timed 32 calls. FP32 ×21 had median 1471 ms,
+FP16 776, INT8 451, INT8→FP32 565, ADC→INT8 220, split PQ 179 and
+paired PQ 335. At the end of the limited split run 15,784 of 40,960
+mapped pages were observed valid; 788,024 faults over the job and
+zero bytes in the system drive-read counter. That is consistent with
+working-set churn against cached data. Across these jobs other host
+activity was present. A process fault is not a physical read. Drive
+counters are whole-device observations, not process attribution.
+
+### Opening and steady state are different costs
+
+One observation per start (4 KiB). The last two columns amortize the
+observed open, model load, first request and subsequent **mean** of
+the first job to 10 or 1000 queries. These are projections, not extra
+measurements. The IVF opening experiment runs ordered points first;
+the faster sweep ran later on the same connection. Never splice a
+prewarmed sweep into the first request.
+
+| First job, DE-1M | Open | Load | First | Later mean | Projected /10 | Projected /1000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FP32 ×21 | 239.52 | 0.015 | 937.33 | 172.95 | 273.34 | 173.95 |
+| FP16 ×21 | 135.26 | 0.015 | 504.85 | 120.82 | 172.75 | 121.34 |
+| INT8 ×21 | 77.54 | 0.014 | 305.90 | 103.21 | 131.24 | 103.49 |
+| INT8 → FP32 | 360.41 | 0.023 | 343.35 | 102.97 | 163.05 | 103.57 |
+| THQ128 → PQ 42/63 | 39.80 | 4.24 | 143.00 | 80.07 | 90.76 | 80.17 |
+| IVF393216 → THQ128 → PQ | 56.24 | 10.01 | 106.78 | 54.45 | 66.31 | 54.57 |
+| FF32 A8192 → THQ128 → PQ | 47.62 | 1504.12 | 59.80 | 48.78 | 205.06 | 50.35 |
+
+Use a long-lived context. Include expected session length and measured
+access cost, not one full open per query. Do not hide startup when a
+model is used once.
+
+### Is the loss caused by preselection?
+
+Removing ADC entirely and scoring all 1M documents with TQ1, PQ,
+LSQ32, PLSQ8×4, PLSQ8×6 and RSLM1 retained respectively
+1376, 1382, 1324, 1342, 1371 and 1365 teacher positions.
+All six nDCG means were unchanged compared with ADC128; **not**
+all ordered lists were identical (151/150/152/151/152/151 of
+152 matched the corresponding direct final). On SciFact PQ lost
+teacher hits on three questions but gained on three with ADC128,
+with 284/300 ordered matches and no nDCG changes. On NFCorpus
+the analogous counts were 16 down, 15 up, 273/323 orders and
+two nDCG losses vs four gains; direct PQ nDCG 0.30249. The DE
+deficit of these finals is not repaired by blindly widening the
+shortlist. A genuine FP32 final on THQ128 did lose recall on the
+other two corpora, unlike the DE screen.
+
+GNU and MSVC matched all 588 × 152 DE, 174 × 300 SciFact and
+174 × 323 NFCorpus ordered lists (**197,778 per compiler**) including
+separate residual-only runs. The 152 DE original orders also matched
+the prior screen. This checks the compared binaries, not equivalence
+of different numerical contracts. The 1005 topic contrast rows are
+descriptive; the repeated cases are not independent samples.
+
+### Federated control, not a second API
+
+Three real MDBX environments on NFCorpus, 2650/980/483 members
+including overlap. Compare exact common FP32, mixed (IVF64→INT8,
+IVF32→PQ, full FP32) and a deliberately incompatible third source
+(first 96 dimensions normalized; a proxy **not** a second trained
+model). The common rerank controls have explicit original and INT8
+columns; do **not** credit compact-only storage with these results.
+One local top 256 per topic, evaluate prefixes 10/16/32/64/128/256.
+Every fifth query (65) fits regularized logistic calibration per
+source, the other 258 evaluate. Depth does not change the measured
+local work. Equal global tie order and no filters or late drops here.
+
+With identical exact scores, merging ten per source by raw score
+and canonical ID recovered all 323 full orders in both placements.
+Local mixed top ten did **not** suffice: expanding to 128 changed
+10/258 common FP32 orders on the overlap, four without overlap.
+
+| Depth 128, nDCG / MRR | Overlap | Disjoint 2650/680/303 |
+| --- | --- | --- |
+| Exact raw | .3276 / .5230 | .3276 / .5230 |
+| Mixed RRF, c=60 | .0871 / .2182 | .2372 / .3773 |
+| Mixed, strongest replica vote only | .2437 / .3891 | .2372 / .3773 |
+| Mixed calibrated | .2934 / .4805 | .2906 / .4744 |
+| Mixed → common FP32 | .3002 / .4942 | .3035 / .5025 |
+| Mixed → common INT8 | .3005 / .4944 | .3032 / .5025 |
+| Heterogeneous RRF | .0876 / .2142 | .2198 / .3453 |
+| Heterogeneous calibrated | .2786 / .4645 | .2779 / .4644 |
+
+- Ten of ten mixed RRF results had replica votes on average at
+  depth 128 with overlap. Canonicalizing an ID **after** it received
+  two votes does not undo that advantage. In the disjoint diagnostic
+  local ANN fitting can change too. Isolate the vote effect first
+  on the **same lists**. One strongest vote is a post-hoc control,
+  not a replacement federation rule for independent retrievers.
+- Common reranking cannot find missing candidates. At depth 128 in
+  the overlapping fixture the FP32 workspace averaged 350.2 members,
+  538 kB of payload, 4.17 MB exposed and 210 µs median extra read.
+  Limiting it to 64 after fusion reduced these to 98 kB, 1.54 MB
+  and 33 µs. INT8 went from 136 to 25 kB, 1.24 to 0.54 MB and 61 to
+  22 µs. Both preserved all 258 corresponding orders on both layouts.
+  These are GNU read costs, not full fan-out latencies. The Python
+  fusion timing and native workspace timing are not comparable.
+- GNU/MSVC matched **41,280** evaluation tens and grades over both
+  placements. Required/optional source failure, fan-out limit, stale
+  generation, placement/retry and incompatible raw scores have fixture
+  controls. No score comparison across incompatible spaces; no promise
+  of consistent multi-environment snapshots or of production routing.
+  See [placement and read ownership](2026-12-20-search-profile-proposal.md#publication-and-federation-handoff).
+
+### Local publication probe and dependency handoff
+
+A **disposable local copy** of [#844](https://github.com/LimiNode/agent-memory-cpp/blob/bf22fb04573414901238c68f3b182639e5ff2fe0/src/agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.cpp#L96)
+was used, not a change to this repository's storage engine. Do not
+apply the lab patch to the shared branch. Real THQ4 and PQ leaves
+(32 and 16 slots), 257 explicit slots, GNU/MSVC × 4 KiB/256 B.
+Treat neither this experiment nor [#843](https://github.com/LimiNode/agent-memory-cpp/blob/51b3ddd66ce4eadbb28846eb4349bba6c9a2159b/src/agent_memory/infrastructure/mdbx/MdbxPopulationInternal.cpp#L127)
+as an approved publication design.
+
+- The strict global successor control refused an unrelated commit.
+  A second pitfall: libmdbx 0.14.4 on this x64 build with BIGFOOT
+  can retire GC slices across transaction numbers. The original
+  check stopped at the 29th layout. In the 52-layout run, **515/3120**
+  physical mutations ended at a snapshot above the assigned writer,
+  without a second writer. For 256 B pages and FP32 ×8: 56/60;
+  ×21: 60/60. Keep the assigned writer, visible snapshot and changed
+  table's modification ID separate. The next fresh writer followed
+  the last **visible** snapshot; payload modification matched writer.
+- #843 checks **catalog** equality instead. A separate two-table
+  substrate test alternated 32 committed payload replacements, each
+  followed by an abort. In all four builds/geometries 16/16 changes
+  of the other table moved the catalog but not the owner table's
+  stamp. For 256 B the snapshot exceeded the writer by 14 each time,
+  for 4 KiB by zero. No attribution of the exact +1 issue to #843.
+- One trusted test owner prepared a private stage outside the writer,
+  checked the unchanged **dedicated staged table** before mutation,
+  verified authoritative membership in chunks of ≤16, withheld
+  activation for partial coverage and a changed slot, caught it up
+  then checked the complete cut without rescanning the population
+  in the last writer. This fixture has a single explicit gap. It is
+  **not** a general backlog or proof of coverage for arbitrary owners.
+- Patches read old codes from verified leaves, checked the exact
+  source incarnation and revision, membership, model and prior receipt,
+  amended the latest blocks, then reread selector, affected rows and
+  neighbors in one writer. No old embedding for this step. The fixture
+  still has originals for initial encoding, incoming values, a model
+  change and offline audits. Appending used a reserved free slot.
+  Scope exit is not in-place migration of an existing #843 scope.
+- Four runs: **512/512** foreground publications while an unrelated
+  writer completed 8591 writes. Independent edits and same-block
+  siblings survived, 64 two-contender pairs each had one winner,
+  24 fault injections rolled back, deletion/recreation, same bytes
+  with a later revision, missing re-entry input, changed stage,
+  changed population, model change and reopen passed their controls.
+  Reopen is not crash qualification. No guarantee under continuous
+  same-slot conflicts. Storage owns coverage/delta maintenance,
+  retention, restore identity, the DTO and any integration sequence.
+
+### Timing the unfiltered compact finals
+
+A separate physical DE run on GNU: 32 queries, one at startup,
+31 later, co-located base + residual without interval thresholds
+or original documents. The tiny samples make the p99 column little
+more than a view of the maximum. Corresponding quality above uses
+**all** 152 questions, not just this subset. Sizes in decimal MB.
+
+| Direct final | Rows/block | Active | File + model | p50 / p95 / p99 ms | Teacher hits | nDCG / MRR |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| TQ1 | 26 | 158.25 | 167.78 | 246.5 / 257.6 / 258.2 | 1376 | .6584 / .6931 |
+| TQ1+PQ8 | 25 | 164.57 | 168.17 | 269.9 / 284.9 / 307.3 | 1382 | .6605 / .6964 |
+| LSQ32 | 30 | 137.15 | 163.58 | 240.9 / 250.7 / 257.8 | 1324 | .6542 / .6821 |
+| PLSQ8×4 | 30 | 137.15 | 152.57 | 202.9 / 208.5 / 219.4 | 1342 | .6544 / .6765 |
+| PLSQ8×6 | 27 | 152.38 | 170.14 | 249.4 / 265.1 / 265.9 | 1371 | .6507 / .6761 |
+| RSLM1 | 27 | 152.38 | 167.78 | 652.0 / 678.9 / 697.2 | 1365 | .6572 / .6820 |
+
+All 192 physical orders matched the resident reference. A separate
+MSVC SciFact control matched 192/192 too. PQ uses the packed batch
+scorer; these timings reflect the actual different kernel maturity.
+Even with far fewer bytes the direct finals did not beat the optimized
+FP32 median here. The cheap front end matters.
+
+### Varying the physical population, not just a loop bound
+
+On GNU 42 **new physical DBs** supplied 147 jobs and 22,344
+ordered results on the 152 DE topics. The first 32 no-route orders
+of each case matched the same prefix on a million-row DB. FP32 ×21
+and ×128 agreed on all 1064 tens. Reused the earlier population-specific
+IVF and three-seed lists, verified every K1 mean and regenerated INT8
+coarse/fine rows. Address width changes from 8 to 16 bits at 20k;
+the jump in R4 cost is not a scaling law. No qrels attribution to
+changing prefixes. The teacher is recomputed **within** each one.
+
+Medians (ms); last three columns use the same ordinal ADC128 → INT8
+plan, with no route, with IVF sweep at floor(N × .393216), or with
+FF32 A8192 and hard 5000. Suffix = teacher members / 1520.
+
+| N | FP32 ×21 / ×128 | Direct INT8 | ADC alone → INT8 | IVF → ADC → INT8 | R4 → ADC → INT8 |
+| ---: | --- | --- | --- | --- | --- |
+| 5000 | .39 / .34 | .48 · 1501 | .71 · 1493 | .54 · 1425 | 2.16 · 1493 |
+| 10000 | .74 / .76 | .95 · 1496 | 1.13 · 1489 | .84 · 1439 | 2.43 · 1488 |
+| 20000 | 1.83 / 1.58 | 1.67 · 1500 | 1.77 · 1485 | 1.20 · 1450 | 21.91 · 1485 |
+| 50000 | 8.58 / 7.87 | 4.98 · 1505 | 4.37 · 1495 | 2.74 · 1470 | 26.39 · 1496 |
+| 100000 | 16.90 / 15.86 | 9.85 · 1511 | 8.00 · 1493 | 4.64 · 1481 | 30.73 · 1499 |
+| 250000 | 42.66 / 39.57 | 25.31 · 1511 | 19.32 · 1502 | 11.20 · 1485 | 35.46 · 1504 |
+| 500000 | 85.19 / 79.12 | 50.17 · 1511 | 37.86 · 1506 | 21.55 · 1495 | 39.06 · 1508 |
+
+Screen for faster p50 **and** p95 than both exact widths, direct
+INT8 and the corresponding un-routed cascade. With ≥99% retention
+**no** routed entry passed on this grid. At ≥95% the first was IVF
+at 20k for both FP32 and INT8 finals. At 500k, reducing IVF to N/8
+took INT8 sweep to 9.18/10.87/11.19 ms but just 1446/1520 hits.
+FF32 at 500k gained two positions over its un-routed cascade at
+the cost of 644 MB of extra input and a 786 ms load, without a
+median win. Such a screen excludes worker initialization, new ANN
+construction and changes in residency. It is not a switch rule.
+
+### Ordinal vs thermometer is a scoring decision
+
+THQ3 here has three levels, THQ4 four. With identity transform on
+normalized E5 and marginal quantiles fitted on the first 100k DE
+documents, the THQ4 thresholds reproduced the frozen bytes. Shortlist
+128, teacher positions **before** final scoring:
+
+| Codes and comparison | Stored B | DE | SciFact | NFCorpus |
+| --- | ---: | ---: | ---: | ---: |
+| 3-level thermometer XOR/popcount | 96 | 1506 | 2722 | 2836 |
+| 3-level ordinal interval ADC | 96 | 1514 | 2911 | 3047 |
+| 4-level thermometer XOR/popcount | 144 | 1513 | 2876 | 3004 |
+| 4-level ordinal interval ADC | 96 | 1520 | 2978 | 3132 |
+
+A second fit on DE-25k changed 3-level DE to 1504/1516. Four-level
+prefixes were held fixed. Thermometer Hamming gives ordinal L1,
+not Hamming on raw ordinal symbols: the latter disagreed in all
+77,824 sampled DE THQ4 comparisons. No authorization to silently
+convert, assume a new rotation, or add another permanent column.
+A narrower representation is not necessarily faster: the resident
+DE thermometer-4 control took 30.4 ms median vs 139.4 for the
+interval control. These are **different** arithmetic, selection and
+data paths, not a paired comparison to optimized mapped ADC. Both
+need qualification against the same final and deployment before
+selection.
+
+### Do not charge a routed copy as a second resident model
+
+For the common DE-1M ADC128 → INT8 42/21 plan, first 4 KiB
+confirmation, samples after startup. Peak WS is the process high
+water mark; private is the maximum of the sampled private values
+within that job. Neither is a trace of allocation sites. The sweep
+job runs after the first IVF gather in the same process.
+
+| Method | Private / peak WS MB | Key/value views MB | Copied MB | Listed buffers B | LUT B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mapped scan | 11.89 / 206.78 | 97.19 | 0 | 2560 | 98304 |
+| IVF393216 sweep | 20.88 / 217.86 | 97.19 | 37.75 | 1749576 | 98304 |
+| FF32 A8192 | 1141.81 / 1334.54 | 18.76 | .48 | 71712 | 98304 |
+
+Views and copies are **medians**, not device I/O; no drive read
+reported in these jobs. Routed ADC stages bounded tiles, reusing
+the buffer. A 37.75 MB **cumulative** copy does not need 37.75 MB
+of scratch. The listed buffers cover selected heaps, gather order
+and staging; the LUT is additional. The PQ final on the split
+layout increases the total LUT to 409,600 B and needs an extra
+12,288 B at 128 to join base and side rows.
+
+Outside those buffer counters [the router](../../tools/search-serving-screen/routed.cpp)
+retains its own work arrays. With 16 B per Hit and four per ID/float,
+a lower bound on reserved order, score, selected and seen capacities
+is 1,679,360 B for IVF (three 2048-entry order reservations, 2048
+scores, 393216 selected), 3,446,176 B for FF (65,108 + 65,039 +
+65,191 orders, 65,191 scores, 5000 selected and 10001 seen).
+Do not add this estimate to sampled process memory or treat it as
+an exact allocation peak. Book and router residency, private
+usage, page residency, scratch and cumulative movement are different
+quantities.
+
+### Which results survived a different host interval?
+
+The first 17-fixture confirmation recorded 47,384 searches, the repeat
+34,280 on the 11 shared 4 KiB geometries. **All 34,280** paired outputs
+agreed in ordered IDs, records, exposed bytes, list visits and probes,
+including the shorter prefixes. The corresponding 11,752 full orders
+on the repeat also matched the resident reference. The second run
+reversed the order of the exact widths and added host counters, not a
+new model. Host busy fractions at the first no-route jobs ranged
+12–19%; CPU/elapsed was .992–1.003 (granularity). Some earlier jobs
+were much more disturbed: .89 on ADC→FP32 42/21 direct, .90 with IVF
+sweep. CPU ratio is a symptom, not a correction factor. No trimming
+by speed and no claim that contention explains the entire difference.
+
+Warm p50 / p95 / p99 ms on DE-1M; sizes in decimal MB for the whole
+serving artifact (DB file + required model + binary index). The job
+start observation is separate. Scan-only finals use three passes;
+mapped ADC and IVF sweep each use two passes in ABBA. Routed R4
+uses one pass for the displayed condition. The candidate cap is 5000
+for FF32 A8192 or 393216 for IVF. ADC listings use 128 survivors.
+
+| Path | File + inputs | First series | Repeat | DE hits | Full-order matches | Write B |
+| --- | ---: | --- | --- | ---: | ---: | ---: |
+| FP32 ×21 | 1577.06 | 171.97 / 179.28 / 187.58 | 170.96 / 178.53 / 183.95 | 1520 | 152 | 49376 |
+| FP32 ×128 | 1577.06 | 188.33 / 236.88 / 247.35 | 158.42 / 165.33 / 171.35 | 1520 | 152 | 217312 |
+| FP16 ×21 | 788.53 | 120.29 / 126.23 / 129.61 | 117.98 / 122.89 / 127.74 | 1518 | 150 | 32992 |
+| INT8 ×21 | 402.65 | 102.22 / 107.87 / 119.69 | 101.24 / 105.06 / 108.91 | 1515 | 115 | 24800 |
+| INT8→FP32 | 1962.93 | 102.54 / 105.83 / 112.87 | 100.92 / 105.40 / 109.57 | 1520 | 152 | 65760 |
+| ADC→FP32 42/21 | 1660.95 | 142.78 / 211.30 / 257.93 | 73.85 / 79.85 / 84.74 | 1520 | 152 | 61664 |
+| IVF→ADC→FP32 42/21 | 1668.10 | 77.87 / 102.92 / 143.10 | 44.14 / 47.11 / 50.72 | 1508 | 141 | 61664 |
+| FF32→ADC→FP32 42/21 | 2783.39 | 76.60 / 86.97 / 100.38 | 47.41 / 51.19 / 54.67 | 1509 | 141 | 61664 |
+| ADC→FP32 128/21 | 1694.50 | 78.12 / 85.53 / 107.63 | 70.12 / 76.88 / 78.71 | 1520 | 152 | 73952 |
+| IVF→ADC→FP32 128/21 | 1701.66 | 47.10 / 55.73 / 60.76 | 43.36 / 46.35 / 54.33 | 1508 | 141 | 73952 |
+| FF32→ADC→FP32 128/21 | 2816.94 | 52.98 / 61.67 / 67.04 | 47.92 / 51.46 / 56.18 | 1509 | 141 | 73952 |
+| ADC→INT8 42/21 | 503.32 | 79.02 / 81.80 / 83.86 | 72.02 / 79.45 / 81.54 | 1515 | 115 | 37088 |
+| IVF→ADC→INT8 42/21 | 510.48 | 46.26 / 50.76 / 76.24 | 42.97 / 46.57 / 47.16 | 1504 | 108 | 37088 |
+| FF32→ADC→INT8 42/21 | 1625.76 | 48.47 / 53.49 / 61.00 | 47.45 / 51.32 / 54.50 | 1504 | 108 | 37088 |
+| ADC→INT8 128/21 | 520.10 | 76.97 / 82.89 / 101.33 | 72.51 / 77.74 / 81.03 | 1515 | 115 | 49376 |
+| IVF→ADC→INT8 128/21 | 527.25 | 44.18 / 46.51 / 49.04 | 42.63 / 45.62 / 46.90 | 1504 | 108 | 49376 |
+| FF32→ADC→INT8 128/21 | 1642.54 | 48.62 / 52.07 / 54.00 | 47.81 / 50.87 / 53.54 | 1504 | 108 | 49376 |
+| ADC→PQ 42/63 | 168.18 | 79.13 / 83.43 / 111.08 | 73.71 / 81.04 / 85.08 | 1383 | 1 | 32992 |
+| IVF→ADC→PQ 42/63 | 175.33 | 45.83 / 48.31 / 49.88 | 44.31 / 47.98 / 53.03 | 1374 | 1 | 32992 |
+| FF32→ADC→PQ 42/63 | 1290.62 | 48.62 / 52.09 / 54.69 | 48.34 / 52.40 / 54.77 | 1373 | 1 | 32992 |
+| ADC→PQ 128/63 | 201.73 | 74.58 / 79.13 / 81.19 | 70.38 / 76.75 / 79.37 | 1383 | 1 | 45280 |
+| IVF→ADC→PQ 128/63 | 208.88 | 45.43 / 48.25 / 52.14 | 43.98 / 46.85 / 49.73 | 1374 | 1 | 45280 |
+| FF32→ADC→PQ 128/63 | 1324.17 | 49.43 / 54.07 / 69.34 | 47.85 / 51.79 / 53.76 | 1373 | 1 | 45280 |
+
+Write B = larger median process bytes for the same **one-slot DB
+edit**, not the cost of updating ANN membership. The 41-plan comparison
+(including copied, ordered gather and ADC bypass controls) uses
+the larger observed percentiles, not the faster run, for a second
+descriptive Pareto check. Even the relative ordering of FP32 widths
+changes. At INT8 42/21 the rapid sweep no longer had a worse p99
+than point gather in the repeat; the earlier tail is still relevant.
+
+#### Directly accessible prefixes
+
+Against **each** optimized FP32 layout, require lower median and p95
+and a negative upper bound on the paired median difference. Compare
+the same 32 topics per prefix in **both** series. Report the first
+point and the beginning of a passing suffix, without interpolating.
+The final column also requires lower p99, especially noisy with just
+31 samples after the first at large N.
+
+| Candidate | Earliest in both | Every tested point from | Also requiring p99, from |
+| --- | ---: | ---: | ---: |
+| FP16 | 100 | 25000 | 1000000 only |
+| INT8, ADC→INT8 (both widths) | 25000 | 25000 | 25000 |
+| INT8→FP32, ADC→PQ (both widths) | 50000 | 50000 | 50000 |
+| ADC→FP32 128/21 | 50000 | 50000 | 50000 |
+| ADC→FP32 42/21 | 50000 | none | none |
+
+The earlier **1,250** figure no longer holds: at 1250 rows
+INT8→FP32 took 223/232 µs vs 103–109 µs for FP32. At 25k the
+cascade beat FP32 ×128 in the first run (2.60 vs 2.83 ms) but
+lost in the repeat (2.72 vs 2.39). The 42-row FP32 cascade failed
+p95 in the first 1M prefix test. A single observed win is insufficient.
+Do not infer any crossover for a sparse eligible set that must be
+found by scanning a much larger corpus. The later L1 control has its
+own prefix comparison; it cannot inherit ADC's observed crossover.
+
+### Separate working-set sensitivity
+
+Another 32 DE queries per case, 128 rows per first-plane block.
+The OS process limit was 64 MiB, not a machine memory limit. Use
+the 31 later samples for percentiles. With 393216 IVF candidates we
+read the first plane sequentially with a membership filter. At 5000
+we read ranked points in physical order and ran an unfiltered job
+before the shortlist job in the same process. Do **not** substitute
+the latter for a fresh first search. No drive reads were counted in
+these limited jobs.
+
+| Layout | No ANN p50 / p95 / p99 | IVF393216 → ADC128 | IVF5000 → ADC128 |
+| --- | --- | --- | --- |
+| Full FP32 | 1391.1 / 1470.1 / 1477.9 | — | — |
+| ADC → FP32 | 188.6 / 215.0 / 219.1 | 145.5 / 153.3 / 173.2 | 13.7 / 19.3 / 21.6 |
+| ADC → PQ | 192.2 / 201.2 / 206.9 | 144.1 / 151.7 / 155.8 | 11.4 / 12.7 / 13.0 |
+| ADC → INT8 | 174.9 / 191.9 / 193.1 | 137.9 / 147.3 / 148.4 | 13.2 / 17.5 / 19.6 |
+
+Full FP32 reported 12,262,695 process faults and 15,915/385,024
+mapped pages valid at exit. ADC→FP32 reported 1,024,969 faults.
+This is pressure on an individual process **with** OS caching. The
+fast 5000-point route does not meet the same quality objective: even
+FP32 on the entire routed pool retained only 1118/1520 DE positions
+and had 31 large nDCG regressions on all 152 queries. With IVF393216,
+1508 survived routing, 1508 survived ADC128, and 1504 survived INT8.
+FF32 A8192 at cap 5000 had 1509, 1509 and 1504 respectively. Identical
+aggregate final overlap does not imply the same documents or costs.
+
+### Same stored ordinals, two different shortlists
+
+On each mapped database, keep the exact 96-byte THQ4 row and
+the model fixed. Compare interval ADC and thermometer Hamming without
+writing a 144-byte thermometer column: the popcount of the XOR of
+two unary strings is the absolute difference of their levels. Sum
+these differences across the 384 coordinates (L1), **not** XOR of
+the two-bit levels. The AVX2 loop extracts four two-bit lanes per
+byte from three 32-byte loads and sums unsigned byte differences
+with `_mm256_sad_epu8` (maximum 384 × 3). This changes the ranking rule. It is not a
+faster implementation of ADC. The query thresholds and layout binding
+are still required. Use the same physical blocks, cap 128, K=10,
+no ANN, and one long-lived context per layout, ADC/L1/L1/ADC.
+
+Warm wall time on DE-1M in ms, p50 / p95 / p99. Exclude the first
+topic of **each** pass (302 remaining samples per cell). No admission
+or dataset selection by timing. The two sides read the same first
+plane, but not generally the same finalists.
+
+| Final | GNU ADC | GNU L1 | MSVC ADC | MSVC L1 |
+| --- | --- | --- | --- | --- |
+| FP32 | 72.63 / 80.54 / 83.76 | 20.26 / 22.32 / 26.03 | 81.47 / 89.11 / 92.26 | 21.69 / 23.50 / 24.96 |
+| INT8 | 71.66 / 79.39 / 80.93 | 20.05 / 21.61 / 23.61 | 81.39 / 89.41 / 103.73 | 22.12 / 24.71 / 26.77 |
+| TQ1+PQ8 | 72.65 / 80.53 / 82.50 | 21.09 / 22.44 / 23.14 | 83.11 / 90.77 / 100.77 | 24.04 / 26.55 / 27.15 |
+
+For INT8 the paired differences favored L1 on 151/151 DE topics
+per build (bootstrap median 95% interval, GNU −52.68 to −51.58 ms,
+MSVC −60.09 to −58.84). The GNU median first-stage time fell from
+71.39 to 19.77 ms; query preparation from 129.5 to 5.8 µs; there is
+no 98,304-byte ADC table. The residual PQ scorer still needs its own
+311,296-byte query tables. INT8 warm medians in **µs**, ADC vs L1:
+624 vs 243 on SciFact and 488 vs 187 on NFCorpus (GNU).
+
+Teacher positions / nDCG / MRR / drops ≥0.10 from full FP32. Count
+all topics, including the first; compare with the ADC table above.
+
+| L1 → | DE /1520 | SciFact /3000 | NFCorpus /3230 |
+| --- | --- | --- | --- |
+| FP32 | 1513 / .6541 / .6779 / 0 | 2876 / .6780 / .6455 / 1 | 3004 / .3128 / .5092 / 3 |
+| INT8 | 1508 / .6569 / .6820 / 0 | 2863 / .6787 / .6464 / 1 | 2979 / .3129 / .5088 / 3 |
+| TQ1+PQ8 | 1382 / .6605 / .6964 / 9 | 2367 / .6637 / .6374 / 27 | 2438 / .3046 / .4967 / 22 |
+
+L1→INT8 and ADC→INT8 had identical final orders on 144/152, 210/300
+and 199/323 topics. The paired change in nDCG vs ADC is small on
+average (95% interval −.0022 to .0042 on SciFact and −.0033 to
+.0015 on NFCorpus) but reached −.3155 on topic 1140 and −.2471 on
+PLAIN-3141. On DE the PQ **mean** was identical for the two filters
+even though six ordered tens differed.
+
+Check: 18,600 ordered shortlists and final tens (two passes per
+method and toolchain). Independently score 4,650 unique topic ×
+stage × final cases, 595,200 scores. Use actual thermometer XOR
+and popcount for the L1 reference, the independently materialized
+interval lists for ADC, NumPy with FP32 reduction order for the FP32
+and INT8 finals, and a dense double-precision reconstruction using
+the reference inverse rotation for PQ. No final order
+discrepancies, including zero gaps resolved by ID. The archive can
+rerank these saved scores; regenerating them needs the inputs.
+This post-hoc measurement does not turn the three already-inspected
+topic sets into new holdouts.
+
+### How much extra INT8 work is useful?
+
+Post-hoc control of the **same** L1→INT8 pair, no refit or route.
+Ascending and descending passes, all topics, first topic of each pass
+excluded for warm measurements only. Width is the output of the
+distance filter before INT8, not the ANN cap or final K. Cap 5000 at
+3633 on NFCorpus. Check against separately packed 144-byte thermometer
+rankings and NumPy INT8 scores, not the serving kernel's own output.
+The reference has 3,510,387 scores including the shorter DE prefixes.
+
+Table: DE warm ms; teacher hits / nDCG drops ≥0.10 from FP32
+for all three corpora. All 33,120 outputs matched the references:
+24,800 full-population measurements and 8,320 on prefixes (including
+the two fresh exact controls). Eleven negative checks on the analyzer
+rejected missing passes, wrong scorer/work counters, bad output order,
+invalid IDs or invalid pools.
+
+| Width | GNU p50 / p95 / p99 | MSVC p50 / p95 / p99 | DE hits / drops | SciFact hits / drops | NFCorpus hits / drops |
+| ---: | --- | --- | --- | --- | --- |
+| 32 | 20.77 / 21.93 / 23.30 | 21.16 / 24.48 / 26.80 | 1459 / 1 | 2354 / 12 | 2412 / 13 |
+| 64 | 20.71 / 22.16 / 23.38 | 22.88 / 24.32 / 25.32 | 1500 / 1 | 2680 / 4 | 2742 / 9 |
+| 128 | 21.05 / 22.24 / 22.92 | 22.62 / 24.47 / 28.38 | 1508 / 0 | 2863 / 1 | 2979 / 3 |
+| 256 | 21.63 / 23.44 / 25.10 | 22.48 / 24.88 / 26.30 | 1514 / 0 | 2937 / 0 | 3108 / 2 |
+| 512 | 22.11 / 23.52 / 24.55 | 23.50 / 25.57 / 27.40 | 1515 / 0 | 2962 / 0 | 3161 / 1 |
+| 1024 | 23.28 / 24.96 / 28.04 | 24.23 / 26.40 / 27.28 | 1515 / 0 | 2974 / 0 | 3179 / 1 |
+| 2048 | 25.32 / 26.43 / 27.36 | 25.30 / 27.47 / 28.27 | 1515 / 0 | 2976 / 0 | 3182 / 0 |
+| 5000 | 29.90 / 31.44 / 32.89 | 31.36 / 33.43 / 34.60 | 1515 / 0 | 2976 / 0 | 3182 / 0 |
+
+Check actual orders, not just totals. At width 128, exact matches
+to **direct INT8** were 144/152, 217/300 and 198/323. At 512 the
+same counts were 152, 283 and 302. At 2048 all 775 matched, including
+the order, as at 5000. This is not a guarantee or agreement with FP32.
+At 2048 the three nDCG/MRR pairs were .6568/.6820, .6777/.6460 and
+.3129/.5089. DE had a **higher** average nDCG at 32 (.6583) but
+one large drop and 56 fewer teacher hits. All three corpora had
+perfect preselection of FP32 positions by 2048; remaining losses
+of 5/24/48 were at INT8.
+
+On DE the GNU median time spent in the final increased from
+0.26 ms at 128 to 0.79 at 512, 2.13 at 2048 and 4.48 at 5000.
+The median mapped key/value bytes grew from 97.20 to 100.14,
+111.62 and 132.59 MB; enumerated buffers grew from 2,944 to
+10,624, 41,344 and 100,384 B. On the smaller populations the
+relative cost was larger: 128→2048 from 250 to 865 µs on SciFact,
+185 to 724 µs on NFCorpus. Consider 512 as a DE **candidate**,
+not a new default. Test against the direct scan first on small
+collections and fresh judged topics before committing a width.
+
+At width **128** on directly enumerable prefixes the first
+point beating a fresh exact ×21 control plus both earlier GNU
+widths in both intervals was **5000**, and all larger tested
+sizes passed, on both compilers. This includes p50, p95, negative
+upper paired bound and even p99. At 2000, L1 medians beat each
+fresh ×21, but the prior ×128 repeat was faster on the median.
+At 5000 GNU/MSVC medians were 234/270 µs vs fresh 384/414 µs;
+only 313/320 teacher hits, 13/32 exact orders. This is a timing
+observation, **not** an accuracy-qualified crossover. Only 128
+has this prefix grid. Do not assign the same threshold to 512 or
+2048. The 25k and 50k findings above are for different plans.
+
+### Four review profiles, not defaults
+
+For orientation, DE-1M, 4 KiB pages, warm GNU wall ms. For the two
+direct scans use the **larger** per-percentile observation from the
+two host intervals above; for L1 use the fixed 128 control, not the
+best time chosen from a width sweep. These are independent timings,
+not paired speedups. Bytes for updates are median **process writes**
+for changing one slot under the same geometry in the repeat; the
+preceding columns separate active pages, pre-edit file and extra
+served model bytes (decimal MB, B). No route index in any of these
+four rows. The query embedding model is outside the measurement.
+
+| Priority and path | Active / DB MB | Model B | p50 / p95 / p99 | Edit µs / B | DE hits / nDCG | Large drops DE / SciFact / NF |
+| --- | --- | ---: | --- | --- | --- | --- |
+| Preserve the FP32 order: exact ×21 | 1561.26 / 1577.06 | 0 | 171.97 / 179.28 / 187.58 | 900 / 49376 | 1520 / .6540 | 0 / 0 / 0 |
+| Storage: L1→TQ1+PQ8 42/63 | 163.28 / 167.77 | 403968 | 21.09 / 22.44 / 23.14 | 936 / 32992 | 1382 / .6605 | 9 / 27 / 22 |
+| Low latency: L1→INT8 42/21 | 488.93 / 503.32 | 4608 | 20.05 / 21.61 / 23.61 | 989 / 37088 | 1508 / .6569 | 0 / 1 / 3 |
+| One column: direct INT8 ×21 | 390.97 / 402.65 | 0 | 102.22 / 107.87 / 119.69 | 726 / 24800 | 1515 / .6568 | 0 / 0 / 0 |
+
+Exact means no approximation to this FP32 scoring contract. It
+does **not** maximize relevance by definition. Direct INT8 saves a
+column, has the smallest edit here and had no such large drops; FP16
+is a legitimate alternative for closer order at about twice the
+file. L1→INT8 is an alternative for high-throughput full scans that
+can afford a base and side column. PQ can trade substantially more
+tail risk for space. The table is not a global Pareto proof: very
+small routed pools can be faster still at lower recall; a different
+quality floor, working set or write rate changes the choice. Compare
+any new ANN against these optimized scans, including L1, and its own
+load/storage/update cost. No mandatory ANN or automatic index build.
+
+### Provenance of timings and cross-checks
+
+Windows standalone, Release. Source snapshots in the #852 history:
+the old runner at `ab877bb2`, the chain359 port at `ecca052d`,
+the original compact protocol at `4594881a`, the first compact
+measurements at `504460c2`, bounded tile and session checks at
+`a9ba4b72` and the prefix, direct residual and host-activity controls
+at `20d6bddb`. The two Hamming controls used `631344a1` (128) and
+`933a5978` (widths) with their own binaries. No old
+time has been overwritten. Each script, evidence and tool hash
+identifies its own trial. Fresh executable files are not guaranteed
+to hash identically. Rebuild and compare results, not timestamps.
+Separate GNU/MSVC CTest and physical controls were run locally; a
+successful repository CI lane does **not** certify these experiments.
