@@ -146,6 +146,60 @@ std::optional<std::vector<double>> Thq4IntervalAdc::score_bound(
     return scan<true>(prepared.m_costs, bytes, rows, budget);
 }
 
+Thq4IntervalAdc::RoutedPrepared::RoutedPrepared(Digest code_profile, std::vector<ByteCosts> tables)
+    : m_code_profile(code_profile), m_tables(std::move(tables)) {}
+
+std::optional<Thq4IntervalAdc::RoutedPrepared> Thq4IntervalAdc::prepare_routed_byte_lut(
+    const std::vector<float>& query, const Digest& transform, std::size_t max_lut_bytes) const {
+    if(dimensions() != routed_dimensions || max_lut_bytes < routed_lut_bytes ||
+       !valid_shape(query, routed_dimensions)) return std::nullopt;
+    std::vector<RoutedPrepared::ByteCosts> tables(routed_row_bytes);
+    for(std::size_t byte = 0; byte < routed_row_bytes; ++byte) {
+        std::array<std::array<float, 4>, 4> costs{};
+        for(std::size_t lane = 0; lane < 4; ++lane) {
+            const auto coordinate = 4 * byte + lane;
+            const auto distances = thq4_interval_distances(query[coordinate], m_thresholds[coordinate].data());
+            for(std::size_t ordinal = 0; ordinal < 4; ++ordinal)
+                costs[lane][ordinal] = distances[ordinal] * distances[ordinal];
+        }
+        for(std::size_t value = 0; value < 256; ++value) {
+            float sum = 0.0F;
+            for(std::size_t lane = 0; lane < 4; ++lane)
+                sum += costs[lane][(value >> (2 * lane)) & 3U];
+            if(!std::isfinite(sum)) return std::nullopt;
+            tables[byte][value] = sum;
+        }
+    }
+    return RoutedPrepared{profile_id(transform), std::move(tables)};
+}
+
+std::optional<std::vector<float>> Thq4IntervalAdc::score_routed_byte_lut(
+    const RoutedPrepared& prepared, const Digest& code_profile,
+    const std::vector<ByteView>& codes, std::size_t max_code_bytes) {
+    if(prepared.m_code_profile != code_profile || prepared.m_tables.size() != routed_row_bytes ||
+       codes.size() > max_code_bytes / routed_row_bytes ||
+       !std::all_of(codes.begin(), codes.end(), [](ByteView code) {
+           return code.data && code.size == routed_row_bytes;
+       })) return std::nullopt;
+    std::vector<float> result;
+    result.reserve(codes.size());
+    // FastScan v3 score_byte_unrolled4: four binary32 accumulators with the
+    // historical pairwise final reduction. No dense packing or code copies.
+    for(const auto code : codes) {
+        float s0 = 0.0F, s1 = 0.0F, s2 = 0.0F, s3 = 0.0F;
+        for(std::size_t byte = 0; byte < routed_row_bytes; byte += 4) {
+            s0 += prepared.m_tables[byte][code.data[byte]];
+            s1 += prepared.m_tables[byte + 1][code.data[byte + 1]];
+            s2 += prepared.m_tables[byte + 2][code.data[byte + 2]];
+            s3 += prepared.m_tables[byte + 3][code.data[byte + 3]];
+        }
+        const float sum = (s0 + s1) + (s2 + s3);
+        if(!std::isfinite(sum)) return std::nullopt;
+        result.push_back(sum);
+    }
+    return result;
+}
+
 std::optional<std::size_t> Thq4IntervalAdc::ordinal_l1(
     ByteView lhs, ByteView rhs, std::size_t dim) {
     if(dim == 0 || dim > max_dimensions || !lhs.data || !rhs.data ||

@@ -48,6 +48,19 @@ public:
         std::vector<Costs> m_costs;
     };
 
+    // Historical FastScan v3 routed numerical policy. This is not the scalar
+    // binary64 coordinate-order scorer, even though it reads the same codes.
+    static constexpr std::size_t routed_dimensions = 384;
+    static constexpr std::size_t routed_row_bytes = routed_dimensions / 4;
+    static constexpr std::size_t routed_lut_bytes = routed_row_bytes * 256 * sizeof(float);
+    class RoutedPrepared final {
+        friend class Thq4IntervalAdc;
+        using ByteCosts = std::array<float, 256>;
+        RoutedPrepared(Digest code_profile, std::vector<ByteCosts> tables);
+        Digest m_code_profile;
+        std::vector<ByteCosts> m_tables;
+    };
+
     explicit Thq4IntervalAdc(std::vector<Thresholds> thresholds);
 
     [[nodiscard]] ByteBuffer encode(const std::vector<float>& values) const;
@@ -61,6 +74,13 @@ public:
     [[nodiscard]] static std::optional<std::vector<double>> score_bound(
         const Prepared& prepared, const Digest& code_profile, ByteView packed_rows,
         std::size_t rows, std::size_t max_code_bytes);
+    [[nodiscard]] std::optional<RoutedPrepared> prepare_routed_byte_lut(
+        const std::vector<float>& query, const Digest& transform, std::size_t max_lut_bytes) const;
+    // Borrow independently verified doc-major rows in route order; do not
+    // repack them. Preflight every row and charge duplicates as input work.
+    [[nodiscard]] static std::optional<std::vector<float>> score_routed_byte_lut(
+        const RoutedPrepared& prepared, const Digest& code_profile,
+        const std::vector<ByteView>& codes, std::size_t max_code_bytes);
     [[nodiscard]] std::size_t dimensions() const noexcept { return m_thresholds.size(); }
     [[nodiscard]] static std::size_t ordinal_bytes(std::size_t dimensions) noexcept;
     [[nodiscard]] static std::optional<std::size_t> ordinal_l1(

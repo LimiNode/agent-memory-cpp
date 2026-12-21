@@ -133,6 +133,15 @@ add_library(agent_memory STATIC
 if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
     target_sources(agent_memory PRIVATE src/agent_memory/index/SharedInt8ScoringInternal.cpp)
     target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4IntervalAdcInternal.cpp)
+    # Routed FastScan v3 materializes binary32 squared losses and then sums
+    # them in a fixed order. Do not fuse, reassociate, or discard finite checks.
+    if(MSVC)
+        set_property(SOURCE src/agent_memory/index/Thq4IntervalAdcInternal.cpp
+            APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        set_property(SOURCE src/agent_memory/index/Thq4IntervalAdcInternal.cpp
+            APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -ffp-contract=off)
+    endif()
 endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
