@@ -71,3 +71,13 @@ not authority. Publish counterexamples and uncertainties as well as successes.
 - Absolute counts, errors and paired comparisons on the core panel precede
   recommendations. A rejected correct answer is a cost. No rejected or
   malformed answer is silently treated as a correct abstention.
+
+### Second role representation (exploratory, after Qwen3 observation)
+
+On the first role probe the model emitted exactly [1,2,3,4] on 124/129
+inputs. Keep those data and compare a separate constrained origin enum with
+two numeric subject fields, zero for absent. The prompt **and** grammar
+change; neither factor is isolated. The same 129 inputs, ordering seed and
+generation settings apply to both models. No extra inference on the original
+answer panel. This deliberately limited pair cannot represent unbounded roles.
+No inference license follows from either model output.

@@ -50,7 +50,7 @@ class Local:
         with opener.open(req, timeout=180) as resp:
             return json.load(resp)
 
-    def complete(self, prompt, mode="C"):
+    def complete(self, prompt, mode="C", schema=SCHEMA):
         request = {
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.0, "seed": 2147, "max_tokens": 64,
@@ -58,7 +58,7 @@ class Local:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         if mode == "C":
-            request["response_format"] = {"type": "json_object", "schema": SCHEMA}
+            request["response_format"] = {"type": "json_object", "schema": schema}
         body = encode(request)
         start = time.perf_counter_ns()
         data = self.request("/v1/chat/completions", body)

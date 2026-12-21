@@ -34,3 +34,14 @@ class Metrics(unittest.TestCase):
     def test_pairs(self):
         # Within-cluster pairs cancel, even if a single question is extreme.
         self.assertEqual(paired([1, -1, 1, -1], ["a", "a", "b", "b"])["ci95"], [0, 0])
+
+    def test_role_formats(self):
+        from roles import ask, decode, pair_prompt
+        from corpus import EVENTS
+        row = dict(id=1, mode="pair", prompt=pair_prompt(EVENTS[0]), finish="stop",
+                   output='{"origin":"report","first":1,"second":0}')
+        self.assertEqual(decode(row, EVENTS[0]), ("report", [1]))
+        row.update(output='{"origin":"self","first":0,"second":1}')
+        self.assertIsNone(decode(row, EVENTS[0])[1])
+        row.update(mode="C", prompt=ask(EVENTS[0]), output='{"answer":"report","refs":[1]}')
+        self.assertEqual(decode(row, EVENTS[0]), ("report", [1]))

@@ -14,6 +14,13 @@ from receipts import parse
 
 PEOPLE = tuple(NAMES)
 KINDS = {"self", "report", "hypothesis", "conditional", "quote", "retelling", "unknown"}
+ACTOR = {"type": "integer", "minimum": 0, "maximum": len(PEOPLE)}
+PAIR = {
+    "type": "object", "additionalProperties": False,
+    "properties": {"origin": {"type": "string", "enum": sorted(KINDS)},
+                   "first": ACTOR, "second": ACTOR},
+    "required": ["origin", "first", "second"],
+}
 
 
 def panel():
@@ -37,11 +44,21 @@ def ask(e):
             "retelling (пересказ). Если субъект неясен или факта нет: unknown и [].")
 
 
+def pair_prompt(e):
+    base = ask(e).split("О ком сведения?", 1)[0]
+    return base + ("О ком сведения? first = номер субъекта, second = номер второго субъекта. "
+                   "Если нет участника, ставь 0. Не путай автора и субъект. В origin укажи тип: "
+                   "self (о себе), report (о другом), hypothesis (гипотеза), conditional "
+                   "(условие), quote (цитата), retelling (пересказ). Если неясно: unknown, 0, 0.")
+
+
 def run(args):
     items = list(panel())
     random.Random(331).shuffle(items)
     with serve(args.server, args.model) as llm:
         def call(e):
+            if args.pair:
+                return dict(id=e.id, mode="pair", **llm.complete(pair_prompt(e), schema=PAIR))
             return dict(id=e.id, mode="C", **llm.complete(ask(e)))
         with gzip.open(args.output, "xb") as target, concurrent.futures.ThreadPoolExecutor(4) as pool:
             for n, result in enumerate(pool.map(call, items), 1):
@@ -49,6 +66,23 @@ def run(args):
                 if n % 20 == 0:
                     print(n, "/", len(items), flush=True)
 
+
+
+def decode(c, e):
+    if c["mode"] == "C":
+        assert c["prompt"] == ask(e)
+        return parse(c)
+    assert c["mode"] == "pair" and c["prompt"] == pair_prompt(e)
+    if c["finish"] != "stop":
+        return "", None
+    try:
+        body = json.loads(c["output"])
+        first, second = body["first"], body["second"]
+        if not first and second:
+            return "", None
+        return body["origin"], [k for k in (first, second) if k != 0]
+    except (KeyError, ValueError, TypeError):
+        return "", None
 
 
 def evaluate(file):
@@ -64,13 +98,13 @@ def evaluate(file):
     for c in calls:
         i = c["id"]
         e = mapping[i]
-        assert c["prompt"] == ask(e)
         if f := extract(e):
             rule[i] = (f.origin, f.subjects)
-        origin, refs = parse(c)
+        origin, refs = decode(c, e)
         if not (origin == "unknown" and refs == []):
-            valid = (origin in KINDS and refs and all(type(k) is int and 1 <= k <= len(PEOPLE)
-                                                     for k in refs))
+            valid = (origin in KINDS - {"unknown"} and refs
+                     and all(type(k) is int and 1 <= k <= len(PEOPLE) for k in refs)
+                     and len(refs) == len(set(refs)))
             model[i] = (origin, tuple(PEOPLE[k-1] for k in refs)) if valid else ("invalid", ())
 
     def stats(system, keys):
@@ -90,6 +124,7 @@ def evaluate(file):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pair", action="store_true")
     for name in ("server", "model", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     run(parser.parse_args())
