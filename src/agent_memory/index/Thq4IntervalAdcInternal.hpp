@@ -36,6 +36,12 @@ public:
     static constexpr std::size_t max_dimensions = 4096;
 
     class Prepared final {
+    public:
+        Prepared(const Prepared&) = default;
+        Prepared(Prepared&&) = default;
+        Prepared& operator=(const Prepared& other);
+        Prepared& operator=(Prepared&&) = default;
+    private:
         friend class Thq4IntervalAdc;
         Prepared(Digest profile, std::vector<Costs> costs);
         Digest m_profile;

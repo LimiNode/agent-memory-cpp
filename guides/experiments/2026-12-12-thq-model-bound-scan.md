@@ -22,3 +22,12 @@ threshold by one binary32 step. An empty batch cannot bypass identity. Both
 scanners reject an impossible result count before reserve: at stride one even
 `SIZE_MAX` rows would otherwise fit the declared byte budget. No model selection,
 trained-corpus quality, throughput, API stability, or durable layout is claimed.
+
+Copy assignment also has to preserve this binding if allocation fails.
+The isolated failure test uses one and two coordinates, both accepting a
+zero byte. The original memberwise assignment on `beddc199` could report
+the old cost (4) under the replacement profile (expected 5) after a
+caught `std::bad_alloc`. Copy the replacement table before publishing
+either member. Inject each allocation failure, verify both operands,
+reject the foreign profile and retry. This is exception safety, not a
+concurrent mutation guarantee.

@@ -108,6 +108,16 @@ std::vector<Thq4IntervalAdc::Costs> Thq4IntervalAdc::prepare(const std::vector<f
 Thq4IntervalAdc::Prepared::Prepared(Digest profile, std::vector<Costs> costs)
     : m_profile(profile), m_costs(std::move(costs)) {}
 
+Thq4IntervalAdc::Prepared& Thq4IntervalAdc::Prepared::operator=(const Prepared& other) {
+    if(this != &other) {
+        // Finish the only throwing step before changing either half of the binding.
+        auto costs = other.m_costs;
+        m_costs.swap(costs);
+        m_profile = other.m_profile;
+    }
+    return *this;
+}
+
 Thq4IntervalAdc::Digest Thq4IntervalAdc::profile_id(const Digest& transform) const noexcept {
     static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
     Sha256Accumulator hash;
