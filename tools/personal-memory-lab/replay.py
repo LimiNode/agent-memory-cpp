@@ -2,7 +2,9 @@
 
 import argparse
 import gzip
+import hashlib
 import json
+import random
 from pathlib import Path
 
 import numpy as np
@@ -11,12 +13,12 @@ from ablate import ablate
 from audit_calls import audit
 from corpus import HERE, read
 from evaluate import analyze, load_vectors
-from local_model import digest, encode
+from local_model import SCHEMA, digest, encode
 from native_queries import lines
 from native_replay import match_deliveries
 from plan_audit import compare as planning
 from review import review
-from roles import evaluate as attribution
+from roles import PAIR, evaluate as attribution, panel
 from search import inputs
 from corpus import TASKS
 from sensitivity import controls, expiry
@@ -25,6 +27,23 @@ from sensitivity import controls, expiry
 def match(path, content):
     if encode(json.loads(path.read_bytes())) != encode(content):
         raise ValueError(f"{path.name}: replay mismatch")
+
+
+def verify_roles(path, pair):
+    """Rebuild the diagnostic requests including grammar and shuffled order."""
+    events = list(panel())
+    random.Random(331).shuffle(events)
+    with gzip.open(path, "rt", encoding="utf-8") as file:
+        for event, line in zip(events, file, strict=True):
+            row = json.loads(line)
+            body = dict(messages=[dict(role="user", content=row["prompt"])],
+                        response_format=dict(type="json_object", schema=PAIR if pair else SCHEMA),
+                        temperature=0., seed=2147, max_tokens=64, cache_prompt=False,
+                        stream=False, chat_template_kwargs={"enable_thinking": False})
+            if (event.id != row["id"] or row["mode"] != ("pair" if pair else "C")
+                    or hashlib.sha256(encode(body)).hexdigest() != row["request_sha256"]):
+                raise ValueError(f"{path.name}: role request mismatch")
+    return attribution(path)  # Also reconstruct the prompt from the event.
 
 
 def check(root, name):
@@ -51,7 +70,8 @@ def check(root, name):
     current = match_deliveries(root, calls)
     if current["delivered"] != control["consumed"]:
         raise ValueError(f"{name}: native coverage mismatch")
-    roles = [attribution(root / f"{name}-{kind}.jsonl.gz") for kind in ("roles", "pair")]
+    roles = [verify_roles(root / f"{name}-{kind}.jsonl.gz", kind == "pair")
+             for kind in ("roles", "pair")]
     print(name, "requests", len(calls), "delivered", control["consumed"],
           "roles", [r["cost"]["calls"] for r in roles], "invalidated", current["affected"])
     return load_vectors(folder)
