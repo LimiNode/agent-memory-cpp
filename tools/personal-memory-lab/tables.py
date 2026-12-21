@@ -4,7 +4,10 @@ import argparse
 import json
 from pathlib import Path
 
-from evaluate import analyze
+from corpus import TASKS, read
+from evaluate import alternatives, analyze
+from interruption import read_trace
+from receipts import references
 from roles import evaluate as role_stats
 
 ORDER = ("none", "same", "moved", "R0", "R1", "R2", "R3", "D", "R4", "link", "formal", "R5")
@@ -70,6 +73,26 @@ def gates(data):
                    ("accepted", "claim", "backed", "unbacked", "correct", "rejected_correct"))]
 
 
+def citation_sets(folder, data):
+    """Sensitivity to citing a complete set plus other, possibly useful, roots."""
+    labels = read("oracle")
+    selected = {(r["arm"], r["id"]): r for r in read_trace(folder) if r["mode"] == "C"}
+    for arm in ORDER:
+        counts = []
+        for gate in ("C", "E"):
+            backed = [x for x in data["samples"][arm] if x[gate]["backed"]]
+            minimal = 0
+            for entry in backed:
+                i = entry["id"]
+                cited = {e.id for e in references(TASKS[i - 1], selected[arm, i]).cited}
+                choices = alternatives(labels[i - 1])
+                if not any(target <= cited for target in choices):
+                    raise ValueError("no complete support")
+                minimal += cited in choices
+            counts.extend([len(backed), minimal])
+        yield [arm, *counts]
+
+
 def cost_rows(data):
     for k in (*ORDER, "plan", "A", "B", "free_plan", "free"):
         s = data["costs"][k]
@@ -104,6 +127,10 @@ def render(root, name):
     yield ""
     yield from table(["Route", "Gate", "Admit", "Positive", "Backed", "Unbacked",
                       "Exact retained", "Lost exact positive"], gates(data))
+    yield "## Citation sensitivity: complete vs exactly one listed set, no other roots"
+    yield ""
+    yield from table(["Route", "C backed", "C exact set", "E backed", "E exact set"],
+                     citation_sets(root / name, data))
     yield "## Costs (R5 additionally pays plan; server times include queueing)"
     yield ""
     yield from table(["Arm", "Calls", "Input", "Output", "At cap", "Search µs 50/95/99",

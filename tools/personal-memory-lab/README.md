@@ -74,6 +74,8 @@ C output, for every route including R5, without another model call.
   fully cited accepted set. This conservative operational metric can reject
   paraphrases and alternate good explanations; it is **not** an estimate of
   all hallucinations. A cited superset can include irrelevant extra evidence.
+  The secondary citation sensitivity table additionally requires exact set
+  equality with one listed support. Extra citations are not necessarily false.
   D checks existence, revision, authorization, actual delivered line and slot
   integrity. E checks a bounded semantic subset (including source, modality,
   negation and conditional kinship); outside it positive claims are withheld.
@@ -82,6 +84,10 @@ C output, for every route including R5, without another model call.
   meaning. Four unique forbidden markers detect some disclosures, not arbitrary
   paraphrases. Source addresses are caller-managed. A transport receipt needs
   authenticated binding in a real provider integration.
+- The frozen E verifier fails five content changes in test_proof.py, even
+  though it rejects wrong answer and slot controls on the original panel.
+  The post-hoc reviewed proposition is a host assumption, not a production
+  fix or a separately trained verifier.
 - Resample the 24 topic families intact (10,000 paired draws, seed 5150),
   question-weighted. Intervals are descriptive, without multiple-test
   adjustment. Same-family small models, one handcrafted language and grammar,
