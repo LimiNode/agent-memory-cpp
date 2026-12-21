@@ -99,6 +99,9 @@ def execute(cfg):
                         owner.record["tools"]["serve"], "changed query inputs")
                 record(folder/(tag+".json"),dict(args=args, receipt=result, queries=stamp))
                 print(tag,verify(shape,jobs,result["series"],oracles[tag]),"matches",flush=True)
+                if shape=="adc-int8" and cfg.control:
+                    from kernel_control import probe
+                    probe(folder,tag,args,oracles[tag],owner.exe["serve"],cfg.control)
         lab.case(N,4096,*SHAPES[shape],callback=visit)
     check(lab.source,"de",LOCKS)
 
@@ -218,6 +221,7 @@ if __name__=="__main__":
     else:
         p=options()
         p.add_argument("--inputs",type=Path,required=True)
+        p.add_argument("--control",type=Path)
         p.add_argument("--reverse",action="store_true")
         p.add_argument("--shapes",choices=(*BASELINES,*CASCADES),nargs="+",
                        default=(*BASELINES,*CASCADES))
