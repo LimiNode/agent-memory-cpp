@@ -2186,3 +2186,146 @@ identifies its own trial. Fresh executable files are not guaranteed
 to hash identically. Rebuild and compare results, not timestamps.
 Separate GNU/MSVC CTest and physical controls were run locally; a
 successful repository CI lane does **not** certify these experiments.
+
+## 2026-12-21 — compact continuity, transfer and bounded memory
+
+[Premeasurement plan](../../tools/search-serving-screen/compact/next/PROTOCOL.md)
+at `70d60115` on #852 `644aacf4` ·
+[commands, inputs and audit](../../tools/search-serving-screen/compact/next/README.md).
+Research only. The physical screen combines **private** headers from
+#817 and #854 with the old and optimized controls, not a change to the
+library, public surface, production defaults, storage pins or release.
+
+### Same documents, different questions
+
+The 775 earlier exposed topics had no L1-2048→INT8 order failure.
+Would that persist? Use the first 256 distinct non-overlapping GermanQuAD
+test questions by normalized text hash on the same MIRACL DE million
+(zero exact matches to DE dev/test-b), and **all** 648 FiQA test
+topics on 57,638 passages (1,706 judgments). Same E5 revision, prefixes,
+transforms, DE thresholds and residual books. These are new queries for
+this experiment, not evidence about encoder pretraining. GermanQuAD
+answers do not identify MIRACL passages; do not score relevance there.
+
+Ordered tens identical to direct INT8 (L1 / ADC). Both compilers
+agreed on all 31,640 result rows including tie flags and all 3,702,784
+filter trace IDs. The two selectors on the same bytes are not equivalent.
+
+| Population | 128 | 512 | 1024 | 2048 |
+| --- | ---: | ---: | ---: | ---: |
+| DE-1M, 256 | 182 / 239 | 243 / 255 | 251 / 256 | 255 / 256 |
+| FiQA, 648 | 347 / 539 | 584 / 622 | 620 / 638 | 637 / 642 |
+
+Counterexample: DE question `41362`, source row 923671, seventh in
+direct INT8, L1 distance 408 vs 403 cutoff, position 3898. This is
+not an ID tie. On FiQA, 30 of the 35 direct INT8 positions missed by
+L1-2048 were blank passages. None was tied at the cutoff. Excluding all
+38 blank texts in a **post hoc** diagnostic (same queries, still count
+the unavailable positive for topic `5206`) gives 641/648 L1 and
+647/648 ADC. Do not select a default or silently suppress blanks based
+on this. Even FP64 cosine reorders near-identical blank embeddings
+relative to the optimized FP32 teacher.
+
+The first two columns below count **missing FP32 positions**, split
+as filter + final for cascades. FP32 uses the same fixed reduction
+for the teacher and the rerank. Relevance is **only FiQA**; large
+drops count topics losing at least .10 nDCG@10 vs FP32.
+
+| Path | DE / 2560 | FiQA / 6480 | nDCG@10 | MRR@10 | Large drops |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct FP32 | 0 | 0 | .33298 | .40858 | 0 |
+| Direct FP16 | 1 | 24 | .33300 | .40866 | 0 |
+| Direct INT8 | 38 | 101 | .33169 | .40799 | 4 |
+| L1-2048 → FP16 | 1+1 | 35+23 | .33333 | .40891 | 0 |
+| ADC-2048 → FP16 | 0+1 | 25+23 | .33333 | .40891 | 0 |
+| L1-2048 → INT8 | 1+38 | 35+99 | .33203 | .40825 | 4 |
+| ADC-2048 → INT8 | 0+38 | 25+98 | .33203 | .40825 | 4 |
+| L1-2048 → TQ1+PQ8 | 1+416 | 35+1650 | .31529 | .39813 | 68 |
+| ADC-2048 → TQ1+PQ8 | 0+417 | 25+1659 | .31529 | .39813 | 68 |
+
+The FiQA L1-2048 → INT8 nDCG delta was −.00095 (paired topic
+bootstrap 95% interval [−.00293, +.00081]; 11 down, 13 up, worst
+−.3691). For TQ1+PQ8 it was −.01769 [−.02626, −.00917], 145 down,
+74 up, worst −.6667. An interval crossing zero is **not** equivalence.
+The apparent improvement in label metrics of a subset over exhaustive
+search need not imply better teacher retention.
+
+A post hoc necessity check on the **exposed** 775 topics only:
+with a common INT8 final, marginal quantiles from the same first 100k
+DE rows and genuine thermometer bits, three/four/five levels matched
+direct INT8 order 683/737/752 times at 512, 774/775/775 at 2048.
+Three levels need to reject ordinal 3; five do not fit two bits.
+The larger thermometer (192 vs 144 bytes) was an in-memory control,
+not a new stored projection or a timing. No reason here to expand the
+narrow #854 transfer beyond four levels; recheck if a narrow-pool
+requirement justifies fitting and validating another model.
+
+### Why the historical answers differ
+
+Restore **the same** 152 DE dev queries, million-row teacher, frozen
+bytes and relevance labels. Earlier routed A8192 supplied 5,000–5,099
+IDs before the ADC-128 selection, not the entire collection. The old
+and scan ADC-128 ordered lists agreed on just one topic, averaging
+89.76 shared rows. FP32 after filtering hit 1,509/1,520 old vs 1,520
+new. Position overlap with the full FP32 teacher:
+
+| Final | Saved, old pool | Flat assignments, old | Flat, scan-128 | Flat, exhaustive | Unnormalized dot, scan-128 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TQ1+PQ8 | 1373 | 1373 | 1383 | 1382 | 1274 |
+| LSQ32 | 1354 | 1316 | 1324 | 1324 | 1181 |
+| PLSQ8×4 | 1364 | 1335 | 1342 | 1342 | 1189 |
+| PLSQ8×6 | 1382 | 1365 | 1371 | 1371 | 1238 |
+| RSLM1 | 1358 | 1358 | 1365 | 1365 | 1276 |
+| TQ1 | — | 1367 | 1376 | 1376 | 1271 |
+
+All four stored PQ/LSQ/PLSQ ranking sequences decoded exactly; the
+native scorers and reconstructed norm-aware controls agree on the new
+scan. PQ assignments agreed on 18,362/18,362 unique finalists; RSLM1
+matched all 463,258 candidates byte-for-byte, including both scales,
+and the archived cosine and stored inverse-norm rankings. Recomputing
+rather than storing the RSLM1 norm gains one position on scan-128.
+Dropping the norm is a **different** scoring rule. The earlier
+[152/152 backend parity](2026-10-02-native-plsq-packed-cascade.md)
+is not full-teacher retention. Likewise the frozen ArguAna nDCG change
+.390467 → .389358 (about −0.28%) and 1,312 final teacher losses have
+a different population and denominator; neither is a DE target.
+
+For LSQ/PLSQ, none of the old finalist codes matched the cheap flat
+assignments (1/1/1 encoding ILS/ICM/perturbations vs 16/4/4).
+Strong assignment on the sorted original unique union restored all
+18,362 codes of both PLSQs with seed 74565. LSQ32 with the archived
+CLI seed 20260925 restored **zero**; [v4](https://github.com/LimiNode/agent-memory-cpp/blob/348efbd24e088e2e59728df622750f89fad7c8eb/tools/agent-memory-bench/run-thq-faiss-lsq-replay.py)
+added the width. The effective 20260957 restored all 18,362 and 152
+ordered tens. Preserve implementation, batch partition, row order,
+effort, book and effective seed. A correct decoder does not establish
+assignment equivalence.
+
+As a second intervention, fix one assignment on the **combined**
+23,664-document union before switching pools. For PLSQ8×6 strong vs
+flat gives 1,400 vs 1,365 old and 1,403 vs 1,371 new. Yet on the old
+pool nDCG changes from .65241 (flat) to .64674 (strong), and large
+losses from 6 to 12. Do not select by teacher overlap or code equality
+alone. Changing the union changes the stochastic input too; it is not
+the original assignment replay.
+
+### Separating corpus transfer from scoring
+
+Exposed small-corpus diagnostic: refit only THQ centers, then both cuts
+and centers, using a fixed random half of each document population;
+keep DE residual books. TQ1+PQ8 teacher hits on the old ADC-128 IDs:
+NFCorpus 2,460 → 2,581 → 2,653 / 3,230 and SciFact 2,373 → 2,447 →
+2,546 / 3,000. Rebuilding the filter with the new cuts then gives
+2,640 and 2,543, respectively. Filter coverage itself **drops**
+3,132 → 3,103 and 2,978 → 2,972. Gains are primarily on the final
+representation in this experiment, not evidence that a locally fitted
+prefilter always wins.
+
+FiQA transfer LSQ32 checks: the standalone subquantizer and the matched
+wrapper with seed 20260921 produced the same 57,638 codes. Only 88
+matched the effective v4 seed; hit counts were 4,449 vs 4,501 of 6,480.
+At the latter seed, keeping the book and corpus fixed but reducing
+effort from 16/4/4 to 1/1/1 changed hits 4,501 → 4,207, nDCG .31856 →
+.30702 and large drops 77 → 104. The observed encoding times (about
+1,509 vs 31 seconds with four Faiss threads **under concurrent fits**)
+are not isolated throughput estimates or per-query costs. Trade
+assignment quality against ingestion and rebuild budgets explicitly.
