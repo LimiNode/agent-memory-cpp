@@ -20,7 +20,7 @@ def fixture(question, sources, answer, refs=(1,)):
     q = TASKS[question - 1]
     pool = {r.source.id: r for r in rows(q, "R4")}
     events, text = materialize(q, "R4", [pool[i] for i in sources])
-    return q, dict(mode="C", arm="R4", prompt=prompt(q, text, "C"),
+    return q, dict(id=q.id, mode="C", arm="R4", prompt=prompt(q, text, "C"),
                    slots=[e.signature for e in events], finish="stop",
                    output=json.dumps(dict(answer=answer, refs=refs)))
 

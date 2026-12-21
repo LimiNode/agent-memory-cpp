@@ -167,7 +167,61 @@ void remove_source(Sink& sink, const Message& m) {
     check(result.status == am::ConversationWriteStatus::Applied && result.ref, "tombstone failed");
 }
 
-void run(const fs::path& path, std::vector<Message> events) {
+// Optional matched replay. The host supplies normalized terms and the permitted
+// partition only. BM25 k1 is explicit because the library default is different.
+void compare_bm25(const fs::path& requests, const std::vector<Message>& messages,
+                  Sink& sink, ex::MdbxConversationEpisodeMemory& memory) {
+    std::ifstream input(requests);
+    unsigned count = 0, roots = 0;
+    for (std::string line; std::getline(input, line);) {
+        std::istringstream header(line);
+        std::string number, terms, expected;
+        std::getline(header, number, '\t');
+        std::getline(header, terms, '\t');
+        std::getline(header, expected, '\t');
+        unsigned n = 0;
+        header >> n;
+        check(header && n < messages.size(), "invalid partition size");
+        am::ExactLexicalIndex index({{1.2F, 0.75F}});
+        for (unsigned i = 0; i < n; ++i) {
+            std::getline(input, line);
+            std::istringstream record(line);
+            unsigned id = 0;
+            record >> id;
+            const auto& m = messages.at(id);
+            const auto current = memory.inspect(sink.history(), auth, m.unit);
+            check(current.status == State::Current && current.hit && m.body == current.hit->body &&
+                  current.hit->sources.at(0).content == m.ref, "lexical source changed");
+            std::vector<am::Token> tokens;
+            for (std::string word; record >> word;) {
+                const auto pos = tokens.size();
+                tokens.push_back({word, am::TextRange{pos, 1}, pos, am::TokenKind::Word});
+            }
+            am::Metadata metadata;
+            metadata.set("partition", number);
+            const std::string key = std::to_string(id + 1000);
+            index.upsert({am::ChunkId{key}, {am::ResourceId{key}, 1, 11, 17}, tokens, metadata});
+            ++roots;
+        }
+        const am::HybridRetrievalEngine engine(index);
+        const auto reply = engine.retrieve({terms, 4, {{"partition", number}}});
+        std::istringstream ids(expected);
+        unsigned id = 0;
+        std::size_t rank = 0;
+        while (ids >> id) {
+            if (rank >= reply.size() ||
+                reply.items[rank].lexical.chunk_id != am::ChunkId{std::to_string(id + 1000)})
+                throw std::runtime_error("BM25 disagreement on " + number + " at " + std::to_string(rank));
+            ++rank;
+        }
+        check(rank == reply.size(), "BM25 excess results");
+        ++count;
+    }
+    check(count == 80, "incomplete BM25 replay");
+    std::cout << "matched_bm25=" << count << " hydrated=" << roots << '\n';
+}
+
+void run(const fs::path& path, std::vector<Message> events, const fs::path& requests) {
     am::ConversationDurableProfileOptions profile{
         "pm1", {64, 256, 8, 1024U * 1024U, 256, 1024U * 1024U}, upper, growth};
     profile.other_profile_peak_dbis = 7;
@@ -226,6 +280,7 @@ void run(const fs::path& path, std::vector<Message> events) {
             });
         }
         cross_chat(events, *sink, memory);
+        if (!requests.empty()) compare_bm25(requests, events, *sink, memory);
         const auto status = [&](am::KnowledgeUnitId unit) {
             return memory.inspect(sink->history(), auth, unit).status;
         };
@@ -263,10 +318,10 @@ void run(const fs::path& path, std::vector<Message> events) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    check(argc == 3, "usage: pm1_storage messages.tsv scratch_directory");
+    check(argc == 3 || argc == 4, "usage: pm1_storage messages.tsv scratch_directory [queries.tsv]");
     auto dir = fs::path(argv[2]) / ("pm1-" + std::to_string(Clock::now().time_since_epoch().count()));
     check(fs::create_directory(dir), "scratch directory already exists");
-    run(dir / "control.mdbx", load(argv[1]));
+    run(dir / "control.mdbx", load(argv[1]), argc == 4 ? argv[3] : "");
     std::cout << "pm1: PASS\n";
     return 0;
 } catch (const std::exception& e) {

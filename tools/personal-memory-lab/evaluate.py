@@ -15,7 +15,7 @@ from local_model import digest, encode
 from projection import extract, possible_links, stories
 from receipts import UNKNOWN, norm, parse, references, verify
 from run import make, natural, panel
-from search import ARMS, CHARS, K
+from search import CHARS, K
 
 
 def dist(values):
@@ -58,7 +58,7 @@ def ranking(ordered, gold):
 
 def judge(row, gold):
     q = TASKS[row["id"] - 1]
-    answer, ids = parse(row)
+    answer, _ = parse(row)
     positive = bool(answer) and answer not in UNKNOWN
     known = gold["accepted"] != "?"
     accepted = {norm(a) for a in gold["accepted"].split("|")} if known else UNKNOWN
@@ -210,7 +210,7 @@ def summarize(calls):
                             for k, tags in slices.items()}}
         if key not in {"A", "B"}:
             for gate in ("C", "D", "E"):
-                stats[gate] = dict(sum((Counter(r[gate]) for r in group), Counter()))
+                stats[gate] = {k: sum(r[gate][k] for r in group) for k in group[0][gate]}
             for field in ("ref", "meaning"):
                 stats[field] = dict(Counter(r[field] for r in group))
         by_arm[key] = stats
