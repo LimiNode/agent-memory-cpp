@@ -26,6 +26,30 @@ def bind(q, row, events=EVENTS):
                 sources=tuple(eligible[tuple(key)] for key in row["slots"]))
 
 
+def plan_dependency(q, planner, events=EVENTS):
+    """Host receipt for the first R5 leg, never a set of citable slots."""
+    if (planner["mode"] != "plan" or planner["arm"] != "R4"
+            or planner["id"] != q.id or planner["question"] != q.question):
+        raise ValueError("unmatched planning request")
+    return dict(bind(q, planner, events), query=planner["output"].strip()[:180])
+
+
+def plan_current(q, plan, latest=EVENTS, revoked=frozenset()):
+    """Check before using the plan; recheck at subsequent handoffs."""
+    if not plan or q != plan["request"] or q.chat in revoked:
+        return False
+    available = frontier(q, latest, revoked=revoked)
+    return all(source in available for source in plan["sources"])
+
+
+def staged(q, answer, sent, plan, latest=EVENTS, revoked=frozenset()):
+    if not plan_current(q, plan, latest, revoked):
+        return Decision("outdated")
+    if answer["arm"] != "R5" or answer["plan"] != plan["query"]:
+        return Decision("wrong_request")
+    return release(q, answer, sent, latest, revoked)
+
+
 
 def replay(calls):
     """Retained replies; withhold if any input audience or source changes."""

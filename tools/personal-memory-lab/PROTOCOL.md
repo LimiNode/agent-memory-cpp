@@ -81,3 +81,15 @@ change; neither factor is isolated. The same 129 inputs, ordering seed and
 generation settings apply to both models. No extra inference on the original
 answer panel. This deliberately limited pair cannot represent unbounded roles.
 No inference license follows from either model output.
+
+### Post-hoc planning audit
+
+Separate the follow-up as a standalone R4 query, the union of the two
+four-root lists (an optimistic diagnostic, **not** an eight-slot answer),
+alternating the lists at K=4, and the actual R5 score fusion. No additional
+generation. The standalone query recalculates topical and continuation
+bonuses; actual R5 uses the original question for those bonuses. Also test
+withdrawal of evidence seen by the planner but absent from the final four.
+Those are processing dependencies, not valid final citations. Compare a
+last-prompt-only check with a staged check, preserving the original scores.
+No claim of concurrent revocation during generation.

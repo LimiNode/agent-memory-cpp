@@ -145,7 +145,8 @@ python run.py --encoder "$E5" --model "$GGUF" --server "$LLAMA_SERVER" --out "$O
 python roles.py --model "$GGUF" --server "$LLAMA_SERVER" --output "$OUT/$NAME-roles.jsonl.gz"
 # All commands below use the frozen traces; no model required.
 python evaluate.py "$OUT/$NAME" "$OUT/$NAME-results.json"
-python audit_calls.py "$OUT/$NAME" "$OUT/$NAME-audit.json"
+python audit_calls.py "$OUT/$NAME" "$OUT/$NAME-release.json"
+python plan_audit.py "$OUT/$NAME" "$OUT/$NAME-planning.json"
 python ablate.py "$OUT/$NAME" "$OUT/$NAME-backends.json"
 python -c 'from roles import evaluate; import sys; print(evaluate(sys.argv[1]))' "$OUT/$NAME-roles.jsonl.gz"
 ```
@@ -196,3 +197,13 @@ uncited ones, in the intended audience. The explicit policy test additionally
 covers empty/default scope, membership, jurisdiction and missing trust.
 The two delivery phases here assume the host serialized the last check and
 handoff. This is not a production authority or an atomic provider protocol.
+
+The post-hoc planning audit compares additions to a union, interleaving and
+actual fusion separately. It also checks the R4 planner's delivered roots
+even when those roots no longer appear in the final R5 prompt. Its latency
+is a **sum of matched HTTP observations**, not the quantile of a live two-call
+session. The check is a comparison over saved C answers; it does not replace
+the scored gates. Revalidate at plan consumption and subsequent release.
+No planner-only evidence counts as a final citation. Neither fixed mapping
+nor a source-only check detects all new contradicting observations, changed
+consent or changes to the host's account bindings.

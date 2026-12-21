@@ -212,6 +212,24 @@ class Contract(unittest.TestCase):
 
 
 class Delivery(unittest.TestCase):
+    def test_planner_dependencies_are_not_answer_citations(self):
+        from release import bind, plan_current, plan_dependency, release, staged
+        q, first = fixture(29, [1, 28], "Барсик")
+        plan = plan_dependency(q, dict(first, mode="plan", question=q.question, output="Кот?"))
+        _, second = fixture(29, [28], "Барсик")
+        answer = dict(second, arm="R5", plan="Кот?")
+        sent = bind(q, answer)
+        self.assertEqual(staged(q, answer, sent, plan).status, "admit")
+        self.assertEqual(staged(q, answer, sent, None).status, "outdated")
+        self.assertEqual(staged(q, dict(answer, plan="other"), sent, plan).status, "wrong_request")
+        self.assertFalse(plan_current(replace(q, viewer="eg"), plan))
+        self.assertEqual(release(q, answer, sent, revoked={"stage"}).status, "admit")
+        self.assertEqual(staged(q, answer, sent, plan, revoked={"stage"}).status, "outdated")
+        self.assertEqual(staged(q, answer, sent, plan, EVENTS[1:]).status, "outdated")
+        self.assertEqual(staged(q, answer, sent, plan, revoked={"closed"}).status, "admit")
+        fake = dict(answer, output=json.dumps(dict(answer="Барсик", refs=[2])))
+        self.assertEqual(staged(q, fake, sent, plan).status, "bad_slot")
+
     def test_release_checks_uncited_dependencies(self):
         from release import bind, release
         q, row = fixture(29, [28, 1], "Барсик")

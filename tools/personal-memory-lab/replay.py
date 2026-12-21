@@ -13,6 +13,7 @@ from corpus import HERE, read
 from evaluate import analyze, load_vectors
 from local_model import digest, encode
 from native_queries import lines
+from plan_audit import compare as planning
 from review import review
 from roles import evaluate as attribution
 from search import inputs
@@ -42,6 +43,7 @@ def check(root, name):
         calls = [json.loads(line) for line in file]
     control = audit(calls)
     match(root / f"{name}-release.json", control)
+    match(root / f"{name}-planning.json", planning(folder))
     match(root / f"{name}-review.json", review(folder, read("review_" + name)))
     if control["input_violations"] or control["missing_sources"] or control["output_markers"]:
         raise ValueError(f"{name}: policy diagnostic")
