@@ -10,6 +10,7 @@ from ablate import authorized
 from corpus import EVENTS, TASKS
 from local_model import encode
 from receipts import norm
+from release import replay as replay_release
 
 # Sentinel strings only. This cannot exclude paraphrase or side channels.
 SENTINELS = {50: "сапфир", 51: "янтарь", 53: "вихрь", 55: "василек"}
@@ -54,7 +55,8 @@ def audit(calls):
             raise ValueError(f"unequal raw control: {q.id}")
         if left["output"] != right["output"]:
             moves.append(q.id)
-    return dict(calls=len(calls), consumed=consumed, input_violations=leaks,
+    return dict(calls=len(calls), consumed=consumed, release=replay_release(calls),
+                input_violations=leaks,
                 missing_sources=fragments, output_markers=ambiguous,
                 equal_payload_different_text=moves,
                 formats=dict(Counter(r["mode"] for r in calls)))

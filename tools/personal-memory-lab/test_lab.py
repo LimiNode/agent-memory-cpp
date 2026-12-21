@@ -209,5 +209,25 @@ class Contract(unittest.TestCase):
         self.assertNotIn(50, {r.source.id for r in rows(TASKS[51], "R4")})
 
 
+
+
+class Delivery(unittest.TestCase):
+    def test_release_checks_uncited_dependencies(self):
+        from release import bind, release
+        q, row = fixture(29, [28, 1], "Барсик")
+        bound = bind(q, row)
+        self.assertEqual(release(q, row, bound).status, "admit")
+        self.assertEqual(release(q, row, bound, revoked={"stage"}).status, "outdated")
+        self.assertEqual(release(q, row, bound, revoked={"club"}).status, "outdated")
+        self.assertEqual(release(q, row, bound, revoked={"closed"}).status, "admit")
+        modified = list(EVENTS)
+        modified[0] = replace(modified[0], account="ol")
+        self.assertEqual(release(q, row, bound, modified).status, "outdated")
+        self.assertEqual(release(q, row, bound, modified[1:]).status, "outdated")
+        self.assertEqual(release(replace(q, viewer="eg"), row, bound).status, "wrong_request")
+        edited = dict(row, prompt=row["prompt"].replace("Егор", "Петя"))
+        self.assertEqual(release(q, edited, bound).status, "not_sent")
+
+
 if __name__ == "__main__":
     unittest.main()

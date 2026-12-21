@@ -1,0 +1,54 @@
+"""Host-side last-mile exercise. Serialize this check with release in a real host."""
+
+from corpus import EVENTS, frontier
+from receipts import Decision, verify
+
+
+def release(q, row, sent, latest=EVENTS, revoked=frozenset()):
+    """The host retains exactly what it sent. Never accept an echoed manifest."""
+    if row["prompt"] != sent["prompt"] or tuple(map(tuple, row["slots"])) != sent["slots"]:
+        return Decision("not_sent")
+    if row["arm"] != sent["arm"] or row["id"] != q.id or q != sent["request"]:
+        return Decision("wrong_request")
+    policy = row["arm"] if row["arm"] in ("same", "moved") else "cross"
+    now = frontier(q, latest, policy, revoked)
+    if any(source not in now for source in sent["sources"]):
+        return Decision("outdated")
+    return verify(q, row, latest, revoked)
+
+
+
+def bind(q, row, events=EVENTS):
+    policy = row["arm"] if row["arm"] in ("same", "moved") else "cross"
+    eligible = {e.signature: e for e in frontier(q, events, policy)}
+    return dict(prompt=row["prompt"], slots=tuple(map(tuple, row["slots"])),
+                request=q, arm=row["arm"],
+                sources=tuple(eligible[tuple(key)] for key in row["slots"]))
+
+
+
+def replay(calls):
+    """Retained replies; withhold if any input audience or source changes."""
+    from collections import Counter
+    from dataclasses import replace
+    from corpus import TASKS
+    counts = Counter()
+    for r in calls:
+        if r["mode"] != "C" or not r["slots"]:
+            continue
+        q = TASKS[r["id"] - 1]
+        bound = bind(q, r)
+        decision = release(q, r, bound)
+        if decision.status != verify(q, r).status:
+            raise ValueError("unmodified transport disagrees")
+        counts["bound"] += 1
+        counts["original_admit"] += int(decision.status == "admit")
+        for ev in bound["sources"]:
+            changed = list(EVENTS)
+            changed[ev.id-1] = replace(changed[ev.id-1], rev=ev.rev + 1)
+            if release(q, r, bound, changed).status != "outdated":
+                raise ValueError("late revision survived")
+            if release(q, r, bound, revoked={ev.chat}).status != "outdated":
+                raise ValueError("late revocation survived")
+            counts["changed_sources"] += 1
+    return dict(counts)

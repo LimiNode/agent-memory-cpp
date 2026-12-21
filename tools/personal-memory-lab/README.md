@@ -167,3 +167,21 @@ Do not transfer manual notes to fresh generations. The continuation.py
 control is invoked only on an explicit continuation signal with separate
 permission to reply. It returns an optional suggestion, never a message.
 The suggested line is not included in LLM quality counts.
+
+## Additional replay
+
+- After native_replay.py created lexical.tsv, repeat with --copies 1, 4
+  and 16 for independent short chats. Use --boundary and --cached for a
+  single long thread. The two boundary CTests expect the *current* stock
+  episode refusal at 65; if the library changes, reconsider this characterization
+  rather than silently updating counts. The diagnostic page walk is a separate
+  reader; it never replaces the history fed into the library.
+- Run sensitivity.py FOLDER OUTPUT to vary the prefix, transport and transfer
+  constraints post-hoc. This needs only one of the vectors.npz files.
+- Run tables.py OUT NAME for the extended comparisons. It checks the retained
+  NAME-results.json against fresh offline scoring and reads both role logs.
+  audit_calls.py includes late release mutations. A host must retain the
+  actual sent object, not a purported transcript received from a model.
+  The replay reconstructs this trusted manifest from the controlled logs.
+- The larger study is not wired into default CI. Python tests require numpy,
+  psutil and faiss-cpu. Replaying transcripts needs no llama.cpp or torch.
