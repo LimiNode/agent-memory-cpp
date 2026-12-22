@@ -223,7 +223,7 @@ public:
         return n;
     }
 
-    std::uint32_t small() { return static_cast<std::uint32_t>(number(4)); }
+    std::uint32_t uint32_field() { return static_cast<std::uint32_t>(number(4)); }
 
     Tick tick() {
         const auto n = number();
@@ -239,10 +239,10 @@ public:
 
     bool flag() { return tag(true); }
 
-    std::string text() { return std::string(take(small())); }
+    std::string text() { return std::string(take(uint32_field())); }
 
     ExternalObjectRef key() {
-        auto frame = take(small());
+        auto frame = take(uint32_field());
         return deserialize_external_object_ref_bytes({
             reinterpret_cast<const std::uint8_t*>(frame.data()), frame.size()});
     }
@@ -278,10 +278,10 @@ public:
         c.valid = {endpoint(), endpoint(), flag(), tag(Precision::Year)};
         c.text = text();
         c.embedding_recipe = text();
-        const auto dimensions = small();
+        const auto dimensions = uint32_field();
         require(dimensions <= 4096);
         for (auto i = dimensions; i; --i) {
-            const auto bits = small();
+            const auto bits = uint32_field();
             float f;
             std::memcpy(&f, &bits, sizeof(f));
             c.embedding.push_back(f);
@@ -290,10 +290,10 @@ public:
         c.preserve_source = flag();
         c.access = text();
         c.topic = text();
-        const auto count = small();
+        const auto count = uint32_field();
         require(count <= 64);
         for (auto i = count; i; --i) {
-            const auto terms = small();
+            const auto terms = uint32_field();
             require(terms > 0 && terms <= 64);
             Proof proof;
             for (auto j = terms; j; --j) {
@@ -314,7 +314,7 @@ public:
         r.retention = tag(Retention::RevisionOnly);
         r.action = tag(Action::SetAccess);
         r.policy = number();
-        if (r.use < Use::Erased) r.audit = {actor(), tick(), small()};
+        if (r.use < Use::Erased) r.audit = {actor(), tick(), uint32_field()};
         r.content = content(space, r.use >= Use::Erased);
         if (r.content.coverage) r.coverage_end = number();
         if (r.use == Use::Pending) {
@@ -339,7 +339,7 @@ Header decode_header(const std::string& bytes, const Space& space) {
     h.high = in.number();
     h.policy = in.number();
     h.quarantined = in.flag();
-    for (auto i = in.small(); i; --i) {
+    for (auto i = in.uint32_field(); i; --i) {
         auto topic = in.text();
         require(h.coverage.emplace(std::move(topic), in.number()).second);
     }
@@ -355,7 +355,7 @@ Slot decode_row(const std::string& bytes, const Header& h, RecordId id) {
     slot.operation = in.number();
     const auto& space = h.cut.space;
     slot.head = in.record(space, id);
-    for (auto i = in.small(); i; --i) {
+    for (auto i = in.uint32_field(); i; --i) {
         if (in.flag()) {
             slot.past.push_back(trace(in.record(space, id), true));
         } else {
@@ -364,7 +364,7 @@ Slot decode_row(const std::string& bytes, const Header& h, RecordId id) {
             t.since = {space, in.number()};
             t.recorded_at = in.tick();
             t.action = in.tag(Action::SetAccess);
-            t.reason = in.small();
+            t.reason = in.uint32_field();
             slot.past.push_back(std::move(t));
         }
     }
