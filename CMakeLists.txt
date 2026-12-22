@@ -111,6 +111,11 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/CanonicalContentStore.cpp
     src/agent_memory/storage/ConversationStore.cpp
     src/agent_memory/storage/DurableRecordStore.cpp
+    src/agent_memory/domain/RevisableKnowledge.cpp
+    src/agent_memory/storage/RevisionInternal.cpp
+    src/agent_memory/storage/RevisionStore.cpp
+    src/agent_memory/storage/RevisionView.cpp
+    src/agent_memory/retrieval/RevisionSearch.cpp
     src/agent_memory/storage/ConversationStoreInternal.cpp
     src/agent_memory/ingestion/ConversationSourceImporter.cpp
     src/agent_memory/ingestion/ConversationSourceImporterInternal.cpp
@@ -2655,6 +2660,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
         PATTERN "DurableRecordRecoveryInternal.hpp" EXCLUDE
+        PATTERN "RevisionInternal.hpp" EXCLUDE
         PATTERN "ConversationDurableCodecInternal.hpp" EXCLUDE
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE

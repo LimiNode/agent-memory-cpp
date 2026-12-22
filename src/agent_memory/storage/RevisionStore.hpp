@@ -1,0 +1,145 @@
+#pragma once
+#ifndef AGENT_MEMORY_HEADER_STORAGE_REVISION_STORE_HPP_INCLUDED
+#define AGENT_MEMORY_HEADER_STORAGE_REVISION_STORE_HPP_INCLUDED
+
+/// \file RevisionStore.hpp
+/// \brief Conditional edits and authorized reads in one explicitly bound space.
+
+#include <agent_memory/domain/RevisableKnowledge.hpp>
+
+#include <memory>
+
+namespace agent_memory::revision {
+
+struct Cleanup final {
+    bool use_blocked = false;
+    bool managed_rows_removed = false;
+    bool indexes_rebuilt = false;
+    std::size_t dependent_rows_removed = 0;
+    std::size_t independent_copies = 0;
+    /// Host copies, backups and media are outside the profile.
+    bool external_pending = false;
+};
+
+struct Result final {
+    Status status = Status::Invalid;
+    Version version;
+    Cut cut;
+    std::size_t affected = 0;
+    Cleanup cleanup;
+};
+
+enum class Retrieval : std::uint8_t { All, Lexical, Vector, Hybrid };
+struct ByParty final {
+    Target party;
+    Role role = Role::Author;
+    std::string property;
+    std::string context;
+};
+
+struct Query final {
+    std::optional<Kind> kind;
+    std::optional<ByParty> by;
+    Retrieval mode = Retrieval::All;
+    std::string text;
+    std::vector<float> embedding;
+    std::string embedding_recipe;
+    std::size_t page_size = 10;
+    std::size_t max_candidates = 100000;
+    bool full_scan = false;
+};
+
+struct Hit final {
+    Finding finding;
+    double score = 0;
+    /// Role and equivalence path, not an authorization grant.
+    Proof via;
+};
+
+namespace detail { struct Ticket; class Backend; class Engine; }
+
+/// Bound to this open store. A different attachment or reopening makes it
+/// stale. It contains the supplied query, never returned text or embeddings.
+class Cursor final {
+public:
+    explicit operator bool() const noexcept { return bool(m_ticket); }
+private:
+    friend class RevisionStore;
+    std::shared_ptr<const detail::Ticket> m_ticket;
+};
+
+struct Page final {
+    Status status = Status::Unavailable;
+    std::vector<Hit> hits;
+    Cursor next;
+    std::size_t examined = 0;
+};
+
+/// Opaque prepared work; only deliver() can hydrate it at today's permissions.
+class Prepared final {
+public:
+    [[nodiscard]] Status status() const noexcept { return m_status; }
+private:
+    friend class RevisionStore;
+    Status m_status = Status::Unavailable;
+    std::shared_ptr<const detail::Ticket> m_ticket;
+    std::vector<Version> m_matches;
+};
+
+struct Context final {
+    Status status = Status::Unavailable;
+    std::string text;
+    std::vector<Version> citations;
+};
+
+/// Trusted writer API. Use Read-bound methods for user-facing operations.
+/// Writers must never allocate another logical record for a revoked source.
+/// Operations serialize on one attachment; the durable backend compares a
+/// committed predecessor across attachments. Host callbacks must not reenter.
+/// See guides/memory-lifecycle-governance-roadmap.md, R1.
+class RevisionStore final {
+public:
+    explicit RevisionStore(Space space);
+    ~RevisionStore();
+    RevisionStore(const RevisionStore&) = delete;
+    RevisionStore& operator=(const RevisionStore&) = delete;
+
+    [[nodiscard]] Cut cut() const;
+    [[nodiscard]] Version next() const;
+    [[nodiscard]] Coverage coverage(std::string topic) const;
+    [[nodiscard]] std::uint64_t policy() const;
+    [[nodiscard]] Status advance_policy(std::uint64_t expected);
+    [[nodiscard]] Result apply(const Edit&);
+    /// Trusted maintenance only. Returns no content; usable after a restart.
+    [[nodiscard]] std::vector<Version> pending() const;
+    /// Rebuild disposable current indexes from retained authority.
+    void rebuild();
+    /// A restored copy stays unavailable until a trusted host supplies
+    /// revocations from outside the rollback boundary, including an empty set,
+    /// and a fresh instance name. A restored branch must not reissue an ID,
+    /// version or knowledge cut from the abandoned future of that instance.
+    [[nodiscard]] Status reconcile(const Space& snapshot, const std::vector<RecordId>& revoked,
+                                   std::string new_instance);
+
+    [[nodiscard]] Answer get(RecordId, const Read&) const;
+    [[nodiscard]] Answer resolve(const Selector&, const Read&) const;
+    [[nodiscard]] Explanation history(RecordId, const Read&, std::size_t budget) const;
+    /// Budget counts record visits (including aliases and support) and retained
+    /// transitions. Exhaustion returns no half-authorized explanation.
+    [[nodiscard]] Explanation explain(const Selector&, const Target& party,
+                                      const Read&, Cut from, Cut to, std::size_t budget) const;
+
+    [[nodiscard]] Page search(const Query&, const Read&, const Cursor& = {}) const;
+    [[nodiscard]] Prepared prepare(const Query&, const Read&, const Cursor& = {}) const;
+    [[nodiscard]] Page deliver(const Prepared&, const Access&) const;
+    [[nodiscard]] Context context(const Prepared&, const Access&, std::size_t max_bytes) const;
+
+private:
+    friend class MdbxRevisionStore;
+    RevisionStore(Space, std::unique_ptr<detail::Backend>, bool restored);
+    std::unique_ptr<detail::Engine> m_engine;
+};
+
+} // namespace agent_memory::revision
+
+#endif

@@ -30,6 +30,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/index/Thq4IntervalAdcInternal.hpp"
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
+    "agent_memory/storage/RevisionInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
@@ -147,6 +148,11 @@ add_test(NAME agent_memory_conversation_store_test COMMAND agent_memory_conversa
 set_tests_properties(agent_memory_conversation_store_test PROPERTIES TIMEOUT 60)
 
 find_package(Threads REQUIRED)
+add_executable(agent_memory_revision_store_test storage/revision_store_test.cpp)
+target_link_libraries(agent_memory_revision_store_test PRIVATE agent_memory::agent_memory Threads::Threads)
+add_test(NAME agent_memory_revision_store_test COMMAND agent_memory_revision_store_test)
+set_tests_properties(agent_memory_revision_store_test PROPERTIES TIMEOUT 60)
+
 add_executable(agent_memory_durable_record_store_test storage/durable_record_store_test.cpp)
 target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memory::agent_memory Threads::Threads)
 add_test(NAME agent_memory_durable_record_store_test COMMAND agent_memory_durable_record_store_test)
