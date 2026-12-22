@@ -17,6 +17,14 @@ not be folded into `priority_weight` or ordinary usage statistics.
 
 ## 1.2. AccessPolicy And Retrieval Enforcement (planned)
 
+Обязательная часть [R1](memory-lifecycle-governance-roadmap.md#r1) действует
+независимо от более широкого плана. Хост передаёт область, аудиторию,
+поколение разрешений и решение для точной версии. Повторять проверку при
+выдаче, в том числе для старого среза. Права на наблюдение, принятое
+утверждение и достаточный путь оснований обязательны до ранжирования.
+Сходство, тождество, получатель, осведомлённость и согласие прав не дают.
+Новая страница со старым допуском не продолжает выдачу молча.
+
 `AccessPolicy` is the normative owner for strict retrieval filters. It is not
 an activation taxonomy and does not grant authority to execute a retrieved
 procedure.

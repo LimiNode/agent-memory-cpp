@@ -357,6 +357,14 @@ relations and provenance through the library contract.
 
 ## Freshness, history and authorization
 
+The [R1 slice](memory-lifecycle-governance-roadmap.md#r1) is required even
+though the wider graph proposal is optional. Bind **all** necessary inputs
+within each sufficient alternative, including the rule and any material
+context. A materialized sentence cites its particular inputs. Substituting
+a different proof for an old quotation is not a refresh. Bind aggregate and
+absence claims to the complete declared topic. Missing support blocks the
+dependent result until a current, authorized path is established.
+
 ### Current graph-free publication storage slice
 
 The first graph-free implementation is deliberately a storage slice, not the

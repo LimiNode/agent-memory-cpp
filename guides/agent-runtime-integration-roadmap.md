@@ -19,6 +19,14 @@ The core library should be able to persist and retrieve records that answer:
 
 ## Boundary
 
+[Revisable knowledge](memory-lifecycle-governance-roadmap.md#r1) is required
+for the first release. ADELIA selects the permitted frontier, supplies
+authorizations, interpretation rules and decisions, and owns any action.
+The library admits evidence, tracks corrections and serves authorized
+current or historical results. An open task from an earlier conversation
+can be recalled without turning a quote or a model suggestion into a user
+request. The host must check action eligibility separately.
+
 ```text
 external cognitive runtime
   live state, scheduling, focus, authority, actions, topology, transport
