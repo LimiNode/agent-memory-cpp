@@ -3,6 +3,7 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include "MdbxStorageIdentityMapping.hpp"
+#include "MdbxTablePreflightInternal.hpp"
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/storage/CanonicalContentStoreInternal.hpp>
 #include <agent_memory/storage/CanonicalFlatStorage.hpp>
@@ -204,6 +205,10 @@ void build_outline(Structure& structure) {
         ancestors.push_back(index);
     }
 }
+} // namespace
+
+namespace mdbx_detail {
+
 void check_db_flags(const std::string& name, unsigned expected, const mdbxc::Transaction& txn) {
     MDBX_dbi dbi{};
     const auto opened = mdbx_dbi_open(txn.handle(), name.c_str(), MDBX_DB_ACCEDE, &dbi);
@@ -213,6 +218,11 @@ void check_db_flags(const std::string& name, unsigned expected, const mdbxc::Tra
     if(mdbx_dbi_flags(txn.handle(), dbi, &flags) != MDBX_SUCCESS || flags != expected)
         throw std::runtime_error("incompatible flat DBI comparator flags");
 }
+} // namespace mdbx_detail
+
+namespace {
+using mdbx_detail::check_db_flags;
+
 std::shared_ptr<MdbxStorageContext> validate_context(const MdbxCanonicalFlatStorageOptions& options) {
     if(options.max_records == 0U) throw std::invalid_argument("max_records must be positive");
     auto context = options.context ? options.context : MdbxStorageContext::open(
