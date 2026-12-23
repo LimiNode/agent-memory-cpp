@@ -869,6 +869,190 @@ void historical_gap() {
     }
 }
 
+void missing_indirect_history() {
+    for (auto policy : {Retention::Journal, Retention::RevisionOnly}) {
+        Fixture f;
+        auto raw = body(Kind::Evidence, entity("old proof"), "old");
+        auto x = f.put(raw, Action::Create, policy);
+        auto y = f.evidence("independent");
+        auto private_evidence = body(Kind::Evidence, entity("private"), "not shown");
+        private_evidence.access = "closed";
+        auto denied = f.put(private_evidence);
+        auto city = body(Kind::Claim, a, "Omsk");
+        city.property = "city";
+        city.cardinality = Cardinality::Exclusive;
+        city.alternatives = {{x}};
+        auto west = f.put(city);
+        city.text = "Tomsk";
+        city.alternatives = {{y}};
+        auto east = f.put(city);
+        auto summary = f.put(card(a, "coffee", {east}), Action::Publish, Retention::Full);
+        auto prior = body(Kind::Claim, b, "other");
+        prior.alternatives = {{x},{y}};
+        auto alternative = f.put(prior);
+        prior.target = c;
+        prior.alternatives = {{x,denied}};
+        auto joint = f.put(prior);
+        const Selector select{a,Role::Property,"city",{}};
+        const auto past = then(f.store->cut());
+        REQUIRE(f.store->resolve(select, past).truth == Truth::Disputed);
+        REQUIRE(!f.has(summary, past));
+        f.change(x, Action::Demote);
+        REQUIRE(f.store->get(x.id, past).status == Status::HistoryUnavailable);
+        auto historical = f.store->resolve(select, past);
+        REQUIRE(historical.status == Status::HistoryUnavailable && historical.findings.empty());
+        for (auto v : {west,east,summary}) {
+            auto result = f.store->get(v.id, past);
+            REQUIRE(result.status == Status::HistoryUnavailable && result.findings.empty());
+        }
+        // Only one old ground is still current; this is a real one-sided answer today.
+        REQUIRE(f.has(east) && f.has(summary) && !f.has(west));
+        auto kept = f.store->get(alternative.id, past);
+        REQUIRE(kept.status == Status::Ok && kept.findings.at(0).grounds == Proof{y});
+        REQUIRE(f.store->get(joint.id, past).status == Status::Unavailable);
+        auto restricted = past;
+        restricted.access.allows = [x](const Version& v, std::string_view s) {
+            return v.id != x.id && s == "public";
+        };
+        REQUIRE(f.has(east, restricted) && f.has(summary, restricted));
+        for (auto mode : {Retrieval::All, Retrieval::Lexical, Retrieval::Vector, Retrieval::Hybrid}) {
+            auto q = ranked(mode);
+            for (auto scan : {false,true}) {
+                q.full_scan = scan;
+                auto page = f.store->search(q, past);
+                REQUIRE(page.status == Status::HistoryUnavailable && page.hits.empty() && !page.next);
+                auto request = f.store->prepare(q, past);
+                REQUIRE(request.status() == Status::HistoryUnavailable);
+                auto context = f.store->context(request, audience(), 64);
+                REQUIRE(context.status == Status::HistoryUnavailable && context.citations.empty()
+                        && context.text.empty());
+            }
+        }
+    }
+}
+
+void missing_rival_history() {
+    // Drop the rival itself, or clean its payload transitively into Pending.
+    for (bool indirect : {false,true}) {
+        Fixture f;
+        auto raw = body(Kind::Evidence, b, "earlier");
+        auto x = f.put(raw, Action::Create, indirect ? Retention::RevisionOnly : Retention::Full);
+        auto y = f.evidence();
+        auto city = body(Kind::Claim, a, "Omsk");
+        city.property = "city";
+        city.cardinality = Cardinality::Exclusive;
+        city.alternatives = {{x}};
+        auto west = f.put(city, Action::Create, indirect ? Retention::Full : Retention::Journal);
+        city.text = "Tomsk";
+        city.alternatives = {{y}};
+        auto east = f.put(city);
+        auto summary = f.put(card(a, "coffee", {east}), Action::Publish, Retention::Full);
+        const auto past = then(f.store->cut());
+        REQUIRE(f.store->get(east.id, past).truth == Truth::Disputed);
+        if (indirect) {
+            raw.text = "later";
+            f.change(x, Action::Correct, raw);
+            REQUIRE(!f.store->pending().empty());
+        } else {
+            f.change(west, Action::Withdraw);
+        }
+        REQUIRE(f.has(east) && f.has(summary));
+        REQUIRE(f.store->get(east.id, past).status == Status::HistoryUnavailable);
+        REQUIRE(f.store->get(summary.id, past).status == Status::HistoryUnavailable);
+        REQUIRE(f.store->resolve({a,Role::Property,"city",{}}, past).status == Status::HistoryUnavailable);
+        for (auto scan : {true,false}) {
+            auto q = ranked(Retrieval::Hybrid);
+            q.full_scan = scan;
+            auto p = f.store->search(q, past);
+            REQUIRE(p.status == Status::HistoryUnavailable && p.hits.empty());
+        }
+        auto denied = past;
+        denied.access.allows = [west](const Version& v, std::string_view) {
+            return v.id != west.id;
+        };
+        REQUIRE(f.has(east, denied) && f.has(summary, denied));
+    }
+}
+
+void lost_role_proof() {
+    Fixture f;
+    auto msg = body(Kind::Observation, message("old attribution"), "message");
+    msg.account = Account{key("account","role")};
+    msg.observed_at = 9;
+    auto source = f.put(msg);
+    auto proof = f.put(body(Kind::Evidence, b, "key"), Action::Create, Retention::RevisionOnly);
+    auto premise = body(Kind::Claim, c, "verified");
+    premise.alternatives = {{proof}};
+    auto sub = f.put(premise);
+    auto specific = relation(msg.target, b, source);
+    specific.alternatives = {{source,sub}};
+    f.put(relation(*msg.account,a,source));
+    auto start = f.store->cut();
+    auto only = f.put(specific);
+    auto at = f.store->cut();
+    f.expect(role(msg.target), b, then(at));
+    f.change(proof, Action::Archive);
+    REQUIRE(f.store->resolve(role(msg.target), then(at)).status == Status::HistoryUnavailable);
+    REQUIRE(f.store->get(only.id, then(at)).status == Status::HistoryUnavailable);
+    auto why = f.store->explain(role(msg.target), b, now(), start, at, 4000);
+    REQUIRE(why.status == Status::HistoryUnavailable && why.events.empty());
+    for (bool scan : {true,false}) {
+        auto q = by(b);
+        q.full_scan = scan;
+        auto page = f.store->search(q, then(at));
+        REQUIRE(page.status == Status::HistoryUnavailable && page.hits.empty());
+    }
+    f.expect(role(msg.target), a, then(start));
+}
+
+void independent_role_history() {
+    for (auto mode : {Retention::Journal, Retention::RevisionOnly}) {
+        Fixture f;
+        auto x = f.put(body(Kind::Evidence, entity("old"), "earlier"), Action::Create, mode);
+        auto first = body(Kind::Observation, message("one"), "first");
+        auto second = body(Kind::Observation, message("two"), "second");
+        auto third = body(Kind::Observation, message("three"), "third");
+        third.account = Account{key("account","separate")};
+        third.observed_at = 9;
+        auto one = f.put(first);
+        auto two = f.put(second);
+        auto three = f.put(third);
+        auto author = relation(first.target, a, one);
+        author.alternatives = {{one,x}};
+        f.put(author);
+        auto sender = relation(second.target, a, two, Role::Sender);
+        sender.alternatives = {{two,x}};
+        f.put(sender);
+        auto named = f.put(relation(second.target, b, two));
+        auto common = f.put(relation(*third.account, b, three));
+        auto alias = f.put(relation(b, actor(4), two, Role::Same));
+        const auto past = then(f.store->cut());
+        f.search(by(a), {one}, past);
+        f.change(x, Action::Demote);
+        for (auto scan : {false,true}) {
+            for (auto r : {Role::Author,Role::Sender}) {
+                auto q = by(a,r);
+                q.full_scan = scan;
+                auto lost = f.store->search(q,past);
+                REQUIRE(lost.status == Status::HistoryUnavailable && lost.hits.empty());
+            }
+            auto q = by(actor(4));
+            q.full_scan = scan;
+            auto page = f.store->search(q,past);
+            REQUIRE(page.status == Status::Ok && page.hits.size() == 2);
+            REQUIRE(page.hits[0].via == Proof({named,alias}));
+            REQUIRE(page.hits[1].via == Proof({common,alias}));
+            auto ready = f.store->prepare(q,past);
+            auto context = f.store->context(ready,past.access,128);
+            REQUIRE(context.status == Status::Ok && context.text == "second\nthird\n");
+            REQUIRE(context.citations == Proof({two,named,alias,three,common,alias}));
+        }
+        f.search(by(b), {two,three}, past);
+        f.search(by(c), {}, past);
+        f.search(by(a), {});
+    }
+}
+
 void trim_and_recompute() {
     Fixture f;
     auto ev = body(Kind::Evidence, entity("proof"), "original data");
@@ -1584,6 +1768,10 @@ void run() {
     independent_history();
     event_time_and_rebuttal();
     historical_gap();
+    missing_indirect_history();
+    missing_rival_history();
+    lost_role_proof();
+    independent_role_history();
     trim_and_recompute();
     source_boundary();
     concurrent();

@@ -222,6 +222,25 @@ on any path starting at the proposed record. Count both that record and
 the terminal premise. A longer path is invalid, not a successful write
 that immediately requires recomputation.
 
+For an authorized historical read, a **missing retained body** is not
+evidence against a claim. This also applies to an indirect premise or to
+a competing decision whose loss could silently turn a dispute into an
+affirmative answer. Return `HistoryUnavailable` without a partial answer,
+page, context or diff when the distinction matters. In a conjunction,
+another definitively ineligible term already rules out that path. An
+independently complete alternative may still justify the claim. Denied
+or permanently erased premises must not produce a history-gap signal.
+This is a historical completeness check, not an instruction to serve
+an earlier body on a current read.
+
+When the old role decision itself is retained, a missing premise on
+another party's unrelated act or on a different role is not a gap in
+this lookup. Check all competing decisions on a possible observation,
+including account defaults, exceptions and authorized aliases. If the
+role decision itself is gone, its old object cannot be inferred from
+the current one. The scan must observe the same distinction without
+relying on a reverse index.
+
 The host names complete populations via opaque `topic` metadata and uses
 `coverage(topic)` on negative or aggregate outputs. Membership and semantic
 dependency changes fence existing aggregates in the same commit, including

@@ -44,7 +44,14 @@ bool View::gap(RecordId id) const {
     const auto it = m_state.rows.find(id);
     if (it == m_state.rows.end()) return false;
     const auto& slot = it->second;
-    if (slot.head.version.revision.value() == 1 || at(id) || !allowed(slot.head)) return false;
+    if (slot.head.version.revision.value() == 1 || at(id)) return false;
+    // A dependent stripped by shorter retention still has its selector
+    // and access boundary. It is not a permanent revocation or a usable
+    // body, but the missing earlier version can affect an old dispute.
+    if (slot.head.use == Use::Pending) {
+        return m_read.access.allows(slot.head.version, slot.head.content.access);
+    }
+    if (!allowed(slot.head)) return false;
     if (!slot.past.empty() && slot.past.front().version.revision.value() == 1
         && slot.past.front().since.sequence > m_sequence) return false;
     Ids visiting;
@@ -122,6 +129,19 @@ bool View::disputed(const Record& r, Ids& visiting) const {
     // The subject bucket is therefore a superset at every retained cut.
     // It never decides eligibility, time, value or proof membership.
     Ids candidates;
+    auto relevant = [&](RecordId id) {
+        const auto& rival = m_state.rows.at(id).head.content;
+        if (rival.kind != Kind::Claim) return false;
+        return c.role == Role::Same
+            ? rival.role == Role::Same && c.context == rival.context
+            : same_selector(c, rival);
+    };
+    // Full scans and transient postings omit rows without a historical
+    // body. Check their gaps too. A direct, non-alias get already uses
+    // the complete immutable subject bucket, including missing versions.
+    if (m_read.known_at && (m_postings || m_full_scan || c.role == Role::Same)) {
+        for (auto id : gaps()) if (relevant(id)) throw MissingHistory{};
+    }
     if (c.role == Role::Same) candidates = incident(c.target);
     else if (m_postings || m_full_scan) candidates = subjects(c.target);
     else {
@@ -131,7 +151,11 @@ bool View::disputed(const Record& r, Ids& visiting) const {
     for (auto id : candidates) {
         if (id == r.version.id) continue;
         const auto* other = at(id);
-        if (!other || other->content.kind != Kind::Claim) continue;
+        if (!other) {
+            if (m_read.known_at && relevant(id) && gap(id)) throw MissingHistory{};
+            continue;
+        }
+        if (other->content.kind != Kind::Claim) continue;
         const auto& value = other->content;
         if (c.role == Role::Same) {
             if (value.role != Role::Same || c.context != value.context) continue;
@@ -166,26 +190,52 @@ bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visi
     if (!visiting.insert(r.version.id).second) return false;
     const bool requires_source = source(c.target)
         && (c.kind == Kind::Claim || c.kind == Kind::Projection);
+    // A missing retained input is not a negative decision. In a proof
+    // conjunction an unavailable term matters only if all other terms
+    // qualify. A different complete proof can still answer the question.
+    struct Pop final {
+        Ids& path;
+        RecordId id;
+        ~Pop() { path.erase(id); }
+    } pop{visiting, r.version.id};
+    bool incomplete = false;
     bool ok = !requires_source && c.alternatives.empty();
     for (const auto& proof : c.alternatives) {
-        if (requires_source && std::none_of(proof.begin(), proof.end(), [&](const Version& v) {
+        bool missing = false;
+        bool has_source = !requires_source;
+        const bool possible = std::all_of(proof.begin(), proof.end(), [&](const Version& v) {
             const auto* parent = at(v.id);
-            return parent && parent->content.kind == Kind::Observation && parent->content.target == c.target;
-        })) continue;
-        ok = std::all_of(proof.begin(), proof.end(), [&](const Version& v) {
-            const auto* parent = at(v.id);
-            return parent && parent->version == v && usable_path(*parent, nullptr, false, visiting);
+            if (!parent) {
+                if (!gap(v.id)) return false;
+                missing = true;
+                return true;
+            }
+            if (!(parent->version == v)) return false;
+            if (parent->content.kind == Kind::Observation && parent->content.target == c.target) {
+                has_source = true;
+            }
+            try {
+                return usable_path(*parent, nullptr, false, visiting);
+            } catch (const MissingHistory&) {
+                missing = true;
+                return true;
+            }
         });
-        if (ok) {
-            if (selected) *selected = proof;
-            break;
+        if (!possible) continue;
+        if (missing) {
+            incomplete = true;
+            continue;
         }
+        if (!has_source) continue;
+        ok = true;
+        if (selected) *selected = proof;
+        break;
     }
+    if (!ok && incomplete) throw MissingHistory{};
     if (ok && arbitrate && required == Decision::Accepted && disputed(r, visiting)) {
         ok = false;
         if (conflict) *conflict = true;
     }
-    visiting.erase(r.version.id);
     return ok;
 }
 
@@ -288,7 +338,26 @@ bool View::link(const Target& a, const Target& b, const std::string& context, Pr
 Ids View::candidates(const ByParty& by) const {
     Ids rows;
     if (!m_postings) {
-        for (const auto& entry : m_state.rows) rows.insert(entry.first);
+        // Scan the retained roles and observations independently of the
+        // index. A gap in another party's proof cannot change this answer.
+        // Keep every plausible source, even if a rival might override it;
+        // resolve() still checks time, authority and all competing proofs.
+        std::set<Target, TargetOrder> possible;
+        for (const auto& entry : m_state.rows) {
+            const auto* r = at(entry.first);
+            if (!r || r->use >= Use::Erased) continue;
+            const auto& c = r->content;
+            if (c.role == by.role && c.property == by.property && c.context == by.context
+                && c.object && m_paths.count(*c.object)) possible.insert(lineage(c.target));
+        }
+        for (const auto& entry : m_state.rows) {
+            const auto* r = at(entry.first);
+            if (!r || r->content.kind != Kind::Observation) continue;
+            const auto& c = r->content;
+            if (possible.count(lineage(c.target)) || (c.account && possible.count(*c.account))) {
+                rows.insert(entry.first);
+            }
+        }
         return rows;
     }
     for (const auto& alias : m_paths) {
@@ -306,7 +375,7 @@ Ids View::candidates(const ByParty& by) const {
     return rows;
 }
 
-Match View::resolve(const Selector& s, const Target* requested) const {
+Match View::resolve(const Selector& s, const Target* requested) const try {
     Match result;
     auto& answer = result.answer;
     answer.status = status;
@@ -431,13 +500,17 @@ Match View::resolve(const Selector& s, const Target* requested) const {
         }
     }
     return result;
+} catch (const MissingHistory&) {
+    Match result;
+    result.answer.status = Status::HistoryUnavailable;
+    return result;
 }
 
 } // namespace agent_memory::revision::detail
 
 namespace agent_memory::revision {
 
-Answer RevisionStore::get(RecordId id, const Read& read) const {
+Answer RevisionStore::get(RecordId id, const Read& read) const try {
     auto held = m_engine->lock();
     Answer answer;
     if (m_engine->quarantined) {
@@ -475,6 +548,10 @@ Answer RevisionStore::get(RecordId id, const Read& read) const {
     answer.status = Status::Ok;
     answer.truth = Truth::Supported;
     answer.findings.push_back(view.finding(*r, proof));
+    return answer;
+} catch (const detail::MissingHistory&) {
+    Answer answer;
+    answer.status = Status::HistoryUnavailable;
     return answer;
 }
 
