@@ -222,6 +222,16 @@ on any path starting at the proposed record. Count both that record and
 the terminal premise. A longer path is invalid, not a successful write
 that immediately requires recomputation.
 
+Arbitration can require checking another decision's own proof without
+adding it to the original proof path. Independent proofs each have their
+own 128-record limit; nested evaluation shares a cycle guard and a limit
+of 256 simultaneously active records. That is a stack limit, not a
+bound on the number of records visited. If evaluation reaches an unhandled
+branch beyond this limit, abort the read with `Exhausted` and no payload,
+continuation or partial explanation. Do not treat a rival that could not
+be evaluated as refuted or absent. A later alternative is not attempted
+after exhaustion.
+
 For an authorized historical read, a **missing retained body** is not
 evidence against a claim. This also applies to an indirect premise or to
 a competing decision whose loss could silently turn a dispute into an

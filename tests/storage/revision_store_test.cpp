@@ -1698,6 +1698,96 @@ void proof_depth_boundary() {
     REQUIRE(f.store->pending().empty());
 }
 
+void nested_rival() {
+    Fixture f;
+    auto first = f.evidence("first");
+    auto second = f.evidence("second");
+    auto claim = body(Kind::Claim, a, "Omsk");
+    claim.property = "city";
+    claim.cardinality = Cardinality::Exclusive;
+    claim.alternatives = {{first}};
+    auto city = f.put(claim);
+    // Construct two independent chains with different selectors. Reload
+    // at observation points, not after each intermediate setup edit.
+    auto extend = [&](Version input, std::uint64_t id, unsigned count) {
+        while (count--) {
+            auto step = body(Kind::Claim, actor(id++), "step");
+            step.alternatives = {{input}};
+            auto r = f.store->apply(f.edit(f.store->next(), Action::Create, step));
+            REQUIRE(r.status == Status::Ok);
+            input = r.version;
+        }
+        return input;
+    };
+    auto parent = extend(city, 1000, 125);
+    auto other = f.put(derived(c, "independent", {first}), Action::Publish);
+    auto card = f.put(derived(a, "visit Omsk", {parent}), Action::Publish);
+    Query q;
+    q.kind = Kind::Projection;
+    const auto prior = f.store->cut();
+    auto expect = [&](Read r, bool supported) {
+        const auto truth = supported ? Truth::Supported : Truth::Disputed;
+        REQUIRE(f.store->get(city.id, r).truth == truth);
+        REQUIRE(f.has(parent, r) == supported);
+        REQUIRE(f.has(card, r) == supported);
+        f.search(q, supported ? Proof{other, card} : Proof{other}, r);
+        auto context = f.store->context(f.store->prepare(q, r), r.access, 256);
+        REQUIRE(context.status == Status::Ok);
+        REQUIRE(context.text == (supported ? "independent\nvisit Omsk\n" : "independent\n"));
+        REQUIRE(context.citations == (supported ? Proof{other, first, card, parent} : Proof{other, first}));
+    };
+    expect(now(), true);
+    claim.text = "Tomsk";
+    claim.alternatives = {{second}};
+    auto rival = f.put(claim);
+    auto contested = f.store->cut();
+    expect(now(), false);
+    f.change(rival, Action::Withdraw);
+    expect(now(), true);
+    expect(then(contested), false);
+    expect(then(prior), true);
+
+    auto review = body(Kind::Claim, b, "positive");
+    review.cardinality = Cardinality::Exclusive;
+    review.alternatives = {{second}};
+    auto signed_off = f.put(review);
+    auto long_path = extend(signed_off, 2000, 125);
+    claim.alternatives = {{long_path}};
+    auto long_rival = f.put(claim);
+    expect(now(), false);
+
+    // A further independent dispute can exceed the bounded read. It
+    // must not decide a fact, or publish a partial page or context.
+    review.text = "negative";
+    review.access = "review";
+    auto reader = now();
+    reader.access = audience(true);
+    review.alternatives = {{f.evidence("third")}};
+    auto boundary = f.put(review);
+    expect(reader, true); // exactly 256 active records is still conclusive
+    review.alternatives = {{extend(f.evidence("fourth"), 3000, 3)}};
+    auto extra = f.change(boundary, Action::Correct, review);
+    expect(now(), false); // the extra review is not visible to this reader
+    REQUIRE(f.store->get(card.id, reader).status == Status::Exhausted);
+    REQUIRE(f.has(other, reader));
+    auto nested = f.store->resolve(role(actor(1124), Role::Property), reader);
+    REQUIRE(nested.status == Status::Exhausted && nested.findings.empty());
+    const auto at = f.store->cut();
+    const auto explanation = f.store->explain(role(actor(1124), Role::Property), a, reader, at, at, 100000);
+    REQUIRE(explanation.status == Status::Exhausted && explanation.events.empty());
+    for (bool scan : {false,true}) {
+        q.full_scan = scan;
+        auto page = f.store->search(q, reader);
+        REQUIRE(page.status == Status::Exhausted && page.hits.empty() && !page.next);
+        auto context = f.store->context(f.store->prepare(q, reader), reader.access, 256);
+        REQUIRE(context.status == Status::Exhausted && context.text.empty() && context.citations.empty());
+    }
+    f.change(extra, Action::Withdraw);
+    expect(reader, false);
+    f.change(long_rival, Action::Withdraw);
+    expect(reader, true);
+}
+
 void generated_proof_transition() {
     for (auto depth : {Retention::Full, Retention::Journal, Retention::RevisionOnly}) {
         Fixture f;
@@ -1745,6 +1835,7 @@ void generated_proof_transition() {
 
 void run() {
     proof_depth_boundary();
+    nested_rival();
     generated_proof_transition();
     diamond_provenance();
     symmetric_identity_dispute();

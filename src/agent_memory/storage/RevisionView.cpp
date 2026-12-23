@@ -6,8 +6,6 @@
 
 namespace agent_memory::revision::detail {
 
-struct OutOfVisits final {};
-
 void View::visit() const {
     if (!m_budget) return;
     if (!*m_budget) throw OutOfVisits{};
@@ -178,16 +176,20 @@ bool View::disputed(const Record& r, Ids& visiting) const {
 }
 
 bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visiting, Decision required,
-                       bool arbitrate, bool* conflict) const {
+                       bool arbitrate, bool* conflict, std::size_t depth) const {
     const auto& c = r.content;
     if (!allowed(r) || r.decision != required || !c.valid.contains(m_read.valid_at)
         || (!archive && r.use == Use::Archived)
-        || (policy_bound(c) && r.policy != m_state.header.policy)
-        || visiting.size() >= max_proof_depth) return false;
+        || (policy_bound(c) && r.policy != m_state.header.policy)) return false;
     if (c.coverage && ((r.coverage_end && m_sequence >= r.coverage_end)
         || (m_sequence == m_state.header.cut.sequence
             && coverage_of(m_state.header, c.coverage->topic) != c.coverage->sequence))) return false;
-    if (!visiting.insert(r.version.id).second) return false;
+    if (visiting.count(r.version.id)) return false;
+    // A competing proof is independent of the depth of the route that
+    // discovered it. Keep the shared cycle guard and a separate bound
+    // for nested disputes; exhaustion must never count as a failed rival.
+    if (depth > max_proof_depth || visiting.size() >= 2 * max_proof_depth) throw OutOfVisits{};
+    visiting.insert(r.version.id);
     const bool requires_source = source(c.target)
         && (c.kind == Kind::Claim || c.kind == Kind::Projection);
     // A missing retained input is not a negative decision. In a proof
@@ -215,7 +217,8 @@ bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visi
                 has_source = true;
             }
             try {
-                return usable_path(*parent, nullptr, false, visiting);
+                return usable_path(*parent, nullptr, false, visiting, Decision::Accepted,
+                                   true, nullptr, depth + 1);
             } catch (const MissingHistory&) {
                 missing = true;
                 return true;
@@ -504,6 +507,10 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
     Match result;
     result.answer.status = Status::HistoryUnavailable;
     return result;
+} catch (const OutOfVisits&) {
+    Match result;
+    result.answer.status = Status::Exhausted;
+    return result;
 }
 
 } // namespace agent_memory::revision::detail
@@ -552,6 +559,10 @@ Answer RevisionStore::get(RecordId id, const Read& read) const try {
 } catch (const detail::MissingHistory&) {
     Answer answer;
     answer.status = Status::HistoryUnavailable;
+    return answer;
+} catch (const detail::OutOfVisits&) {
+    Answer answer;
+    answer.status = Status::Exhausted;
     return answer;
 }
 

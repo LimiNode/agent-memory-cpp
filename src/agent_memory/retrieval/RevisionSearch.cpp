@@ -184,6 +184,11 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     Page page;
     page.status = Status::HistoryUnavailable;
     return page;
+} catch (const OutOfVisits&) {
+    next = 0;
+    Page page;
+    page.status = Status::Exhausted;
+    return page;
 }
 
 } // namespace agent_memory::revision::detail
