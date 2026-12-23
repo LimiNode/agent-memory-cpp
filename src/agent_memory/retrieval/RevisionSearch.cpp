@@ -82,7 +82,8 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         page.status = Status::Invalid;
         return page;
     }
-    for (auto id : gaps()) {
+    for (auto id : potential_gaps()) {
+        visit();
         const auto& c = m_state.rows.at(id).head.content;
         // A missing relationship may have had a different object before
         // truncation, so filtering by today's object is not sound.
@@ -90,7 +91,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             ? c.kind == Kind::Observation || (c.kind == Kind::Claim && c.context == q.by->context
                 && (c.role == Role::Same || (c.role == q.by->role && c.property == q.by->property)))
             : !q.kind || *q.kind == c.kind;
-        if (relevant) {
+        if (relevant && gap(id)) {
             page.status = Status::HistoryUnavailable;
             return page;
         }
@@ -117,7 +118,10 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         m_paths = aliases(q.by->party, q.by->context);
         pool = candidates(*q.by);
     }
-    else for (const auto& row : m_state.rows) pool.insert(row.first);
+    else {
+        visit(m_state.rows.size());
+        for (const auto& row : m_state.rows) pool.insert(row.first);
+    }
     std::map<RecordId, Hit> admitted;
     for (auto id : pool) {
         const auto* r = at(id);
@@ -131,6 +135,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             const auto& by = *q.by;
             auto check = resolve({r->content.target, by.role, by.property, by.context}, &by.party);
             if (check.answer.status != Status::Ok) {
+                page = {};
                 page.status = check.answer.status;
                 return page;
             }
@@ -138,8 +143,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             path = std::move(check.via);
         }
         if (page.examined == q.max_candidates) {
-            page.status = Status::Exhausted;
-            return page;
+            throw OutOfVisits{};
         }
         ++page.examined;
         admitted.emplace(id, Hit{finding(*r, proof), 0.0, std::move(path)});
@@ -158,6 +162,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             for (const auto& pair : admitted) scores.emplace(pair.first, 0.0);
         }
     } catch (const std::invalid_argument&) {
+        page = {};
         page.status = Status::Invalid;
         return page;
     }
@@ -168,6 +173,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         return admitted.at(entry.first).finding.record.use == Use::Normal;
     });
     if (offset > ranked.size()) {
+        page = {};
         page.status = Status::Stale;
         return page;
     }
@@ -229,7 +235,7 @@ Page RevisionStore::search(const Query& q, const Read& read, const Cursor& curso
     if (next) {
         page.next.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
-            read.valid_at, read.known_at, next});
+            read.valid_at, read.known_at, next, read.max_visits});
     }
     return page;
 }
@@ -254,7 +260,7 @@ Prepared RevisionStore::prepare(const Query& q, const Read& read, const Cursor& 
     if (page.status == Status::Ok) {
         prepared.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
-            read.valid_at, read.known_at, offset});
+            read.valid_at, read.known_at, offset, read.max_visits});
         for (const auto& hit : page.hits) prepared.m_matches.push_back(hit.finding.record.version);
     }
     return prepared;
@@ -269,7 +275,7 @@ Page RevisionStore::deliver(const Prepared& prepared, const Access& access) cons
     Cursor cursor;
     cursor.m_ticket = prepared.m_ticket;
     const auto& t = *cursor.m_ticket;
-    page = search(t.query, {access, t.valid_at, t.known_at}, cursor);
+    page = search(t.query, {access, t.valid_at, t.known_at, t.max_visits}, cursor);
     if (page.status != Status::Ok) return page;
     if (page.hits.size() != prepared.m_matches.size() ||
         !std::equal(page.hits.begin(), page.hits.end(), prepared.m_matches.begin(),

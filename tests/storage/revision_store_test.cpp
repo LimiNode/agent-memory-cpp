@@ -1667,6 +1667,88 @@ void retry_identity() {
     f.apply(publish, Status::Conflict);
 }
 
+void shared_work_limit() {
+    Fixture f;
+    Proof layer{f.evidence("left"), f.evidence("right")};
+    for (std::uint64_t i = 0; i < 16; ++i) {
+        layer = {f.put(derived(actor(20 + i), "left", layer), Action::Publish),
+                 f.put(derived(actor(40 + i), "right", layer), Action::Publish)};
+    }
+    auto cut = f.store->cut();
+    Query q;
+    q.kind = Kind::Projection;
+    q.page_size = 1;
+    for (auto r : {now(), then(cut)}) {
+        r.max_visits = 65;
+        REQUIRE(f.has(layer[0], r));
+        auto denied = r;
+        denied.access.allows = [](const Version&, std::string_view) { return false; };
+        REQUIRE(f.store->get(layer[0].id, denied).status == Status::Unavailable);
+        r.max_visits = 16;
+        auto missing = f.store->get(layer[0].id, r);
+        REQUIRE(missing.status == Status::Exhausted);
+        REQUIRE(missing.findings.empty() && missing.rebuttals.empty() && missing.truth == Truth::Unknown);
+        REQUIRE(f.store->history(layer[0].id, r, 1000000).status == Status::Exhausted);
+        for (bool scan : {false,true}) {
+            q.full_scan = scan;
+            r.max_visits = 1200;
+            auto first = f.store->search(q, r);
+            REQUIRE(first.status == Status::Ok && first.next && first.hits.size() == 1);
+            auto prepared = f.store->prepare(q, r);
+            REQUIRE(f.store->context(prepared, r.access, 64).status == Status::Ok);
+            r.max_visits = 80;
+            auto short_page = f.store->search(q, r, first.next);
+            REQUIRE(short_page.status == Status::Exhausted && short_page.hits.empty());
+            REQUIRE(!short_page.next && short_page.examined == 0);
+            auto failed = f.store->prepare(q, r);
+            REQUIRE(failed.status() == Status::Exhausted);
+            REQUIRE(f.store->deliver(failed, r.access).status == Status::Exhausted);
+            REQUIRE(f.store->context(failed, r.access, 64).text.empty());
+            r.max_visits = 1200;
+            REQUIRE(f.store->search(q, r, first.next).status == Status::Ok);
+            auto count = q;
+            count.max_candidates = 1;
+            auto limited = f.store->search(count, r);
+            REQUIRE(limited.status == Status::Exhausted && !limited.next);
+            REQUIRE(limited.examined == 0 && limited.hits.empty());
+        }
+    }
+}
+
+void wide_admission() {
+    Fixture f;
+    Proof all;
+    auto alternative = body(Kind::Claim, a, "one");
+    for (std::uint64_t id = 0; id < 64; ++id) {
+        auto evidence = body(Kind::Evidence, actor(100 + id), "input");
+        if (id != 63) evidence.access = "other";
+        all.push_back(f.put(evidence));
+        alternative.alternatives.push_back({all.back()});
+    }
+    auto one = f.put(alternative);
+    auto joined = f.put(derived(b, "all", all), Action::Publish);
+    auto read = now();
+    read.max_visits = 65;
+    REQUIRE(f.store->get(one.id, read).status == Status::Exhausted);
+    read.max_visits = 66;
+    auto answer = f.store->get(one.id, read);
+    REQUIRE(answer.status == Status::Ok && answer.findings.front().grounds == Proof{all.back()});
+    REQUIRE(f.store->get(joined.id, read).status == Status::Unavailable);
+    read.access = audience(true);
+    read.max_visits = 64;
+    REQUIRE(f.store->get(joined.id, read).status == Status::Exhausted);
+    read.max_visits = 65;
+    REQUIRE(f.has(joined, read));
+    auto statement = role(a, Role::Property);
+    read.max_visits = 1;
+    REQUIRE(f.store->resolve(statement, read).status == Status::Exhausted);
+    auto at = f.store->cut();
+    auto why = f.store->explain(statement, b, read, at, at, 100000);
+    REQUIRE(why.status == Status::Exhausted && why.events.empty() && !why.before && !why.after);
+    read.max_visits = 0;
+    REQUIRE(f.store->get(one.id, read).status == Status::Exhausted);
+}
+
 void proof_depth_boundary() {
     Fixture f;
     auto last = f.evidence("leaf");
@@ -1834,6 +1916,8 @@ void generated_proof_transition() {
 }
 
 void run() {
+    shared_work_limit();
+    wide_admission();
     proof_depth_boundary();
     nested_rival();
     generated_proof_transition();

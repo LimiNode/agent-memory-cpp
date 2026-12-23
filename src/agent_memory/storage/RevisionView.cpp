@@ -6,16 +6,16 @@
 
 namespace agent_memory::revision::detail {
 
-void View::visit() const {
-    if (!m_budget) return;
-    if (!*m_budget) throw OutOfVisits{};
-    --*m_budget;
+void View::visit(std::size_t count) const {
+    if (count > m_budget) throw OutOfVisits{};
+    m_budget -= count;
 }
 
 View::View(const State& state, const Read& read, bool full_scan, std::size_t* budget)
     : m_state(state), m_read(read), m_postings(!full_scan && !read.known_at ? &state.index : nullptr),
       m_full_scan(full_scan),
-      m_sequence(read.known_at ? read.known_at->sequence : state.header.cut.sequence), m_budget(budget) {
+      m_sequence(read.known_at ? read.known_at->sequence : state.header.cut.sequence),
+      m_remaining(read.max_visits), m_budget(budget ? *budget : m_remaining) {
     if (read.access.audience.empty() || !read.access.allows) status = Status::Unavailable;
     else if (read.known_at && (!(read.known_at->space == state.header.cut.space)
         || m_sequence > state.header.cut.sequence)) status = Status::HistoryUnavailable;
@@ -53,14 +53,22 @@ bool View::gap(RecordId id) const {
     if (!slot.past.empty() && slot.past.front().version.revision.value() == 1
         && slot.past.front().since.sequence > m_sequence) return false;
     Ids visiting;
-    return describable(slot.head, visiting, m_budget);
+    return describable(slot.head, visiting);
 }
 
-const Ids& View::gaps() const {
+const Ids& View::potential_gaps() const {
     if (!m_gaps) {
         m_gaps.emplace();
         if (m_read.known_at && m_sequence < m_state.header.cut.sequence) {
-            for (const auto& pair : m_state.rows) if (gap(pair.first)) m_gaps->insert(pair.first);
+            for (const auto& pair : m_state.rows) {
+                visit();
+                // Defer authorization of a missing body until the selector
+                // can be relevant. Unrelated proofs are not part of this read.
+                const auto& head = pair.second.head;
+                if (head.since.sequence > m_sequence && head.version.revision.value() > 1) {
+                    m_gaps->insert(pair.first);
+                }
+            }
         }
     }
     return *m_gaps;
@@ -79,17 +87,14 @@ const Record* View::exact(const Version& version) const {
     return &*past->details;
 }
 
-bool View::describable(const Record& r, Ids& visiting, std::size_t* budget) const {
+bool View::describable(const Record& r, Ids& visiting) const {
+    visit();
     if (!allowed(r) || visiting.size() >= max_proof_depth || !visiting.insert(r.version.id).second) return false;
-    if (budget) {
-        if (!*budget) throw OutOfVisits{};
-        --*budget;
-    }
     for (const auto& proof : r.content.alternatives) {
         for (const auto& dependency : proof) {
             const auto* parent = exact(dependency);
             if (!parent || parent->since.sequence > r.since.sequence
-                || !describable(*parent, visiting, budget)) return false;
+                || !describable(*parent, visiting)) return false;
         }
     }
     visiting.erase(r.version.id);
@@ -138,13 +143,19 @@ bool View::disputed(const Record& r, Ids& visiting) const {
     // body. Check their gaps too. A direct, non-alias get already uses
     // the complete immutable subject bucket, including missing versions.
     if (m_read.known_at && (m_postings || m_full_scan || c.role == Role::Same)) {
-        for (auto id : gaps()) if (relevant(id)) throw MissingHistory{};
+        for (auto id : potential_gaps()) {
+            visit();
+            if (relevant(id) && gap(id)) throw MissingHistory{};
+        }
     }
     if (c.role == Role::Same) candidates = incident(c.target);
     else if (m_postings || m_full_scan) candidates = subjects(c.target);
     else {
         const auto& map = m_state.index.subjects;
-        if (auto it = map.find(lineage(c.target)); it != map.end()) candidates = it->second;
+        if (auto it = map.find(lineage(c.target)); it != map.end()) {
+            visit(it->second.size());
+            candidates = it->second;
+        }
     }
     for (auto id : candidates) {
         if (id == r.version.id) continue;
@@ -178,17 +189,30 @@ bool View::disputed(const Record& r, Ids& visiting) const {
 bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visiting, Decision required,
                        bool arbitrate, bool* conflict, std::size_t depth) const {
     const auto& c = r.content;
+    if (depth == 1 && !visiting.empty()) ++m_nested_checks;
     if (!allowed(r) || r.decision != required || !c.valid.contains(m_read.valid_at)
         || (!archive && r.use == Use::Archived)
         || (policy_bound(c) && r.policy != m_state.header.policy)) return false;
     if (c.coverage && ((r.coverage_end && m_sequence >= r.coverage_end)
         || (m_sequence == m_state.header.cut.sequence
             && coverage_of(m_state.header, c.coverage->topic) != c.coverage->sequence))) return false;
-    if (visiting.count(r.version.id)) return false;
+    if (visiting.count(r.version.id)) {
+        ++m_nested_checks;
+        return false;
+    }
     // A competing proof is independent of the depth of the route that
     // discovered it. Keep the shared cycle guard and a separate bound
     // for nested disputes; exhaustion must never count as a failed rival.
     if (depth > max_proof_depth || visiting.size() >= 2 * max_proof_depth) throw OutOfVisits{};
+    // At a fixed cut an ID selects one version. Only reuse a successful
+    // ordinary premise when its original proof had at most as much stack
+    // space as this one. Rival and alias checks depend on the active path.
+    const bool reusable = depth > 1 && visiting.size() + 1 == depth && !c.alternatives.empty();
+    if (reusable) {
+        const auto it = m_verified_depth.find(r.version.id);
+        if (it != m_verified_depth.end() && it->second >= depth) return true;
+    }
+    const auto nested_before = m_nested_checks;
     visiting.insert(r.version.id);
     const bool requires_source = source(c.target)
         && (c.kind == Kind::Claim || c.kind == Kind::Projection);
@@ -239,6 +263,7 @@ bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visi
         ok = false;
         if (conflict) *conflict = true;
     }
+    if (ok && reusable && nested_before == m_nested_checks) m_verified_depth[r.version.id] = depth;
     return ok;
 }
 
@@ -265,7 +290,10 @@ Ids View::subjects(const Target& subject) const {
     Ids ids;
     if (m_postings) {
         const auto it = m_postings->subjects.find(lineage(subject));
-        if (it != m_postings->subjects.end()) ids = it->second;
+        if (it != m_postings->subjects.end()) {
+            visit(it->second.size());
+            ids = it->second;
+        }
     } else {
         for (const auto& row : m_state.rows) {
             const auto* r = at(row.first);
@@ -278,12 +306,16 @@ Ids View::subjects(const Target& subject) const {
 Ids View::incident(const Target& focus) const {
     if (!m_postings) {
         Ids rows;
+        visit(m_state.rows.size());
         for (const auto& row : m_state.rows) rows.insert(row.first);
         return rows;
     }
     auto edges = subjects(focus);
     auto it = m_postings->objects.find(focus);
-    if (it != m_postings->objects.end()) edges.insert(it->second.begin(), it->second.end());
+    if (it != m_postings->objects.end()) {
+        visit(it->second.size());
+        edges.insert(it->second.begin(), it->second.end());
+    }
     return edges;
 }
 
@@ -312,6 +344,7 @@ std::map<Target, Proof, TargetOrder> View::aliases(
             }
             if (paths.count(other)) continue;
             if (!usable_path(*r, nullptr, false, stack, Decision::Accepted, false)) continue;
+            visit(paths.at(focus).size());
             auto path = paths.at(focus);
             path.push_back(r->version);
             paths.emplace(other, std::move(path));
@@ -331,6 +364,7 @@ bool View::link(const Target& a, const Target& b, const std::string& context, Pr
     auto take = [&](const auto& paths) {
         const auto it = paths.find(a);
         if (it == paths.end()) return false;
+        visit(it->second.size());
         via.insert(via.end(), it->second.rbegin(), it->second.rend());
         return true;
     };
@@ -372,7 +406,10 @@ Ids View::candidates(const ByParty& by) const {
             const auto& postings = std::holds_alternative<Account>(c.target)
                 ? m_postings->accounts : m_postings->subjects;
             auto found = postings.find(lineage(c.target));
-            if (found != postings.end()) rows.insert(found->second.begin(), found->second.end());
+            if (found != postings.end()) {
+                visit(found->second.size());
+                rows.insert(found->second.begin(), found->second.end());
+            }
         }
     }
     return rows;
@@ -389,10 +426,11 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
         return result;
     }
     const auto direct = s.role == Role::Same ? incident(s.target) : subjects(s.target);
-    for (auto id : gaps()) {
+    for (auto id : potential_gaps()) {
+        visit();
         const auto& c = m_state.rows.at(id).head.content;
-        if (matches(c, s) || (c.kind == Kind::Observation && lineage(c.target) == lineage(s.target))
-            || (c.role == Role::Same && c.context == s.context)) {
+        if ((matches(c, s) || (c.kind == Kind::Observation && lineage(c.target) == lineage(s.target))
+            || (c.role == Role::Same && c.context == s.context)) && gap(id)) {
             answer.status = Status::HistoryUnavailable;
             return result;
         }
@@ -440,7 +478,7 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
     const bool anchored = observation && observation->content.observed_at && s.role != Role::Property;
     Read at_event = m_read;
     if (anchored) at_event.valid_at = *observation->content.observed_at;
-    View event(m_state, at_event, m_full_scan, m_budget);
+    View event(m_state, at_event, m_full_scan, &m_budget);
     pick(direct, s, anchored ? event : *this);
     if (!overrides && anchored && observation->content.account) {
         // A decision barred from use cannot be recreated automatically
@@ -461,8 +499,9 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
             for (const auto& pair : m_state.rows) if (barred(pair.second)) return result;
         }
         Selector account{*observation->content.account, s.role, s.property, s.context};
-        for (auto id : gaps()) {
-            if (matches(m_state.rows.at(id).head.content, account)) {
+        for (auto id : potential_gaps()) {
+            visit();
+            if (matches(m_state.rows.at(id).head.content, account) && gap(id)) {
                 answer.status = Status::HistoryUnavailable;
                 return result;
             }
@@ -475,7 +514,10 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
     for (const auto& f : answer.findings) {
         const auto& c = f.record.content;
         const bool opposed = std::any_of(answer.rebuttals.begin(), answer.rebuttals.end(),
-            [&](const Finding& rebuttal) { return same_value(c, rebuttal.record.content); });
+            [&](const Finding& rebuttal) {
+                visit();
+                return same_value(c, rebuttal.record.content);
+            });
         if (opposed) {
             answer.truth = Truth::Disputed;
             if (!exclusive) continue;
@@ -581,7 +623,7 @@ namespace {
 bool append_history(const detail::State& state, const Record& r, const Read& read,
                     std::size_t& budget, Explanation& result) {
     detail::Ids visited;
-    if (!detail::View(state, read).describable(r, visited, &budget)) {
+    if (!detail::View(state, read, false, &budget).describable(r, visited)) {
         result = {};
         return false;
     }
@@ -594,19 +636,20 @@ bool append_history(const detail::State& state, const Record& r, const Read& rea
 
 Explanation RevisionStore::history(RecordId id, const Read& read, std::size_t budget) const try {
     auto held = m_engine->lock();
+    budget = std::min(budget, read.max_visits);
     Explanation result;
     if (m_engine->quarantined) {
         result.status = Status::Quarantined;
         return result;
     }
     const auto& state = m_engine->state;
-    detail::View view(state, read);
+    detail::View view(state, read, false, &budget);
     auto it = state.rows.find(id);
     if (it == state.rows.end() || !view.allowed(it->second.head)) return result;
     const auto& slot = it->second;
     if (slot.head.retention == Retention::RevisionOnly) {
         detail::Ids path;
-        if (view.describable(slot.head, path, &budget)) result.status = Status::HistoryUnavailable;
+        if (view.describable(slot.head, path)) result.status = Status::HistoryUnavailable;
         return result;
     }
     const auto last = read.known_at ? read.known_at->sequence : state.header.cut.sequence;
@@ -639,6 +682,7 @@ Explanation RevisionStore::history(RecordId id, const Read& read, std::size_t bu
 Explanation RevisionStore::explain(const Selector& selector, const Target& party, const Read& read,
                                    Cut from, Cut to, std::size_t budget) const try {
     auto held = m_engine->lock();
+    budget = std::min(budget, read.max_visits);
     Explanation out;
     const auto& state = m_engine->state;
     if (m_engine->quarantined) {
@@ -673,6 +717,7 @@ Explanation RevisionStore::explain(const Selector& selector, const Target& party
     std::map<std::uint64_t, std::vector<const Record*>> events;
     for (const auto& pair : state.rows) {
         const auto& slot = pair.second;
+        initial.visit();
         if (!initial.allowed(slot.head)) continue;
         for (const auto& t : slot.past) {
             initial.visit();
@@ -681,7 +726,6 @@ Explanation RevisionStore::explain(const Selector& selector, const Target& party
             // Lookups of the selected role and its grounds check for gaps.
             if (t.details) events[t.since.sequence].push_back(&*t.details);
         }
-        initial.visit();
         if (slot.head.since.sequence <= to.sequence && slot.head.since.sequence > from.sequence) {
             events[slot.head.since.sequence].push_back(&slot.head);
         }

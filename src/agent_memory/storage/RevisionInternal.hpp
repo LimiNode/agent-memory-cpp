@@ -88,6 +88,7 @@ struct Ticket final {
     Tick valid_at = 0;
     std::optional<Cut> known_at;
     std::size_t offset = 0;
+    std::size_t max_visits = 0;
 };
 
 struct Match final {
@@ -99,12 +100,14 @@ struct Match final {
 class View final {
 public:
     View(const State&, const Read&, bool full_scan = false, std::size_t* budget = nullptr);
-    void visit() const;
+    View(const View&) = delete;
+    View& operator=(const View&) = delete;
+    void visit(std::size_t count = 1) const;
     Status status = Status::Ok;
     const Record* at(RecordId) const;
     bool gap(RecordId) const;
-    bool describable(const Record&, Ids&, std::size_t*) const;
-    const Ids& gaps() const;
+    bool describable(const Record&, Ids&) const;
+    const Ids& potential_gaps() const;
     bool allowed(const Record&) const;
     bool usable(const Record&, Proof* = nullptr, bool archive = false, bool* conflict = nullptr) const;
     bool refuted(const Record&, Proof&) const;
@@ -130,7 +133,12 @@ private:
     std::map<Target, Proof, TargetOrder> m_paths;
     std::uint64_t m_sequence;
     mutable std::optional<Ids> m_gaps;
-    std::size_t* m_budget;
+    mutable std::size_t m_remaining;
+    std::size_t& m_budget;
+    // Only positive, ordinary, non-recursive-arbitration proof checks.
+    // The local view fixes cut, access decision, policy and effective time.
+    mutable std::map<RecordId, std::size_t> m_verified_depth;
+    mutable std::size_t m_nested_checks = 0;
 };
 
 class Engine final {

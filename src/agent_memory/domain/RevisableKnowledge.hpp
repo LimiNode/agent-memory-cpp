@@ -8,6 +8,7 @@
 
 #include "Conversation.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -207,6 +208,8 @@ struct Read final {
     Access access;
     Tick valid_at = 0;
     std::optional<Cut> known_at;
+    /// Per call, across the entire admission graph. Not a time or byte limit.
+    std::size_t max_visits = 1000000;
 };
 
 struct Selector final {
