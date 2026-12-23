@@ -11,6 +11,7 @@
 #include "storage/CanonicalContentStore.hpp"
 #include "storage/ConversationStore.hpp"
 #include "storage/DurableRecordStore.hpp"
+#include "storage/RevisionStore.hpp"
 #include "storage/CanonicalFlatStorage.hpp"
 #include "storage/CanonicalNavigationStore.hpp"
 #include "storage/FileRawBlobStore.hpp"
