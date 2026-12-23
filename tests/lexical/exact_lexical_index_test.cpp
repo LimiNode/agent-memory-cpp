@@ -170,11 +170,11 @@ void operator delete[](void* pointer) noexcept {
     std::free(pointer);
 }
 
-void operator delete(void* pointer, const std::size_t) noexcept {
+void operator delete(void* pointer, std::size_t) noexcept {
     std::free(pointer);
 }
 
-void operator delete[](void* pointer, const std::size_t) noexcept {
+void operator delete[](void* pointer, std::size_t) noexcept {
     std::free(pointer);
 }
 
@@ -186,7 +186,7 @@ void operator delete[](void* pointer, const std::nothrow_t&) noexcept {
     std::free(pointer);
 }
 
-void operator delete(void* pointer, const std::align_val_t) noexcept {
+void operator delete(void* pointer, std::align_val_t) noexcept {
 #if defined(_WIN32)
     _aligned_free(pointer);
 #else
@@ -194,7 +194,7 @@ void operator delete(void* pointer, const std::align_val_t) noexcept {
 #endif
 }
 
-void operator delete[](void* pointer, const std::align_val_t) noexcept {
+void operator delete[](void* pointer, std::align_val_t) noexcept {
 #if defined(_WIN32)
     _aligned_free(pointer);
 #else
@@ -204,8 +204,8 @@ void operator delete[](void* pointer, const std::align_val_t) noexcept {
 
 void operator delete(
     void* pointer,
-    const std::size_t,
-    const std::align_val_t
+    std::size_t,
+    std::align_val_t
 ) noexcept {
 #if defined(_WIN32)
     _aligned_free(pointer);
@@ -216,8 +216,8 @@ void operator delete(
 
 void operator delete[](
     void* pointer,
-    const std::size_t,
-    const std::align_val_t
+    std::size_t,
+    std::align_val_t
 ) noexcept {
 #if defined(_WIN32)
     _aligned_free(pointer);
