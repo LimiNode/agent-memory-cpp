@@ -61,7 +61,7 @@ struct Work {
     std::size_t step = 0;
     std::vector<Postings> archived;
 
-    void open(Open mode) {
+    void open(OpenOptions mode) {
         store = MdbxRevisionStore::open(MdbxStorageContext::open(path), space, "bench", mode);
     }
 
@@ -207,7 +207,7 @@ struct Work {
 
     void fresh() {
         auto initial = charged_reads();
-        measure("process-open", [&] { open(Open::Existing); return n * 2 + 2; });
+        measure("process-open", [&] { open({OpenMode::OpenExisting}); return n * 2 + 2; });
         query.by = ByParty{actor(2), Role::Author, {}, {}};
         query.page_size = n + 1;
         measure("process-first-current", [&] {
@@ -269,7 +269,7 @@ struct Work {
             });
             measure("rebuild", [&] { store->rebuild(); return n * 2 + 2; });
             store.reset();
-            measure("reopen", [&] { open(Open::Existing); return n * 2 + 2; });
+            measure("reopen", [&] { open({OpenMode::OpenExisting}); return n * 2 + 2; });
             measure("first-current", [&] { check(ids(query, reader) == expected); return fan; });
         }
         check(readmit(history) == expected);
@@ -306,7 +306,7 @@ struct Work {
             path = initial + ".edit-" + std::to_string(step);
             // Copy only a closed synthetic profile, outside the timer.
             check(std::filesystem::copy_file(initial, path));
-            open(Open::Existing);
+            open({OpenMode::OpenExisting});
             Version corrected;
             measure("edit", [&] {
                 auto result = apply(evidence, Action::Correct, ev);
@@ -347,7 +347,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     check(!std::filesystem::exists(w.path));
-    w.measure("create", [&] { w.open(Open::Create); return 0; });
+    w.measure("create", [&] { w.open({OpenMode::CreateNew}); return 0; });
     w.measure("seed", [&] { w.seed(); return 2*w.n+2; });
     const auto scans = argc == 6 ? std::stoul(argv[5]) : repeats;
     check(scans && scans <= repeats);

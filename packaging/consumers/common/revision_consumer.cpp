@@ -60,7 +60,8 @@ int main(int argc, char** argv) try {
                     20, std::nullopt};
 #if defined(AGENT_MEMORY_REVISION_DURABLE)
     auto context = MdbxStorageContext::open(argv[1]);
-    auto store = MdbxRevisionStore::open(context, space, "demo", verify ? Open::Existing : Open::Create);
+    auto store = verify ? MdbxRevisionStore::open(context, space, "demo", {OpenMode::OpenExisting})
+                        : MdbxRevisionStore::open(context, space, "demo");
     if (verify) {
         auto check_author = [&](std::uint64_t id, const Read& cut, const Target& expected) {
             auto answer = store->resolve({entry(id), Role::Author, {}, {}}, cut);
@@ -168,7 +169,7 @@ int main(int argc, char** argv) try {
     store.reset();
     context.reset();
 
-    store = MdbxRevisionStore::open(MdbxStorageContext::open(argv[1]), space, "demo", Open::Existing);
+    store = MdbxRevisionStore::open(MdbxStorageContext::open(argv[1]), space, "demo", {OpenMode::OpenExisting});
 #else
     store->rebuild();
 #endif

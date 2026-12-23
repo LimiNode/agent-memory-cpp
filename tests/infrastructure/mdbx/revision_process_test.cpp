@@ -70,15 +70,56 @@ EditGroup proposal(std::uint64_t token) {
 void process(const std::string& path, const std::string& mode) {
     auto context = MdbxStorageContext::open(path);
     auto connection = context->connection();
-    auto open = [&](Open op) { return MdbxRevisionStore::open(context, space, "native", op); };
+    auto open = [&](OpenOptions op) { return MdbxRevisionStore::open(context, space, "native", op); };
+    const auto normal = [&] { return MdbxRevisionStore::open(context, space, "native"); };
+    if (mode == "open-options") {
+        refuses([&] { open({OpenMode::OpenExisting}); });
+        refuses([&] { open({OpenMode::CreateNew, RecoveryMode::Restored}); });
+        refuses([&] { open({OpenMode::OpenOrCreate, RecoveryMode::Restored}); });
+        refuses([&] { open({static_cast<OpenMode>(255)}); });
+        refuses([&] { open({OpenMode::OpenExisting, static_cast<RecoveryMode>(255)}); });
+        auto created = normal();
+        require(created->cut().sequence == 0);
+        require(created->apply(command(0, Action::Create, marker)).status == Status::Ok);
+        require(normal()->get(id, read_as).findings.at(0).record.content.text == marker);
+        refuses([&] { open({OpenMode::CreateNew}); });
+        refuses([&] { MdbxRevisionStore::open(context, {"other", space.scope}, "native"); });
+        require(created->cut().sequence == 1);
+        return;
+    }
+    if (mode == "open-race" || mode == "create-race") {
+        const bool exclusive = mode == "create-race";
+        std::atomic<int> ready{0}, opened{0};
+        const auto run = [&] {
+            ++ready;
+            while (ready.load() != 4) std::this_thread::yield();
+            try {
+                auto handle = exclusive ? open({OpenMode::CreateNew}) : normal();
+                if (!handle->cut().sequence) ++opened;
+            } catch (const std::exception&) {}
+        };
+        std::thread a(run), b(run), c(run);
+        run();
+        a.join();
+        b.join();
+        c.join();
+        require(opened == (exclusive ? 1 : 4));
+        require(normal()->cut().sequence == 0);
+        return;
+    }
+    if (mode == "empty-table") {
+        Table raw(connection, "native_revision_r1");
+        require(raw.empty());
+        return;
+    }
     if (mode == "create") {
-        refuses([&] { open(Open::Existing); });
-        auto store = open(Open::Create);
+        refuses([&] { open({OpenMode::OpenExisting}); });
+        auto store = open({OpenMode::CreateNew});
         auto result = store->apply(command(0, Action::Create, marker));
         require(result.status == Status::Ok);
         require(store->get(id, read_as).findings.at(0).record.content.observed_at.value() == -1);
-        refuses([&] { open(Open::Create); });
-        refuses([&] { MdbxRevisionStore::open(context, {"other", space.scope}, "native", Open::Existing); });
+        refuses([&] { open({OpenMode::CreateNew}); });
+        refuses([&] { MdbxRevisionStore::open(context, {"other", space.scope}, "native", {OpenMode::OpenExisting}); });
         return;
     }
     if (mode == "wrong-order") {
@@ -86,7 +127,8 @@ void process(const std::string& path, const std::string& mode) {
         return;
     }
     if (mode == "refuse-create") {
-        refuses([&] { open(Open::Create); });
+        refuses(normal);
+        refuses([&] { open({OpenMode::CreateNew}); });
         mdbxc::KeyValueTable<std::string,std::string> untouched(connection, "native_revision_r1", {});
         require(untouched.dbi_flags() == mdbxc::get_mdbx_flags<std::string>() && untouched.empty());
         return;
@@ -127,7 +169,9 @@ void process(const std::string& path, const std::string& mode) {
         return;
     }
     if (mode == "refuse") {
-        refuses([&] { open(Open::Existing); });
+        refuses(normal);
+        refuses([&] { open({OpenMode::CreateNew}); });
+        refuses([&] { open({OpenMode::OpenExisting}); });
         return;
     }
     if (mode == "drop-receipt" || mode == "legacy") {
@@ -150,8 +194,8 @@ void process(const std::string& path, const std::string& mode) {
     }
     const Space forked{"restored-site", space.scope};
     auto store = mode == "check-restored" || mode == "check-fork"
-        ? MdbxRevisionStore::open(context, forked, "native", Open::Existing)
-        : open(mode == "restore" ? Open::Restored : Open::Existing);
+        ? MdbxRevisionStore::open(context, forked, "native", {OpenMode::OpenExisting})
+        : open({OpenMode::OpenExisting, mode == "restore" ? RecoveryMode::Restored : RecoveryMode::Normal});
     if (mode == "group-no-reply") {
         require(store->apply_group(proposal(900)).status == Status::Ok);
         std::_Exit(34);
@@ -189,6 +233,7 @@ void process(const std::string& path, const std::string& mode) {
     } else if (mode == "erase") {
         require(store->apply(command(2, Action::Erase)).status == Status::Ok);
     } else if (mode == "restore" || mode == "reconcile") {
+        require(normal()->get(id, read_as).status == Status::Quarantined);
         require(store->get(id, read_as).status == Status::Quarantined);
         require(store->search({}, read_as).status == Status::Quarantined);
         require(store->apply(command(1, Action::CorrectImport, current)).status == Status::Quarantined);
@@ -206,7 +251,7 @@ void process(const std::string& path, const std::string& mode) {
         std::get<EntryRef>(obsolete.content->target).entry = EntryId{std::uint64_t{3}};
         require(store->apply(obsolete).status == Status::Invalid);
     } else if (mode == "check-restored" || mode == "check-erased") {
-        if (mode == "check-restored") refuses([&] { open(Open::Existing); });
+        if (mode == "check-restored") refuses([&] { open({OpenMode::OpenExisting}); });
         require(store->get(id, read_as).status == Status::Unavailable);
         auto retry = command(0, Action::Create, marker);
         retry.expected = store->next();
@@ -281,7 +326,7 @@ void process(const std::string& path, const std::string& mode) {
         const auto& finding = former.findings.at(0);
         require(finding.record.version.space == forked && finding.record.since.space == forked);
         require(finding.grounds.at(0).space == forked && finding.grounds.at(0).id == id);
-        refuses([&] { open(Open::Existing); });
+        refuses([&] { open({OpenMode::OpenExisting}); });
     } else if (mode == "inspect-cascade") {
         Table raw(connection, "native_revision_r1", {});
         std::vector<std::pair<std::uint64_t,std::string>> rows;
@@ -295,8 +340,8 @@ void process(const std::string& path, const std::string& mode) {
         require(store->get(RecordId{std::uint64_t{3}}, read_as).findings.at(0).record.content.text == "new-a-642");
         require(store->get(RecordId{std::uint64_t{5}}, read_as).findings.at(0).record.content.text == "new-c-542");
     } else if (mode == "group-race") {
-        auto peer = open(Open::Existing);
-        auto reader = open(Open::Existing);
+        auto peer = open({OpenMode::OpenExisting});
+        auto reader = open({OpenMode::OpenExisting});
         std::atomic<int> ready{0};
         std::atomic<bool> consistent{true};
         GroupResult x, y;
@@ -323,7 +368,7 @@ void process(const std::string& path, const std::string& mode) {
                 || (x.status == Status::Conflict && y.status == Status::Ok)));
         require(store->cut().sequence == 2 && peer->next().id.value() == 3);
     } else if (mode == "two-handles") {
-        auto peer = open(Open::Existing);
+        auto peer = open({OpenMode::OpenExisting});
         const auto first = command(1, Action::CorrectImport, "first");
         auto second = command(1, Action::CorrectImport, "second");
         second.operation += 31;

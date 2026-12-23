@@ -93,14 +93,14 @@ struct Fixture {
         path = root / std::to_string(++test_number);
 #if defined(AM_REVISION_REOPEN)
         std::filesystem::create_directories(path);
-        open(Open::Create);
+        open({OpenMode::CreateNew});
 #else
         store = std::make_unique<RevisionStore>(space);
 #endif
     }
 
 #if defined(AM_REVISION_REOPEN)
-    void open(Open mode) {
+    void open(OpenOptions mode) {
         auto context = MdbxStorageContext::open(path.string());
         store = MdbxRevisionStore::open(context, space, "r1_test", mode);
     }
@@ -110,7 +110,7 @@ struct Fixture {
         if (rebuild) store->rebuild();
 #if defined(AM_REVISION_REOPEN)
         store.reset();
-        open(Open::Existing);
+        open({OpenMode::OpenExisting});
 #endif
     }
 
