@@ -106,7 +106,9 @@ enum class Retention : std::uint8_t { Full, Journal, RevisionOnly };
 enum class Action : std::uint8_t {
     Create, Propose, Accept, Dismiss, CorrectImport, EditSource, Correct,
     ChangePeriod, Withdraw, Refute, Publish, Demote, Archive, Block, Reinstate,
-    Erase, SetRetention, SetAccess
+    Erase, SetRetention, SetAccess,
+    /// Output only. A surviving claim lost a proof during cleanup at its cut.
+    PruneProof
 };
 
 /// All terms in one proof are required; distinct proofs are alternatives.
@@ -150,7 +152,8 @@ struct Content final {
 /// host-defined code, not a quotation or private free-text justification.
 struct Audit final {
     ActorRef actor;
-    Tick recorded_at = 0;
+    /// Required for edits. An automatic proof reduction has only its cut.
+    std::optional<Tick> recorded_at;
     std::uint32_t reason = 0;
 };
 
@@ -231,7 +234,7 @@ struct Answer final {
 struct Transition final {
     Version version;
     Cut since;
-    Tick recorded_at = 0;
+    std::optional<Tick> recorded_at;
     Action action = Action::Create;
     std::uint32_t reason = 0;
     std::optional<Record> details;

@@ -12,6 +12,7 @@
 namespace agent_memory::revision::detail {
 
 using Ids = std::set<RecordId>;
+inline constexpr std::size_t max_proof_depth = 128;
 struct TargetOrder final {
     bool operator()(const Target&, const Target&) const;
 };

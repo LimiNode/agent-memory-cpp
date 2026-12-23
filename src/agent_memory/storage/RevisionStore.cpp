@@ -76,7 +76,7 @@ static bool same_lineage(const Target& a, const Target& b, bool advance) {
 static bool accepted_path(const State& state, const Version& v, Ids& visiting, Ids& checked) {
     if (checked.count(v.id)) return state.rows.at(v.id).head.version == v;
     const auto it = state.rows.find(v.id);
-    if (it == state.rows.end() || visiting.size() >= 128 || !visiting.insert(v.id).second) return false;
+    if (it == state.rows.end() || visiting.size() >= max_proof_depth || !visiting.insert(v.id).second) return false;
     const auto& slot = it->second;
     const auto& r = slot.head;
     const auto& c = r.content;
@@ -95,18 +95,24 @@ static bool accepted_path(const State& state, const Version& v, Ids& visiting, I
     return ok;
 }
 
-// Even a presently inactive alternative must not close a logical cycle.
-static bool circular(const State& state, const Content& c, RecordId root) {
-    Ids seen;
-    std::vector<const Content*> pending{&c};
+// Check every logical path, including inactive alternatives. Revisit a
+// shared suffix reached at a greater depth: a shallow visit does not prove
+// that the suffix fits when reached through a longer chain.
+static bool invalid_chain(const State& state, const Content& c, RecordId root) {
+    std::map<RecordId, std::size_t> deepest;
+    std::vector<std::pair<const Content*, std::size_t>> pending{{&c, 1}};
     while (!pending.empty()) {
-        auto body = pending.back();
+        const auto [body, depth] = pending.back();
         pending.pop_back();
         for (const auto& group : body->alternatives) {
             for (const auto& v : group) {
-                if (v.id == root) return true;
+                if (v.id == root || depth >= max_proof_depth) return true;
                 auto it = state.rows.find(v.id);
-                if (it != state.rows.end() && seen.insert(v.id).second) pending.push_back(&it->second.head.content);
+                if (it == state.rows.end()) continue;
+                auto& prior = deepest[v.id];
+                if (prior >= depth + 1) continue;
+                prior = depth + 1;
+                pending.emplace_back(&it->second.head.content, prior);
             }
         }
     }
@@ -249,12 +255,13 @@ void erase_rows(const State& state, Delta& d, const Ids& roots, Cleanup& cleanup
                     if (out.head.version.revision.value() == maximum) throw std::overflow_error("Revision overflow");
                     out.head.version.revision = RecordRevision{out.head.version.revision.value() + 1};
                     out.head.since = d.header.cut;
-                    out.head.action = Action::Correct;
+                    out.head.action = Action::PruneProof;
+                    out.head.audit = {};
                     out.head.content.embedding.clear();
                     out.head.content.embedding_recipe.clear();
                     out.head.content.artifact.reset();
                     out.past.clear();
-                    out.operation = maximum;
+                    out.operation = 0;
                     continue;
                 }
             }
@@ -415,6 +422,7 @@ static Status transition(Record& next, const Edit& edit, bool creating) {
         next.retention = *edit.retention;
         break;
     case Action::SetAccess: c.access = *edit.access; break;
+    case Action::PruneProof: return Status::Invalid;
     }
     return Status::Ok;
 }
@@ -452,7 +460,7 @@ static Status admissible(const State& state, const Record& r, bool check_support
     if (c.coverage && c.coverage->sequence != coverage_of(state.header, c.coverage->topic)) {
         return Status::Stale;
     }
-    if (circular(state, c, id)) return Status::Invalid;
+    if (invalid_chain(state, c, id)) return Status::Invalid;
     const bool requires_source = source(c.target)
         && (c.kind == Kind::Claim || c.kind == Kind::Projection);
     if (requires_source && c.alternatives.empty()) return Status::Invalid;
@@ -496,7 +504,8 @@ Result Engine::apply(const Edit& edit) {
     };
     if (quarantined) return stop(Status::Quarantined);
     const auto id = edit.expected.id;
-    if (!edit.operation || !edit.audit.reason || !id.value() || !is_valid_actor_ref(edit.audit.actor)
+    if (!edit.operation || !edit.audit.recorded_at || !edit.audit.reason || !id.value()
+        || !is_valid_actor_ref(edit.audit.actor)
         || !(edit.expected.space == h.cut.space)) return stop(Status::Invalid);
     const auto it = state.rows.find(id);
     const bool create = it == state.rows.end();
