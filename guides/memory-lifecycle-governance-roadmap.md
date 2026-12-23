@@ -233,6 +233,14 @@ or permanently erased premises must not produce a history-gap signal.
 This is a historical completeness check, not an instruction to serve
 an earlier body on a current read.
 
+When the old role decision itself is retained, a missing premise on
+another party's unrelated act or on a different role is not a gap in
+this lookup. Check all competing decisions on a possible observation,
+including account defaults, exceptions and authorized aliases. If the
+role decision itself is gone, its old object cannot be inferred from
+the current one. The scan must observe the same distinction without
+relying on a reverse index.
+
 The host names complete populations via opaque `topic` metadata and uses
 `coverage(topic)` on negative or aggregate outputs. Membership and semantic
 dependency changes fence existing aggregates in the same commit, including

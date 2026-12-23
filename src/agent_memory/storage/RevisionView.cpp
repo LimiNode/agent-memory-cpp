@@ -338,7 +338,26 @@ bool View::link(const Target& a, const Target& b, const std::string& context, Pr
 Ids View::candidates(const ByParty& by) const {
     Ids rows;
     if (!m_postings) {
-        for (const auto& entry : m_state.rows) rows.insert(entry.first);
+        // Scan the retained roles and observations independently of the
+        // index. A gap in another party's proof cannot change this answer.
+        // Keep every plausible source, even if a rival might override it;
+        // resolve() still checks time, authority and all competing proofs.
+        std::set<Target, TargetOrder> possible;
+        for (const auto& entry : m_state.rows) {
+            const auto* r = at(entry.first);
+            if (!r || r->use >= Use::Erased) continue;
+            const auto& c = r->content;
+            if (c.role == by.role && c.property == by.property && c.context == by.context
+                && c.object && m_paths.count(*c.object)) possible.insert(lineage(c.target));
+        }
+        for (const auto& entry : m_state.rows) {
+            const auto* r = at(entry.first);
+            if (!r || r->content.kind != Kind::Observation) continue;
+            const auto& c = r->content;
+            if (possible.count(lineage(c.target)) || (c.account && possible.count(*c.account))) {
+                rows.insert(entry.first);
+            }
+        }
         return rows;
     }
     for (const auto& alias : m_paths) {

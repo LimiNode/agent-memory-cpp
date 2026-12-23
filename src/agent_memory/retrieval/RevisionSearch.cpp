@@ -113,10 +113,8 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     if (q.by) {
         // Resolve equivalence once per query. Repeating it per hit scans
         // every co-indexed role again on high-fanout components.
-        if (m_postings) {
-            m_filter = &*q.by;
-            m_paths = aliases(q.by->party, q.by->context);
-        }
+        m_filter = &*q.by;
+        m_paths = aliases(q.by->party, q.by->context);
         pool = candidates(*q.by);
     }
     else for (const auto& row : m_state.rows) pool.insert(row.first);
@@ -124,10 +122,12 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     for (auto id : pool) {
         const auto* r = at(id);
         if (!r || r->use >= Use::Archived || (q.kind && *q.kind != r->content.kind)) continue;
+        // A subject bucket also contains decisions for other roles. They
+        // are not search results; resolve only the requested role below.
+        if (q.by && r->content.kind != Kind::Observation) continue;
         Proof proof, path;
         if (!usable(*r, &proof)) continue;
         if (q.by) {
-            if (r->content.kind != Kind::Observation) continue;
             const auto& by = *q.by;
             auto check = resolve({r->content.target, by.role, by.property, by.context}, &by.party);
             if (check.answer.status != Status::Ok) {

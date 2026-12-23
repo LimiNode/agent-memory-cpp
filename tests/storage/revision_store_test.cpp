@@ -1005,6 +1005,54 @@ void lost_role_proof() {
     f.expect(role(msg.target), a, then(start));
 }
 
+void independent_role_history() {
+    for (auto mode : {Retention::Journal, Retention::RevisionOnly}) {
+        Fixture f;
+        auto x = f.put(body(Kind::Evidence, entity("old"), "earlier"), Action::Create, mode);
+        auto first = body(Kind::Observation, message("one"), "first");
+        auto second = body(Kind::Observation, message("two"), "second");
+        auto third = body(Kind::Observation, message("three"), "third");
+        third.account = Account{key("account","separate")};
+        third.observed_at = 9;
+        auto one = f.put(first);
+        auto two = f.put(second);
+        auto three = f.put(third);
+        auto author = relation(first.target, a, one);
+        author.alternatives = {{one,x}};
+        f.put(author);
+        auto sender = relation(second.target, a, two, Role::Sender);
+        sender.alternatives = {{two,x}};
+        f.put(sender);
+        auto named = f.put(relation(second.target, b, two));
+        auto common = f.put(relation(*third.account, b, three));
+        auto alias = f.put(relation(b, actor(4), two, Role::Same));
+        const auto past = then(f.store->cut());
+        f.search(by(a), {one}, past);
+        f.change(x, Action::Demote);
+        for (auto scan : {false,true}) {
+            for (auto r : {Role::Author,Role::Sender}) {
+                auto q = by(a,r);
+                q.full_scan = scan;
+                auto lost = f.store->search(q,past);
+                REQUIRE(lost.status == Status::HistoryUnavailable && lost.hits.empty());
+            }
+            auto q = by(actor(4));
+            q.full_scan = scan;
+            auto page = f.store->search(q,past);
+            REQUIRE(page.status == Status::Ok && page.hits.size() == 2);
+            REQUIRE(page.hits[0].via == Proof({named,alias}));
+            REQUIRE(page.hits[1].via == Proof({common,alias}));
+            auto ready = f.store->prepare(q,past);
+            auto context = f.store->context(ready,past.access,128);
+            REQUIRE(context.status == Status::Ok && context.text == "second\nthird\n");
+            REQUIRE(context.citations == Proof({two,named,alias,three,common,alias}));
+        }
+        f.search(by(b), {two,three}, past);
+        f.search(by(c), {}, past);
+        f.search(by(a), {});
+    }
+}
+
 void trim_and_recompute() {
     Fixture f;
     auto ev = body(Kind::Evidence, entity("proof"), "original data");
@@ -1723,6 +1771,7 @@ void run() {
     missing_indirect_history();
     missing_rival_history();
     lost_role_proof();
+    independent_role_history();
     trim_and_recompute();
     source_boundary();
     concurrent();
