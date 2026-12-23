@@ -60,6 +60,35 @@ that stronger claim. The adapter does not replace backend recovery.
 Unlike R3/A, no upstream guard-export API is needed: the caller passes all
 original guards at admission and the neutral destination retains them.
 
+## Delayed receipt checks (candidate)
+
+`reconcile` returns `BudgetExhausted` for an explicit budget refusal, formerly
+reported as `EvidenceUnavailable`. Neither result proves absence or permits a
+write. Missing or inconsistent accounting is still unavailable evidence.
+Consumers of this source-only adapter must handle the additional enum value.
+The host may start a new read-only check with a larger explicit allowance.
+
+Keep the exact scope, logical source, issued incarnation, original batch ID,
+ordered expected heads (including read-only guards), and ordered envelopes
+outside an uncertain attempt. Each envelope includes the stream, sequence,
+qualified digest, predecessor and canonical bytes. An operation is identified
+by the host, not inferred from equal bytes. Use the same retained proposal for
+the same attempt. A later operation needs a new batch ID and current guards.
+The profile keeps every receipt for the full lifetime of the incarnation;
+capacity refusal never evicts evidence. There is no per-receipt TTL. A
+retired, replaced, truncated or unavailable assignment cannot certify an
+old attempt. Do not query a new empty journal as proof of absence.
+
+After process restart, reopen with `ExistingOnly` and the retained assignment.
+Validate the last externally confirmed historical anchor if one exists, then
+audit the journal before resuming the session. A `RecordFrontier` is local to
+one opened store object; it never crosses a reopen. A historical anchor binds
+the store, batch and publication ordinal, not just a filename. Its visibility
+cut can precede later commits. Use a fresh pin for reconciliation; the earlier
+receipt must still match even when a guard-only stream has advanced. The
+separate full audit and session admission have their own budgets. An undeclared
+coherent rewind without an external reference is not detectable.
+
 ## Build and observed evidence
 
 Use the same compiler/ABI for the installed Agent Memory and MDBX dependencies

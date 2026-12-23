@@ -263,16 +263,21 @@ Reconciliation Adapter::reconcile(const d1::DurableBatch& proposal) const try {
     using S = am::RecordReadStatus;
     const auto expected = to_neutral(proposal, m_scope);
     auto remaining = m_limits;
+    const auto charge = [&remaining](const auto& result) -> std::optional<R> {
+        if (result.status == S::BudgetExhausted) return R::BudgetExhausted;
+        if (!am::consume_record_read_usage(remaining, result.usage)) return R::EvidenceUnavailable;
+        return std::nullopt;
+    };
     const auto captured = m_store.capture_frontier(remaining);
-    if (!am::consume_record_read_usage(remaining, captured.usage) ||
-        captured.status != S::Found || !captured.frontier) return R::EvidenceUnavailable;
+    if (const auto refusal = charge(captured)) return *refusal;
+    if (captured.status != S::Found || !captured.frontier) return R::EvidenceUnavailable;
     const auto* pin = &*captured.frontier;
     // A qualified read, even when absent, checks identity before an absence verdict.
     const auto first = m_store.read_qualified({m_identity, expected.appends.front().ref}, remaining, pin);
-    if (!am::consume_record_read_usage(remaining, first.usage) ||
-        !verified_position(first, expected.appends.front().ref)) return R::EvidenceUnavailable;
+    if (const auto refusal = charge(first)) return *refusal;
+    if (!verified_position(first, expected.appends.front().ref)) return R::EvidenceUnavailable;
     const auto found = m_store.lookup_commit(expected.id, remaining, pin);
-    if (!am::consume_record_read_usage(remaining, found.usage)) return R::EvidenceUnavailable;
+    if (const auto refusal = charge(found)) return *refusal;
     if (found.status == S::NotFound) {
         // Do not accept absence with unreadable or contradictory member evidence.
         if (found.commit || (first.record && first.record->membership.batch == expected.id))
@@ -280,8 +285,8 @@ Reconciliation Adapter::reconcile(const d1::DurableBatch& proposal) const try {
         for (std::size_t i = 1; i < expected.appends.size(); ++i) {
             const auto& ref = expected.appends[i].ref;
             const auto member = m_store.read_qualified({m_identity, ref}, remaining, pin);
-            if (!am::consume_record_read_usage(remaining, member.usage) ||
-                !verified_position(member, ref) || (member.record && member.record->membership.batch == expected.id))
+            if (const auto refusal = charge(member)) return *refusal;
+            if (!verified_position(member, ref) || (member.record && member.record->membership.batch == expected.id))
                 return R::EvidenceUnavailable;
         }
         return R::OriginalAbsent;
@@ -297,18 +302,22 @@ Reconciliation Adapter::reconcile(const d1::DurableBatch& proposal) const try {
     for (std::size_t i = 0; i < receipt.ordered_records.size(); ++i) {
         if (!(receipt.ordered_records[i] == expected.appends[i].ref)) return R::DifferentProposal;
     }
-    for (std::size_t i = 0; i < receipt.ordered_records.size(); ++i) {
-        const auto following = i ? m_store.read_qualified({m_identity, receipt.ordered_records[i]}, remaining, pin)
-                                 : am::ExactRecordResult{};
-        if (i && !am::consume_record_read_usage(remaining, following.usage)) return R::EvidenceUnavailable;
-        const auto& item = i ? following : first;
+    const auto compare = [&expected](const am::ExactRecordResult& item, std::size_t i) -> std::optional<R> {
         if (item.status != S::Found || !item.record || !(item.record->membership.batch == expected.id) ||
             item.record->membership.record_index != i ||
-            item.record->membership.record_count != receipt.ordered_records.size()) return R::EvidenceUnavailable;
+            item.record->membership.record_count != expected.appends.size()) return R::EvidenceUnavailable;
         if (!matches(item.record->envelope, expected.appends[i])) return R::DifferentProposal;
+        return std::nullopt;
+    };
+    if (const auto mismatch = compare(first, 0)) return *mismatch;
+    for (std::size_t i = 1; i < receipt.ordered_records.size(); ++i) {
+        const auto member = m_store.read_qualified({m_identity, receipt.ordered_records[i]}, remaining, pin);
+        if (const auto refusal = charge(member)) return *refusal;
+        if (const auto mismatch = compare(member, i)) return *mismatch;
     }
     return R::OriginalCommitted;
-} catch (const Refusal&) {
+} catch (const Refusal& failure) {
+    if (failure.code == FailureCode::budget_exceeded) return Reconciliation::BudgetExhausted;
     return Reconciliation::EvidenceUnavailable;
 }
 
