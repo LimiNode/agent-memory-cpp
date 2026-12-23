@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -209,7 +210,7 @@ struct Read final {
     Tick valid_at = 0;
     std::optional<Cut> known_at;
     /// Per call, across the entire admission graph. Not a time or byte limit.
-    std::size_t max_visits = 1000000;
+    std::size_t max_visits = std::numeric_limits<std::size_t>::max();
 };
 
 struct Selector final {

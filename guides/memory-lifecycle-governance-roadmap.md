@@ -280,9 +280,11 @@ not values to forward to arbitrary readers.
 exact cosine retrieval or RRF (offset 60). Use a complete embedding recipe
 including dimensionality and any attributed inputs. Only reuse a plain-text
 embedding if its entire input is unchanged. Role lookup returns observations
-and their authorized path. `max_candidates` limits admitted candidates, not
-DBI page visits, join fanout or memory; exhausted requests return no partial
-page. `full_scan` omits reverse postings as a correctness control. The
+and their authorized path. Read::max_visits is a shared per-call computational
+allowance across admission, proof paths, joins and nested historical views; it
+is not a latency SLA. max_candidates remains a separate admitted-candidate
+limit. Both kinds of exhaustion return no partial page or continuation.
+full_scan omits reverse postings as a correctness control. The
 current postings are rebuildable. Historical roles build request-local
 postings, not a fully versioned persistent index. This is the exact R1
 profile; it does not activate the general Product Search route, ANN, provider
