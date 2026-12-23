@@ -62,3 +62,10 @@ target_link_libraries(agent_memory_mdbx_durable_record_installed_consumer
     PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
 set_target_properties(agent_memory_mdbx_durable_record_installed_consumer PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
+add_executable(agent_memory_revision_installed_consumer
+    "${CMAKE_CURRENT_LIST_DIR}/../common/revision_consumer.cpp")
+target_link_libraries(agent_memory_revision_installed_consumer PRIVATE agent_memory::agent_memory)
+target_compile_definitions(agent_memory_revision_installed_consumer PRIVATE AGENT_MEMORY_REVISION_DURABLE=1)
+set_target_properties(agent_memory_revision_installed_consumer PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
