@@ -273,17 +273,16 @@ std::map<Target, Proof, TargetOrder> View::aliases(
 
 bool View::link(const Target& a, const Target& b, const std::string& context, Proof& via) const {
     if (a == b) return true;
-    if (m_filter && m_filter->party == b && m_filter->context == context) {
-        const auto it = m_paths.find(a);
-        if (it == m_paths.end()) return false;
+    // Break ties among shortest paths from the requested party, even on
+    // the scan and explanation paths. Return edges in author-to-party order.
+    auto take = [&](const auto& paths) {
+        const auto it = paths.find(a);
+        if (it == paths.end()) return false;
         via.insert(via.end(), it->second.rbegin(), it->second.rend());
         return true;
-    }
-    const auto paths = aliases(a, context);
-    const auto it = paths.find(b);
-    if (it == paths.end()) return false;
-    via.insert(via.end(), it->second.begin(), it->second.end());
-    return true;
+    };
+    if (m_filter && m_filter->party == b && m_filter->context == context) return take(m_paths);
+    return take(aliases(b, context));
 }
 
 Ids View::candidates(const ByParty& by) const {
