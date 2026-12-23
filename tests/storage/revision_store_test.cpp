@@ -1749,6 +1749,26 @@ void wide_admission() {
     REQUIRE(f.store->get(one.id, read).status == Status::Exhausted);
 }
 
+void unrelated_history_gap() {
+    Fixture f;
+    auto old = f.put(body(Kind::Evidence, entity("unrelated"), "unrelated"),
+                     Action::Create, Retention::RevisionOnly);
+    auto relevant = f.evidence("relevant");
+    auto claim = body(Kind::Claim, a, "answer");
+    claim.alternatives = {{relevant}};
+    auto answer = f.put(claim);
+    const auto past = then(f.store->cut());
+    f.change(old, Action::Demote);
+    auto read = past;
+    read.max_visits = 8;
+    Query q;
+    q.kind = Kind::Claim;
+    q.page_size = 10;
+    auto result = f.store->search(q, read);
+    REQUIRE(result.status == Status::Ok && result.hits.size() == 1);
+    REQUIRE(result.hits.front().finding.record.version == answer);
+}
+
 void proof_depth_boundary() {
     Fixture f;
     auto last = f.evidence("leaf");
@@ -1918,6 +1938,7 @@ void generated_proof_transition() {
 void run() {
     shared_work_limit();
     wide_admission();
+    unrelated_history_gap();
     proof_depth_boundary();
     nested_rival();
     generated_proof_transition();

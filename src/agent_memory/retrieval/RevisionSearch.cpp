@@ -83,7 +83,6 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         return page;
     }
     for (auto id : potential_gaps()) {
-        visit();
         const auto& c = m_state.rows.at(id).head.content;
         // A missing relationship may have had a different object before
         // truncation, so filtering by today's object is not sound.

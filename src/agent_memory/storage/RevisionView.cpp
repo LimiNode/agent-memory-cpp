@@ -61,9 +61,8 @@ const Ids& View::potential_gaps() const {
         m_gaps.emplace();
         if (m_read.known_at && m_sequence < m_state.header.cut.sequence) {
             for (const auto& pair : m_state.rows) {
-                visit();
-                // Defer authorization of a missing body until the selector
-                // can be relevant. Unrelated proofs are not part of this read.
+                // This is only a candidate enumeration. Defer the metered
+                // proof check until a selector shows that a gap is relevant.
                 const auto& head = pair.second.head;
                 if (head.since.sequence > m_sequence && head.version.revision.value() > 1) {
                     m_gaps->insert(pair.first);
@@ -144,7 +143,6 @@ bool View::disputed(const Record& r, Ids& visiting) const {
     // the complete immutable subject bucket, including missing versions.
     if (m_read.known_at && (m_postings || m_full_scan || c.role == Role::Same)) {
         for (auto id : potential_gaps()) {
-            visit();
             if (relevant(id) && gap(id)) throw MissingHistory{};
         }
     }
@@ -427,7 +425,6 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
     }
     const auto direct = s.role == Role::Same ? incident(s.target) : subjects(s.target);
     for (auto id : potential_gaps()) {
-        visit();
         const auto& c = m_state.rows.at(id).head.content;
         if ((matches(c, s) || (c.kind == Kind::Observation && lineage(c.target) == lineage(s.target))
             || (c.role == Role::Same && c.context == s.context)) && gap(id)) {
@@ -500,7 +497,6 @@ Match View::resolve(const Selector& s, const Target* requested) const try {
         }
         Selector account{*observation->content.account, s.role, s.property, s.context};
         for (auto id : potential_gaps()) {
-            visit();
             if (matches(m_state.rows.at(id).head.content, account) && gap(id)) {
                 answer.status = Status::HistoryUnavailable;
                 return result;
