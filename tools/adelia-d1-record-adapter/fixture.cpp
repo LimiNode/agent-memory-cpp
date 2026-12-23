@@ -179,7 +179,7 @@ void check_reconciliation_boundaries(ex::MdbxDurableRecordStore& store, const d1
         auto short_limit = exact;
         require(short_limit.*dimension != 0, "fixture did not charge a budget dimension");
         --(short_limit.*dimension);
-        require(Adapter(store, scope, identity, short_limit).reconcile(proposal) == Reconciliation::EvidenceUnavailable,
+        require(Adapter(store, scope, identity, short_limit).reconcile(proposal) == Reconciliation::BudgetExhausted,
             "minus-one aggregate allowance authenticated the original proposal");
     }
     auto other = proposal;
@@ -216,7 +216,7 @@ void check_byte_admission(const std::filesystem::path& directory) {
         old_caps.max_output_bytes = 194;
         old_caps.max_work_items = 7;
         old_caps.max_work_bytes = 846;
-        require(Adapter(store, scope, identity, old_caps).reconcile(proposal) == Reconciliation::EvidenceUnavailable,
+        require(Adapter(store, scope, identity, old_caps).reconcile(proposal) == Reconciliation::BudgetExhausted,
             "historical per-call allowances still authenticate aggregate work");
         check_reconciliation_boundaries(store, proposal);
     }
@@ -252,12 +252,12 @@ void check_byte_admission(const std::filesystem::path& directory) {
         auto short_limit = absence_cost;
         require(short_limit.*dimension != 0, "absence fixture has zero allowance");
         --(short_limit.*dimension);
-        require(Adapter(reopened, scope, identity, short_limit).reconcile(absent) == Reconciliation::EvidenceUnavailable,
+        require(Adapter(reopened, scope, identity, short_limit).reconcile(absent) == Reconciliation::BudgetExhausted,
             "incomplete absence work was authenticated as OriginalAbsent");
     }
     am::RecordReadLimits no_work;
     no_work.max_work_items = 0;
-    require(Adapter(reopened, scope, identity, no_work).reconcile(absent) == Reconciliation::EvidenceUnavailable,
+    require(Adapter(reopened, scope, identity, no_work).reconcile(absent) == Reconciliation::BudgetExhausted,
         "unverifiable absence became OriginalAbsent");
 }
 
@@ -270,7 +270,7 @@ void check_aggregate_only(const std::filesystem::path& directory) {
     limits.max_output_bytes = 194;
     limits.max_work_items = 7;
     limits.max_work_bytes = 846;
-    require(Adapter(store, scope, identity, limits).reconcile(proposal) == Reconciliation::EvidenceUnavailable,
+    require(Adapter(store, scope, identity, limits).reconcile(proposal) == Reconciliation::BudgetExhausted,
         "independent aggregate control accepted the old per-call ceilings");
 }
 
@@ -387,7 +387,7 @@ void parity(const std::filesystem::path& directory) {
         Adapter bounded(reopened, scope, identity);
         Adapter expanded(reopened, scope, identity, expanded_limits);
         require(expanded.reconcile(over_default) == Reconciliation::OriginalCommitted &&
-            bounded.reconcile(over_default) == Reconciliation::EvidenceUnavailable,
+            bounded.reconcile(over_default) == Reconciliation::BudgetExhausted,
             "65-item receipt was not reconciled exactly or refused under the original bound");
     }
     auto foreign_identity = identity;
@@ -400,7 +400,7 @@ void parity(const std::filesystem::path& directory) {
     Adapter exhausted(neutral, scope, identity, limits);
     const auto refused = exhausted.read({workflow, 3});
     require(!refused && refused.error().code == adelia::FailureCode::budget_exceeded &&
-        exhausted.reconcile(proposal) == Reconciliation::EvidenceUnavailable, "budget exhaustion became absence");
+        exhausted.reconcile(proposal) == Reconciliation::BudgetExhausted, "budget exhaustion became absence");
 
     const auto unsupported_read = adapter.read({d1::DurableStreamId{std::string(257, 'x')}, 1});
     require(!unsupported_read && unsupported_read.error().code == adelia::FailureCode::schema_mismatch,
@@ -437,11 +437,72 @@ void lose_acknowledgement(Checkpoint::Stage stage) {
     if (stage == Checkpoint::Stage::AfterCommit) throw std::runtime_error("injected lost acknowledgement");
 }
 
+d1::DurableBatch later(const d1::DurableBatch& original) {
+    const auto& prior = original.appends.back().qualified_content_digest;
+    const auto authority_digest = seed().appends.front().qualified_content_digest;
+    return {d1::DurableBatchId{"tail"},
+        {{workflow, 3, prior}, {authority, 2, authority_digest}},
+        {record(workflow, 3, opaque, "later workflow", prior),
+         record(authority, 2, opaque, "later authority", authority_digest)}};
+}
+
+void delayed(ex::MdbxDurableRecordStore& store, Adapter& adapter, bool advance) {
+    using S = am::RecordReadStatus;
+    const auto original = transition();
+    const auto tail = later(original);
+    if (advance) {
+        require(value(adapter.append(tail), "tail").status == d1::MutationStatus::Committed, "tail refused");
+        std::cout << "tail: attempts=1 committed=1\n";
+        return;
+    }
+    const am::RecordHistoricalFrontier anchor{identity, {scope, original.batch_id.value()}, 2};
+    const auto old = store.resolve_frontier(anchor);
+    require(old.status == S::Found && old.frontier, "cannot rebind early receipt");
+    const auto audit = store.recover_journal({identity,
+        {{scope, workflow.value()}, {scope, authority.value()}, {scope, attempt.value()}}});
+    require(audit.status == am::RecordRecoveryStatus::Complete && audit.evidence &&
+        audit.evidence->committed_records == 6 && audit.evidence->committed_batches == 3 &&
+        audit.evidence->stream_heads.size() == 3 && audit.evidence->stream_heads[0].next_sequence == 4 &&
+        audit.evidence->stream_heads[1].next_sequence == 3 && audit.evidence->stream_heads[2].next_sequence == 2 &&
+        audit.evidence->anchor && audit.evidence->anchor->batch.name == tail.batch_id.value() &&
+        audit.evidence->anchor->publication_ordinal == 3, "unexpected recovered journal");
+    require(store.lookup_commit({scope, tail.batch_id.value()}, {}, &*old.frontier).status == S::NotFound &&
+        store.read_exact({{scope, workflow.value()}, 3}, {}, &*old.frontier).status == S::NotFound,
+        "early pin included later work");
+    for (const auto& batch : {seed(), original, tail})
+        require(adapter.reconcile(batch) == Reconciliation::OriginalCommitted, "lost earlier or later receipt");
+    auto changed = original;
+    std::swap(changed.appends[0], changed.appends[1]);
+    require(adapter.reconcile(changed) == Reconciliation::DifferentProposal, "reordered batch accepted");
+    changed = original;
+    changed.expected_heads.pop_back();
+    require(adapter.reconcile(changed) == Reconciliation::DifferentProposal, "missing guard accepted");
+    auto wrong = anchor;
+    ++wrong.publication_ordinal;
+    require(!store.resolve_frontier(wrong).frontier, "mismatched cut admitted");
+    for (auto field : {0, 1, 2}) {
+        auto other = identity;
+        if (field == 0) ++other.incarnation[0];
+        if (field == 1) other.logical_store.service_instance += "-elsewhere";
+        if (field == 2) other.logical_store.provider += "-other";
+        wrong = anchor;
+        wrong.store = other;
+        require(!store.resolve_frontier(wrong).frontier &&
+            Adapter(store, scope, other).reconcile(original) == Reconciliation::EvidenceUnavailable,
+            "foreign assignment accepted");
+    }
+    check_reconciliation_boundaries(store, original);
+    std::cout << "delayed: records=6 batches=3 early=2 latest=3 next=4,3,2 append_attempts=0\n";
+}
+
 void restart(std::string_view mode, const std::filesystem::path& directory) {
     ex::MdbxDurableRecordStore neutral(options(directory), mode == "seed" ? Mode::CreateOnly : Mode::ExistingOnly);
     Adapter adapter(neutral, scope, identity);
     if (mode == "seed") {
         require(value(adapter.append(seed()), "seed append").status == d1::MutationStatus::Committed, "seed conflict");
+    } else if (mode == "advance" || mode == "delayed") {
+        if (mode == "delayed") Checkpoint::set_checkpoint(neutral, before_commit);
+        delayed(neutral, adapter, mode == "advance");
     } else if (mode == "before" || mode == "after") {
         Checkpoint::set_checkpoint(neutral, mode == "before" ? before_commit : after_commit);
         (void)adapter.append(transition());

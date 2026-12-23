@@ -11,6 +11,8 @@ enum class Reconciliation {
     OriginalAbsent,
     DifferentProposal,
     EvidenceUnavailable,
+    /// Explicit refusal, never proof that the original operation is absent.
+    BudgetExhausted,
 };
 
 /// A D1 storage facade over a caller-owned, already opened neutral journal.
