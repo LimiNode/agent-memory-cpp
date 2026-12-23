@@ -2074,11 +2074,11 @@ void generated_proof_transition() {
 }
 
 void run() {
-    independent_proofs();
-    continuation_ceiling();
     shared_work_limit();
     wide_admission();
     unrelated_history_gap();
+    independent_proofs();
+    continuation_ceiling();
     proof_depth_boundary();
     nested_rival();
     generated_proof_transition();
