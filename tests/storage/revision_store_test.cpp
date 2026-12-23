@@ -337,6 +337,44 @@ void aliases() {
     f.search(by(b), {msg});
 }
 
+// Equal-length paths, with opposite tie-breakers from the two ends.
+// The scan, the reverse index and the explanation must cite the same links.
+void diamond_provenance() {
+    Fixture f;
+    const Target d = actor(4);
+    auto target = message("diamond");
+    auto msg = f.put(body(Kind::Observation, target, "hello"));
+    auto author = f.put(relation(target, a, msg));
+    auto ev = f.evidence();
+    auto ab = f.put(relation(a, b, ev, Role::Same));
+    auto ac = f.put(relation(a, c, ev, Role::Same));
+    auto cd = f.put(relation(c, d, ev, Role::Same));
+    auto bd = f.put(relation(b, d, ev, Role::Same));
+    auto joined = f.store->cut();
+    auto verify = [&](const Read& read, Version first, Version second) {
+        const Proof via{author, first, second};
+        const Proof citations{msg, author, first, second};
+        for (bool scan : {false,true}) {
+            auto q = by(d);
+            q.full_scan = scan;
+            auto page = f.store->search(q, read);
+            REQUIRE(page.status == Status::Ok && page.hits.size() == 1);
+            REQUIRE(page.hits[0].via == via);
+            auto ctx = f.store->context(f.store->prepare(q, read), read.access, 64);
+            REQUIRE(ctx.status == Status::Ok && ctx.citations == citations);
+        }
+        const auto cut = read.known_at.value_or(f.store->cut());
+        auto why = f.store->explain(role(target), d, read, cut, cut, 1024);
+        REQUIRE(why.status == Status::Ok && why.before && why.after);
+        REQUIRE(why.events.size() == 3 && why.events[0].version == author);
+        REQUIRE(why.events[1].version == first && why.events[2].version == second);
+    };
+    verify(now(), ac, cd);
+    f.change(cd, Action::Withdraw);
+    verify(now(), ab, bd);
+    verify(then(joined), ac, cd);
+}
+
 void symmetric_identity_dispute() {
     Fixture f;
     auto target = message("identity-contradiction");
@@ -1446,6 +1484,7 @@ void retry_identity() {
 }
 
 void run() {
+    diamond_provenance();
     symmetric_identity_dispute();
     period_is_not_a_decision();
     retry_identity();
