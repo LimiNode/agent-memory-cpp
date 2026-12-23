@@ -6,6 +6,148 @@ or general Product Search. It follows the [attribution correction](2026-12-22-at
 Do not transfer the Python timing ratios. [Checksums by arm](2026-12-23-revision-native-v1.receipt.json)
 bind the runner, library versions, controls and saved observations separately.
 
+## Scope of a missing premise
+
+**Further correction on [#864](https://github.com/LimiNode/agent-memory-cpp/commit/47523a284e8b585b5e74a1f52e02049e161a77aa).**
+A missing premise for author A must not invalidate an unrelated result
+for B or turn a third person's empty answer into HistoryUnavailable.
+An installed consumer exposed this over-refusal on `e3fba1aa`: the full
+scan and index disagreed. A separate case also failed with the index
+when the missing premise belonged to a **different role on B's own
+message**. The scan now identifies possible observations independently
+of the reverse index before admission. Both paths still check rivals,
+overrides and access. If the role decision itself is missing, its old
+target may not be recoverable. Do not guess it.
+
+[Scope receipt](2026-12-23-revision-scope-v1.receipt.json), tree
+`029973bc1851e465ec598903804d2067157bcdd7`. Both installed dependency
+profiles passed the independent graph and missing-role controls.
+118 fixture executions per mode, not 118 independent stories. An
+additional truth table for (A and B) or (C and D) varies retained,
+journal-only, revision-only and denied premises, in both support orders:
+62 sufficient, 352 incomplete, 98 otherwise unavailable, 512 in total.
+Rebuild and both read paths preserve these outcomes and exact citations.
+
+The following **native-scope** data use this tree with the pinned provider.
+Same method as below: nearest-rank p50 / p95 in milliseconds, 30 trials,
+except byte counts. The three full scans per cell are exploratory and
+not a tail estimate. `edit` is the first transaction on a copied fixture,
+not steady-state writing. Advice affects guest IO, not necessarily
+physical media. These are **complete** views, not timings of the refusal.
+
+### 1,024 messages, native-scope
+
+| Observation | 1 match | 512 matches |
+| --- | ---: | ---: |
+| warm-current | 0.0143 / 0.0267 | 2.5962 / 2.9844 |
+| warm-history | 2.1061 / 2.4390 | 4.5645 / 5.4483 |
+| split | 2.8539 / 5.2194 | 3.2885 / 6.5554 |
+| join | 2.7301 / 5.0598 | 3.4414 / 7.5855 |
+| rebuild | 2.7952 / 3.5264 | 3.1973 / 3.6968 |
+| edit | 9.9121 / 11.3715 | 11.6083 / 14.7559 |
+| cleanup | 2.7543 / 4.5442 | 7.0409 / 11.9271 |
+| reopen | 12.7786 / 13.9720 | 14.1566 / 16.5746 |
+| first-current | 0.0309 / 0.0553 | 2.7176 / 3.1316 |
+| process-open | 14.7880 / 16.3957 | 14.4131 / 15.9810 |
+| process-first-current | 0.0348 / 0.0502 | 3.9109 / 4.8474 |
+| process-first-history | 2.6635 / 3.0749 | 5.2685 / 5.9027 |
+| process-total | 21.8234 / 24.1775 | 27.7066 / 30.6870 |
+| advised-process-open | 18.8316 / 21.3419 | 19.1527 / 20.6851 |
+| advised-process-first-current | 0.0369 / 0.0604 | 3.8567 / 4.6071 |
+| advised-process-first-history | 2.6316 / 3.1097 | 5.4337 / 6.3023 |
+| advised-process-total | 25.7331 / 28.8196 | 32.7155 / 34.5221 |
+| process-read-bytes | 0 | 0 |
+| advised-process-read-bytes | 610,304 | 741,376 |
+| live-bytes | 482,375 | 490,551 |
+| cleaned-live-bytes | 471,083 | 407,208 |
+| allocated-bytes | 16,777,216 | 16,777,216 |
+
+### 8,192 messages, native-scope
+
+| Observation | 1 match | 4,096 matches |
+| --- | ---: | ---: |
+| warm-current | 0.0170 / 0.0353 | 29.8694 / 33.2844 |
+| warm-history | 23.2765 / 26.8398 | 52.6654 / 60.3213 |
+| split | 3.4119 / 6.2359 | 3.6797 / 8.0377 |
+| join | 3.4695 / 6.6432 | 3.9859 / 7.6231 |
+| rebuild | 33.2071 / 37.4674 | 32.4523 / 36.6369 |
+| edit | 18.0785 / 38.1365 | 27.4593 / 34.2365 |
+| cleanup | 3.1933 / 4.0946 | 46.2626 / 58.6519 |
+| reopen | 67.7611 / 78.0221 | 67.4088 / 75.5065 |
+| first-current | 0.0557 / 0.0916 | 29.4605 / 36.7735 |
+| process-open | 75.9668 / 89.6477 | 78.7789 / 88.7913 |
+| process-first-current | 0.0539 / 0.0779 | 36.4828 / 41.2042 |
+| process-first-history | 26.8203 / 30.7870 | 56.6814 / 62.2117 |
+| process-total | 119.8379 / 137.9960 | 187.9865 / 209.7845 |
+| advised-process-open | 95.9178 / 107.1943 | 100.7260 / 109.8174 |
+| advised-process-first-current | 0.0520 / 0.0866 | 36.9017 / 41.4571 |
+| advised-process-first-history | 27.4082 / 32.6352 | 58.8984 / 64.9550 |
+| advised-process-total | 139.5794 / 152.8100 | 214.2204 / 229.9792 |
+| process-read-bytes | 0 | 0 |
+| advised-process-read-bytes | 4,681,728 | 5,730,304 |
+| live-bytes | 3,786,823 | 3,852,343 |
+| cleaned-live-bytes | 3,775,531 | 3,263,656 |
+| allocated-bytes | 16,777,216 | 16,777,216 |
+
+### Paired role query control
+
+Three runs at 8,192 / 1 suggested that a scan could beat rebuilding
+**historical** postings. Test this separately with eight independent
+alias links sharing one premise, one new long-lived profile per size.
+Withdraw all eight links, then reinstate, close and reopen. Check
+the exact authorized hits, order, references (old link revision 1,
+current 3), lack of continuations, split and denied-premise controls.
+One warm-up and 30 measured pairs per cell; rotate match counts, vary
+time order and alternate which algorithm runs first within a cell.
+Time one call including the page, excluding validation and destruction.
+This is the same synthetic distribution family, not a held-out workload.
+
+Below: historical p50 / p95 in ms, wins by the scan overall and by
+execution order, median of paired scan minus postings in ms. A negative
+difference favors scanning. No ties. See the receipt's `role-density/`
+protocol, C++ consumer, `density/*.csv` and per-order summaries.
+
+#### 1,024 messages, historical
+
+| Matches | Postings | Scan | Scan faster | Scan first | Postings first | Paired difference |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 2.1210 / 2.2982 | 1.4820 / 1.6268 | 30/30 | 15/15 | 15/15 | -0.6280 |
+| 1 | 2.0769 / 2.2652 | 1.7027 / 1.8988 | 30/30 | 15/15 | 15/15 | -0.4038 |
+| 2 | 2.1084 / 2.3713 | 1.9357 / 2.2466 | 22/30 | 10/15 | 12/15 | -0.2039 |
+| 4 | 2.1503 / 2.4738 | 2.3820 / 2.6502 | 3/30 | 2/15 | 1/15 | 0.2351 |
+| 8 | 2.1085 / 2.7883 | 3.1604 / 3.7940 | 0/30 | 0/15 | 0/15 | 0.9674 |
+| 16 | 2.1934 / 3.0979 | 4.8054 / 5.4183 | 0/30 | 0/15 | 0/15 | 2.5669 |
+| 32 | 2.2465 / 4.1464 | 8.1290 / 11.9992 | 0/30 | 0/15 | 0/15 | 5.9119 |
+| 64 | 2.6328 / 2.8088 | 14.1973 / 17.6409 | 0/30 | 0/15 | 0/15 | 11.6041 |
+
+#### 8,192 messages, historical
+
+| Matches | Postings | Scan | Scan faster | Scan first | Postings first | Paired difference |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 23.1472 / 28.0007 | 15.0555 / 18.6292 | 30/30 | 15/15 | 15/15 | -8.2210 |
+| 1 | 22.5408 / 28.0172 | 17.0391 / 20.6283 | 30/30 | 15/15 | 15/15 | -5.5701 |
+| 2 | 23.0287 / 27.7220 | 18.9065 / 24.3139 | 29/30 | 14/15 | 15/15 | -3.7816 |
+| 4 | 22.4546 / 27.1524 | 22.3668 / 27.9946 | 17/30 | 11/15 | 6/15 | -0.1140 |
+| 8 | 23.1768 / 26.7154 | 29.5994 / 34.1799 | 1/30 | 1/15 | 0/15 | 7.1166 |
+| 16 | 23.2047 / 26.3540 | 45.2534 / 52.5344 | 0/30 | 0/15 | 0/15 | 22.1779 |
+| 32 | 22.4716 / 26.3182 | 72.4875 / 77.7655 | 0/30 | 0/15 | 0/15 | 49.7881 |
+| 64 | 23.5469 / 28.2142 | 129.8017 / 143.9858 | 0/30 | 0/15 | 0/15 | 105.5992 |
+
+The scan won 120/120 historical pairs at zero or one match, but only
+1/240 at eight or more. At four matches the sizes disagree; even the
+order matters at 8,192 (11/15 vs 6/15). **Current** postings won all
+480 paired comparisons. For example, at 8,192 / 1 their p50 / p95
+was 0.0405 / 0.0604 ms vs 15.2302 / 18.2724 ms for a scan.
+These are repeated observations on two profiles. The match count is
+unknown before the query and is not a routing rule. Do not select
+an adaptive threshold on these results.
+
+At 8,192 / 4,096 the `native-scope` versioned reference took a median
+25,965 ms to re-check every candidate separately, including the same
+shared proof. The 0.035 ms ID-only copy did not perform that work.
+Neither represents an equivalent optimized versioned index. See the
+earlier matched **cohort** control below for why this distinction matters.
+
 ## Lost historical support
 
 **Correction after #861.** At cut 4 two exclusive claims supported by
@@ -53,6 +195,8 @@ historical labels, not release status.**
 | native-b2a | `9a983271` | Same initial profile over an isolated #839 adaptation using prospective B2a tree `ae21fe9d` via a build override. Not acceptance of that upstream. |
 | native-proof, first-edit, cohort | `eb468c0e` | #860 at `424045a1`; MSVC and tied proof fixes, 96 fixture executions. |
 | native-edge | `b989917f` | Follow-up `a069a303` with proof depth and system transition controls, 104 fixture executions. |
+| native-gap | `46bda5c6` | Historical dispute correction on #864, 114 fixture executions. |
+| native-scope, density | `029973bc` | Scoped role filtering on #864, 118 fixture executions; paired density control on the same installed build. |
 
 The first Windows SDK compilation failed because of a `small` macro;
 the internal reader was renamed without changing any value bytes.

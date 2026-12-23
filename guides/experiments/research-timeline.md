@@ -13,6 +13,12 @@ earlier measurements.
 
 ## 2026-12-23 — revision profile, installed C++17
 
+**CORRECTED**: [#864, scope of a missing premise](2026-12-23-revision-native.md#scope-of-a-missing-premise).
+An unrelated role must not block an answer. The new measured tree
+`029973bc` replaces `46bda5c6` for current decisions. Paired checks favor
+current postings; a historical scan sometimes wins for very few hits.
+No routing threshold or permanent historical index follows from this.
+
 **CORRECTED**: [#864, incomplete history](2026-12-23-revision-native.md#lost-historical-support).
 The earlier proof tests missed a false resolution of a historical dispute.
 An unavailable premise is not evidence against a competing claim.
@@ -36,8 +42,9 @@ EVIDENCE** for automatic decisions. No claim about the release profile.
 [Attribution lab](2026-12-22-attribution.md) — **CONFIRMED** on synthetic
 inputs: the fixed-account PM1 baseline cannot represent a one-message
 reassignment. **NEGATIVE EVIDENCE** for automatic decisions in the small
-local-model pilot. **ACTIVE**: an optional versioned reverse projection,
-not production activation, a new schema or a replacement for PM1.
+local-model pilot. **CORRECTED**: the optional versioned reverse projection
+was a research hypothesis, not a requirement. See the [native controls](2026-12-23-revision-native.md#scope-of-a-missing-premise);
+no production activation, new schema or replacement for PM1 follows.
 
 ## Status vocabulary
 
