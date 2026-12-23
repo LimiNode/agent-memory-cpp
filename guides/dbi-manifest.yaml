@@ -255,7 +255,7 @@ profile_deltas:
     default: false
     activation: explicit_experimental_only
     schema_status: proposal_not_deployed
-    schema_version: AMRK0001
+    schema_version: AMRK0002
     names_are_suffixes: true
     names: [revision_r1]
     note: One attachment per explicitly issued space. Key zero is the profile header. Not a replicated or default profile.
@@ -266,10 +266,10 @@ profile_deltas:
         opens: component_profile
         wire_sync_support: kv_supported
         replication_semantics: logical_adapter_required
-        physical_key: [LocalRecordIdOrZero]
+        physical_key: [LocalRecordIdOrReceiptOrZero]
         comparator: MDBX_INTEGERKEY
         key_encoding: native_uint64
-        schema_version: AMRK0001
+        schema_version: AMRK0002
         migration_peak: 1
   - name: durable_record_experimental
     dbis: 3

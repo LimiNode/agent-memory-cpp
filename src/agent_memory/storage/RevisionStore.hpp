@@ -29,6 +29,24 @@ struct Result final {
     Cleanup cleanup;
 };
 
+/// One predecessor, not a reservation. New IDs are assigned in creation order.
+struct EditGroup final {
+    Cut before;
+    std::uint64_t operation = 0;
+    RecordId first;
+    std::vector<Edit> edits;
+    /// Expected version for the i-th new record. Its published revision is one.
+    [[nodiscard]] Version create(std::size_t i) const;
+    [[nodiscard]] Version created(std::size_t i) const;
+};
+
+struct GroupResult final {
+    Status status = Status::Invalid;
+    Cut cut;
+    /// Present only on Ok or an identical Duplicate, in request order.
+    std::vector<Version> versions;
+};
+
 enum class Retrieval : std::uint8_t { All, Lexical, Vector, Hybrid };
 struct ByParty final {
     Target party;
@@ -110,6 +128,9 @@ public:
     [[nodiscard]] std::uint64_t policy() const;
     [[nodiscard]] Status advance_policy(std::uint64_t expected);
     [[nodiscard]] Result apply(const Edit&);
+    [[nodiscard]] EditGroup plan_group(std::uint64_t operation) const;
+    /// All changes or none. Preserve the request to reconcile a lost reply.
+    [[nodiscard]] GroupResult apply_group(const EditGroup&);
     /// Trusted maintenance only. Returns no content; usable after a restart.
     [[nodiscard]] std::vector<Version> pending() const;
     /// Rebuild disposable current indexes from retained authority.

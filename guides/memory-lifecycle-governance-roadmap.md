@@ -172,8 +172,8 @@ describe roles, not separate databases.
   a new artifact. `Correct` replaces an interpretation on its own selector.
   `ChangePeriod` changes only the validity of an **accepted** claim; it
   never reverses a refutation or withdrawal. For an actual move, end the prior
-  period and record the next one; these are two separate decisions, not a
-  multi-edit transaction. A statement about what was said is not a diagnosis.
+  period and record the next one; group the two decisions when a gap must
+  not be visible. A statement about what was said is not a diagnosis.
 - Store coauthors as multiple `Many` assertions, and participants as separate
   roles over a shared event. Use `Exclusive` to resolve competing values;
   equivalence is a currently supported path of `Same` decisions in the same
@@ -202,6 +202,26 @@ describe roles, not separate databases.
   including an intermediate join and split even if both endpoints are empty.
   Give it a visit budget. Truncated history, lack of authority and an
   exhausted budget are not evidence that a fact is false.
+
+### R1 atomic edit groups
+
+`plan_group` reads one predecessor and the first free ID, not a reservation.
+`create(i)` names the zero-based i-th new record. Its predicted revision one
+can be a proof term in another edit. Supply new records in allocation order.
+The group has a nonzero operation, a predecessor and 1–64 ordinary edits;
+each ID appears once. Expected revisions refer to the predecessor. Check
+support, selectors, coverage and cycles against the combined result. A no-op,
+unsupported overlapping cleanup, stale proof, duplicate ID or conflict
+publishes nothing. A successful group publishes one cut and an ordered
+vector of versions. Existing single-edit retry semantics are unchanged.
+
+An exact retry, even after other commits and reopen, returns Duplicate
+with the **original** cut and versions. Identity is scoped to the space and
+predecessor; reusing the token there with a different ordered request is
+a conflict. Retain one operation number and canonical request digest per
+successful group, not text or a second history. These writer receipts are
+not D1 append receipts, access grants, citations or evidence that a result
+is still usable. Reconciliation never accepts the abandoned space.
 
 ### R1 derivation and delivery
 
@@ -348,7 +368,11 @@ profile. DBI creation and first header publication are separate on that
 pin. Only explicit creation may initialize an empty compatible table after
 an interruption. `Open::Existing` refuses missing or incompatible profiles.
 The dedicated `<prefix>_revision_r1` integer-key table uses key zero for the
-`AMRK0001H` header and one `AMRK0001R` row per local ID. Each value is limited
+`AMRK0002H` header and one `AMRK0001R` row per local ID. Group receipts
+(`AMRK0002G`) descend from UINT64_MAX in commit order in the same DBI.
+Check the count, predecessor order and allocation bounds on reload. Old
+`AMRK0001H` profiles retain the one-ID-per-cut invariant and single edits;
+they refuse groups without automatic conversion. Each value is limited
 to 64 MiB **including history**. Unsigned fixed-width fields are big-endian
 inside the values; lengths use four bytes, ticks use 64-bit two's complement,
 vectors use IEEE binary32, and external keys retain their AMXR encoding.

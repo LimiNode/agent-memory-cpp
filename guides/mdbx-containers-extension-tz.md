@@ -1355,7 +1355,7 @@ allowing separate typed-store namespaces.
 ```text
 dbi-profile-delta-review-projection-v1
 # name|owner|table_type|opens|wire_sync_support|replication_semantics|physical_key|migration_peak
-revision_r1|revisable_knowledge|KeyValueTable|component_profile|kv_supported|logical_adapter_required|LocalRecordIdOrZero|1
+revision_r1|revisable_knowledge|KeyValueTable|component_profile|kv_supported|logical_adapter_required|LocalRecordIdOrReceiptOrZero|1
 dr_meta_exp1|durable_record_memory|KeyValueTable|component_profile|kv_supported|logical_adapter_required|RowKind,OptionalStreamName|1
 dr_records_exp1|durable_record_memory|KeyValueTable|component_profile|kv_supported|logical_adapter_required|RowKind,StreamName,RecordSequence|1
 dr_receipts_exp1|durable_record_memory|KeyValueTable|component_profile|kv_supported|logical_adapter_required|RowKind,BatchName|1
@@ -1539,7 +1539,8 @@ follows:
 Optional R1 revision profile: add **one** slot per explicit attachment
 (`<prefix>_revision_r1`, migration peak one). It is outside the default
 reference below. Reserve at least 16 slots after all enabled deltas.
-The native integer key is local, never a portable identity. AMRK0001 does not
+The native integer key is local, never a portable identity. AMRK0002 uses
+the same DBI for descending group receipts. Neither it nor AMRK0001 can
 participate in wire sync, migration or default profile activation.
 
 Conversation Phase 4 P4-4 implements an **internal, NOT DEPLOYED** optional
