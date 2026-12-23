@@ -55,6 +55,10 @@ def main():
         run(base, "erase", "check-erased")
         run(backup, "restore", "reconcile", "check-restored")
         run(Path(tmp) / "order.mdbx", "wrong-order", "refuse-create")
+        run(Path(tmp) / "empty.mdbx", "empty-table", "refuse")
+        run(Path(tmp) / "options.mdbx", "open-options", "check-original")
+        for mode in ("open-race", "create-race"):
+            run(Path(tmp) / (mode + ".mdbx"), mode)
         print("PASS fresh-process revisions, rollback, restore, rights and live rows")
 
 

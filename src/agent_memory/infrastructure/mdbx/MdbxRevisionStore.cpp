@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 
 namespace agent_memory::revision {
 namespace {
@@ -277,48 +279,77 @@ Slot decode_row(const std::string& bytes, const Header& h, RecordId id) {
     return slot;
 }
 
+template<class Table, class = void>
+struct TransactionalSetup : std::false_type {};
+
+template<class Table>
+struct TransactionalSetup<Table, std::void_t<decltype(&Table::create_only),
+                                             decltype(&Table::open_existing)>> : std::true_type {};
+
+template<class Table, class Connection>
+std::unique_ptr<Table> attach(const std::shared_ptr<Connection>& connection, const std::string& name,
+                              const Space& space, OpenMode mode) {
+    Header initial;
+    initial.cut.space = space;
+    if constexpr (TransactionalSetup<Table>::value) {
+        if (mode != OpenMode::OpenExisting) {
+            auto writer = connection->transaction(mdbxc::TransactionMode::WRITABLE);
+            const auto info = connection->template inspect_table_for<std::uint64_t>(name, writer);
+            using Status = decltype(info.status);
+            if (info.status == Status::Missing)
+                Table::create_only(connection, name, writer, {{std::uint64_t{0}, encode(initial)}});
+            else require(mode != OpenMode::CreateNew && info.status == Status::FlagsMatch);
+            writer.commit();
+        }
+        auto reader = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
+        auto table = std::unique_ptr<Table>(new Table(Table::open_existing(connection, name, reader)));
+        reader.commit();
+        return table;
+    } else {
+        // Only the pinned two-transaction bootstrap needs local serialization.
+        // Foreign processes must not perform DDL during this small gap.
+        static std::mutex setup;
+        std::lock_guard<std::mutex> held(setup);
+        auto reader = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
+        bool present = false;
+        mdbx_detail::check_db_flags(name, mdbxc::get_mdbx_flags<std::uint64_t>(), reader, &present);
+        reader.commit();
+        if (present) {
+            require(mode != OpenMode::CreateNew);
+            return std::unique_ptr<Table>(new Table(connection, name, {}));
+        }
+        require(mode != OpenMode::OpenExisting);
+        auto table = std::make_unique<Table>(connection, name);
+        auto txn = connection->transaction(mdbxc::TransactionMode::WRITABLE);
+        require(table->empty(txn) && table->insert(0, encode(initial), txn));
+        txn.commit();
+        return table;
+    }
+}
+
 class Durable final : public Backend {
     using Table = mdbxc::KeyValueTable<std::uint64_t, std::string>;
 public:
     Durable(std::shared_ptr<MdbxStorageContext> context, const Space& space,
-            const std::string& prefix, Open mode) : m_context(std::move(context)) {
+            const std::string& prefix, OpenOptions options) : m_context(std::move(context)) {
         if (!m_context || !is_valid_conversation_namespace(prefix) || space.instance.empty()
             || space.scope.empty() || space.instance.size() > 256 || space.scope.value().size() > 256
-            || (mode != Open::Create && mode != Open::Existing && mode != Open::Restored)) {
+            || options.mode > OpenMode::CreateNew || options.recovery > RecoveryMode::Restored
+            || (options.recovery == RecoveryMode::Restored && options.mode != OpenMode::OpenExisting)) {
             throw std::invalid_argument("Invalid revision attachment");
         }
         auto connection = m_context->connection();
-        const auto name = prefix + "_revision_r1";
-        // Preflight before a creating constructor can reconfigure an empty
-        // foreign DBI. The host excludes concurrent namespace creation.
-        {
-            auto txn = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
-            mdbx_detail::check_db_flags(name, mdbxc::get_mdbx_flags<std::uint64_t>(), txn);
-            txn.commit();
-        }
-        if (mode == Open::Create) {
-            m_table = std::make_unique<Table>(connection, name);
+        m_table = attach<Table>(connection, prefix + "_revision_r1", space, options.mode);
+        if (options.recovery == RecoveryMode::Restored) {
             auto txn = connection->transaction(mdbxc::TransactionMode::WRITABLE);
-            require(m_table->empty(txn));
-            Header h;
-            h.cut.space = space;
-            require(m_table->insert(0, encode(h), txn));
-            txn.commit();
-        } else {
-            // Explicit empty extra flags: existing only. The key template
-            // supplies the physical ordering, including on the pinned version.
-            m_table.reset(new Table(connection, name, {}));
-            if (mode == Open::Restored) {
-                auto txn = connection->transaction(mdbxc::TransactionMode::WRITABLE);
-                auto h = header(space, txn);
-                if (!h.quarantined) {
-                    require(h.cut.sequence != std::numeric_limits<std::uint64_t>::max());
-                    ++h.cut.sequence;
-                    h.quarantined = true;
-                    m_table->insert_or_assign(0, encode(h), txn);
-                }
-                txn.commit();
+            auto h = header(space, txn);
+            if (!h.quarantined) {
+                require(h.cut.sequence != std::numeric_limits<std::uint64_t>::max());
+                ++h.cut.sequence;
+                h.quarantined = true;
+                m_table->insert_or_assign(0, encode(h), txn);
             }
+            txn.commit();
         }
     }
 
@@ -397,10 +428,10 @@ private:
 } // namespace
 
 std::unique_ptr<RevisionStore> MdbxRevisionStore::open(
-        std::shared_ptr<MdbxStorageContext> context, Space space, std::string prefix, Open mode) {
-    auto backend = std::make_unique<Durable>(std::move(context), space, prefix, mode);
+        std::shared_ptr<MdbxStorageContext> context, Space space, std::string prefix, OpenOptions options) {
+    auto backend = std::make_unique<Durable>(std::move(context), space, prefix, options);
     return std::unique_ptr<RevisionStore>(new RevisionStore(
-        std::move(space), std::move(backend), mode == Open::Restored));
+        std::move(space), std::move(backend), options.recovery == RecoveryMode::Restored));
 }
 
 } // namespace agent_memory::revision

@@ -361,12 +361,20 @@ or cleanup of data already copied by callers is asserted. An old open handle
 checks the committed header and refreshes before its next operation; discard
 idle attachments when releasing their process-local copies is required.
 
-**Durable attachment.** Reserve a new prefix; serialize namespace creation
-and attachment with respect to DDL on the pinned backend. `Open::Create`
-initializes a new empty table of the expected order, never an existing
-profile. DBI creation and first header publication are separate on that
-pin. Only explicit creation may initialize an empty compatible table after
-an interruption. `Open::Existing` refuses missing or incompatible profiles.
+**Durable attachment.** Reserve a dedicated prefix. The default
+`OpenMode::OpenOrCreate` creates only when absent, otherwise it validates the
+existing profile. `OpenExisting` refuses absence. `CreateNew` refuses any
+existing table. No mode populates an existing empty DBI, changes the ordering,
+or retries a failed open as creation. `RecoveryMode::Normal` does not release
+quarantine. `Restored` requires `OpenExisting`, never implicit creation.
+
+On the pinned provider `b28ce3a9`, table construction owns its transaction.
+Serialize R1 attachment locally, and exclude other processes and unrelated
+DDL during initialization. A failure between DBI creation and header commit
+leaves an incomplete table: refuse it; the host must resolve it explicitly.
+With typed transactional setup, inspect and create with the initial header in
+one writer. A subsequent read-only strict open binds the committed table.
+An attached connection must support the wrapper's built-in key binding.
 The dedicated `<prefix>_revision_r1` integer-key table uses key zero for the
 `AMRK0002H` header and one `AMRK0001R` row per local ID. Group receipts
 (`AMRK0002G`) descend from UINT64_MAX in commit order in the same DBI.
@@ -388,7 +396,7 @@ space and multi-handle refresh for simple atomicity. It is not a large-store
 latency qualification.
 
 **Explicit restore only.** A host that restores a copy must attach it
-with `Open::Restored` before making it available. This commits a quarantine
+with `{OpenMode::OpenExisting, RecoveryMode::Restored}` before making it available. This commits a quarantine
 which survives reopening. Obtain a complete list of revoked IDs for that
 snapshot from outside its rollback boundary. Use `reconcile` with that
 snapshot's space, the list (possibly empty) and a unique fresh instance

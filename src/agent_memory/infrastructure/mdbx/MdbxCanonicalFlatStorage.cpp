@@ -209,7 +209,8 @@ void build_outline(Structure& structure) {
 
 namespace mdbx_detail {
 
-void check_db_flags(const std::string& name, unsigned expected, const mdbxc::Transaction& txn) {
+void check_db_flags(const std::string& name, unsigned expected, const mdbxc::Transaction& txn, bool* present) {
+    if(present) *present = false;
     MDBX_dbi dbi{};
     const auto opened = mdbx_dbi_open(txn.handle(), name.c_str(), MDBX_DB_ACCEDE, &dbi);
     if(opened == MDBX_NOTFOUND) return;
@@ -217,6 +218,7 @@ void check_db_flags(const std::string& name, unsigned expected, const mdbxc::Tra
     unsigned flags = 0;
     if(mdbx_dbi_flags(txn.handle(), dbi, &flags) != MDBX_SUCCESS || flags != expected)
         throw std::runtime_error("incompatible flat DBI comparator flags");
+    if(present) *present = true;
 }
 } // namespace mdbx_detail
 

@@ -11,17 +11,23 @@
 #if AGENT_MEMORY_HAS_MDBX
 namespace agent_memory::revision {
 
-enum class Open { Create, Existing, Restored };
+enum class OpenMode : std::uint8_t { OpenOrCreate, OpenExisting, CreateNew };
+enum class RecoveryMode : std::uint8_t { Normal, Restored };
+
+struct OpenOptions final {
+    OpenMode mode = OpenMode::OpenOrCreate;
+    RecoveryMode recovery = RecoveryMode::Normal;
+};
 
 class MdbxRevisionStore final {
 public:
     /// \brief Open a dedicated revision profile on a long-lived shared context.
     /// \param prefix Host-owned namespace for one space; never a source key.
-    /// \pre Serialize attachment and namespace initialization with respect to DDL.
-    /// \param mode Restored durably quarantines the copy before the first read.
+    /// \pre Exclude foreign DDL and, on the legacy pin, cross-process initialization.
+    /// \param options Restored requires OpenExisting and durably quarantines the copy.
     /// \throws std::runtime_error Missing, incompatible or inconsistent profile.
     static std::unique_ptr<RevisionStore> open(
-        std::shared_ptr<MdbxStorageContext> context, Space space, std::string prefix, Open mode);
+        std::shared_ptr<MdbxStorageContext> context, Space space, std::string prefix, OpenOptions options = {});
 };
 
 } // namespace agent_memory::revision
