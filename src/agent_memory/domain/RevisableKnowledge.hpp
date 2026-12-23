@@ -209,7 +209,9 @@ struct Read final {
     Access access;
     Tick valid_at = 0;
     std::optional<Cut> known_at;
-    /// Per call, across the entire admission graph. Not a time or byte limit.
+    /// Per call across the admission graph, not a time or byte limit.
+    /// A continuation may lower this ceiling, never raise its issued limit.
+    /// Prepared delivery rechecks from a fresh allowance at that ceiling.
     std::size_t max_visits = std::numeric_limits<std::size_t>::max();
 };
 

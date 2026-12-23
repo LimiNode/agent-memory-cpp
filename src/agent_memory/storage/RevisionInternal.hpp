@@ -107,7 +107,7 @@ public:
     const Record* at(RecordId) const;
     bool gap(RecordId) const;
     bool describable(const Record&, Ids&) const;
-    const Ids& potential_gaps() const;
+    const Ids& potential_gaps(Ids* all = nullptr) const;
     bool allowed(const Record&) const;
     bool usable(const Record&, Proof* = nullptr, bool archive = false, bool* conflict = nullptr) const;
     bool refuted(const Record&, Proof&) const;

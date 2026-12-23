@@ -1667,6 +1667,134 @@ void retry_identity() {
     f.apply(publish, Status::Conflict);
 }
 
+// The expected answers come from this small Boolean circuit, not another
+// View, reverse posting list or memoization table. Re-evaluate every path.
+void independent_proofs() {
+    Fixture f;
+    struct Term {
+        unsigned mask;
+        Tick start;
+        Tick end;
+        std::vector<std::vector<unsigned>> proofs;
+    };
+    const std::vector<Term> terms{
+        {1, 0, 40, {}}, {2, 0, 40, {}}, {4, 10, 30, {}},
+        {0, 0, 40, {{0}, {1}}}, {0, 0, 40, {{3, 2}}},
+        {0, 0, 40, {{4, 0}, {1}}}, {0, 15, 25, {{3, 5}}},
+        {0, 0, 40, {{6, 4}, {5, 0}}}, {0, 0, 40, {{3, 4, 5, 6, 7}}}
+    };
+    Proof versions;
+    for (const auto& term : terms) {
+        auto c = body(term.proofs.empty() ? Kind::Evidence : Kind::Claim,
+                      actor(100 + versions.size()), "term");
+        c.valid = Validity::between(term.start, term.end);
+        c.access = std::to_string(term.mask);
+        if (versions.size() == 3) c.cardinality = Cardinality::Exclusive;
+        c.context = "local";
+        for (const auto& conjunction : term.proofs) {
+            Proof inputs;
+            for (auto i : conjunction) inputs.push_back(versions.at(i));
+            c.alternatives.push_back(std::move(inputs));
+        }
+        versions.push_back(f.put(c));
+    }
+    const auto before = f.store->cut();
+    auto rival = body(Kind::Claim, actor(103), "alternative");
+    rival.alternatives = {{versions[2]}};
+    rival.access = "0";
+    rival.cardinality = Cardinality::Exclusive;
+    rival.context = "elsewhere";
+    f.put(rival);
+    const auto separate = f.store->cut();
+    rival.context = "local";
+    f.put(rival);
+    for (const auto& cut : {before, separate, f.store->cut()}) {
+        for (Tick t : {9, 10, 15, 24, 25, 30}) {
+            for (unsigned grants = 0; grants < 8; ++grants) {
+                auto r = then(cut, t);
+                r.access.generation = grants + 1;
+                r.access.allows = [grants](const Version&, std::string_view label) {
+                    return label == "0" || (label.size() == 1 && (grants & unsigned(label[0] - '0')) != 0);
+                };
+                const auto check = [&](auto&& recurse, unsigned i) -> bool {
+                    const auto& term = terms[i];
+                    if (term.start > t || term.end <= t || (term.mask && !(term.mask & grants))) return false;
+                    if (i == 3 && cut.sequence > separate.sequence && recurse(recurse, 2)) return false;
+                    if (term.proofs.empty()) return true;
+                    for (const auto& proof : term.proofs) {
+                        if (std::all_of(proof.begin(), proof.end(), [&](auto j) { return recurse(recurse, j); }))
+                            return true;
+                    }
+                    return false;
+                };
+                Proof expected;
+                for (unsigned i = 3; i < terms.size(); ++i) {
+                    const auto admitted = check(check, i);
+                    REQUIRE(f.has(versions[i], r) == admitted);
+                    if (admitted) expected.push_back(versions[i]);
+                }
+                Query q;
+                q.mode = Retrieval::Lexical;
+                q.text = "term";
+                q.kind = Kind::Claim;
+                q.page_size = 16;
+                f.search(q, expected, r);
+                const auto prepared = f.store->prepare(q, r);
+                auto different = r.access;
+                ++different.generation;
+                REQUIRE(f.store->deliver(prepared, different).status == Status::Stale);
+                const auto page = f.store->deliver(prepared, r.access);
+                REQUIRE(page.status == Status::Ok && page.hits.size() == expected.size());
+                for (std::size_t i = 0; i < expected.size(); ++i)
+                    REQUIRE(page.hits[i].finding.record.version == expected[i]);
+            }
+        }
+    }
+}
+
+void continuation_ceiling() {
+    Fixture f;
+    Proof messages;
+    for (auto key : {"first", "second", "third"}) {
+        const auto source = f.put(body(Kind::Observation, message(key), key));
+        messages.push_back(source);
+        f.put(relation(message(key), a, source));
+    }
+    Query indexed = by(a);
+    indexed.page_size = 1;
+    auto scan = indexed;
+    scan.full_scan = true;
+    auto bounded = now();
+    bounded.max_visits = 0;
+    Page first;
+    do {
+        ++bounded.max_visits;
+        first = f.store->search(indexed, bounded);
+        REQUIRE(bounded.max_visits < 256);
+    } while (first.status == Status::Exhausted);
+    REQUIRE(first.status == Status::Ok && first.hits.at(0).finding.record.version == messages[0] && first.next);
+    REQUIRE(f.store->search(scan, bounded).status == Status::Exhausted);
+    REQUIRE(f.store->search(scan, now()).status == Status::Ok);
+    const auto refused = f.store->search(scan, now(), first.next);
+    REQUIRE(refused.status == Status::Exhausted && !refused.next && refused.hits.empty() && !refused.examined);
+    const auto denied = f.store->prepare(scan, now(), first.next);
+    REQUIRE(denied.status() == Status::Exhausted && f.store->deliver(denied, bounded.access).hits.empty());
+    auto smaller = bounded;
+    --smaller.max_visits;
+    REQUIRE(f.store->prepare(indexed, smaller, first.next).status() == Status::Exhausted);
+    const auto prepared = f.store->prepare(indexed, now(), first.next);
+    REQUIRE(prepared.status() == Status::Ok);
+    const auto second = f.store->deliver(prepared, bounded.access);
+    REQUIRE(second.status == Status::Ok && second.hits.at(0).finding.record.version == messages[1] && second.next);
+    REQUIRE(f.store->search(scan, now(), second.next).status == Status::Exhausted);
+    auto changed = bounded.access;
+    ++changed.generation;
+    REQUIRE(f.store->context(prepared, changed, 128).status == Status::Stale);
+    REQUIRE(f.store->context(prepared, bounded.access, 128).text == "second\n");
+    const auto third = f.store->search(indexed, bounded, second.next);
+    REQUIRE(third.status == Status::Ok && third.hits.at(0).finding.record.version == messages[2] && !third.next);
+}
+
 void shared_work_limit() {
     Fixture f;
     Proof layer{f.evidence("left"), f.evidence("right")};
@@ -1746,7 +1874,11 @@ void wide_admission() {
     auto why = f.store->explain(statement, b, read, at, at, 100000);
     REQUIRE(why.status == Status::Exhausted && why.events.empty() && !why.before && !why.after);
     read.max_visits = 0;
+    unsigned calls = 0;
+    read.access.allows = [&](const Version&, std::string_view) { ++calls; return true; };
     REQUIRE(f.store->get(one.id, read).status == Status::Exhausted);
+    REQUIRE(f.store->history(one.id, read, 100).status == Status::Exhausted);
+    REQUIRE(calls == 0);
 }
 
 void unrelated_history_gap() {
@@ -1767,6 +1899,12 @@ void unrelated_history_gap() {
     auto result = f.store->search(q, read);
     REQUIRE(result.status == Status::Ok && result.hits.size() == 1);
     REQUIRE(result.hits.front().finding.record.version == answer);
+    // At an older cut, an absent local selector must still scan for
+    // truncated rows. A scan already paid for is not a second proof.
+    read.max_visits = 3;
+    REQUIRE(f.store->resolve(role(b, Role::Property), read).status == Status::Exhausted);
+    read.max_visits = 6;
+    REQUIRE(f.store->resolve(role(b, Role::Property), read).status == Status::Ok);
 }
 
 void proof_depth_boundary() {
@@ -1936,6 +2074,8 @@ void generated_proof_transition() {
 }
 
 void run() {
+    independent_proofs();
+    continuation_ceiling();
     shared_work_limit();
     wide_admission();
     unrelated_history_gap();
