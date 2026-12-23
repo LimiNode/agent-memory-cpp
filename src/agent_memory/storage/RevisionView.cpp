@@ -56,19 +56,26 @@ bool View::gap(RecordId id) const {
     return describable(slot.head, visiting);
 }
 
-const Ids& View::potential_gaps() const {
-    if (!m_gaps) {
+const Ids& View::potential_gaps(Ids* all) const {
+    if (all || !m_gaps) {
         m_gaps.emplace();
-        if (m_read.known_at && m_sequence < m_state.header.cut.sequence) {
+        const bool historical = m_read.known_at && m_sequence < m_state.header.cut.sequence;
+        if (all || historical) {
+            // Share the initial enumeration with an unfiltered candidate pool.
+            // A later selector reusing the list still pays for its traversal.
+            visit(m_state.rows.size());
             for (const auto& pair : m_state.rows) {
+                if (all) all->insert(pair.first);
                 // This is only a candidate enumeration. Defer the metered
                 // proof check until a selector shows that a gap is relevant.
                 const auto& head = pair.second.head;
-                if (head.since.sequence > m_sequence && head.version.revision.value() > 1) {
+                if (historical && head.since.sequence > m_sequence && head.version.revision.value() > 1) {
                     m_gaps->insert(pair.first);
                 }
             }
         }
+    } else {
+        visit(m_gaps->size());
     }
     return *m_gaps;
 }
@@ -640,6 +647,11 @@ Explanation RevisionStore::history(RecordId id, const Read& read, std::size_t bu
     }
     const auto& state = m_engine->state;
     detail::View view(state, read, false, &budget);
+    if (view.status != Status::Ok) {
+        result.status = view.status;
+        return result;
+    }
+    if (!budget) throw detail::OutOfVisits{};
     auto it = state.rows.find(id);
     if (it == state.rows.end() || !view.allowed(it->second.head)) return result;
     const auto& slot = it->second;

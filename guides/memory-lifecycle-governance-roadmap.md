@@ -284,6 +284,24 @@ and their authorized path. Read::max_visits is a shared per-call computational
 allowance across admission, proof paths, joins and nested historical views; it
 is not a latency SLA. max_candidates remains a separate admitted-candidate
 limit. Both kinds of exhaustion return no partial page or continuation.
+Each page, prepare, delivery or context handoff has a fresh allowance, not
+one cumulative lifetime ledger. The effective ceiling for a continuation
+is the lesser of the caller's and the issued ceiling. Changing the execution
+path does not reset it. A refused page leaves its input cursor reusable;
+raising the original ceiling requires starting over. Nested resolution
+and event-time views within a call share the remaining visits. A historical
+gap scan charges the enumeration before building its list, sharing that
+pass with an unrestricted candidate scan. Repeated traversals charge the
+list, not proof searches for irrelevant gaps.
+
+Successful ordinary premises may reuse a proof checked in this same view
+at equal or greater depth. An active-path hit, rival or alias evaluation
+prevents dependent cache insertion. Never share decisions across top-level
+calls, authorizations, effective times or knowledge cuts. Access decisions
+must be deterministic for an audience and generation; update the generation
+when permissions change. This does not bound storage refresh, ranking CPU,
+allocator overhead or context bytes.
+
 full_scan omits reverse postings as a correctness control. The
 current postings are rebuildable. Historical roles build request-local
 postings, not a fully versioned persistent index. This is the exact R1

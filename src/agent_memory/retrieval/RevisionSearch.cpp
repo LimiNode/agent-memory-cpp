@@ -82,7 +82,8 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         page.status = Status::Invalid;
         return page;
     }
-    for (auto id : potential_gaps()) {
+    Ids pool;
+    for (auto id : potential_gaps(q.by ? nullptr : &pool)) {
         const auto& c = m_state.rows.at(id).head.content;
         // A missing relationship may have had a different object before
         // truncation, so filtering by today's object is not sound.
@@ -109,17 +110,12 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         }
         m_postings = m_snapshot.get();
     }
-    Ids pool;
     if (q.by) {
         // Resolve equivalence once per query. Repeating it per hit scans
         // every co-indexed role again on high-fanout components.
         m_filter = &*q.by;
         m_paths = aliases(q.by->party, q.by->context);
         pool = candidates(*q.by);
-    }
-    else {
-        visit(m_state.rows.size());
-        for (const auto& row : m_state.rows) pool.insert(row.first);
     }
     std::map<RecordId, Hit> admitted;
     for (auto id : pool) {
@@ -228,13 +224,15 @@ Page RevisionStore::search(const Query& q, const Read& read, const Cursor& curso
         page.status = Status::Stale;
         return page;
     }
-    detail::View view(state, read, q.full_scan);
+    const auto ceiling = previous ? std::min(previous->max_visits, read.max_visits) : read.max_visits;
+    auto remaining = ceiling;
+    detail::View view(state, read, q.full_scan, &remaining);
     std::size_t next = 0;
     page = view.select(q, previous ? previous->offset : 0, next);
     if (next) {
         page.next.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
-            read.valid_at, read.known_at, next, read.max_visits});
+            read.valid_at, read.known_at, next, ceiling});
     }
     return page;
 }
@@ -253,13 +251,15 @@ Prepared RevisionStore::prepare(const Query& q, const Read& read, const Cursor& 
         return prepared;
     }
     const auto offset = previous ? previous->offset : 0;
+    const auto ceiling = previous ? std::min(previous->max_visits, read.max_visits) : read.max_visits;
+    auto remaining = ceiling;
     std::size_t next = 0;
-    auto page = detail::View(state, read, q.full_scan).select(q, offset, next);
+    auto page = detail::View(state, read, q.full_scan, &remaining).select(q, offset, next);
     prepared.m_status = page.status;
     if (page.status == Status::Ok) {
         prepared.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
-            read.valid_at, read.known_at, offset, read.max_visits});
+            read.valid_at, read.known_at, offset, ceiling});
         for (const auto& hit : page.hits) prepared.m_matches.push_back(hit.finding.record.version);
     }
     return prepared;
