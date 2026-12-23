@@ -489,7 +489,7 @@ void check_selected_roots(bool cached) {
                 "long conversation lost a live episode, input order or publication identity");
             std::cout << "roots=" << n << " cache=" << cached << " cold=" << cold.visited_records
                       << " warm=" << warm.visited_records << " selected_bytes=" << cold.output_bytes
-                      << " full_bytes=" << full.output_bytes << " hits=" << found.hits.size() << '\n';
+                      << " full_bytes=" << full.output_bytes << " hits=" << found.hits.size() << std::endl;
         }
     }
     auto env = context(scratch);
@@ -539,24 +539,38 @@ void check_selected_roots(bool cached) {
         "late branch silently selected a winner or affected another root");
     check_concurrent_roots(*sink, first, last, ambiguous.commit_generation);
     const auto after_change = memory.publish(history, access, conversation, {first.entry});
+    require(memory.inspect(history, access, after_change).status == State::Current,
+        "updated first root not current before the large-history test");
+    if(!cached) return;
+
+    // Both readers can use the same completed 4096-event history. Only this
+    // fixture needs to commit it; caches belong to the sink, not the environment.
     for(unsigned i = 1028; i <= 4096; ++i)
         last = admit(*sink, observation(std::to_string(i), "Orbit large"));
-    const auto cold = history.read_current_roots(access, conversation, {last.entry, first.entry}, budget);
-    require(cold.status == Read::BudgetExhausted && cold.visited_records == budget.max_visited_records &&
-        cold.messages.empty() && !cold.continuation &&
-        memory.inspect(history, access, after_change).status == State::Unavailable &&
-        unavailable(memory.search(history, access, {after_change}, "revision")),
-        "4096-event cold read silently exceeded the fixed episode budget");
-    const am::ConversationReadLimits oracle{4096, 8U << 20, 4097, 8U << 20};
-    const auto full = history.read_current(access, conversation, oracle);
-    require(full.status == Read::Complete && full.visited_records == 4097 &&
-        full.messages.back().state == last, "long oracle did not charge exact restore content");
-    const auto retry = history.read_current_roots(access, conversation, {last.entry, first.entry}, budget);
-    require(cached ? retry.status == Read::Complete && retry.visited_records == 0 &&
-            retry.messages.size() == 2 && retry.messages.back().state == last &&
-            memory.inspect(history, access, after_change).status == State::Current
-        : retry.status == Read::BudgetExhausted && retry.messages.empty(),
-        "4096-event retry did not distinguish an exact completed cache from the cold limit");
+    profile.max_current_cache_bytes = 0;
+    const auto uncached = am::open_mdbx_conversation_import_sink(env, profile);
+    const auto check_large = [&](const am::IConversationHistory& reader, bool cache_enabled) {
+        const auto cold = reader.read_current_roots(access, conversation, {last.entry, first.entry}, budget);
+        require(cold.status == Read::BudgetExhausted && cold.visited_records == budget.max_visited_records &&
+            cold.messages.empty() && !cold.continuation &&
+            memory.inspect(reader, access, after_change).status == State::Unavailable &&
+            unavailable(memory.search(reader, access, {after_change}, "revision")),
+            "4096-event cold read silently exceeded the fixed episode budget");
+        const am::ConversationReadLimits oracle{4096, 8U << 20, 4097, 8U << 20};
+        const auto full = reader.read_current(access, conversation, oracle);
+        require(full.status == Read::Complete && full.visited_records == 4097 &&
+            full.messages.back().state == last, "long oracle did not charge exact restore content");
+        const auto retry = reader.read_current_roots(access, conversation, {last.entry, first.entry}, budget);
+        require(cache_enabled ? retry.status == Read::Complete && retry.visited_records == 0 &&
+                retry.messages.size() == 2 && retry.messages.back().state == last &&
+                memory.inspect(reader, access, after_change).status == State::Current
+            : retry.status == Read::BudgetExhausted && retry.messages.empty(),
+            "4096-event retry did not distinguish an exact completed cache from the cold limit");
+        std::cout << "events=4096 cache=" << cache_enabled << " cold=" << cold.visited_records
+                  << " oracle=" << full.visited_records << " retry=" << retry.visited_records << std::endl;
+    };
+    check_large(history, true);
+    check_large(uncached->history(), false);
 }
 
 template<class Key, class Value>
@@ -614,9 +628,11 @@ void check_replay_bytes(bool create, const std::filesystem::path& path) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    if(argc == 2 && std::string_view(argv[1]) == "roots") {
-        check_selected_roots(false);
-        check_selected_roots(true);
+    if(argc == 2) {
+        const std::string_view mode(argv[1]);
+        require(mode == "roots" || mode == "roots-off" || mode == "roots-on", "unknown roots mode");
+        if(mode != "roots-on") check_selected_roots(false);
+        if(mode != "roots-off") check_selected_roots(true);
         return 0;
     }
     if (argc != 1) {

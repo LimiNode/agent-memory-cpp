@@ -292,14 +292,14 @@ const auto id = memory.publish(history, access, conversation, {last.entry, first
 
 Reproduce with MinGW GCC 15.2, Ninja Release, MDBX ON/BUNDLED, JSON OFF,
 libmdbx `a032e40c`, containers `b28ce3a9`, tests ON. Run CTest
-`-R 'conversation_(episode_memory|selected_roots|current_cache|durable_current_regression)_test' -V`.
+`-R 'conversation_(episode_memory|selected_roots(_cached)?|current_cache|durable_current_regression)_test' -V`.
 The 64/65/341/342/512/1024 fixture checks ordered first/last and individual
 roots, repeated publication, cold/warm, cumulative candidate and operation
 limits, reopen, pinned correction, tombstone, restore, sibling ambiguity
 and concurrent history readers/writer. At 1024, two roots charged 1551
 output bytes vs 2620017 for all. Cold visits were 1024, warm hits zero
 (Current only). The installed consumer also passed the ordinary, roots
-and host serialization controls. Full CTest: 137/137. The separate installed
+and host serialization controls. Initial local CTest: 137/137. The separate installed
 PM1 replay changed the expected publication outcome, not the walk or limits:
 4/4 passed. These are functional controls, not timing claims.
 
@@ -308,3 +308,10 @@ read still refuses without hits. An independently completed full cache can
 serve that frontier. A cold point lookup independent of conversation length
 needs separately qualified writer-maintained information (e.g. C1+). No
 stored format, production Current or release decision changed.
+
+At `cc01d08a` both hosted MSVC configurations reached the second 4096-event
+fixture but timed out at 180 s. Run the two cache modes separately through
+1024 and all mutations. Extend one database to 4096, then exercise **both**
+readers on the same committed data, including the cold refusal and retry.
+Durability settings, test timeouts and read budgets are unchanged. The
+standalone `roots` invocation still exercises both variants.
