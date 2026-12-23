@@ -12,6 +12,8 @@
 namespace agent_memory::revision::detail {
 
 using Ids = std::set<RecordId>;
+// Internal short circuit, converted to a payload-free status at read boundaries.
+struct MissingHistory final {};
 inline constexpr std::size_t max_proof_depth = 128;
 struct TargetOrder final {
     bool operator()(const Target&, const Target&) const;

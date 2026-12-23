@@ -65,7 +65,7 @@ static void fuse(const Scores& scores, Scores& result) {
     for (const auto& row : ranked) result[row.first] += 1.0 / (60.0 + static_cast<double>(++rank));
 }
 
-Page View::select(const Query& q, std::size_t offset, std::size_t& next) {
+Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     Page page;
     next = 0;
     page.status = status;
@@ -178,6 +178,11 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) {
         page.hits.push_back(std::move(hit));
     }
     if (end < ranked.size()) next = end;
+    return page;
+} catch (const MissingHistory&) {
+    next = 0;
+    Page page;
+    page.status = Status::HistoryUnavailable;
     return page;
 }
 
