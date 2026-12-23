@@ -150,9 +150,9 @@ struct Writer {
         tag(r.action);
         number(r.policy);
         if (r.content.coverage) require(!r.coverage_end || r.coverage_end > r.content.coverage->sequence);
-        if (r.use < Use::Erased) {
+        if (r.use < Use::Erased && r.action != Action::PruneProof) {
             actor(r.audit.actor);
-            number(static_cast<std::uint64_t>(r.audit.recorded_at));
+            number(static_cast<std::uint64_t>(r.audit.recorded_at.value()));
             number(r.audit.reason, 4);
         }
         content(r.content, r.use >= Use::Erased);
@@ -195,7 +195,7 @@ std::string encode(const Slot& slot) {
         } else {
             out.number(t.version.revision.value());
             out.number(t.since.sequence);
-            out.number(static_cast<std::uint64_t>(t.recorded_at));
+            out.number(static_cast<std::uint64_t>(t.recorded_at.value_or(0)));
             out.tag(t.action);
             out.number(t.reason, 4);
         }
@@ -312,9 +312,9 @@ public:
         r.decision = tag(Decision::Refuted);
         r.use = tag(Use::Pending);
         r.retention = tag(Retention::RevisionOnly);
-        r.action = tag(Action::SetAccess);
+        r.action = tag(Action::PruneProof);
         r.policy = number();
-        if (r.use < Use::Erased) r.audit = {actor(), tick(), uint32_field()};
+        if (r.use < Use::Erased && r.action != Action::PruneProof) r.audit = {actor(), tick(), uint32_field()};
         r.content = content(space, r.use >= Use::Erased);
         if (r.content.coverage) r.coverage_end = number();
         if (r.use == Use::Pending) {
@@ -362,8 +362,10 @@ Slot decode_row(const std::string& bytes, const Header& h, RecordId id) {
             Transition t;
             t.version = {space, id, RecordRevision{in.number()}};
             t.since = {space, in.number()};
-            t.recorded_at = in.tick();
-            t.action = in.tag(Action::SetAccess);
+            const auto time = in.tick();
+            t.action = in.tag(Action::PruneProof);
+            if (t.action == Action::PruneProof) require(time == 0);
+            else t.recorded_at = time;
             t.reason = in.uint32_field();
             slot.past.push_back(std::move(t));
         }

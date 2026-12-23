@@ -238,7 +238,7 @@ void validate_slot(const Slot& slot, const Header& h, RecordId id) {
     auto details = [&](const Record& d) {
         require(d.version.space == h.cut.space && d.version.id == id && !d.version.revision.empty()
             && d.since.space == h.cut.space && d.since.sequence && d.since.sequence <= h.cut.sequence
-            && d.version.revision.value() <= d.since.sequence && d.action <= Action::SetAccess
+            && d.version.revision.value() <= d.since.sequence && d.action <= Action::PruneProof
             && d.retention <= Retention::RevisionOnly && d.decision <= Decision::Refuted
             && d.use <= Use::Pending && d.policy && d.policy <= h.policy);
         if (d.content.coverage) {
@@ -256,19 +256,28 @@ void validate_slot(const Slot& slot, const Header& h, RecordId id) {
                 && (erased || ((d.content.kind == Kind::Projection || d.content.kind == Kind::Claim)
                     && !d.content.access.empty() && d.content.access.size() <= 256)));
         } else {
-            require(is_valid_actor_ref(d.audit.actor) && d.audit.reason && valid(d.content, h.cut.space)
+            if (d.action == Action::PruneProof) {
+                require(d.content.kind == Kind::Claim && !d.content.coverage && d.version.revision.value() > 1
+                    && d.audit.actor == ActorRef{} && !d.audit.recorded_at && !d.audit.reason);
+            } else {
+                require(is_valid_actor_ref(d.audit.actor) && d.audit.recorded_at && d.audit.reason);
+            }
+            require(valid(d.content, h.cut.space)
                 && (!d.content.preserve_source || d.retention == Retention::Full));
         }
     };
     details(r);
-    require(slot.operation || r.use >= Use::Erased);
+    if (r.action == Action::PruneProof) require(!slot.operation && slot.past.empty());
+    else require(slot.operation || r.use >= Use::Erased);
     require((r.retention != Retention::RevisionOnly && r.use < Use::Erased) || slot.past.empty());
     std::uint64_t previous = 0, cut = 0;
     for (const auto& t : slot.past) {
         require(t.version.space == h.cut.space && t.since.space == h.cut.space && t.version.id == id
             && t.version.revision.value() > previous && t.version.revision < r.version.revision
             && t.since.sequence > cut && t.since.sequence < r.since.sequence
-            && t.reason && t.action <= Action::SetAccess);
+            && t.action <= Action::PruneProof);
+        if (t.action == Action::PruneProof) require(!t.recorded_at && !t.reason && t.version.revision.value() > 1);
+        else require(t.recorded_at && t.reason);
         if (t.details) {
             details(*t.details);
             require(r.retention == Retention::Full && t.version == t.details->version

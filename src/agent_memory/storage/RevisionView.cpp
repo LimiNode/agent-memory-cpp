@@ -75,7 +75,7 @@ const Record* View::exact(const Version& version) const {
 }
 
 bool View::describable(const Record& r, Ids& visiting, std::size_t* budget) const {
-    if (!allowed(r) || visiting.size() >= 128 || !visiting.insert(r.version.id).second) return false;
+    if (!allowed(r) || visiting.size() >= max_proof_depth || !visiting.insert(r.version.id).second) return false;
     if (budget) {
         if (!*budget) throw OutOfVisits{};
         --*budget;
@@ -159,7 +159,7 @@ bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visi
     if (!allowed(r) || r.decision != required || !c.valid.contains(m_read.valid_at)
         || (!archive && r.use == Use::Archived)
         || (policy_bound(c) && r.policy != m_state.header.policy)
-        || visiting.size() >= 128) return false;
+        || visiting.size() >= max_proof_depth) return false;
     if (c.coverage && ((r.coverage_end && m_sequence >= r.coverage_end)
         || (m_sequence == m_state.header.cut.sequence
             && coverage_of(m_state.header, c.coverage->topic) != c.coverage->sequence))) return false;

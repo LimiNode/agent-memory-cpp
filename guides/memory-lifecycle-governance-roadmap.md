@@ -216,7 +216,11 @@ rule versions as well as input bytes. A view with alternatives exposes only
 one authorized surviving proof. It must not be used as a claim that every
 other proof remains available. A withdrawn or changed premise invalidates
 the dependent path transitively; an exact version does not float to its
-successor. Reference cycles are rejected. The supported depth is 128.
+successor. Reference cycles are rejected. At admission the logical dependency
+graph, including inactive alternatives, may contain at most 128 records
+on any path starting at the proposed record. Count both that record and
+the terminal premise. A longer path is invalid, not a successful write
+that immediately requires recomputation.
 
 The host names complete populations via opaque `topic` metadata and uses
 `coverage(topic)` on negative or aggregate outputs. Membership and semantic
@@ -274,6 +278,17 @@ pages already delivered are now the host's responsibility.
 | `Demote` / `Archive` | Lower ranking tier / no ordinary search or context. Direct authorized lookup remains possible. |
 | `Block` | Bar use now, including through old versions and dependent paths. `Reinstate` removes the restriction, never simultaneously accepts a withdrawn claim. |
 | `Erase` | Remove the managed body, all its earlier versions, dependent representations and postings. Keep only a non-reusable ID and the metadata needed to enforce the prohibition. There is no undo. |
+| `PruneProof` (output only) | A claim survives cleanup on an independent proof. Advance its version at the cleanup cut and drop the removed paths. This is a system transition, not a new assertion by the previous author or a disclosure of the cleanup request. |
+
+For `PruneProof`, the exact registration point is `since`. There is no
+decision principal, wall-clock timestamp or user reason: the actor is
+empty, `recorded_at` is absent and reason zero is reserved. The same
+rule applies to the restricted journal. User edits require a principal,
+an explicit tick (including zero) and a nonzero reason. Existing action
+tags retain their encoding. The appended output tag has no decision audit
+body; journal time and reason slots are reserved zeroes for this tag only.
+Older draft readers refuse this unknown action; do not infer missing
+metadata or migrate a previous research profile.
 
 Treat selectors, scope names, topic labels, rule identifiers, access labels
 and reason codes as opaque non-content metadata. Do not put forgotten prose

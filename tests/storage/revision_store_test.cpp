@@ -1483,7 +1483,85 @@ void retry_identity() {
     f.apply(publish, Status::Conflict);
 }
 
+void proof_depth_boundary() {
+    Fixture f;
+    auto last = f.evidence("leaf");
+    Version prior;
+    for (std::uint64_t depth = 2; depth <= 128; ++depth) {
+        auto c = body(Kind::Claim, actor(1000 + depth), "link");
+        c.alternatives = {{last}};
+        prior = last;
+        // Reopen at the boundary, not after each of 127 setup commits.
+        auto result = f.store->apply(f.edit(f.store->next(), Action::Create, c));
+        REQUIRE(result.status == Status::Ok);
+        last = result.version;
+    }
+    f.reload();
+    REQUIRE(f.has(last));
+    REQUIRE(f.store->history(last.id, now(), 128).status == Status::Ok);
+    REQUIRE(f.store->history(last.id, now(), 127).status == Status::Exhausted);
+    auto next = body(Kind::Claim, a, "too deep");
+    next.alternatives = {{last}};
+    auto expected = f.store->next();
+    f.apply(f.edit(expected, Action::Create, next), Status::Invalid);
+    // The shallow visit of 'prior' must not mask its deeper occurrence.
+    next.alternatives = {{last}, {prior}};
+    f.apply(f.edit(expected, Action::Create, next), Status::Invalid);
+    REQUIRE(f.store->next() == expected);
+    next.alternatives = {{prior}};
+    auto accepted = f.put(next);
+    REQUIRE(f.has(accepted) && f.has(last));
+    REQUIRE(f.store->pending().empty());
+}
+
+void generated_proof_transition() {
+    for (auto depth : {Retention::Full, Retention::Journal, Retention::RevisionOnly}) {
+        Fixture f;
+        auto retired = f.evidence("retired");
+        auto independent = f.evidence("independent");
+        auto claim = body(Kind::Claim, a, "survives");
+        claim.alternatives = {{retired}, {independent}};
+        auto initial = f.put(claim, Action::Create, depth);
+        auto trigger = f.edit(retired, Action::Erase);
+        trigger.audit = {actor(8), 200, 8};
+        if (depth == Retention::Journal) {
+            trigger.action = Action::SetRetention;
+            trigger.retention = Retention::RevisionOnly;
+        }
+        auto cut = f.apply(trigger).cut;
+        auto current = f.store->get(initial.id, now());
+        REQUIRE(current.status == Status::Ok && current.findings.size() == 1);
+        auto& kept = current.findings.front();
+        auto& reduced = kept.record;
+        REQUIRE(kept.grounds == Proof{independent});
+        REQUIRE(reduced.since == cut && reduced.version.revision.value() == 2);
+        REQUIRE(reduced.action == Action::PruneProof && reduced.audit.actor == ActorRef{});
+        REQUIRE(!reduced.audit.recorded_at && !reduced.audit.reason);
+        f.apply(f.edit(reduced.version, Action::PruneProof), Status::Invalid);
+        auto request = f.edit(reduced.version, Action::Demote);
+        request.audit.recorded_at.reset();
+        f.apply(request, Status::Invalid);
+        request.audit.recorded_at = 0;
+        f.apply(request);
+        auto read = now();
+        read.access = audience(true);
+        auto trace = f.store->history(initial.id, read, 32);
+        if (depth == Retention::RevisionOnly) {
+            REQUIRE(trace.status == Status::HistoryUnavailable && trace.events.empty());
+            continue;
+        }
+        REQUIRE(trace.status == Status::Ok && trace.events.size() == 2);
+        const auto& lost = trace.events.front();
+        REQUIRE(lost.action == Action::PruneProof && lost.since == cut);
+        REQUIRE(!lost.recorded_at && !lost.reason);
+        REQUIRE(lost.details.has_value() == (depth == Retention::Full));
+        REQUIRE(trace.events.back().recorded_at == 0 && trace.events.back().reason == 4);
+    }
+}
+
 void run() {
+    proof_depth_boundary();
+    generated_proof_transition();
     diamond_provenance();
     symmetric_identity_dispute();
     period_is_not_a_decision();
