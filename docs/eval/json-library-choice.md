@@ -26,9 +26,11 @@ The CMake glue lives in `cmake/AgentMemoryJson.cmake`:
 
 1. Primary: `find_package(nlohmann_json CONFIG)` (system install / vcpkg /
    conan / Brew / apt).
-2. Fallback: CMake `FetchContent` pulling the pinned tag `v3.11.3` from
-   `https://github.com/nlohmann/json.git`. This is the dev-environment
-   escape hatch when the system has no installed copy.
+2. Fallback: CMake `FetchContent` downloads the official `v3.11.3/json.tar.xz`
+   release asset and verifies its SHA-256 from the CMake module. The primary
+   CI matrix caches only this archive, not build outputs or extracted sources.
+   Restored bytes must match before extraction; an empty cache still requires
+   network access. No platform, compiler or test is replaced by a cache hit.
 3. No-op stub when `AGENT_MEMORY_ENABLE_JSON=OFF`: an empty INTERFACE target
    `agent_memory::json` is still exported so downstream `target_link_libraries`
    calls don't have to gate on the option. The `DatasetLoader` header still

@@ -3,7 +3,7 @@
 # When AGENT_MEMORY_ENABLE_JSON is ON, this module makes the nlohmann/json
 # library available. It first tries `find_package(nlohmann_json CONFIG)`.
 # When the library is not installed system-wide and the project has network
-# access, it falls back to CMake FetchContent pulling a pinned release tag.
+# access, it falls back to a checked release archive via CMake FetchContent.
 # The "vendored" path (in-tree external/nlohmann via submodule) is left to a
 # later PR per docs/eval/json-library-choice.md.
 #
@@ -39,16 +39,20 @@ function(agent_memory_provide_json out_target)
     find_package(nlohmann_json CONFIG QUIET)
     if(NOT nlohmann_json_FOUND)
         include(FetchContent)
-        # Pinned single-line tag documented in docs/eval/json-library-choice.md.
+        # Cache only the official release archive. CMake verifies restored
+        # bytes before extraction, including on a fresh runner.
         set(_nlohmann_json_tag "v3.11.3")
-        set(_nlohmann_json_repo "https://github.com/nlohmann/json.git")
+        if(POLICY CMP0135)
+            cmake_policy(SET CMP0135 NEW)
+        endif()
         message(STATUS
             "[agent-memory] nlohmann_json not on system; FetchContent ${_nlohmann_json_tag}")
         FetchContent_Declare(
             nlohmann_json
-            GIT_REPOSITORY "${_nlohmann_json_repo}"
-            GIT_TAG "${_nlohmann_json_tag}"
-            GIT_SHALLOW TRUE
+            URL "https://github.com/nlohmann/json/releases/download/${_nlohmann_json_tag}/json.tar.xz"
+            URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+            DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/downloads/nlohmann_json"
+            TLS_VERIFY TRUE
         )
         # The upstream target builds tests/examples by default; silence them.
         set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
