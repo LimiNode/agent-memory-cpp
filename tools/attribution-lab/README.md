@@ -7,7 +7,12 @@ this directory is part of the production build.
 
 ## Replay
 
-In the standalone evidence archive run `python3 -B replay.py --native`
+For the **23 December R1 review package**, run `python3 -B verify.py` from
+the unpacked root. This checks the inventory and replays saved evidence;
+it does not rebuild C++, infer with a model or change the project. See the
+package instructions for the separate build and installed-package checks.
+
+In the **original 22 December attribution archive** run `python3 -B replay.py --native`
 from its root on Linux. It needs Python 3.11+, CMake 3.20+, a C/C++17 GCC
 toolchain and make. No network, Git, GGUF, external data or production
 database is required. Omit --native for the Python-only checks. The manifest

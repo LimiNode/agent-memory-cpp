@@ -11,6 +11,30 @@ gated-off, or protocol-only.  The objective remains to preserve negative
 results, corrections, and exact commit provenance rather than silently rewrite
 earlier measurements.
 
+## 2026-12-23 — revision profile, installed C++17
+
+[Native serving and proof lifetime](2026-12-23-revision-native.md) —
+**ACTIVE**: keep rebuildable current postings and request-local historical
+resolution. Repeated validation of one shared edge and the first write to
+a fixture copy confounded two benchmarks. Compare like-for-like admission
+before deciding on versioned postings. This is not Conversation Current.
+
+## 2026-12-23 — attribution correction
+
+[Three counterexamples](2026-12-22-attribution.md#correction-and-decision-2026-12-23)
+supersede the old legacy-address and history assumptions.
+[Diagnostic and confirmation controls](2026-12-23-decision-controls.md)
+separate instruction, schema, format and candidate order. **NEGATIVE
+EVIDENCE** for automatic decisions. No claim about the release profile.
+
+## 2026-12-22 — attribution, after PM1
+
+[Attribution lab](2026-12-22-attribution.md) — **CONFIRMED** on synthetic
+inputs: the fixed-account PM1 baseline cannot represent a one-message
+reassignment. **NEGATIVE EVIDENCE** for automatic decisions in the small
+local-model pilot. **ACTIVE**: an optional versioned reverse projection,
+not production activation, a new schema or a replacement for PM1.
+
 ## Status vocabulary
 
 - **ACTIVE** — an open hypothesis or a result that still drives product work.
