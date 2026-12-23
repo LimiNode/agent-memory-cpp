@@ -150,6 +150,24 @@ for several members. No cache/materialization or production latency claim.
 The scope is strict validation of selected prefixes and their receipt
 links. It is not a full database scrub or proof against a coherent rewrite.
 
+### Sharing a read allowance across reconciliation
+
+The read-accounting subset of #779 (`01d705e9`) adds optional `usage` to
+the results for frontier capture, exact/qualified record reads and receipt
+lookup. Rebuild consumers; structured binding arity changes. It adds no
+fields to stored AMDR0002 records, heads, receipts or state. This is not a
+claim that every backend, range, historical rebind or refusal returns usage.
+
+Pass one remaining `RecordReadLimits` to successive reads on one owning pin;
+call `consume_record_read_usage(remaining, result.usage)` after each, including
+absence. Missing or excessive charges fail without partially subtracting.
+Do not treat unmetered evidence as free, or unavailability as absence.
+For a retained proposal with G guards and M appends, a frontier, receipt and
+one exact read per member need **1 + G + 2M** output items. The preflight
+checks necessary limits only. Later prefix verification can still exhaust
+work. This does not authorize an append or substitute a current stream head
+for an original receipt. The optional D1 consumer is reviewed separately.
+
 ## Historical `AMDR0001` qualification
 
 Windows x64, GNU 15.2 Release, MDBX **ON**, at the repository's pinned

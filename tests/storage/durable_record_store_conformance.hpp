@@ -229,6 +229,53 @@ inline void check_record_store_conformance(IDurableRecordStore& store, const Sco
     }
     require(store.read_exact({stream, reserved - 1}).status == Read::NotFound,
         "last valid record position mislabeled as invalid");
+
+    const auto metered_cut = store.capture_frontier();
+    const auto metered_member = store.read_qualified({identity, original.ref}, {}, &*metered_cut.frontier);
+    const auto metered_receipt = store.lookup_commit(proposal.id, {}, &*metered_cut.frontier);
+    require(metered_cut.usage && metered_member.usage && metered_receipt.usage,
+        "capture/member/receipt did not report usage");
+    RecordReadLimits combined{0, 0, 0, 0};
+    for(const auto& use : {*metered_cut.usage, *metered_member.usage, *metered_receipt.usage}) {
+        combined.max_items += use.output_items;
+        combined.max_output_bytes += use.output_bytes;
+        combined.max_work_items += use.work_items;
+        combined.max_work_bytes += use.work_bytes;
+    }
+    const auto verify_with = [&](RecordReadLimits remaining) {
+        const auto cut = store.capture_frontier(remaining);
+        if(!consume_record_read_usage(remaining, cut.usage) || cut.status != Read::Found || !cut.frontier)
+            return false;
+        const auto member = store.read_qualified({identity, original.ref}, remaining, &*cut.frontier);
+        if(!consume_record_read_usage(remaining, member.usage) || member.status != Read::Found || !member.record)
+            return false;
+        const auto commit = store.lookup_commit(proposal.id, remaining, &*cut.frontier);
+        return consume_record_read_usage(remaining, commit.usage) && commit.status == Read::Found && commit.commit;
+    };
+    require(verify_with(combined), "exact aggregate allowance refused complete evidence");
+    for(const auto dimension : {&RecordReadLimits::max_items, &RecordReadLimits::max_output_bytes,
+             &RecordReadLimits::max_work_items, &RecordReadLimits::max_work_bytes}) {
+        auto short_limit = combined;
+        require(short_limit.*dimension != 0, "aggregate fixture has zero charge");
+        --(short_limit.*dimension);
+        require(!verify_with(short_limit), "minus-one aggregate allowance escaped the shared budget");
+    }
+    require(preflight_record_reconciliation(proposal, combined) == Read::Found,
+        "preflight refused exact logical output");
+    auto short_output = combined;
+    --short_output.max_output_bytes;
+    require(preflight_record_reconciliation(proposal, short_output) == Read::BudgetExhausted,
+        "preflight admitted an impossible aggregate output allowance");
+    auto unchanged = combined;
+    require(!consume_record_read_usage(unchanged, std::nullopt) &&
+        unchanged.max_output_bytes == combined.max_output_bytes, "unmetered evidence consumed allowance");
+    auto excessive = *metered_member.usage;
+    excessive.work_bytes = combined.max_work_bytes + 1;
+    require(!consume_record_read_usage(unchanged, excessive) && unchanged.max_items == combined.max_items &&
+        unchanged.max_work_bytes == combined.max_work_bytes, "invalid usage partially consumed allowance");
+    const auto absent = store.lookup_commit({scope, "metered-absent"});
+    require(absent.status == Read::NotFound && absent.usage && absent.usage->work_items != 0 &&
+        absent.usage->output_items == 0, "absence was treated as free or returned phantom output");
 }
 
 } // namespace agent_memory::test
