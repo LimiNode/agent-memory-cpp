@@ -266,3 +266,52 @@ tombstone, and old-content Restore without old-state reactivation.
 Targeted CTest: 4/4 on Windows x64 MinGW 15.2 Release, MDBX ON and JSON/Zstd OFF;
 pins libmdbx `fc8b8e4`, mdbx-containers `b28ce3a`. The focused suite and
 relocated C++17 installed consumer also pass with the shared source allowance.
+
+## 2026-12-24: selected Current roots after PM1
+
+Question: can an episode over one live message survive the 65th unrelated
+message without relaxing the recipe or equating history with Current?
+PM1 #856 (`296e4d8ad27fe6f0fe845dfe808bab0d2bb73bc6`) reproduced two
+publication refusals and an unavailable earlier episode at 65, even warm.
+Its separate 64-item diagnostic walk spent 2046 visits at 341 and exhausted
+2048 at 342 without a cache. That walk has not changed.
+
+Implementation `1033e16580c68b17bd1832817b229dba62b8d886` on
+`1682c0be6d183244401bb4eb4c32e19796cb8b0d` keeps 8 roots, 64 output
+items, 512 KiB output, 2048 visits and 8 MiB decoded. The new non-pure
+history extension is source-compatible with existing wrappers; rebuild
+all static consumers. See the [contract](../conversation-reference-store.md#selected-current-roots).
+
+```cpp
+const auto checked = history.read_current_roots(access, conversation,
+    {last.entry, first.entry}, {64, 512U * 1024U, 2048, 8U * 1024U * 1024U});
+// Complete is sorted by origin and includes non-live views. Publication
+// independently checks live state and preserves the caller's order.
+const auto id = memory.publish(history, access, conversation, {last.entry, first.entry});
+```
+
+Reproduce with MinGW GCC 15.2, Ninja Release, MDBX ON/BUNDLED, JSON OFF,
+libmdbx `a032e40c`, containers `b28ce3a9`, tests ON. Run CTest
+`-R 'conversation_(episode_memory|selected_roots(_cached)?|current_cache|durable_current_regression)_test' -V`.
+The 64/65/341/342/512/1024 fixture checks ordered first/last and individual
+roots, repeated publication, cold/warm, cumulative candidate and operation
+limits, reopen, pinned correction, tombstone, restore, sibling ambiguity
+and concurrent history readers/writer. At 1024, two roots charged 1551
+output bytes vs 2620017 for all. Cold visits were 1024, warm hits zero
+(Current only). The installed consumer also passed the ordinary, roots
+and host serialization controls. Initial local CTest: 137/137. The separate installed
+PM1 replay changed the expected publication outcome, not the walk or limits:
+4/4 passed. These are functional controls, not timing claims.
+
+Negative control: at 4096 events including a restore, the 2048-visit cold
+read still refuses without hits. An independently completed full cache can
+serve that frontier. A cold point lookup independent of conversation length
+needs separately qualified writer-maintained information (e.g. C1+). No
+stored format, production Current or release decision changed.
+
+At `cc01d08a` both hosted MSVC configurations reached the second 4096-event
+fixture but timed out at 180 s. Run the two cache modes separately through
+1024 and all mutations. Extend one database to 4096, then exercise **both**
+readers on the same committed data, including the cold refusal and retry.
+Durability settings, test timeouts and read budgets are unchanged. The
+standalone `roots` invocation still exercises both variants.

@@ -126,6 +126,23 @@ limit. See the [pagination screen](experiments/2026-11-24-conversation-current-p
 for measured decode amplification and the bounded reference-profile trade-off.
 This is not a long-dialogue serving-performance claim or a mandate for a cache.
 
+### Selected Current roots
+
+`read_current_roots` asks for 1–64 distinct nonzero message origins at **one
+fresh frontier**. The caller supplies the same budgets as for Current. Complete
+means exactly one owning view per requested root, sorted by EntryId, including
+Deleted and Ambiguous. A missing or non-origin entry is NotFound. A refusal
+returns no views and no continuation; retry is a new request, not a way to
+resume an older snapshot. Charges for work already performed still apply.
+An implementation without selection support may filter one complete bounded
+Current page, never a partial page or a set of historical exact reads.
+
+The episode recipe still accepts at most eight roots, preserves caller order
+in its evidence, and requires every selected view to be live. It checks exact
+state and content revisions separately. The output page size of a conversation
+does not limit the number of unrelated messages. The host still serializes
+writers across the separate source and destination operations.
+
 ## Qualification and remaining boundaries
 
 The [Phase 3A qualification report](audits/2026-11-23-conversation-reference-store-qualification.md)

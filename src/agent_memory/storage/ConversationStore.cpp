@@ -71,6 +71,43 @@ struct ReferenceContinuationState final : ConversationContinuation::BackendState
 
 ConversationContinuation::BackendState::~BackendState() = default;
 
+ConversationReadResult IConversationHistory::read_current_roots(const ConversationStoreAccess& access,
+    const ConversationRef& ref, const std::vector<EntryId>& roots, const ConversationReadLimits& limits) const {
+    if(!valid_access(access)) return read_refusal(ConversationReadStatus::Denied);
+    if(!valid_limits(limits) || !is_valid_conversation_ref(ref) || roots.empty() || roots.size() > 64)
+        return read_refusal(ConversationReadStatus::InvalidRequest);
+    auto sorted = roots;
+    std::sort(sorted.begin(), sorted.end());
+    if(sorted.front().empty() || std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
+        return read_refusal(ConversationReadStatus::InvalidRequest);
+    if(sorted.size() > limits.max_items) return read_refusal(ConversationReadStatus::BudgetExhausted);
+    auto result = select_current_roots(access, ref, sorted, limits);
+    if(result.status == ConversationReadStatus::Partial ||
+        (result.status == ConversationReadStatus::Complete && result.continuation))
+        result.status = ConversationReadStatus::BudgetExhausted;
+    if(result.status == ConversationReadStatus::Complete &&
+        !std::equal(sorted.begin(), sorted.end(), result.messages.begin(), result.messages.end(),
+            [&](EntryId id, const ConversationMessageView& view) {
+                return view.origin.conversation == ref && view.origin.entry == id;
+            }))
+        result.status = ConversationReadStatus::NotFound;
+    if(result.status != ConversationReadStatus::Complete) result.messages.clear();
+    result.records.clear();
+    result.continuation.reset();
+    return result;
+}
+
+ConversationReadResult IConversationHistory::select_current_roots(const ConversationStoreAccess& access,
+    const ConversationRef& ref, const std::vector<EntryId>& roots, const ConversationReadLimits& limits) const {
+    auto result = read_current(access, ref, limits);
+    // Keep the entire page's charges, including views discarded by this adapter.
+    result.messages.erase(std::remove_if(result.messages.begin(), result.messages.end(),
+        [&](const ConversationMessageView& view) {
+            return !std::binary_search(roots.begin(), roots.end(), view.origin.entry);
+        }), result.messages.end());
+    return result;
+}
+
 ConversationContinuation IConversationHistory::make_continuation(
     std::shared_ptr<const ConversationContinuation::BackendState> state) {
     ConversationContinuation result;
@@ -404,6 +441,17 @@ ConversationReadResult InMemoryConversationStore::read_history(const Conversatio
 ConversationReadResult InMemoryConversationStore::read_current(const ConversationStoreAccess& access,
     const ConversationRef& ref, const ConversationReadLimits& limits,
     const std::optional<ConversationContinuation>& token) const {
+    return current(access, ref, limits, token, nullptr);
+}
+
+ConversationReadResult InMemoryConversationStore::select_current_roots(const ConversationStoreAccess& access,
+    const ConversationRef& ref, const std::vector<EntryId>& roots, const ConversationReadLimits& limits) const {
+    return current(access, ref, limits, std::nullopt, &roots);
+}
+
+ConversationReadResult InMemoryConversationStore::current(const ConversationStoreAccess& access,
+    const ConversationRef& ref, const ConversationReadLimits& limits,
+    const std::optional<ConversationContinuation>& token, const std::vector<EntryId>* roots) const {
     if(!valid_access(access)) return read_refusal(ConversationReadStatus::Denied);
     if(!valid_limits(limits) || !is_valid_conversation_ref(ref)) return read_refusal(ConversationReadStatus::InvalidRequest);
     std::lock_guard<std::mutex> lock(m_impl->mutex);
@@ -429,7 +477,7 @@ ConversationReadResult InMemoryConversationStore::read_current(const Conversatio
             return result;
         }
         auto envelope = m_impl->decode(record);
-        if(!entry.root) continue;
+        if(!entry.root || (roots && !std::binary_search(roots->begin(), roots->end(), EntryId{*entry.root}))) continue;
         const auto type = family(envelope);
         if(type == 0 || type == 1) {
             Fold fold;

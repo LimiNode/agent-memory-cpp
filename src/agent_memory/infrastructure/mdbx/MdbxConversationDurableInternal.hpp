@@ -98,6 +98,9 @@ public:
         const ConversationRef&, const ConversationReadLimits&, std::uint64_t frontier,
         std::uint64_t seek_root = 0) const;
 private:
+    [[nodiscard]] ConversationReadResult select_current_roots(
+        const ConversationStoreAccess&, const ConversationRef&, const std::vector<EntryId>&,
+        const ConversationReadLimits&) const override;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

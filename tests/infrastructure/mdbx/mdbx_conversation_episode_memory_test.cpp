@@ -6,10 +6,12 @@
 #include <mdbx_containers/KeyValueTable.hpp>
 #include <mdbx_containers/common.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -229,7 +231,12 @@ void check() {
         ex::ConversationEpisodeSourceLimits combined{0, 0, 0};
         const auto& history = sink->history();
         add_usage(combined, history.read_current(access, conversation, fold_limit), 1);
-        add_usage(combined, at_cap, 1);
+        const auto chosen = history.read_current_roots(access, crowded, {crowded_ref.entry}, fold_limit);
+        require(chosen.visited_records == at_cap.visited_records && chosen.decoded_bytes == at_cap.decoded_bytes &&
+            chosen.output_bytes == 3 * history.read_exact(access, crowded_ref).output_bytes &&
+            chosen.output_bytes < at_cap.output_bytes,
+            "selected Current must charge all inputs but only the requested output");
+        add_usage(combined, chosen, 1);
         // Each live creation plays both content and state roles. Search reads both
         // roles during retained validation and again after the fresh Current fold.
         for (const auto& ref : {first, second, crowded_ref}) {
@@ -300,19 +307,26 @@ void check() {
         require(unavailable(memory.search(history, access, {missing}, "orbit", {}, {0, 0, 0})),
             "absence without even a destination lookup allowance became Complete");
 
-        static_cast<void>(add_crowded_message(64));
+        const auto last = add_crowded_message(64);
         const auto beyond_cap = sink->history().read_current(access, crowded, fold_limit);
         require(beyond_cap.status == am::ConversationReadStatus::Partial && beyond_cap.continuation &&
-            memory.inspect(sink->history(), access, crowded_unit).status == State::Unavailable,
-            "65 live messages must fail the episode complete-fold check");
+            memory.inspect(sink->history(), access, crowded_unit).status == State::Current &&
+            memory.publish(history, access, crowded, {crowded_ref.entry}) == crowded_unit,
+            "pagination of unrelated messages invalidated a selected live root");
         const auto full_fold = sink->history().read_current(access, crowded, {65, 512U * 1024U, 2048, 8U * 1024U * 1024U});
         require(full_fold.status == am::ConversationReadStatus::Complete && full_fold.messages.size() == 65,
-            "the negative fixture must have 65 actual live messages");
+            "the boundary fixture must have 65 actual live messages");
+        const auto tail_unit = memory.publish(history, access, crowded, {last.entry});
+        require(memory.inspect(history, access, tail_unit).status == State::Current,
+            "a live root outside the first page was not selectable");
+        const MissingRequiredSource page_only(history, last, false);
         for (const auto& candidates : {std::vector{crowded_unit}, std::vector{original, crowded_unit},
                                        std::vector{crowded_unit, original}}) {
-            const auto incomplete = memory.search(sink->history(), access, candidates, "orbit");
-            require(unavailable(incomplete),
-                "unverified candidate produced a partial or successfully empty search");
+            const auto selected = memory.search(history, access, candidates, "orbit");
+            require(selected.status == Search::Complete && selected.hits.size() == candidates.size(),
+                "selected roots lost a verifiable hit");
+            require(unavailable(memory.search(page_only, access, candidates, "orbit")),
+                "fallback trusted an incomplete ordinary page");
         }
         static_cast<void>(admit(*sink, observation("third", "Unrelated task")));
         const auto still_current = query("calibration");
@@ -363,6 +377,202 @@ void check() {
             "episode was not stored as a canonical unit with separately typed provenance");
     }
 }
+void check_concurrent_roots(am::IConversationImportSink& sink, const am::EntryRef& root,
+    const am::EntryRef& last, std::uint64_t generation) {
+    // Each correction advances the commit and the first root's revision together.
+    // Exercise the history primitive, not an unserialized multi-operation episode.
+    const auto& history = sink.history();
+    std::atomic<unsigned> ready{0};
+    std::atomic<bool> start{false}, ok{true};
+    const auto reader = [&] {
+        ++ready;
+        while(!start) std::this_thread::yield();
+        try {
+            for(unsigned pass = 0; pass != 12; ++pass) {
+                const auto read = history.read_current_roots(access, conversation, {root.entry, last.entry});
+                if(read.status != am::ConversationReadStatus::Complete || read.messages.size() != 2 ||
+                    read.commit_generation < generation ||
+                    read.messages[0].state.revision.value() != read.commit_generation - generation + 1 ||
+                    read.messages[0].content_ref != read.messages[0].state ||
+                    read.messages[1].status != am::ConversationMessageState::Ambiguous) ok = false;
+            }
+        } catch(...) { ok = false; }
+    };
+    auto change = history.read_exact(access, root).records.at(0).envelope;
+    std::thread a(reader), b(reader);
+    while(ready != 2) std::this_thread::yield();
+    start = true;
+    try {
+        for(std::uint64_t revision = 2; revision <= 13; ++revision) {
+            change.metadata.ref.revision = am::EventRevision{revision};
+            change.payload = am::ConversationPayload{am::ConversationMessageCreated{
+                {"revision " + std::to_string(revision), {}}}};
+            if(sink.correct(access, change, am::EventRevision{revision - 1}, "overlap").status !=
+                am::ConversationWriteStatus::Applied) ok = false;
+        }
+    } catch(...) { ok = false; }
+    a.join();
+    b.join();
+    require(ok && history.read_current_roots(access, conversation, {root.entry}).commit_generation == generation + 12,
+        "concurrent readers mixed generations or a writer failed");
+}
+
+void check_selected_roots(bool cached) {
+    using Read = am::ConversationReadStatus;
+    const Scratch scratch;
+    am::ConversationDurableProfileOptions profile{
+        "episode-test", {4, 5000, 64, 8U << 20, 5000, 8U << 20}, kMapUpper, kMapGrowth};
+    profile.other_profile_peak_dbis = 7;
+    if(cached) profile.max_current_cache_bytes = 16U << 20;
+    const am::ConversationReadLimits budget{64, 512U * 1024U, 2048, 8U << 20};
+    am::EntryRef first, last;
+    am::KnowledgeUnitId original, pair;
+    {
+        auto env = context(scratch);
+        auto sink = am::create_mdbx_conversation_import_sink(env, profile);
+        require(sink->create_conversation(access, conversation).status == am::ConversationWriteStatus::Applied,
+            "long conversation creation failed");
+        const auto& history = sink->history();
+        ex::MdbxConversationEpisodeMemory memory(env, kPrefix);
+        for(unsigned n = 1; n <= 1024; ++n) {
+            // The unselected bodies alone exceed the entire episode output allowance.
+            last = admit(*sink, observation(std::to_string(n), n > 65 && n < 320
+                ? std::string(2400, 'x') : "Orbit " + std::to_string(n)));
+            if(n == 1) {
+                first = last;
+                original = memory.publish(history, access, conversation, {first.entry});
+            }
+            if(n != 64 && n != 65 && n != 341 && n != 342 && n != 512 && n != 1024) continue;
+            const std::vector<am::EntryId> roots{last.entry, first.entry};
+            auto short_input = budget;
+            short_input.max_visited_records = n - 1;
+            const auto incomplete = history.read_current_roots(access, conversation, {first.entry}, short_input);
+            require(incomplete.status == Read::BudgetExhausted && incomplete.visited_records == n - 1 &&
+                incomplete.messages.empty() && !incomplete.continuation, "early match hid incomplete input");
+            const auto cold = history.read_current_roots(access, conversation, roots, budget);
+            require(cold.status == Read::Complete && !cold.continuation && cold.messages.size() == 2 &&
+                cold.messages[0].state == first && cold.messages[1].state == last && cold.visited_records == n,
+                "selected roots did not share one complete cold fold");
+            auto full_limits = budget;
+            full_limits.max_items = 1024;
+            full_limits.max_output_bytes = 8U << 20;
+            const auto full = history.read_current(access, conversation, full_limits);
+            require(full.status == Read::Complete && full.messages.size() == n && full.visited_records == n &&
+                full.commit_generation == cold.commit_generation && full.decoded_bytes == cold.decoded_bytes &&
+                full.messages.front().content_ref == cold.messages.front().content_ref &&
+                full.messages.back().content_ref == cold.messages.back().content_ref &&
+                (n < 341 || full.output_bytes > budget.max_output_bytes),
+                "selective fold poisoned full cache or diverged from Current");
+            const auto warm = history.read_current_roots(access, conversation, roots, budget);
+            require(warm.status == Read::Complete && warm.messages.size() == 2 &&
+                warm.messages[0].state == first && warm.messages[1].state == last &&
+                warm.visited_records == (cached ? 0U : n) && warm.output_bytes == cold.output_bytes,
+                "cache changed the selected result or its output charge");
+            auto short_output = budget;
+            short_output.max_output_bytes = cold.output_bytes - 1;
+            const auto refused = history.read_current_roots(access, conversation, roots, short_output);
+            require(refused.status == Read::BudgetExhausted && refused.messages.empty() && !refused.continuation,
+                "an output limit leaked a partial selected set");
+            short_output.max_output_bytes = 1;
+            const auto oversized = history.read_current_roots(access, conversation, roots, short_output);
+            require(oversized.status == Read::OversizedItem && oversized.messages.empty() && !oversized.continuation,
+                "selected oversized view was skipped");
+            pair = memory.publish(history, access, conversation, roots);
+            const auto tail = memory.publish(history, access, conversation, {last.entry});
+            const auto found = memory.search(history, access, {original, tail, pair}, "orbit");
+            require(memory.publish(history, access, conversation, {first.entry}) == original &&
+                memory.publish(history, access, conversation, roots) == pair &&
+                memory.inspect(history, access, original).status == State::Current &&
+                found.status == Search::Complete && found.hits.size() == 3 &&
+                found.hits[2].body == "Orbit " + std::to_string(n) + "\nOrbit 1" &&
+                found.hits[2].sources[0].content == last && found.hits[2].sources[1].content == first,
+                "long conversation lost a live episode, input order or publication identity");
+            std::cout << "roots=" << n << " cache=" << cached << " cold=" << cold.visited_records
+                      << " warm=" << warm.visited_records << " selected_bytes=" << cold.output_bytes
+                      << " full_bytes=" << full.output_bytes << " hits=" << found.hits.size() << std::endl;
+        }
+    }
+    auto env = context(scratch);
+    auto sink = am::open_mdbx_conversation_import_sink(env, profile);
+    const auto& history = sink->history();
+    ex::MdbxConversationEpisodeMemory memory(env, kPrefix);
+    require(memory.inspect(history, access, pair).status == State::Current, "pair not current after reopen");
+    const am::ConversationReadLimits half{512, 8U << 20, 2048, 8U << 20};
+    const auto page = history.read_current(access, conversation, half);
+    require(page.continuation && page.messages.size() == 512, "expected half-page snapshot");
+    auto changed = history.read_exact(access, last).records.at(0).envelope;
+    changed.metadata.ref.revision = am::EventRevision{std::uint64_t{2}};
+    changed.payload = am::ConversationPayload{am::ConversationMessageCreated{{"Orbit revised", {}}}};
+    const auto correction = sink->correct(access, changed, last.revision, "selected");
+    require(correction.status == am::ConversationWriteStatus::Applied && correction.ref,
+        "tail correction failed");
+    const auto tail = history.read_current(access, conversation, half, page.continuation);
+    const auto fresh = history.read_current_roots(access, conversation, {last.entry}, budget);
+    require(tail.status == Read::Complete && tail.messages.size() == 512 &&
+        tail.commit_generation == page.commit_generation && tail.messages.back().state == last &&
+        fresh.commit_generation == correction.commit_generation && fresh.messages.at(0).state == *correction.ref &&
+        memory.inspect(history, access, pair).status == State::Stale &&
+        memory.inspect(history, access, pair, true).status == State::Historical,
+        "selected fresh roots followed the pinned page or reactivated historical evidence");
+    auto erase = observation("erase");
+    erase.payload = am::ConversationTombstoned{*correction.ref};
+    const auto removed = admit(*sink, std::move(erase));
+    const auto deleted = history.read_current_roots(access, conversation, {last.entry}, budget);
+    require(deleted.messages.at(0).status == am::ConversationMessageState::Deleted &&
+        !deleted.messages[0].content && deleted.messages[0].state == removed, "selected tombstone ignored");
+    auto restore = observation("restore");
+    restore.payload = am::ConversationRestored{removed, last};
+    const auto restored = admit(*sink, std::move(restore));
+    const auto recovered = memory.publish(history, access, conversation, {last.entry});
+    const auto restored_hit = memory.inspect(history, access, recovered);
+    require(restored_hit.hit && restored_hit.hit->sources[0].state == restored &&
+        restored_hit.hit->sources[0].content == last && restored_hit.hit->body == "Orbit 1024",
+        "restore substituted the corrected revision for the retained revision");
+    auto branch = observation("sibling");
+    branch.payload = am::ConversationEdited{last, {"sibling", {}}};
+    static_cast<void>(admit(*sink, std::move(branch)));
+    const auto ambiguous = history.read_current_roots(access, conversation, {last.entry}, budget);
+    require(ambiguous.messages.at(0).status == am::ConversationMessageState::Ambiguous &&
+        !ambiguous.messages[0].content && !ambiguous.messages[0].content_ref &&
+        memory.inspect(history, access, recovered).status == State::Stale &&
+        memory.inspect(history, access, original).status == State::Current,
+        "late branch silently selected a winner or affected another root");
+    check_concurrent_roots(*sink, first, last, ambiguous.commit_generation);
+    const auto after_change = memory.publish(history, access, conversation, {first.entry});
+    require(memory.inspect(history, access, after_change).status == State::Current,
+        "updated first root not current before the large-history test");
+    if(!cached) return;
+
+    // Both readers can use the same completed 4096-event history. Only this
+    // fixture needs to commit it; caches belong to the sink, not the environment.
+    for(unsigned i = 1028; i <= 4096; ++i)
+        last = admit(*sink, observation(std::to_string(i), "Orbit large"));
+    profile.max_current_cache_bytes = 0;
+    const auto uncached = am::open_mdbx_conversation_import_sink(env, profile);
+    const auto check_large = [&](const am::IConversationHistory& reader, bool cache_enabled) {
+        const auto cold = reader.read_current_roots(access, conversation, {last.entry, first.entry}, budget);
+        require(cold.status == Read::BudgetExhausted && cold.visited_records == budget.max_visited_records &&
+            cold.messages.empty() && !cold.continuation &&
+            memory.inspect(reader, access, after_change).status == State::Unavailable &&
+            unavailable(memory.search(reader, access, {after_change}, "revision")),
+            "4096-event cold read silently exceeded the fixed episode budget");
+        const am::ConversationReadLimits oracle{4096, 8U << 20, 4097, 8U << 20};
+        const auto full = reader.read_current(access, conversation, oracle);
+        require(full.status == Read::Complete && full.visited_records == 4097 &&
+            full.messages.back().state == last, "long oracle did not charge exact restore content");
+        const auto retry = reader.read_current_roots(access, conversation, {last.entry, first.entry}, budget);
+        require(cache_enabled ? retry.status == Read::Complete && retry.visited_records == 0 &&
+                retry.messages.size() == 2 && retry.messages.back().state == last &&
+                memory.inspect(reader, access, after_change).status == State::Current
+            : retry.status == Read::BudgetExhausted && retry.messages.empty(),
+            "4096-event retry did not distinguish an exact completed cache from the cold limit");
+        std::cout << "events=4096 cache=" << cache_enabled << " cold=" << cold.visited_records
+                  << " oracle=" << full.visited_records << " retry=" << retry.visited_records << std::endl;
+    };
+    check_large(history, true);
+    check_large(uncached->history(), false);
+}
+
 template<class Key, class Value>
 void print_table_bytes(const std::shared_ptr<am::MdbxStorageContext>& env, const char* suffix) {
     mdbxc::KeyValueTable<Key, Value> table(env->connection(), std::string(kPrefix) + "_" + suffix);
@@ -418,6 +628,13 @@ void check_replay_bytes(bool create, const std::filesystem::path& path) {
 } // namespace
 
 int main(int argc, char** argv) try {
+    if(argc == 2) {
+        const std::string_view mode(argv[1]);
+        require(mode == "roots" || mode == "roots-off" || mode == "roots-on", "unknown roots mode");
+        if(mode != "roots-on") check_selected_roots(false);
+        if(mode != "roots-off") check_selected_roots(true);
+        return 0;
+    }
     if (argc != 1) {
         require(argc == 3 && (std::string_view(argv[1]) == "seed" || std::string_view(argv[1]) == "replay"),
             "expected seed|replay DATABASE");

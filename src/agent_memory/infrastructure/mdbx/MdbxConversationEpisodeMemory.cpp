@@ -121,10 +121,12 @@ Derived derive(const IConversationHistory& history, const ConversationStoreAcces
         std::find(roots.begin(), roots.end(), EntryId{}) != roots.end() ||
         std::set<EntryId>(roots.begin(), roots.end()).size() != roots.size())
         throw std::invalid_argument("invalid episode roots");
-    const auto current = read_source([&](const auto& limits) { return history.read_current(access, conversation, limits); },
+    const auto current = read_source([&](const auto& limits) {
+        return history.read_current_roots(access, conversation, roots, limits);
+    },
         {64, 512U * 1024U, 2048, 8U * 1024U * 1024U}, remaining, operation);
     if (current.status == ConversationReadStatus::Denied) throw SourceRefusal{EpisodeReadStatus::Denied};
-    // Missing Current is not proof of staleness; only a complete fold can show that.
+    // Historical exact reads below cannot establish currentness on their own.
     if (current.status != ConversationReadStatus::Complete || current.continuation)
         throw SourceRefusal{EpisodeReadStatus::Unavailable};
     Derived result;
