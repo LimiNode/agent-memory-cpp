@@ -115,6 +115,13 @@ void fold_and_exact_restore() {
     append(store, restored);
     const auto view = store.read_current(access(), conversation());
     expect(current_text(view) == "v1" && view.messages[0].content_ref == ref(1), "restore exact not latest");
+    const auto selected = store.read_current_roots(access(), conversation(), {ref(1).entry});
+    expect(current_text(selected) == "v1" && selected.messages[0].state == ref(4) &&
+        selected.messages[0].content_ref == ref(1) && selected.visited_records == 5,
+        "root selection keeps the exact restore charge");
+    const auto non_root = store.read_current_roots(access(), conversation(), {ref(1).entry, ref(2).entry});
+    expect(non_root.status == am::ConversationReadStatus::NotFound && non_root.messages.empty() &&
+        !non_root.continuation, "edits are not roots, selection is all-or-nothing");
     expect(view.messages[0].origin == ref(1, 2) && view.messages[0].state == ref(4), "root and state exact refs");
     expect(view.messages[0].origin_metadata.actor->id.value() == 7 &&
         view.messages[0].origin_metadata.observer->id.value() == 9 &&
@@ -161,6 +168,18 @@ void snapshots_and_budgets() {
         last.records[0].envelope.metadata.ref == ref(3), "new append excluded from old frontier");
     const auto old_current = store.read_current(access(), conversation(), {}, current_first.continuation);
     expect(old_current.messages.size() == 2 && current_text(old_current) == "two", "current frontier after correction");
+    const auto roots = store.read_current_roots(access(), conversation(), {ref(4).entry, ref(2).entry});
+    expect(roots.status == am::ConversationReadStatus::Complete && roots.messages.size() == 2 &&
+        current_text(roots) == "new-two" && current_text(roots, 1) == "four" &&
+        roots.commit_generation > current_first.commit_generation, "fresh root selection is sorted and not pinned");
+    for(const auto& bad : {std::vector<am::EntryId>{}, std::vector{am::EntryId{}},
+        std::vector{ref(2).entry, ref(2).entry}, std::vector<am::EntryId>(65, ref(1).entry)}) {
+        expect(store.read_current_roots(access(), conversation(), bad).status ==
+            am::ConversationReadStatus::InvalidRequest, "invalid root selection");
+    }
+    const auto too_many = store.read_current_roots(access(), conversation(), {ref(1).entry, ref(2).entry}, one);
+    expect(too_many.status == am::ConversationReadStatus::BudgetExhausted && too_many.messages.empty() &&
+        !too_many.continuation, "selected set must fit as a whole");
     expect(store.read_history(access(), conversation()).records.size() == 5, "fresh history includes correction");
     am::ConversationReadLimits zero;
     zero.max_output_bytes = 0;
