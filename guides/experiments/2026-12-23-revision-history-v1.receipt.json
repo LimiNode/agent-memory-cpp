@@ -1,0 +1,50 @@
+{
+  "base": "1682c0be6d183244401bb4eb4c32e19796cb8b0d",
+  "containers_override_tree": "ae21fe9d57d2bcd49ac69103afd796b85323d3fc",
+  "experiment": "2026-12-23-revision-history-v1",
+  "isolated_tree": "8d11cec67360bbaa841f613e361b5c7d776ba4b0",
+  "libmdbx": "a032e40c1c06eaf695a163cfc32d4a01ffb8b26c",
+  "mdbx_containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5",
+  "measured_arms": {
+    "native-gap": "measured_tree"
+  },
+  "measured_tree": "46bda5c6fdf85908f9061e3b21fad742d85e181d",
+  "payload_sha256": {
+    "integration/gap-r1-adapter.patch": "10f499ac046080ab3ee12f1a5cdc943f4feb6a65cca1e5c32246bbebd98315e9",
+    "integration/gap-r1-full.patch": "f17e6b018f72c593be0e55c41eee549109bcf83015f43e4e3e2a27bb1329c242",
+    "logs/history-gap-before.log": "cb4db13f0ca9dea01bfae1d8f8446d31ebf1ee49c93100ffef0b26e6b0236439",
+    "logs/history-gap-cases.log": "edaeb08cb3f409c5399c9d7d6779c719ede523de6b7e0b3ee2ea6ef0bb899a2e",
+    "logs/history-gap-compat.log": "eea2b57bef75f829a5446cf8acb203de10da622bdf27039091c995035b8acd84",
+    "logs/history-gap-installed.log": "97cd361fa8e4b673f4818ea9fabfa2862e3feb31cb50f49f97ce1dec8e121685",
+    "logs/history-gap-linux.log": "465d8ef2c9d321fb8e03e867a45b0d95fe51f6f4325bd476a618d8e0b0332192",
+    "logs/history-gap-qualification.log": "a4265b8bc47871deedb92f33c6fa3b4413229b4270a24acc689746dffaf2d899",
+    "logs/history-gap-windows.log": "80b4dd7fda8065f79f1166f6f8326fc188f8c8f416fbb3c00af73b61ed99925e",
+    "logs/history-gapb2a.log": "fbed9328fcafaa41003762e16a7bb03417156ce0c040685ddaec728678d1b3a1",
+    "logs/history-gappin.log": "40c7c8827f87365d7ea225e594400fb0b3b72c4f01e6b33d4e5339c615800d10",
+    "logs/native-gap.log": "94f02c2c740facad7946911d4b3b0c0bfbd65864c08a8d485b844e4afecbf589",
+    "logs/oracle-gapb2a.log": "3fac30985c136048e9c91c2f64deed7493c5169ad732556b38a640e1e2a8338b",
+    "logs/oracle-gappin.log": "e11ae5570a4b507734ae919fd86ee8e73c0ca9d52900adbec668962bf45d76ce",
+    "lost-proof/CMakeLists.txt": "63ad2f4e2c78dcbcd1b60a37d1f6095de9665114a56aceab0b39d5ff92069015",
+    "lost-proof/main.cpp": "a004e0649d5225c62e198cba56608ca51f5c87ef2f5a42e0ecf9d8bb92414775",
+    "native/native-gap/1024-1.csv": "8542004e92471a30d44d8debfaf2477defe85d6a0e3b85ef3f60bdfaae2f9649",
+    "native/native-gap/1024-512.csv": "102d81645d63887afa21a3e8e263c05067dcd8058a4d6662ccf823fc52859226",
+    "native/native-gap/256-1.csv": "ab48b70f229fb06549826470e362193e0d89697c05378a68d18be902ce0bbe7e",
+    "native/native-gap/256-128.csv": "5a05ed15b34a28ca39451b4320d6dbd2ee9fa3a73327a1b2e6411196e8900fb9",
+    "native/native-gap/64-1.csv": "06d593c41a9973ae86de54c57ecb4475f8b99150b4249538495b9334268c9db8",
+    "native/native-gap/64-32.csv": "eb547c81b866ae30a3e337de9dc5b1564706e995d16bc9a9e5001b1f4151c239",
+    "native/native-gap/summary.json": "054d977505cd0f5589213245b33c94d8e768d422779fe2736870df0b570927e1",
+    "patches/06-history-gaps.patch": "fae9dbcab9ed0e6e3948cd74476654ee4524d2d333429f5c196c94c3fe036675"
+  },
+  "previous": "a069a3031cce5365d70228344b44775f88e8ce55",
+  "runner": "e3fba1aa20acab3bb704a4cf569d258062d091a0",
+  "runner_tree": "46bda5c6fdf85908f9061e3b21fad742d85e181d",
+  "scope": "Synthetic WSL2 Release; unmerged B2a via source override; no serving SLA",
+  "source_sha256": {
+    "tools/revision-bench/CMakeLists.txt": "28b6ab83c3a2942ae8036e65d9d4490bc4ac8ffc1ba21f96077dab3e93966b9f",
+    "tools/revision-bench/main.cpp": "791b547d119e6a2e23063ad4b7c03d7831d17192e04f78f3e8a59281ea3f5559",
+    "tools/revision-bench/run.py": "88ea15800b66bde8b9982d7c94ce1b3e11cca48f0d00ffd37e369d78b8b5d248"
+  },
+  "status": "EXECUTED",
+  "version": 1,
+  "workspace": ".artifacts/agent-memory-workspaces/2026-12-23-revision-history-v1"
+}

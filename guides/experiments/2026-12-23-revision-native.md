@@ -6,6 +6,29 @@ or general Product Search. It follows the [attribution correction](2026-12-22-at
 Do not transfer the Python timing ratios. [Checksums by arm](2026-12-23-revision-native-v1.receipt.json)
 bind the runner, library versions, controls and saved observations separately.
 
+## Lost historical support
+
+**Correction after #861.** At cut 4 two exclusive claims supported by
+different premises made a city disputed. After a later change demoted
+one premise stored under Journal or RevisionOnly, reading cut 4 incorrectly
+returned the second city as supported. Index and full scan made **the
+same mistake**. A separate installed consumer checked both short modes
+before and after rebuild and again in a new process. It returned exit 1
+on `a069a303` and 0 on [#864](https://github.com/LimiNode/agent-memory-cpp/tree/e3fba1aa20acab3bb704a4cf569d258062d091a0)
+with either provider. Given the same rights, a missing premise or rival
+must not resolve a dispute. Return HistoryUnavailable without a partial
+page or citation when the answer depends on it. A complete independent
+proof still works; an inaccessible conjunction is not a gap signal.
+
+[Follow-up receipt](2026-12-23-revision-history-v1.receipt.json) for
+`native-gap`, tree `46bda5c6`: 114 fixture executions, both installed
+provider checks, the same independent graph oracle, no layout change.
+The oracle covers its authorized graph, not these two modes of lost
+history. The sparse and dense synthetic benchmark still measures a
+complete historical graph, not the cost of the new refusal. No 8,192
+measurement for this correction. Source, earlier results and limitations
+below remain scoped to their original trees.
+
 ## Question and prediction
 
 Do we have to persist every inverse-index version to answer an authorized
@@ -72,7 +95,7 @@ the timing phase followed setup. These are synthetic controls, not SLAs.
 
 ## Serving measurements
 
-The following two panels belong to **different trees**. Do not compare
+The following three panels belong to **different trees**. Do not compare
 their ratios as an isolated scale experiment. Byte rows are counts,
 not timings. Live bytes count logical keys and values; allocation is
 guest file blocks, not the space recoverable by deleting an item.
@@ -81,6 +104,33 @@ First history follows first current. Process totals include startup
 and both queries. Advised rows request file-local eviction of a closed
 fixture with POSIX_FADV_DONTNEED after fsync; the guest read counter
 confirms extra IO but **not** eviction from Windows or physical media.
+
+### 1,024 messages, native-gap (after the history correction)
+
+| Observation | 1 match | 512 matches |
+| --- | ---: | ---: |
+| warm-current | 0.0148 / 0.0297 | 3.3878 / 3.6781 |
+| warm-history | 1.9836 / 2.3615 | 5.1680 / 5.7411 |
+| split | 2.8100 / 4.9531 | 3.5543 / 12.8776 |
+| join | 2.6973 / 4.7457 | 3.7816 / 8.8149 |
+| rebuild | 2.6167 / 3.1108 | 3.1667 / 3.7755 |
+| edit | 11.5115 / 20.0871 | 12.1224 / 16.5042 |
+| cleanup | 2.9667 / 4.4174 | 7.5346 / 11.2784 |
+| reopen | 12.1383 / 16.6667 | 12.9351 / 21.6999 |
+| first-current | 0.0297 / 0.0554 | 3.4660 / 3.9213 |
+| process-open | 14.1787 / 16.2393 | 14.8254 / 17.4414 |
+| process-first-current | 0.0317 / 0.0401 | 4.6924 / 5.4900 |
+| process-first-history | 2.5743 / 3.0506 | 6.3788 / 7.6876 |
+| process-total | 20.9870 / 23.1603 | 30.8758 / 36.1681 |
+| advised-process-open | 18.7441 / 20.6335 | 19.6558 / 23.8545 |
+| advised-process-first-current | 0.0346 / 0.0866 | 4.7459 / 5.0335 |
+| advised-process-first-history | 2.4594 / 2.8729 | 6.5250 / 8.4509 |
+| advised-process-total | 25.3632 / 27.5748 | 36.2990 / 41.9027 |
+| process-read-bytes | 0 | 0 |
+| advised-process-read-bytes | 610,304 | 741,376 |
+| live-bytes | 482,375 | 490,551 |
+| cleaned-live-bytes | 471,083 | 407,208 |
+| allocated-bytes | 16,777,216 | 16,777,216 |
 
 ### 1,024 messages, native-edge
 

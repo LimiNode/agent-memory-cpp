@@ -13,6 +13,10 @@ earlier measurements.
 
 ## 2026-12-23 — revision profile, installed C++17
 
+**CORRECTED**: [#864, incomplete history](2026-12-23-revision-native.md#lost-historical-support).
+The earlier proof tests missed a false resolution of a historical dispute.
+An unavailable premise is not evidence against a competing claim.
+
 [Native serving and proof lifetime](2026-12-23-revision-native.md) —
 **ACTIVE**: keep rebuildable current postings and request-local historical
 resolution. Repeated validation of one shared edge and the first write to
