@@ -249,6 +249,28 @@ canonical:
     migration_peak: 1
 
 profile_deltas:
+  - name: revisable_knowledge_r1
+    dbis: 1
+    migration_peak: 1
+    default: false
+    activation: explicit_experimental_only
+    schema_status: proposal_not_deployed
+    schema_version: AMRK0001
+    names_are_suffixes: true
+    names: [revision_r1]
+    note: One attachment per explicitly issued space. Key zero is the profile header. Not a replicated or default profile.
+    dbi_entries:
+      - name: revision_r1
+        owner: revisable_knowledge
+        table_type: KeyValueTable
+        opens: component_profile
+        wire_sync_support: kv_supported
+        replication_semantics: logical_adapter_required
+        physical_key: [LocalRecordIdOrZero]
+        comparator: MDBX_INTEGERKEY
+        key_encoding: native_uint64
+        schema_version: AMRK0001
+        migration_peak: 1
   - name: durable_record_experimental
     dbis: 3
     migration_peak: 3

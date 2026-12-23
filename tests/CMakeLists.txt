@@ -31,6 +31,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/storage/RevisionInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxTablePreflightInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
@@ -956,6 +957,19 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_mdbx_provider_backup.py
             $<TARGET_FILE:agent_memory_mdbx_provider_backup_test>)
     set_tests_properties(agent_memory_mdbx_provider_backup_test PROPERTIES TIMEOUT 60)
+
+    add_executable(agent_memory_revision_reopen_test storage/revision_store_test.cpp)
+    target_link_libraries(agent_memory_revision_reopen_test PRIVATE agent_memory::agent_memory Threads::Threads)
+    target_compile_definitions(agent_memory_revision_reopen_test PRIVATE AM_REVISION_REOPEN=1)
+    add_executable(agent_memory_revision_process_test infrastructure/mdbx/revision_process_test.cpp)
+    target_link_libraries(agent_memory_revision_process_test PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET} Threads::Threads)
+    add_test(NAME agent_memory_revision_reopen_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_revision_store.py
+            $<TARGET_FILE:agent_memory_revision_reopen_test>
+            $<TARGET_FILE:agent_memory_revision_process_test>)
+    set_tests_properties(agent_memory_revision_reopen_test PROPERTIES TIMEOUT 150)
 
     add_executable(agent_memory_mdbx_durable_record_store_test
         infrastructure/mdbx/mdbx_durable_record_store_test.cpp)
