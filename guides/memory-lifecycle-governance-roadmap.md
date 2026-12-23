@@ -182,6 +182,11 @@ describe roles, not separate databases.
   refutation contradicts any positive path inside a component, do not
   expand through the disputed component. Direct attributions still stand.
   Withdrawal alone does not contradict a surviving independent path.
+  If several shortest paths exist, walk breadth-first from the requested
+  party, visiting each node's eligible incident links in ascending local
+  record ID order. Report the chosen links from the direct author back to
+  the requested party. The index, scan, context and explanation must agree
+  on this evidence, not just on message membership.
   `Successor`, similar names, receipt, agreement and authority do
   not create equivalence. Account defaults are explicit decisions, never
   inferred from an account ID. An observation needs an event time to use one.
