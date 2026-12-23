@@ -36,6 +36,16 @@ updates source-bound maturity and numeric product integration; historical
 catalogues/qualification retain their original SHAs. Opt-in numeric/typed/flat
 stores do not mean the legacy product default has migrated.
 
+### Revision profile boundary
+
+The [R1 contract](memory-lifecycle-governance-roadmap.md#r1) adds no AMXR
+key alternative. A provider ID is still qualified by its full namespace and
+typed key. An account with that ID is not a record, a person, a local
+authority or proof of authorship. Local record ID, representation revision,
+storage attachment and knowledge cut are not interchangeable. Subject
+postings may group revisions for uniqueness, but citation and admission
+compare the exact version. A link can change a result, never a permission.
+
 ## 1. Categories and authority
 
 An identifier's type/namespace is part of its meaning. Equal raw integers,

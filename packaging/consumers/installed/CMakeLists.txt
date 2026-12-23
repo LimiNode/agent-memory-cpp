@@ -53,6 +53,12 @@ target_link_libraries(agent_memory_durable_record_memory_consumer PRIVATE agent_
 set_target_properties(agent_memory_durable_record_memory_consumer PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 
+add_executable(agent_memory_revision_memory_consumer
+    "${CMAKE_CURRENT_LIST_DIR}/../common/revision_consumer.cpp")
+target_link_libraries(agent_memory_revision_memory_consumer PRIVATE agent_memory::agent_memory)
+set_target_properties(agent_memory_revision_memory_consumer PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 add_executable(agent_memory_conversation_import_consumer
     "${CMAKE_CURRENT_LIST_DIR}/../../../examples/conversation_import.cpp")
 target_link_libraries(agent_memory_conversation_import_consumer PRIVATE agent_memory::agent_memory)

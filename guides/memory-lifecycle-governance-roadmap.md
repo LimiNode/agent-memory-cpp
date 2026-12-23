@@ -31,6 +31,379 @@ The normative contracts in this document are self-contained. Local review
 attachments are intentionally not cited: they are not portable project
 evidence and cannot be resolved by another checkout or CI.
 
+## R1
+
+**Normative slice for the first product release, not a shipping claim.**
+[Milestones](milestones.md#first-product-release-revisable-knowledge-r1) take
+precedence over the M2+/proposal labels below. The
+[foundations audit](audits/2026-11-23-memory-foundations-corrective-audit.md)
+rules out equating transaction time with validity or treating perspective as
+authorization. No parallel identity service, ontology or model is required.
+
+| Need | At 1682c0be | Required delta / component | Acceptance case |
+|---|---|---|---|
+| Identity, aliases and transfers | AMXR, EntryRef, ActorRef, scoped unit ID | Tagged targets through persistence, reversible equality, non-equivalence of succession | 03, 05, 07 |
+| Attribution | Conversation revisions correct imports | Source, sender, signer, controller, speaker, quoted author and subject are separate roles; scoped defaults and exceptions | 01–06 |
+| Knowledge and relations | Envelope has Fact; checked MDBX creation is Chunk v2 | Accept/reject proposals, dispute exclusive claims, retain coauthors and n-ary event roles | 04, 06–10 |
+| Provenance | Publication integrity, not current support | Exact revisions, alternatives of conjunctions, rule/context versions and bounded indirect explanations | 05, 09–11 |
+| Time | Event and import times | Separate valid time, as-known cut, observation and decision time | 01, 02, 08 |
+| Revision | Expected state on representation correction | Atomic semantic decision, idempotency, short retention and erasure | 09, 12–14 |
+| Personal memory | PM1 fixtures and runtime evidence, no automatic authority | Reuse authorized prior events for open tasks, changed facts and perspectives | 06, 08, 16 |
+| Access | Host authorizes a scope, not individual proof paths | Current rights at selection and delivery, even on old cuts | 13–16 |
+| Derived knowledge | B2/B3 fenced direct publication | Transitive invalidation, reverse lookup, negative answers, strict re-publication and rebuild | 09–11, 14–16 |
+
+Implementation order: scoped IDs and causal decisions, conditional commits,
+durable profile, then serving, invalidation and external qualification. R1 is
+opt-in; old data has **no R1 history**. Never reinterpret Chunk v2, AMXR v1,
+the conversation codec, immutable records or B2/B3 manifests as revision
+rows. Create a fresh explicit profile only; missing or incompatible profiles
+are not current state. Migration and activation require a separate decision.
+
+**Commands.** Repair a bad import under the source's expected revision.
+A publisher edit is a new source revision; older citations do not float.
+A correction about the same period is a new decision, not a rewritten quote.
+A change in the world bounds periods; represent an exception as a narrower
+explicit period. A removed proposal is not a withdrawn acceptance. A revoked
+specific acceptance does not fall back to an account default. Losing support
+means unknown, not false. Only overlapping exclusive roles in the same context
+dispute each other. Identity is a supported equivalence path, not a permission,
+and removing it asserts no inequality. Record sender, observer, addressee,
+agreement, awareness and authorization independently.
+
+**Time.** Use signed application ticks (UTC Unix microseconds for this
+profile), never zero as a sentinel. Half-open [start,end), point events,
+open and unknown bounds are distinct. Coarse dates use an explicit coverage
+interval and precision; uncertain bounds cannot establish applicability.
+A scope-local ordered commit cut, not client time or message arrival, orders
+decisions. An old answer always uses current rights as well as the old
+disclosure boundary. An unavailable cut is never silently replaced.
+
+**Publication.** An accepted statement can have alternative complete proofs;
+within one proof all inputs are required. A displayed derivation uses the
+exact proof it cites. A new surviving alternative can support a statement,
+not its cached answer or text citing lost evidence. Negative answers require
+a completeness fence. Include the rule and any material context in the inputs.
+No circular proof, silent stale worker publication or cross-subject permission
+transfer. Use an explicit public withdrawal when the reason is confidential.
+Direct queries, reversed lookup, ranking, paging, cached results and context
+delivery must agree with the authorized full scan.
+
+**Retention.** Full by default for authoritative decisions where permitted;
+explicit shorter retention for rebuildable outputs. Journal retains transition
+metadata, not old content. Revision-only retains current correctness inputs
+and the revision, not old payloads, descriptions, digests or deltas. Raising
+retention cannot restore discarded history. Erasure is distinct from losing
+relevance, archiving, withdrawing, blocking use and losing access. It covers
+all dependent representations under this profile's control, not a separately
+authorized source, exported copy, retained backup or physical media. Restored
+copies must reconcile outside revocations before use.
+
+**Application boundary.** PM1 / R0–R5 inform the tests, not release thresholds.
+ADELIA selects authorized conversations, supplies policy and valid-time inputs,
+proposes interpretations and decides whether to accept them. Agent Memory
+stores observations, scopes, proof and revisions and serves admissible
+results, including still-open tasks. A signed-in account alone proves neither
+who spoke nor who may read prior sessions. The application owns external
+revocations, CAS reachability outside this store, host caches and backups.
+A model output is at most a proposal.
+
+### R1 acceptance ledger
+
+These IDs are stable review targets, not claims that a configuration passed.
+Check the designated outcomes independently of the full-scan oracle, then
+with rebuilt views and an actual durable reopen. Verify the decision, cause,
+exact revisions and negative disclosure boundary, not just hit counts.
+
+| ID | Distinguishing outcome |
+|---|---|
+| 01 | Same edition: A signed it; old author A, revised B. Explain the loss for A. |
+| 02 | Five-to-ten inclusive; records 46 and 47 differ. Late change, gap and exception. |
+| 03 | Account and record key collision in both insertion orders; only the intended message moves. |
+| 04 | Rejecting a suggestion does not withdraw an acceptance; withdrawing a specific decision does not restore a default. |
+| 05 | Empty, joined, split, empty; explain intermediate changes both ways and test a surviving alternate path. |
+| 06 | Direct speech, quotation, subject and observer coexist without granting access. |
+| 07 | Organisations, same event, rename, successor and identity are distinct. |
+| 08 | Real move vs corrected prior belief; unknown time, epoch, event time and decision time. |
+| 09 | Incorrect negation corrected without rewriting the source or retaining the old summary in search. |
+| 10 | Single, conjunctive, independent, opposing and circular support; no stale affirmative context in a dispute. |
+| 11 | Change only the rule or material context; no obsolete worker or policy publication. |
+| 12 | Full vs transition-only vs revision-only history; trimming and subsequent expansion. |
+| 13 | Warming, block, erasure, sharing, quarantine, external responsibilities and re-import. |
+| 14 | Conditional contention, immediate retry, interruptions, stale work and changed page permissions. |
+| 15 | Invalidate an empty result and a negative summary after new membership. |
+| 16 | No hidden matches, grounds or previews before ranking or at delivery, including old cuts. |
+
+### R1 API and admission
+
+The installed [C++17 example](../packaging/consumers/common/revision_consumer.cpp)
+uses only public headers, a shared storage context and the application policy.
+The same [RevisionStore](../src/agent_memory/storage/RevisionStore.hpp)
+can run in memory without MDBX. The [types](../src/agent_memory/domain/RevisableKnowledge.hpp)
+describe roles, not separate databases.
+
+- Choose a unique `Space{instance, scope}` for a writable profile. Preserve
+  the origin, parent, actual allocation domain and key variant in AMXR.
+  Neither external numeric keys of different signedness, nor "123" and 123,
+  nor an account and a message with the same spelling are interchangeable.
+  Role, property, context and exact typed subject select a decision. A
+  conversation entry, external record or unit names a specific source
+  revision. Only lookup of an existing source lineage omits that revision.
+- Read `next()` for an unallocated ID (not a reservation). Supply the exact
+  expected `Version`, an opaque non-zero retry number, a principal, decision
+  time and non-zero reason code. Only a trusted writer may do this. One
+  successful `apply` advances the space's cut exactly once. Contention may
+  require rereading the head and resubmitting. An immediate identical retry
+  of the last operation is `Duplicate`; older predecessors are conflicts,
+  not a persistent unbounded deduplication log. No-op edits, refusals and
+  exhausted counters do not publish partial rows. Numeric operation IDs are
+  scoped to a record and predecessor, not content digests. A different
+  payload, decision principal, date, reason, requested storage policy or
+  publication policy cannot confirm a write under a reused token. After
+  erasure only the deletion token, predecessor and action can be compared:
+  no second copy of the deleted decision metadata is kept for retries.
+- `Create` accepts a decision or records an observation, named piece of
+  evidence, rule or context. `Propose` creates a claim with no effect until
+  an explicit `Accept`. `Dismiss` only cancels a proposal. `Withdraw` removes
+  support; `Refute` is a distinct negative decision. Supply the unchanged
+  proposition and period with explicit negative grounds. A new positive
+  decision requires `Correct`, not automatic reuse of those grounds.
+  `CorrectImport` fixes a representation and retains its artifact binding;
+  `EditSource` advances its source revision and, if present, must provide
+  a new artifact. `Correct` replaces an interpretation on its own selector.
+  `ChangePeriod` changes only the validity of an **accepted** claim; it
+  never reverses a refutation or withdrawal. For an actual move, end the prior
+  period and record the next one; these are two separate decisions, not a
+  multi-edit transaction. A statement about what was said is not a diagnosis.
+- Store coauthors as multiple `Many` assertions, and participants as separate
+  roles over a shared event. Use `Exclusive` to resolve competing values;
+  equivalence is a currently supported path of `Same` decisions in the same
+  context. `Same` is symmetric: a query at either end returns the original
+  oriented decision and its exact grounds. If an applicable, authorized
+  refutation contradicts any positive path inside a component, do not
+  expand through the disputed component. Direct attributions still stand.
+  Withdrawal alone does not contradict a surviving independent path.
+  If several shortest paths exist, walk breadth-first from the requested
+  party, visiting each node's eligible incident links in ascending local
+  record ID order. Report the chosen links from the direct author back to
+  the requested party. The index, scan, context and explanation must agree
+  on this evidence, not just on message membership.
+  `Successor`, similar names, receipt, agreement and authority do
+  not create equivalence. Account defaults are explicit decisions, never
+  inferred from an account ID. An observation needs an event time to use one.
+  Specific applicable decisions override a default even after withdrawal.
+  A dismissed suggestion cannot suppress it.
+- `Read.valid_at` is world time. For a role of a dated act, evaluate both
+  specific decisions and the account default at that act. `Read.known_at`
+  is a committed cut; omit it for the present. Use `resolve` to arbitrate a
+  selector and `get` to look up one record. A disputed exclusive value
+  has no affirmative `get` payload and cannot support an ordinary hit or
+  context. The authorized alternatives remain inspectable via `resolve`.
+  `history` is a record's retained transitions. `explain` compares a party's association in both directions,
+  including an intermediate join and split even if both endpoints are empty.
+  Give it a visit budget. Truncated history, lack of authority and an
+  exhausted budget are not evidence that a fact is false.
+
+### R1 derivation and delivery
+
+Every proof is a conjunction of exact local versions. A claim supports up to
+64 alternative proofs of up to 64 distinct input records each. Each proof
+must justify the **entire** claim; it is not permission to embed private
+evidence in a public value. For source-targeted claims and projections every
+proof must include the exact corresponding observation. Put evidence-specific
+prose, a citation card, summary, transformed vector or a classification output
+in a projection with **one** concrete input set. Bind material context and
+rule versions as well as input bytes. A view with alternatives exposes only
+one authorized surviving proof. It must not be used as a claim that every
+other proof remains available. A withdrawn or changed premise invalidates
+the dependent path transitively; an exact version does not float to its
+successor. Reference cycles are rejected. At admission the logical dependency
+graph, including inactive alternatives, may contain at most 128 records
+on any path starting at the proposed record. Count both that record and
+the terminal premise. A longer path is invalid, not a successful write
+that immediately requires recomputation.
+
+Arbitration can require checking another decision's own proof without
+adding it to the original proof path. Independent proofs each have their
+own 128-record limit; nested evaluation shares a cycle guard and a limit
+of 256 simultaneously active records. That is a stack limit, not a
+bound on the number of records visited. If evaluation reaches an unhandled
+branch beyond this limit, abort the read with `Exhausted` and no payload,
+continuation or partial explanation. Do not treat a rival that could not
+be evaluated as refuted or absent. A later alternative is not attempted
+after exhaustion.
+
+For an authorized historical read, a **missing retained body** is not
+evidence against a claim. This also applies to an indirect premise or to
+a competing decision whose loss could silently turn a dispute into an
+affirmative answer. Return `HistoryUnavailable` without a partial answer,
+page, context or diff when the distinction matters. In a conjunction,
+another definitively ineligible term already rules out that path. An
+independently complete alternative may still justify the claim. Denied
+or permanently erased premises must not produce a history-gap signal.
+This is a historical completeness check, not an instruction to serve
+an earlier body on a current read.
+
+When the old role decision itself is retained, a missing premise on
+another party's unrelated act or on a different role is not a gap in
+this lookup. Check all competing decisions on a possible observation,
+including account defaults, exceptions and authorized aliases. If the
+role decision itself is gone, its old object cannot be inferred from
+the current one. The scan must observe the same distinction without
+relying on a reverse index.
+
+The host names complete populations via opaque `topic` metadata and uses
+`coverage(topic)` on negative or aggregate outputs. Membership and semantic
+dependency changes fence existing aggregates in the same commit, including
+the first invalid cut for retained history. A later return to an identical
+population does not undo that invalidation. Incomplete topic assignment,
+omitted inputs, audience-specific negatives published as universal results
+and external edits that were never submitted are not detectable. This is
+not an omniscient extractor. Do not copy external source bytes behind a
+reference without a corresponding observation and a revocation path.
+
+`Publish` requires the observed policy number and exact inputs. `advance_policy`
+changes that number by compare-and-advance; it withdraws admission for the
+earlier projection policy even on old cuts, not the underlying truth. Use
+`pending()` from a trusted host to discover outstanding recomputation IDs;
+it is not a user-facing list or a work lease. Old workers must still use
+the expected record version, inputs and policy. Nothing runs in background.
+
+For `Read`, pass a nonempty audience, a host authorization generation and a
+pure, non-reentrant callback. Current and retained-version grants are both
+required. Reset the generation on any authorization change. An empty label
+denotes **separate authority to disclose journal metadata** after dropping
+the earlier contents. Do not grant it by default. Numeric cuts, raw writer
+results, policy, work and cleanup counts are trusted maintenance metadata,
+not values to forward to arbitrary readers.
+
+`search` admits accessible records **before** temporary lexical statistics,
+exact cosine retrieval or RRF (offset 60). Use a complete embedding recipe
+including dimensionality and any attributed inputs. Only reuse a plain-text
+embedding if its entire input is unchanged. Role lookup returns observations
+and their authorized path. Read::max_visits is a shared per-call computational
+allowance across admission, proof paths, joins and nested historical views; it
+is not a latency SLA. max_candidates remains a separate admitted-candidate
+limit. Both kinds of exhaustion return no partial page or continuation.
+full_scan omits reverse postings as a correctness control. The
+current postings are rebuildable. Historical roles build request-local
+postings, not a fully versioned persistent index. This is the exact R1
+profile; it does not activate the general Product Search route, ANN, provider
+inference or the conversation Current lane.
+
+A cursor and a `Prepared` page are local to the same open attachment, cut,
+audience, authorization generation, time and semantic query. They retain
+host inputs, never hydrated answer bodies. `deliver` recomputes admission
+and checks the ordered versions. Use `context` at handoff for a byte-limited
+result with citations. Restart on `Stale`; never continue on a different
+generation silently. Any raw strings, embeddings, citations or exported
+pages already delivered are now the host's responsibility.
+
+### R1 storage and forgetting
+
+| Request | What remains, and what can be recovered |
+|---|---|
+| `Full` | All retained values and authorized grounds. The default for observations and authoritative knowledge, unless the application needs a shorter policy. |
+| `Journal` | Current value plus authorized transition version, cut, time, action and reason code; no old values or proof bodies. |
+| `RevisionOnly` | Current value, revision and current correctness metadata, with no transition list. Default for reproducible projections. |
+| `SetRetention` | Trim existing history immediately, including dependent historical bodies. A missing input may leave a content-free `Pending` slot until a fresh decision. Increasing depth starts at what remains. |
+| `Demote` / `Archive` | Lower ranking tier / no ordinary search or context. Direct authorized lookup remains possible. |
+| `Block` | Bar use now, including through old versions and dependent paths. `Reinstate` removes the restriction, never simultaneously accepts a withdrawn claim. |
+| `Erase` | Remove the managed body, all its earlier versions, dependent representations and postings. Keep only a non-reusable ID and the metadata needed to enforce the prohibition. There is no undo. |
+| `PruneProof` (output only) | A claim survives cleanup on an independent proof. Advance its version at the cleanup cut and drop the removed paths. This is a system transition, not a new assertion by the previous author or a disclosure of the cleanup request. |
+
+For `PruneProof`, the exact registration point is `since`. There is no
+decision principal, wall-clock timestamp or user reason: the actor is
+empty, `recorded_at` is absent and reason zero is reserved. The same
+rule applies to the restricted journal. User edits require a principal,
+an explicit tick (including zero) and a nonzero reason. Existing action
+tags retain their encoding. The appended output tag has no decision audit
+body; journal time and reason slots are reserved zeroes for this tag only.
+Older draft readers refuse this unknown action; do not infer missing
+metadata or migrate a previous research profile.
+
+Treat selectors, scope names, topic labels, rule identifiers, access labels
+and reason codes as opaque non-content metadata. Do not put forgotten prose
+in these fields. A selector ban prevents fresh intake including acceptance of
+an earlier suggestion. An independently admitted record is not a new import.
+Erasing a suggestion alone is not a decision ban. The host must not generate
+a different identity to work around an existing prohibition. `preserve_source`
+on an observation requires Full and bars erasure. Reject conflicting policies
+before import. Do not change bytes under an immutable artifact ID.
+
+The cleanup receipt counts removed dependent heads and surviving profile
+references to shared artifacts (including retained versions), not unique
+files. The index indicator means the affected disposable postings were
+updated consistently. Dropping old bodies is not an instruction to destroy
+an independent source containing the same fact. Treat `external_pending` as
+a reminder to reconcile other handles, caches, exports, CAS retention,
+snapshots, backups and media with their owners. No physical media erasure
+or cleanup of data already copied by callers is asserted. An old open handle
+checks the committed header and refreshes before its next operation; discard
+idle attachments when releasing their process-local copies is required.
+
+**Durable attachment.** Reserve a new prefix; serialize namespace creation
+and attachment with respect to DDL on the pinned backend. `Open::Create`
+initializes a new empty table of the expected order, never an existing
+profile. DBI creation and first header publication are separate on that
+pin. Only explicit creation may initialize an empty compatible table after
+an interruption. `Open::Existing` refuses missing or incompatible profiles.
+The dedicated `<prefix>_revision_r1` integer-key table uses key zero for the
+`AMRK0001H` header and one `AMRK0001R` row per local ID. Each value is limited
+to 64 MiB **including history**. Unsigned fixed-width fields are big-endian
+inside the values; lengths use four bytes, ticks use 64-bit two's complement,
+vectors use IEEE binary32, and external keys retain their AMXR encoding.
+The physical DBI and value codec are not a portable backup protocol. Unknown
+tags and incompatible formats are refused. No migration of old rows is
+implied. Format or storage failures are exceptions, not empty results.
+
+Header and changed rows commit together after checking the predecessor in
+one write transaction. Reads use a committed header; opening or observing a
+different cut loads and validates the retained profile and rebuilds indexes.
+Full history increases row rewrite cost. This reference path trades startup,
+space and multi-handle refresh for simple atomicity. It is not a large-store
+latency qualification.
+
+**Explicit restore only.** A host that restores a copy must attach it
+with `Open::Restored` before making it available. This commits a quarantine
+which survives reopening. Obtain a complete list of revoked IDs for that
+snapshot from outside its rollback boundary. Use `reconcile` with that
+snapshot's space, the list (possibly empty) and a unique fresh instance
+name. Keep the scope. Cleanup and the branch change commit together;
+relative references now resolve in the new instance. Discard old handles,
+cursors, pending work and old-instance versions. Reopen using the new name.
+An unknown revoked ID or a non-erasable source cannot silently release
+quarantine. Stay offline if mapping or external revocations are uncertain.
+The host owns instance uniqueness, former-to-new reference mapping and
+checks on future imports. Ordinary opening cannot detect an undeclared,
+internally consistent rollback. No global freshness service is required.
+
+### Personal memory: reuse and limits
+
+The [PM1 protocol at 296e4d8a](https://github.com/LimiNode/agent-memory-cpp/blob/296e4d8ad27fe6f0fe845dfe808bab0d2bb73bc6/tools/personal-memory-lab/PROTOCOL.md)
+uses R0–R5 as **study arms**. They are not roadmap levels; its R1 is not
+the release identifier in this guide. Keep the
+[measured limits](https://github.com/LimiNode/agent-memory-cpp/blob/296e4d8ad27fe6f0fe845dfe808bab0d2bb73bc6/guides/experiments/2026-12-21-personal-memory.md):
+the evaluator's labels are not runtime evidence. A successful lookup does
+not prove that evidence entered a prompt, was believed, or authorized action.
+
+| Arm | R1 library surface | Application responsibility |
+|---|---|---|
+| R0 raw | Exact typed observations | Select allowed conversations |
+| R1 raw + metadata | Independent speaker/author/observer decisions | Verify asserted roles and issue grants |
+| R2 generic projections | Materialized text, exact supports | Supply extraction and recomputation |
+| R3 subject/author | Role-specific reverse lookup | Choose identity and context rules |
+| R4 thematic + temporal | Select by domain time and knowledge cut, include evidence | Choose topics, coverage and presentation |
+| R5 follow-up | Another bounded authorized query | Decide whether to ask, charge budget and validate the answer |
+
+In `between_conversations`, an accepted open review is still recalled after
+a proposed cancellation. A verified completion makes the old card stale.
+Revoking the earlier conversation suppresses that card (including on the
+old cut) without deleting the independent new message. Keep the two
+participants as typed roles on one event. An alias does not identify their
+permissions. The ADELIA-side same-speaker correction guard (#365,
+`1442ba89`) still applies in its own domain. This is a synthetic C++ control,
+not a new ADELIA integration or a repeat of the PM1 answer experiment.
+
 ## 1. Boundary
 
 `agent-memory-cpp` is the embedded memory/retrieval core. It owns durable
@@ -108,7 +481,7 @@ agent behavior into the storage layer.
 
 ## 3. AM-13: Bi-Temporal Knowledge
 
-AM-13 remains a contract-only M2+ candidate, not an implemented temporal query
+Beyond [R1](#r1), AM-13 remains an M2+ candidate, not a full temporal query
 subsystem. Before its implementation or persistent-format freeze, complete the
 [Temporal Semantics Audit](audits/2026-11-23-memory-foundations-corrective-audit.md#2-temporal-semantics-audit):
 reconcile legacy zero-sentinel and optional-bound sketches, interval/uncertainty
