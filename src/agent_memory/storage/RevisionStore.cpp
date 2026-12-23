@@ -1,4 +1,5 @@
-#include "RevisionInternal.hpp"
+#include "RevisionEncodingInternal.hpp"
+#include <agent_memory/domain/Sha256.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -49,6 +50,7 @@ bool Engine::install(Delta& delta) {
     }
     for (const auto& change : delta.rows) state.rows.erase(change.first);
     state.rows.merge(delta.rows);
+    state.receipts.merge(delta.receipts);
     state.header = std::move(delta.header);
     m_invalid = false;
     return true;
@@ -73,16 +75,32 @@ static bool same_lineage(const Target& a, const Target& b, bool advance) {
     return a == b;
 }
 
-static bool accepted_path(const State& state, const Version& v, Ids& visiting, Ids& checked) {
-    if (checked.count(v.id)) return state.rows.at(v.id).head.version == v;
-    const auto it = state.rows.find(v.id);
-    if (it == state.rows.end() || visiting.size() >= max_proof_depth || !visiting.insert(v.id).second) return false;
-    const auto& slot = it->second;
-    const auto& r = slot.head;
+// Read the proposed heads without modifying the committed rows or postings.
+struct Proposed final {
+    const State& base;
+    const Delta* changes = nullptr;
+
+    const Header& header() const { return changes ? changes->header : base.header; }
+    const Record* find(RecordId id) const {
+        if (changes) {
+            const auto update = changes->rows.find(id);
+            if (update != changes->rows.end()) return &update->second.head;
+        }
+        const auto old = base.rows.find(id);
+        return old == base.rows.end() ? nullptr : &old->second.head;
+    }
+};
+
+static bool accepted_path(const Proposed& state, const Version& v, Ids& visiting, Ids& checked) {
+    const auto* record = state.find(v.id);
+    if (!record || !(record->version == v)) return false;
+    if (checked.count(v.id)) return true;
+    if (visiting.size() >= max_proof_depth || !visiting.insert(v.id).second) return false;
+    const auto& r = *record;
     const auto& c = r.content;
-    bool ok = r.version == v && r.decision == Decision::Accepted && r.use < Use::Blocked
-        && (!policy_bound(c) || r.policy == state.header.policy)
-        && (!c.coverage || c.coverage->sequence == coverage_of(state.header, c.coverage->topic));
+    bool ok = r.decision == Decision::Accepted && r.use < Use::Blocked
+        && (!policy_bound(c) || r.policy == state.header().policy)
+        && (!c.coverage || c.coverage->sequence == coverage_of(state.header(), c.coverage->topic));
     if (ok && !c.alternatives.empty()) {
         ok = std::any_of(c.alternatives.begin(), c.alternatives.end(), [&](const Proof& group) {
             return std::all_of(group.begin(), group.end(), [&](const Version& parent) {
@@ -98,7 +116,7 @@ static bool accepted_path(const State& state, const Version& v, Ids& visiting, I
 // Check every logical path, including inactive alternatives. Revisit a
 // shared suffix reached at a greater depth: a shallow visit does not prove
 // that the suffix fits when reached through a longer chain.
-static bool invalid_chain(const State& state, const Content& c, RecordId root) {
+static bool invalid_chain(const Proposed& state, const Content& c, RecordId root) {
     std::map<RecordId, std::size_t> deepest;
     std::vector<std::pair<const Content*, std::size_t>> pending{{&c, 1}};
     while (!pending.empty()) {
@@ -107,12 +125,12 @@ static bool invalid_chain(const State& state, const Content& c, RecordId root) {
         for (const auto& group : body->alternatives) {
             for (const auto& v : group) {
                 if (v.id == root || depth >= max_proof_depth) return true;
-                auto it = state.rows.find(v.id);
-                if (it == state.rows.end()) continue;
+                const auto* record = state.find(v.id);
+                if (!record) continue;
                 auto& prior = deepest[v.id];
                 if (prior >= depth + 1) continue;
                 prior = depth + 1;
-                pending.emplace_back(&it->second.head.content, prior);
+                pending.emplace_back(&record->content, prior);
             }
         }
     }
@@ -427,15 +445,17 @@ static Status transition(Record& next, const Edit& edit, bool creating) {
     return Status::Ok;
 }
 
-static Status admissible(const State& state, const Record& r, bool check_support) {
+static Status admissible(const Proposed& view, const Record& r, bool check_support) {
+    const auto& state = view.base;
     const auto& c = r.content;
     const auto id = r.version.id;
     if (!valid(c, state.header.cut.space)) return Status::Invalid;
-    auto same_subject = state.index.subjects.find(lineage(c.target));
-    if (same_subject != state.index.subjects.end()) {
-        for (auto other : same_subject->second) {
+    const auto subject = lineage(c.target);
+    auto same_subject = state.index.subjects.find(subject);
+    const auto check_peers = [&](const Ids& peers) {
+        for (auto other : peers) {
             if (other == id) continue;
-            const auto& old = state.rows.at(other).head;
+            const auto& old = *view.find(other);
             if (old.content.kind != c.kind) continue;
             if (old.use == Use::Erased || old.use == Use::Blocked) {
                 if (old.decision == Decision::Dismissed || old.decision == Decision::Proposed) continue;
@@ -455,24 +475,40 @@ static Status admissible(const State& state, const Record& r, bool check_support
                 if (c.cardinality != old.content.cardinality) return Status::Invalid;
             }
         }
+        return Status::Ok;
+    };
+    if (same_subject != state.index.subjects.end()) {
+        const auto status = check_peers(same_subject->second);
+        if (status != Status::Ok) return status;
+    }
+    if (view.changes) {
+        // Existing records never change their selector lineage. New IDs have
+        // no posting until the whole group has passed final-state validation.
+        Ids added;
+        for (const auto& [other, slot] : view.changes->rows) {
+            if (other.value() > state.header.high && lineage(slot.head.content.target) == subject)
+                added.insert(other);
+        }
+        const auto status = check_peers(added);
+        if (status != Status::Ok) return status;
     }
     if (!check_support) return Status::Ok;
-    if (c.coverage && c.coverage->sequence != coverage_of(state.header, c.coverage->topic)) {
+    if (c.coverage && c.coverage->sequence != coverage_of(view.header(), c.coverage->topic)) {
         return Status::Stale;
     }
-    if (invalid_chain(state, c, id)) return Status::Invalid;
+    if (invalid_chain(view, c, id)) return Status::Invalid;
     const bool requires_source = source(c.target)
         && (c.kind == Kind::Claim || c.kind == Kind::Projection);
     if (requires_source && c.alternatives.empty()) return Status::Invalid;
     Ids checked, visiting;
     for (const auto& proof : c.alternatives) {
         if (requires_source && std::none_of(proof.begin(), proof.end(), [&](const Version& v) {
-            const auto it = state.rows.find(v.id);
-            return it != state.rows.end() && it->second.head.content.kind == Kind::Observation
-                && it->second.head.content.target == c.target;
+            const auto* source_record = view.find(v.id);
+            return source_record && source_record->content.kind == Kind::Observation
+                && source_record->content.target == c.target;
         })) return Status::Invalid;
         for (const auto& v : proof) {
-            if (!accepted_path(state, v, visiting, checked)) return Status::Stale;
+            if (!accepted_path(view, v, visiting, checked)) return Status::Stale;
         }
     }
     return Status::Ok;
@@ -493,8 +529,11 @@ static bool close_coverage(const State& state, Delta& d, const Ids& affected, Re
     return true;
 }
 
-Result Engine::apply(const Edit& edit) {
-    auto held = lock();
+static bool needs_support(const Edit& edit) {
+    return edit.content.has_value() || edit.action == Action::Accept || edit.action == Action::Reinstate;
+}
+
+static Result stage(const State& state, Delta& d, const Edit& edit, bool grouped) {
     const auto& h = state.header;
     Result result;
     result.cut = h.cut;
@@ -502,7 +541,6 @@ Result Engine::apply(const Edit& edit) {
         result.status = status;
         return result;
     };
-    if (quarantined) return stop(Status::Quarantined);
     const auto id = edit.expected.id;
     if (!edit.operation || !edit.audit.recorded_at || !edit.audit.reason || !id.value()
         || !is_valid_actor_ref(edit.audit.actor)
@@ -513,11 +551,11 @@ Result Engine::apply(const Edit& edit) {
     if (old) {
         result.version = old->version;
         if (old->version.revision != edit.expected.revision) {
-            return stop(retry(it->second, edit) ? Status::Duplicate : Status::Conflict);
+            return stop(!grouped && retry(it->second, edit) ? Status::Duplicate : Status::Conflict);
         }
     } else {
-        if (h.high == maximum) return stop(Status::Overflow);
-        if (id.value() != h.high + 1 || !edit.expected.revision.empty()) return stop(Status::Conflict);
+        if (d.header.high >= maximum - d.header.receipt_count - 1) return stop(Status::Overflow);
+        if (id.value() != d.header.high + 1 || !edit.expected.revision.empty()) return stop(Status::Conflict);
     }
     if (edit.policy && *edit.policy != h.policy) return stop(Status::Stale);
     if (edit.action == Action::Publish && !edit.policy) return stop(Status::Invalid);
@@ -541,10 +579,12 @@ Result Engine::apply(const Edit& edit) {
         next.policy = h.policy;
         next.coverage_end = 0;
     }
-    status = admissible(state, next, edit.content.has_value() || edit.action == Action::Accept
-                        || edit.action == Action::Reinstate);
-    if (status != Status::Ok && edit.action != Action::Erase) return stop(status);
-    Delta d{h, {}};
+    if (!grouped) {
+        status = admissible({state}, next, needs_support(edit));
+        if (status != Status::Ok && edit.action != Action::Erase) return stop(status);
+    } else if (d.rows.count(id)) {
+        return stop(Status::Conflict);
+    }
     d.header.cut = next.since;
     if (create) ++d.header.high;
     auto affected = closure(state, id);
@@ -568,7 +608,11 @@ Result Engine::apply(const Edit& edit) {
     if (old && (edit.action == Action::Erase
         || (next.retention != Retention::Full && (next.retention > old->retention || edit.content)))) {
         try {
-            erase_rows(state, d, {id}, result.cleanup, edit.action == Action::Erase);
+            Delta cleanup{d.header, {}};
+            erase_rows(state, cleanup, {id}, result.cleanup, edit.action == Action::Erase);
+            d.header = std::move(cleanup.header);
+            d.rows.merge(cleanup.rows);
+            if (!cleanup.rows.empty()) return stop(Status::Conflict);
         } catch (const std::overflow_error&) {
             return stop(Status::Overflow);
         }
@@ -592,13 +636,103 @@ Result Engine::apply(const Edit& edit) {
         result.cleanup = {};
         return stop(Status::Invalid);
     }
-    if (!install(d)) {
-        result.cleanup = {};
-        return stop(Status::Conflict);
-    }
     result.version = next.version;
-    result.cut = state.header.cut;
     return stop(Status::Ok);
+}
+
+Result Engine::apply(const Edit& edit) {
+    auto held = lock();
+    if (quarantined) return {Status::Quarantined, {}, state.header.cut, 0, {}};
+    Delta d{state.header, {}};
+    auto result = stage(state, d, edit, false);
+    if (result.status != Status::Ok) return result;
+    if (!install(d)) return {Status::Conflict, {}, state.header.cut, 0, {}};
+    result.cut = state.header.cut;
+    return result;
+}
+
+static GroupReceipt witness(const EditGroup& group) {
+    Sha256Accumulator digest;
+    encoding::Writer out{"AMRK.group.request.v1"};
+    out.text(group.before.space.instance);
+    out.text(group.before.space.scope.value());
+    out.number(group.before.sequence);
+    out.number(group.operation);
+    out.number(group.first.value());
+    out.size(group.edits.size());
+    std::uint64_t creates = 0;
+    for (const auto& edit : group.edits) {
+        out.number(edit.expected.id.value());
+        out.number(edit.expected.revision.value());
+        out.number(edit.operation);
+        out.tag(edit.action);
+        out.actor(edit.audit.actor);
+        out.number(static_cast<std::uint64_t>(*edit.audit.recorded_at));
+        out.number(edit.audit.reason, 4);
+        out.tag(edit.content.has_value());
+        if (edit.content) out.content(*edit.content, false);
+        out.tag(edit.retention.has_value());
+        if (edit.retention) out.tag(*edit.retention);
+        out.tag(edit.access.has_value());
+        if (edit.access) out.text(*edit.access);
+        out.tag(edit.policy.has_value());
+        if (edit.policy) out.number(*edit.policy);
+        digest.update(out.bytes);
+        out.bytes.clear();
+        if (edit.expected.revision.empty()) ++creates;
+    }
+    return {group.operation, creates, digest.finish()};
+}
+
+GroupResult Engine::apply_group(const EditGroup& group) {
+    auto held = lock();
+    const auto& h = state.header;
+    const auto refuse = [&](Status s) { return GroupResult{s, h.cut, {}}; };
+    if (quarantined) return refuse(Status::Quarantined);
+    if (!h.groups || !group.operation || group.first.empty() || !(group.before.space == h.cut.space)
+        || group.edits.empty() || group.edits.size() > 64) return refuse(Status::Invalid);
+    if (group.before.sequence == maximum) return refuse(Status::Overflow);
+    Ids unique;
+    GroupResult result{Status::Ok, group.before, {}};
+    ++result.cut.sequence;
+    for (const auto& edit : group.edits) {
+        const auto& v = edit.expected;
+        if (!(v.space == h.cut.space) || v.id.empty() || !unique.insert(v.id).second
+            || !edit.operation || !edit.audit.recorded_at || !edit.audit.reason
+            || !is_valid_actor_ref(edit.audit.actor) || edit.action > Action::SetAccess
+            || (edit.content && !valid(*edit.content, h.cut.space))
+            || (edit.retention && *edit.retention > Retention::RevisionOnly)
+            || (edit.access && edit.access->size() > 256)) return refuse(Status::Invalid);
+        if (v.revision.value() == maximum) return refuse(Status::Overflow);
+        result.versions.push_back({v.space, v.id, RecordRevision{v.revision.value() + 1}});
+    }
+    // Validate all relative identities before encoding them without their common space.
+    const auto receipt = witness(group);
+    if (!(group.before == h.cut)) {
+        const auto previous = state.receipts.find(result.cut.sequence);
+        if (previous == state.receipts.end() || previous->second.operation != receipt.operation
+            || previous->second.request != receipt.request) return refuse(Status::Conflict);
+        result.status = Status::Duplicate;
+        return result;
+    }
+    if (group.first.value() != h.high + 1) return refuse(Status::Conflict);
+    if (h.high >= maximum - h.receipt_count - 1) return refuse(Status::Overflow);
+    Delta d{h, {}};
+    ++d.header.receipt_count;
+    for (const auto& edit : group.edits) {
+        const auto staged = stage(state, d, edit, true);
+        if (staged.status != Status::Ok) return refuse(staged.status);
+    }
+    const Proposed proposed{state, &d};
+    for (const auto& edit : group.edits) {
+        if (edit.action == Action::Erase) continue;
+        const auto& next = d.rows.at(edit.expected.id).head;
+        const auto status = admissible(proposed, next, needs_support(edit));
+        if (status != Status::Ok) return refuse(status);
+    }
+    d.receipts.emplace(result.cut.sequence, receipt);
+    if (!install(d)) return refuse(Status::Conflict);
+    return result;
 }
 
 } // namespace agent_memory::revision::detail
@@ -663,6 +797,29 @@ Status RevisionStore::advance_policy(std::uint64_t expected) {
 
 Result RevisionStore::apply(const Edit& edit) { return m_engine->apply(edit); }
 
+Version EditGroup::create(std::size_t i) const {
+    if (first.empty() || i >= 64 || i > detail::maximum - first.value())
+        throw std::out_of_range("Invalid group allocation");
+    return {before.space, RecordId{first.value() + static_cast<std::uint64_t>(i)}, {}};
+}
+
+Version EditGroup::created(std::size_t i) const {
+    auto v = create(i);
+    v.revision = RecordRevision{std::uint64_t{1}};
+    return v;
+}
+
+EditGroup RevisionStore::plan_group(std::uint64_t operation) const {
+    auto held = m_engine->lock();
+    const auto& h = m_engine->state.header;
+    if (h.high == detail::maximum) throw std::overflow_error("No revision IDs left");
+    return {h.cut, operation, RecordId{h.high + 1}, {}};
+}
+
+GroupResult RevisionStore::apply_group(const EditGroup& group) {
+    return m_engine->apply_group(group);
+}
+
 std::vector<Version> RevisionStore::pending() const {
     auto held = m_engine->lock();
     std::vector<Version> work;
@@ -673,7 +830,7 @@ std::vector<Version> RevisionStore::pending() const {
         const auto& r = pair.second.head;
         if (r.use == Use::Pending || (r.use < Use::Blocked && r.decision == Decision::Accepted
             && (r.content.kind == Kind::Projection || r.content.kind == Kind::Claim)
-            && !detail::accepted_path(state, r.version, visiting, checked))) work.push_back(r.version);
+            && !detail::accepted_path({state}, r.version, visiting, checked))) work.push_back(r.version);
     }
     return work;
 }

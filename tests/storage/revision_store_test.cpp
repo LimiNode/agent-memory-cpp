@@ -1935,7 +1935,98 @@ void generated_proof_transition() {
     }
 }
 
+void atomic_groups() {
+    Fixture f;
+    auto& store = f.store;
+    auto request = store->plan_group(901);
+    auto evidence = body(Kind::Evidence, entity("meeting"), "signed");
+    auto claim = body(Kind::Claim, a, "office A");
+    claim.valid = Validity::between(10, 50);
+    claim.alternatives = {{request.created(0)}};
+    auto card = derived(a, "office summary", {request.created(1)});
+    request.edits = {f.edit(request.create(0), Action::Create, evidence),
+        f.edit(request.create(1), Action::Create, claim), f.edit(request.create(2), Action::Publish, card)};
+    auto refused = [&](const EditGroup& group, Status expected) {
+        const auto cut = store->cut();
+        const auto next = store->next();
+        const auto result = store->apply_group(group);
+        REQUIRE(result.status == expected && result.versions.empty());
+        REQUIRE(store->cut() == cut && store->next() == next);
+    };
+    auto stale = request;
+    stale.edits.back().content->alternatives = {{request.created(3)}};
+    refused(stale, Status::Stale);
+    auto cycle = request;
+    cycle.edits[1].content->alternatives = {{request.created(2)}};
+    refused(cycle, Status::Invalid);
+    auto repeated = request;
+    repeated.edits.push_back(request.edits.back());
+    refused(repeated, Status::Invalid);
+    auto gap = request;
+    gap.edits.back().expected = request.create(3);
+    refused(gap, Status::Conflict);
+    auto hidden = request;
+    hidden.edits.back().content->alternatives.front().front().space.instance = "other";
+    refused(hidden, Status::Invalid);
+    f.reload();
+    const auto committed = store->apply_group(request);
+    REQUIRE(committed.status == Status::Ok && committed.cut.sequence == 1 && committed.versions.size() == 3);
+    f.reload();
+    for (std::size_t i = 0; i != 3; ++i) {
+        const auto version = request.created(i);
+        REQUIRE(committed.versions.at(i) == version && f.has(version));
+        REQUIRE(store->get(version.id, now()).findings.at(0).record.since == committed.cut);
+        REQUIRE(!f.has(version, then(request.before)));
+    }
+    const auto old_page = store->prepare(Query{}, now());
+    auto split = store->plan_group(902);
+    claim.valid = Validity::between(10, 25);
+    split.edits.push_back(f.edit(request.created(1), Action::ChangePeriod, claim));
+    claim.text = "office B";
+    claim.valid = Validity::between(25, 50);
+    split.edits.push_back(f.edit(split.create(0), Action::Create, claim));
+    const auto moved = store->apply_group(split);
+    REQUIRE(moved.status == Status::Ok && moved.cut.sequence == 2);
+    REQUIRE(store->deliver(old_page, audience()).status == Status::Stale);
+    f.reload();
+    REQUIRE(f.has(request.created(1), then(committed.cut, 25)));
+    REQUIRE(f.has(moved.versions[0], now(24)) && !f.has(moved.versions[0], now(25)));
+    REQUIRE(!f.has(moved.versions[1], now(24)) && f.has(moved.versions[1], now(25)));
+    REQUIRE(!f.has(request.created(2)));
+    const auto replay = store->apply_group(request);
+    REQUIRE(replay.status == Status::Duplicate && replay.cut == committed.cut &&
+        replay.versions == committed.versions && store->cut() == moved.cut);
+    auto mutated = request;
+    mutated.edits[0].content->text += " changed";
+    refused(mutated, Status::Conflict);
+    mutated = request;
+    ++mutated.edits[1].audit.reason;
+    refused(mutated, Status::Conflict);
+    mutated = request;
+    ++mutated.operation;
+    refused(mutated, Status::Conflict);
+
+    auto correction = store->plan_group(903);
+    evidence.text = "corrected";
+    claim.text = "office C";
+    correction.edits = {f.edit(moved.versions[1], Action::Correct, claim),
+        f.edit(request.created(0), Action::Correct, evidence)};
+    // The dependency still exists at the predecessor but not at the proposed cut.
+    refused(correction, Status::Stale);
+    correction.edits[0].content->alternatives[0][0].revision = RecordRevision{std::uint64_t{2}};
+    const auto fixed = store->apply_group(correction);
+    REQUIRE(fixed.status == Status::Ok && fixed.cut.sequence == 3);
+    f.reload();
+    REQUIRE(f.has(fixed.versions[0], now(26)));
+    REQUIRE(f.has(moved.versions[1], then(moved.cut, 26)));
+    f.change(fixed.versions[1], Action::Block);
+    REQUIRE(!f.has(fixed.versions[0], now(26)));
+    REQUIRE(store->apply_group(correction).status == Status::Duplicate);
+    REQUIRE(!f.has(fixed.versions[0], now(26)));
+}
+
 void run() {
+    atomic_groups();
     shared_work_limit();
     wide_admission();
     unrelated_history_gap();

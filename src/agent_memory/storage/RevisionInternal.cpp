@@ -202,9 +202,19 @@ Transition trace(const Record& r, bool full) {
 }
 
 void State::validate() const {
-    if (!header.policy || header.high != rows.size() || header.high > header.cut.sequence) {
+    if (!header.policy || header.high != rows.size() || receipts.size() != header.receipt_count
+        || (!header.groups && !receipts.empty()) || header.receipt_count > header.cut.sequence) {
         throw std::runtime_error("Revision profile has no consistent head");
     }
+    // At most one new ID per non-group cut. Group allocations are exact.
+    std::uint64_t ordinary = header.high;
+    for (const auto& [cut, receipt] : receipts) {
+        if (!cut || cut > header.cut.sequence || !receipt.operation || receipt.creates > 64
+            || receipt.creates > ordinary) throw std::runtime_error("Invalid group receipt");
+        ordinary -= receipt.creates;
+    }
+    if (ordinary > header.cut.sequence - header.receipt_count)
+        throw std::runtime_error("Allocation exceeds published cuts");
     for (const auto& entry : header.coverage) {
         if (entry.first.empty() || !entry.second || entry.second > header.cut.sequence) {
             throw std::runtime_error("Invalid topic fence");

@@ -13,12 +13,21 @@ def main():
 
         def run(path, *modes):
             for mode in modes:
-                expected = {"cut-before": 32, "cut-after": 33}.get(mode, 0)
+                expected = {"cut-before": 32, "cut-after": 33, "group-no-reply": 34}.get(mode, 0)
                 rc = subprocess.run([sys.argv[2], str(path), mode], check=False).returncode
                 if rc != expected:
                     raise RuntimeError(f"{mode}: expected {expected}, got {rc}")
 
         run(base, "create", "cut-before", "check-original")
+        grouped = Path(tmp) / "grouped.mdbx"
+        shutil.copyfile(base, grouped)
+        run(grouped, "group-no-reply", "group-advance", "group-replay", "drop-receipt", "refuse")
+        legacy = Path(tmp) / "legacy.mdbx"
+        shutil.copyfile(base, legacy)
+        run(legacy, "legacy", "check-legacy", "check-after")
+        race = Path(tmp) / "race.mdbx"
+        shutil.copyfile(base, race)
+        run(race, "group-race")
         cascade = Path(tmp) / "cascade.mdbx"
         shutil.copyfile(base, cascade)
         run(cascade, "cascade", "inspect-cascade")

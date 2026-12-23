@@ -4,6 +4,7 @@
 
 #include "RevisionStore.hpp"
 
+#include <array>
 #include <map>
 #include <mutex>
 #include <set>
@@ -28,11 +29,20 @@ struct Slot final {
 };
 using Rows = std::map<RecordId, Slot>;
 
+struct GroupReceipt final {
+    std::uint64_t operation;
+    std::uint64_t creates;
+    std::array<std::uint8_t, 32> request;
+};
+using Receipts = std::map<std::uint64_t, GroupReceipt>; // committed sequence
+
 struct Header final {
     Cut cut;
     std::uint64_t high = 0;
     std::uint64_t policy = 1;
     bool quarantined = false;
+    bool groups = true;
+    std::uint64_t receipt_count = 0;
     std::map<std::string, std::uint64_t> coverage;
 };
 
@@ -55,6 +65,7 @@ struct Index final {
 struct State final {
     Header header;
     Rows rows;
+    Receipts receipts;
     Index index;
     void rebuild();
     void validate() const;
@@ -64,6 +75,7 @@ struct State final {
 struct Delta final {
     Header header;
     Rows rows;
+    Receipts receipts{};
 };
 
 /// A backend checks the predecessor inside its write transaction. Reads
@@ -146,6 +158,7 @@ public:
     Engine(Space space, std::unique_ptr<Backend>, bool restored);
     std::unique_lock<std::mutex> lock();
     Result apply(const Edit&);
+    GroupResult apply_group(const EditGroup&);
     bool install(Delta&);
     const std::shared_ptr<const Attachment> attachment = std::make_shared<Attachment>();
     State state;

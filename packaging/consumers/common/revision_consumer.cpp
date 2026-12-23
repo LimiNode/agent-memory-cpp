@@ -149,6 +149,20 @@ int main(int argc, char** argv) try {
     check(store->get(source.id, read).findings.at(0).record.version == source);
     check(store->deliver(before, read.access).status == Status::Stale);
     check(store->search(q, read).hits.empty());
+    // Predict both IDs from the same predecessor. Neither record is visible
+    // until the operation and its receipt commit together.
+    auto group = store->plan_group(501);
+    Edit note;
+    note.expected = group.create(0);
+    note.operation = 1;
+    note.audit = {actor(7), 120, 1};
+    note.content = observation(entry(48), "New edition");
+    Edit attribution = note;
+    attribution.expected = group.create(1);
+    attribution.content = author(entry(48), alice, group.created(0));
+    group.edits = {note, attribution};
+    const auto committed = store->apply_group(group);
+    check(committed.status == Status::Ok && committed.versions.at(1) == group.created(1));
     write(source, Action::Erase, std::nullopt);
 #if defined(AGENT_MEMORY_REVISION_DURABLE)
     store.reset();
@@ -159,6 +173,8 @@ int main(int argc, char** argv) try {
     store->rebuild();
 #endif
     check(store->get(source.id, read).status == Status::Unavailable);
+    const auto retry = store->apply_group(group);
+    check(retry.status == Status::Duplicate && retry.cut == committed.cut && who(entry(48), read) == alice);
     check(store->get(correct.id, read).status == Status::Unavailable);
     check(who(entry(1), previous) == alice && who(entry(1), read) == bob);
     check(who(entry(47), read) == bob);

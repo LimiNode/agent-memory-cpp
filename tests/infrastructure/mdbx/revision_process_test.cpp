@@ -57,6 +57,16 @@ void refuses(Task task) {
 constexpr auto marker = "R1-previous-value-never-in-short-history-83271";
 constexpr auto current = "R1-current-value-check-10733";
 
+EditGroup proposal(std::uint64_t token) {
+    EditGroup group{{space, 1}, token, RecordId{std::uint64_t{2}}, {}};
+    group.edits.push_back(command(1, Action::CorrectImport, current));
+    auto evidence = command(0, Action::Create, "new evidence");
+    evidence.expected = group.create(0);
+    evidence.content->kind = Kind::Evidence;
+    group.edits.push_back(evidence);
+    return group;
+}
+
 void process(const std::string& path, const std::string& mode) {
     auto context = MdbxStorageContext::open(path);
     auto connection = context->connection();
@@ -120,11 +130,46 @@ void process(const std::string& path, const std::string& mode) {
         refuses([&] { open(Open::Existing); });
         return;
     }
+    if (mode == "drop-receipt" || mode == "legacy") {
+        Table raw(connection, "native_revision_r1", {});
+        auto txn = connection->transaction(mdbxc::TransactionMode::WRITABLE);
+        if (mode == "drop-receipt") {
+            require(raw.erase(std::numeric_limits<std::uint64_t>::max(), txn));
+        } else {
+            // Same row grammar. Model the pre-group header on an ungrouped fixture.
+            std::string header;
+            require(raw.try_get(0, header, txn) && header.substr(0, 9) == "AMRK0002H");
+            const auto offset = header.find("home");
+            require(offset != std::string::npos);
+            header.erase(offset + 4 + 3 * 8 + 1, 8);
+            header.replace(0, 9, "AMRK0001H");
+            raw.insert_or_assign(0, header, txn);
+        }
+        txn.commit();
+        return;
+    }
     const Space forked{"restored-site", space.scope};
     auto store = mode == "check-restored" || mode == "check-fork"
         ? MdbxRevisionStore::open(context, forked, "native", Open::Existing)
         : open(mode == "restore" ? Open::Restored : Open::Existing);
-    if (mode == "check-max") {
+    if (mode == "group-no-reply") {
+        require(store->apply_group(proposal(900)).status == Status::Ok);
+        std::_Exit(34);
+    } else if (mode == "group-advance") {
+        const auto result = store->apply(command(2, Action::CorrectImport, "later"));
+        require(result.status == Status::Ok && result.cut.sequence == 3);
+    } else if (mode == "group-replay") {
+        const auto request = proposal(900);
+        const auto result = store->apply_group(request);
+        require(result.status == Status::Duplicate && result.cut.sequence == 2 &&
+            result.versions.size() == 2 && result.versions.back() == request.created(0));
+        require(store->apply_group(proposal(901)).status == Status::Conflict);
+        require(store->get(id, read_as).findings.at(0).record.content.text == "later");
+        require(store->cut().sequence == 3 && store->next().id.value() == 3);
+    } else if (mode == "check-legacy") {
+        require(store->apply_group(proposal(900)).status == Status::Invalid);
+        require(store->apply(command(1, Action::CorrectImport, current)).status == Status::Ok);
+    } else if (mode == "check-max") {
         const auto before = store->cut();
         require(before.sequence == std::numeric_limits<std::uint64_t>::max());
         require(store->apply(command(1, Action::CorrectImport, current)).status == Status::Overflow);
@@ -249,6 +294,34 @@ void process(const std::string& path, const std::string& mode) {
         }
         require(store->get(RecordId{std::uint64_t{3}}, read_as).findings.at(0).record.content.text == "new-a-642");
         require(store->get(RecordId{std::uint64_t{5}}, read_as).findings.at(0).record.content.text == "new-c-542");
+    } else if (mode == "group-race") {
+        auto peer = open(Open::Existing);
+        auto reader = open(Open::Existing);
+        std::atomic<int> ready{0};
+        std::atomic<bool> consistent{true};
+        GroupResult x, y;
+        const auto write = [&](RevisionStore& handle, std::uint64_t token, GroupResult& result) {
+            ++ready;
+            while (ready.load() < 3) std::this_thread::yield();
+            result = handle.apply_group(proposal(token));
+        };
+        std::thread a(write, std::ref(*store), 700, std::ref(x));
+        std::thread b(write, std::ref(*peer), 701, std::ref(y));
+        ++ready;
+        for (int i = 0; i != 20; ++i) {
+            auto page = reader->search({}, read_as);
+            if (page.status != Status::Ok || page.hits.empty() || page.hits.size() > 2) {
+                consistent = false;
+                break;
+            }
+            for (const auto& hit : page.hits)
+                if (hit.finding.record.since.sequence != page.hits.size()) consistent = false;
+        }
+        a.join();
+        b.join();
+        require(consistent && ((x.status == Status::Ok && y.status == Status::Conflict)
+                || (x.status == Status::Conflict && y.status == Status::Ok)));
+        require(store->cut().sequence == 2 && peer->next().id.value() == 3);
     } else if (mode == "two-handles") {
         auto peer = open(Open::Existing);
         const auto first = command(1, Action::CorrectImport, "first");
