@@ -1,4 +1,5 @@
 // An installed C++17 application; no raw database API, models or test helpers.
+#include <agent_memory/domain/KnowledgeTerms.hpp>
 #include <agent_memory/storage/RevisionStore.hpp>
 #if defined(AGENT_MEMORY_REVISION_DURABLE)
 #include <agent_memory/infrastructure/mdbx/MdbxRevisionStore.hpp>
@@ -161,7 +162,13 @@ int main(int argc, char** argv) try {
     Edit attribution = note;
     attribution.expected = group.create(1);
     attribution.content = author(entry(48), alice, group.created(0));
-    group.edits = {note, attribution};
+    KnowledgeTerms terms;
+    const auto form = terms.axis("memory:form", "Form of memory");
+    const auto episodic = terms.category("memory:episodic", "Episode");
+    Edit label = note;
+    label.expected = group.create(2);
+    label.content = terms.classify(group.created(0), {form, episodic}, {{group.created(0)}}, "local");
+    group.edits = {note, attribution, label};
     const auto committed = store->apply_group(group);
     check(committed.status == Status::Ok && committed.versions.at(1) == group.created(1));
     write(source, Action::Erase, std::nullopt);
@@ -176,6 +183,9 @@ int main(int argc, char** argv) try {
     check(store->get(source.id, read).status == Status::Unavailable);
     const auto retry = store->apply_group(group);
     check(retry.status == Status::Duplicate && retry.cut == committed.cut && who(entry(48), read) == alice);
+    const auto labels = store->resolve(terms.classes(group.created(0), form), read);
+    check(labels.truth == Truth::Supported && labels.findings.size() == 1);
+    check(terms.recognize(labels.findings.at(0).record.content).value().category == episodic);
     check(store->get(correct.id, read).status == Status::Unavailable);
     check(who(entry(1), previous) == alice && who(entry(1), read) == bob);
     check(who(entry(47), read) == bob);

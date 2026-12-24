@@ -450,6 +450,8 @@ static Status admissible(const Proposed& view, const Record& r, bool check_suppo
     const auto& c = r.content;
     const auto id = r.version.id;
     if (!valid(c, state.header.cut.space)) return Status::Invalid;
+    if (!state.header.groups && (std::holds_alternative<Version>(c.target)
+        || (c.object && std::holds_alternative<Version>(*c.object)))) return Status::Invalid;
     const auto subject = lineage(c.target);
     auto same_subject = state.index.subjects.find(subject);
     const auto check_peers = [&](const Ids& peers) {

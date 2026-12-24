@@ -223,6 +223,56 @@ successful group, not text or a second history. These writer receipts are
 not D1 append receipts, access grants, citations or evidence that a result
 is still usable. Reconciliation never accepts the abandoned space.
 
+### R1 vocabulary and addressable knowledge
+
+Anything represented in memory can itself be the subject of other knowledge.
+Use a typed source reference for an observation, an Entity with an external
+key for a concept, event or process, and a Version for a specific local
+statement, rule, relationship, context or other R1 record. A Version is not
+an actor. Include each exact R1 subject and object in **every** alternative
+proof. A correction does not silently rebind a statement about the old version.
+An observation can serve as support, counterevidence, context and object of
+study without re-import. Kind controls processing (e.g. observation lineage,
+unique rule/context selectors, admission and projection refresh), not a
+taxonomy of human memory. A leaf need not be Kind::Evidence to be a premise.
+
+Use the optional `KnowledgeTerms` interner for application vocabulary:
+
+```cpp
+using namespace agent_memory::revision;
+KnowledgeTerms terms;
+auto axis = terms.axis("memory:form", "Form of memory");
+auto future = terms.category("memory:prospective", "Future");
+auto label = terms.classify(source, {axis, future}, {{source}}, "local");
+auto query = terms.classes(source, axis);
+auto predicate = terms.predicate("app:quoting", "Quotation, not agreement");
+auto mention = terms.relate(speaker, predicate, quoted, {{quoted}}, "local");
+```
+
+Here source and quoted are exact Versions and speaker is an ActorRef.
+Submit the resulting ordinary claims through apply or apply_group. Allow
+multiple memberships per axis. Correct a category under the same selector;
+an axis change requires a new claim and withdrawal, optionally in one group.
+Technical tags on host Metadata carry no decision, proof or access right.
+The installed revision consumer demonstrates a group with a new source,
+authorship and classification. The reported_statements test represents a
+conditional negative quote, participant roles and an unresolved mention
+without inferring agreement or a world fact. Model n-ary relationships
+using one event and predicates for each participant. A domain predicate
+does not implement Same or another built-in relation.
+
+The host owns stable names and definitions. Export manifest() alongside
+the data. Before interpreting imported terms, concatenate trusted local
+and incoming descriptors and construct a fresh KnowledgeTerms: conflicting
+kinds or definitions fail the entire construction. Use a new name (e.g.
+`app:quoting/v2`) for changed semantics. An unregistered name round-trips
+as data. Without a trusted manifest the library cannot verify the meaning
+of a reused name. IDs are local to the live dictionary, not serialized or
+compared between processes. Persist portable names in ordinary property
+and text fields. Do not overload the mutable search token dictionary:
+frequencies, clears and token ID reuse do not define semantic identity.
+No new DBI or code change is needed for additional terms.
+
 ### R1 derivation and delivery
 
 Every proof is a conjunction of exact local versions. A claim supports up to
@@ -380,7 +430,11 @@ The dedicated `<prefix>_revision_r1` integer-key table uses key zero for the
 (`AMRK0002G`) descend from UINT64_MAX in commit order in the same DBI.
 Check the count, predecessor order and allocation bounds on reload. Old
 `AMRK0001H` profiles retain the one-ID-per-cut invariant and single edits;
-they refuse groups without automatic conversion. Each value is limited
+they refuse groups and exact R1 targets without automatic conversion.
+In the experimental AMRK0002 profile, appended target tag 6 holds local
+ID and revision, with the space inherited from the header. Old tags are
+unchanged. Earlier draft readers cannot read the new tag. Rebuild static
+consumers and update exhaustive visitors of Target. Each value is limited
 to 64 MiB **including history**. Unsigned fixed-width fields are big-endian
 inside the values; lengths use four bytes, ticks use 64-bit two's complement,
 vectors use IEEE binary32, and external keys retain their AMXR encoding.

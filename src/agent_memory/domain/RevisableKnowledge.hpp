@@ -63,7 +63,9 @@ struct ExternalRecord final { ExternalObjectRef key; std::uint64_t revision = 0;
 struct Account final { ExternalObjectRef key; };
 struct Entity final { ExternalObjectRef key; };
 struct UnitVersion final { ScopeId scope; KnowledgeUnitId id; std::uint64_t revision = 0; };
-using Target = std::variant<EntryRef, ExternalRecord, Account, ActorRef, Entity, UnitVersion>;
+/// A Version addresses an exact proposition, relation or other R1 record in
+/// this space. Every alternative must bind it. It is not a participant ID.
+using Target = std::variant<EntryRef, ExternalRecord, Account, ActorRef, Entity, UnitVersion, Version>;
 
 bool operator==(const Space&, const Space&) noexcept;
 bool operator==(const Version&, const Version&) noexcept;
@@ -95,6 +97,8 @@ struct Validity final {
     static Validity between(Tick first, Tick excluded) noexcept;
 };
 
+/// Technical handling, not a closed ontology. Evidence, Rule and Context
+/// are independent leaves. Any admissible version can be a premise.
 enum class Kind : std::uint8_t { Observation, Evidence, Claim, Rule, Context, Projection };
 enum class Role : std::uint8_t {
     Property, Author, Signer, Sender, Controller, Speaker, QuotedAuthor, Subject,

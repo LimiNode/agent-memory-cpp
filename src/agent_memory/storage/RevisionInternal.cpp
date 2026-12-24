@@ -32,6 +32,9 @@ bool TargetOrder::operator()(const Target& a, const Target& b) const {
         const auto& y = std::get<T>(b);
         if constexpr (std::is_same_v<T, EntryRef> || std::is_same_v<T, ActorRef>) {
             return x < y;
+        } else if constexpr (std::is_same_v<T, Version>) {
+            return std::tie(x.space.instance, x.space.scope, x.id, x.revision)
+                < std::tie(y.space.instance, y.space.scope, y.id, y.revision);
         } else if constexpr (std::is_same_v<T, UnitVersion>) {
             return std::make_tuple(x.scope, x.id.value(), x.revision)
                 < std::make_tuple(y.scope, y.id.value(), y.revision);
@@ -52,6 +55,8 @@ bool valid(const Target& t, const Space& space) {
             return is_valid_entry_ref(x);
         } else if constexpr (std::is_same_v<T, ActorRef>) {
             return is_valid_actor_ref(x);
+        } else if constexpr (std::is_same_v<T, Version>) {
+            return x.space == space && !x.id.empty() && !x.revision.empty();
         } else if constexpr (std::is_same_v<T, UnitVersion>) {
             return x.scope == space.scope && !x.id.empty() && x.revision > 0;
         } else if constexpr (std::is_same_v<T, ExternalRecord>) {
@@ -83,7 +88,11 @@ bool valid(const Content& c, const Space& space) {
         || (c.artifact && (c.artifact->empty() || c.artifact->value().size() > 512))
         || c.embedding.size() > 4096 || c.embedding_recipe.size() > 256
         || c.embedding.empty() != c.embedding_recipe.empty() || c.alternatives.size() > 64) return false;
-    if (c.object && (!party(*c.object) || !valid(*c.object, space))) return false;
+    const auto* subject = std::get_if<Version>(&c.target);
+    const auto* object = c.object ? std::get_if<Version>(&*c.object) : nullptr;
+    if (c.object && (!valid(*c.object, space) || (!party(*c.object)
+        && !(object && c.role == Role::Property && !c.property.empty())))) return false;
+    if ((subject || object) && c.alternatives.empty()) return false;
     if (c.account && (c.kind != Kind::Observation || !is_valid_external_object_ref(c.account->key))) return false;
     if (c.kind == Kind::Observation && !source(c.target)) return false;
     if (c.preserve_source && c.kind != Kind::Observation) return false;
@@ -100,6 +109,8 @@ bool valid(const Content& c, const Space& space) {
          || c.kind == Kind::Evidence) && (!c.alternatives.empty() || c.coverage)) return false;
     for (const auto& proof : c.alternatives) {
         if (proof.empty() || proof.size() > 64) return false;
+        if ((subject && std::find(proof.begin(), proof.end(), *subject) == proof.end())
+            || (object && std::find(proof.begin(), proof.end(), *object) == proof.end())) return false;
         Ids distinct;
         for (const auto& v : proof) {
             if (!(v.space == space) || !v.id.value() || v.revision.empty() || !distinct.insert(v.id).second) return false;
@@ -246,6 +257,9 @@ void validate_slot(const Slot& slot, const Header& h, RecordId id) {
         if (!ok) throw std::runtime_error("Invalid retained revision");
     };
     auto details = [&](const Record& d) {
+        // The pre-group experimental profile has no exact R1 target tag.
+        if (!h.groups) require(!std::holds_alternative<Version>(d.content.target)
+            && (!d.content.object || !std::holds_alternative<Version>(*d.content.object)));
         require(d.version.space == h.cut.space && d.version.id == id && !d.version.revision.empty()
             && d.since.space == h.cut.space && d.since.sequence && d.since.sequence <= h.cut.sequence
             && d.version.revision.value() <= d.since.sequence && d.action <= Action::PruneProof

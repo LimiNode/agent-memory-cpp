@@ -1,3 +1,4 @@
+#include <agent_memory/domain/KnowledgeTerms.hpp>
 #include <agent_memory/storage/RevisionStore.hpp>
 
 #include <algorithm>
@@ -182,6 +183,188 @@ struct Fixture {
         }
     }
 };
+
+void extensible_terms() {
+    static_assert(!std::is_constructible_v<CategoryId, PredicateId>);
+    KnowledgeTerms terms;
+    const auto kind = terms.axis("memory:form", "Form of memory");
+    const auto purpose = terms.axis("task:domain", "Task domain");
+    const auto episode = terms.category("memory:episodic", "Episode");
+    const auto future = terms.category("memory:prospective", "Future");
+    const auto joke = terms.category("speech:joke", "Joke");
+    CategoryId concurrent;
+    std::thread other([&] { concurrent = terms.category("agent:commitment", "Commitment"); });
+    const auto commitment = terms.category("agent:commitment", "Commitment");
+    other.join();
+    REQUIRE(commitment == concurrent);
+    auto refuses = [](auto&& register_term) {
+        try { register_term(); } catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    REQUIRE(refuses([&] { (void)terms.category("agent:commitment", "Changed meaning"); }));
+    REQUIRE(refuses([&] { (void)terms.predicate("agent:commitment", "Commitment"); }));
+    REQUIRE(refuses([&] { (void)terms.category("unqualified", "Meaning"); }));
+    REQUIRE(refuses([&] { (void)terms.category("task:x#ambiguous", "Meaning"); }));
+    Metadata metadata;
+    terms.tag(metadata, {kind, episode});
+    terms.tag(metadata, {kind, future});
+    REQUIRE(metadata.size() == 2 && terms.tagged(metadata, {kind, future}));
+    Fixture f;
+    const auto target = message("typed");
+    const auto source = f.put(body(Kind::Observation, target, "I will call tomorrow"));
+    const auto proof = f.evidence("reader");
+    auto group = f.store->plan_group(810);
+    const auto add = [&](Content c) {
+        group.edits.push_back(f.edit(group.create(group.edits.size()), Action::Create, std::move(c)));
+    };
+    add(terms.classify(source, {kind, episode}, {{source}}, "public"));
+    add(terms.classify(source, {kind, future}, {{source}}, "public"));
+    add(terms.classify(source, {purpose, commitment}, {{source, proof}}, "public"));
+    const auto result = f.store->apply_group(group);
+    REQUIRE(result.status == Status::Ok);
+    f.reload();
+    const auto facets = f.store->resolve(terms.classes(source, kind), now());
+    REQUIRE(facets.truth == Truth::Supported && facets.findings.size() == 2);
+    const auto initial = f.store->resolve(terms.classes(source, purpose), now());
+    REQUIRE(initial.truth == Truth::Supported && initial.findings.size() == 1);
+    const auto saved = initial.findings.front().record;
+    REQUIRE(terms.recognize(saved.content)->category == commitment);
+    KnowledgeTerms unknown;
+    REQUIRE(!unknown.recognize(saved.content));
+    auto exported = terms.manifest();
+    std::reverse(exported.begin(), exported.end());
+    // Merge manifests before interpreting imported names, never after.
+    auto merged = exported;
+    merged.push_back({TermKind::Category, "agent:commitment", "Incompatible meaning"});
+    REQUIRE(refuses([&] { (void)KnowledgeTerms(merged); }));
+    merged.back() = {TermKind::Category, "agent:commitment/v2", "Another meaning"};
+    KnowledgeTerms combined(merged);
+    REQUIRE(combined.recognize(saved.content)->category
+        != combined.category("agent:commitment/v2", "Another meaning"));
+    KnowledgeTerms imported(exported);
+    const auto remapped = imported.recognize(saved.content);
+    REQUIRE(remapped && remapped->category == imported.category("agent:commitment", "Commitment"));
+    REQUIRE(imported.tagged(metadata, {imported.axis("memory:form", "Form of memory"),
+                                      imported.category("memory:episodic", "Episode")}));
+    REQUIRE(refuses([&] { (void)imported.classes(source, kind); }));
+    auto updated = terms.classify(source, {purpose, joke}, {{source, proof}}, "public");
+    const auto v2 = f.change(saved.version, Action::Correct, updated);
+    REQUIRE(v2.id == saved.version.id && f.has(source));
+    const auto old = f.store->resolve(terms.classes(source, purpose), then(result.cut));
+    REQUIRE(terms.recognize(old.findings.at(0).record.content)->category == commitment);
+    const auto live = f.store->resolve(terms.classes(source, purpose), now());
+    REQUIRE(terms.recognize(live.findings.at(0).record.content)->category == joke);
+    REQUIRE(f.store->history(v2.id, now(), 32).events.size() == 2);
+    REQUIRE(f.store->get(source.id, now()).findings.at(0).record.content.text == "I will call tomorrow");
+    updated.alternatives.push_back({proof});
+    f.apply(f.edit(f.store->next(), Action::Create, updated), Status::Invalid);
+    updated.alternatives.pop_back();
+    std::get<Version>(updated.target).space.instance = "foreign";
+    f.apply(f.edit(f.store->next(), Action::Create, updated), Status::Invalid);
+    f.change(source, Action::Block);
+    REQUIRE(!f.has(v2) && !f.has(saved.version, then(result.cut)));
+    REQUIRE(f.store->resolve(terms.classes(source, purpose), now()).findings.empty());
+    REQUIRE(f.store->apply_group(group).status == Status::Duplicate);
+    std::get<Version>(group.edits.at(0).content->target).space.instance = "foreign";
+    REQUIRE(f.store->apply_group(group).status == Status::Invalid);
+}
+
+void reported_statements() {
+    Fixture f;
+    KnowledgeTerms terms;
+    const auto quote = terms.predicate("speech:quote", "Quoted act");
+    const auto say = terms.predicate("speech:say", "Reported utterance");
+    const auto negate = terms.predicate("logic:not", "Negated proposition");
+    const auto conditional = terms.predicate("logic:if", "Condition");
+    const auto modality = terms.predicate("logic:mode", "Modality");
+    const auto location = terms.predicate("place:where", "Location");
+    const auto addressee = terms.predicate("speech:to", "Addressee");
+    const auto arrives = terms.predicate("travel:arrives", "Observed arrival");
+    const auto observation = message("report");
+    const auto utterance = f.put(body(Kind::Observation, observation, "A quotes B: C may not arrive if it rains"));
+    auto group = f.store->plan_group(920);
+    const auto add = [&](Content item) {
+        const auto i = group.edits.size();
+        group.edits.push_back(f.edit(group.create(i), Action::Create, std::move(item)));
+        return group.created(i);
+    };
+    add(relation(observation, a, utterance, Role::Author));
+    add(relation(observation, b, utterance, Role::QuotedAuthor));
+    add(relation(observation, c, utterance, Role::Subject));
+    const auto proposition = entity("arrival-of-c");
+    const auto negative = add(terms.relate(utterance, negate, proposition, {{utterance}}, "public", "reported"));
+    const auto modal = add(terms.relate(negative, modality, entity("possible"), {{negative}}, "public"));
+    const auto guarded = add(terms.relate(modal, conditional, entity("rain"), {{modal}}, "public"));
+    const auto said = add(terms.relate(b, say, guarded, {{guarded}}, "public", "reported"));
+    const auto quoted = add(terms.relate(a, quote, said, {{said}}, "public"));
+    const auto mention = entity("unresolved-mention");
+    add(terms.relate(quoted, addressee, mention, {{quoted}}, "public"));
+    add(terms.relate(quoted, location, entity("office"), {{quoted}}, "public"));
+    const auto result = f.store->apply_group(group);
+    REQUIRE(result.status == Status::Ok);
+    f.reload();
+    REQUIRE(f.store->apply_group(group).status == Status::Duplicate);
+    f.expect(role(observation, Role::Author), a);
+    f.expect(role(observation, Role::QuotedAuthor), b);
+    f.expect(role(observation, Role::Subject), c);
+    f.expect(terms.relation(a, quote), said);
+    f.expect(terms.relation(b, say, "reported"), guarded);
+    f.expect(terms.relation(quoted, addressee), mention);
+    f.expect(terms.relation(quoted, location), entity("office"));
+    REQUIRE(f.store->resolve(role(observation, Role::Agrees), now()).truth == Truth::Unknown);
+    REQUIRE(f.store->resolve(terms.relation(c, arrives), now()).truth == Truth::Unknown);
+    REQUIRE(f.store->resolve(terms.relation(b, say), now()).truth == Truth::Unknown);
+    REQUIRE(f.store->resolve(role(mention, Role::Same), now()).truth == Truth::Unknown);
+    auto invalid = terms.relate(a, quote, said, {{utterance}}, "public");
+    f.apply(f.edit(f.store->next(), Action::Create, invalid), Status::Invalid);
+    invalid.alternatives = {{said}};
+    invalid.role = Role::Author;
+    f.apply(f.edit(f.store->next(), Action::Create, invalid), Status::Invalid);
+    const auto protected_page = f.store->prepare(by(a), now());
+    auto corrected = body(Kind::Observation, observation, "Misattributed quote");
+    f.change(utterance, Action::CorrectImport, corrected);
+    REQUIRE(!f.has(quoted) && f.has(quoted, then(result.cut)));
+    REQUIRE(f.store->deliver(protected_page, audience()).status == Status::Stale);
+    REQUIRE(f.store->resolve(terms.relation(a, quote), now()).truth == Truth::Unknown);
+    f.change(quoted, Action::Erase);
+    REQUIRE(!f.has(quoted, then(result.cut)));
+    REQUIRE(f.has(said, then(result.cut)));
+}
+
+void many_uses_one_record() {
+    Fixture f;
+    KnowledgeTerms terms;
+    const auto file = message("report-17");
+    const auto source = f.put(body(Kind::Observation, file, "Policy and survey"));
+    const auto rule = terms.predicate("app:governs", "Governing rule");
+    const auto context = terms.predicate("app:context", "Interpretation context");
+    const auto topic = entity("case");
+    const auto support = f.put(relation(topic, a, source));
+    const auto other = entity("alternative");
+    auto negative = relation(other, b, f.evidence());
+    const auto proposition = f.put(negative);
+    negative.alternatives = {{source}};
+    const auto refuted = f.change(proposition, Action::Refute, negative);
+    const auto rule_use = f.put(terms.relate(source, rule, topic, {{source}}, "public"));
+    const auto context_use = f.put(terms.relate(support, context, source, {{source, support}}, "public"));
+    const auto studied = f.put(terms.classify(source,
+        {terms.axis("study:role", "In study"), terms.category("study:object", "Studied object")},
+        {{source}}, "public"));
+    const auto snapshot = f.store->cut();
+    f.reload();
+    f.expect(terms.relation(source, rule), topic);
+    f.expect(terms.relation(support, context), source);
+    REQUIRE(f.store->resolve(role(other), now()).truth == Truth::Refuted);
+    REQUIRE(f.store->get(refuted.id, now()).rebuttals.at(0).grounds.at(0) == source);
+    REQUIRE(f.store->history(source.id, now(), 32).events.size() == 1);
+    f.change(source, Action::Erase);
+    f.reload();
+    for (const auto& v : {source, support, refuted, rule_use, context_use, studied}) {
+        const auto old = f.store->get(v.id, then(snapshot));
+        REQUIRE(old.findings.empty() && old.rebuttals.empty());
+        REQUIRE(!f.has(v));
+    }
+}
 
 void book() {
     Fixture f;
@@ -2072,6 +2255,9 @@ void run() {
     time_semantics();
     negation();
     proofs();
+    extensible_terms();
+    reported_statements();
+    many_uses_one_record();
     book();
     operator_interval();
     collision(false);
