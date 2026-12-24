@@ -16,8 +16,10 @@
 #include "retrieval/ProjectionAwareLexicalRetriever.hpp"
 #include "retrieval/RevisionBoundRetrieval.hpp"
 #include "retrieval/RevisionBoundRetrievalTrace.hpp"
+#include "retrieval/RevisionRetriever.hpp"
 #include "retrieval/IRetrievalEngine.hpp"
 #include "retrieval/IRetriever.hpp"
 #include "retrieval/Retrieval.hpp"
+#include "retrieval/TextQueryPipeline.hpp"
 
 #endif
