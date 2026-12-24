@@ -338,6 +338,60 @@ query.activation = snapshot;
 auto page = store.search(query, read);
 ```
 
+### Optional spacing policy (v1)
+
+`SpacingState` is an explicit numerical approximation, not a change to
+DecayPolicy or to any default. A positive exponential quadrature estimates
+the sum of `1 / sqrt(1 + age_seconds)` over **actual uses**. Time arguments
+are milliseconds. This is not a calibrated prediction of human memory.
+Use the sum or transform and bound it for the task. There is no implicit
+logarithm, time-zero normalization, access grant, event detector or
+automatic increase after retrieval. Very old contributions can underflow.
+
+```cpp
+using namespace agent_memory::revision;
+// Create one cell only after an authorized explicit use for this tuple.
+SpacingState history(SpacingWidth::Sixteen);
+history.used(1000);
+auto payload = history.pack();    // bind width and identity outside these bytes
+auto frozen = SpacingState::unpack(SpacingWidth::Sixteen, payload);
+p.adjust = [version, frozen, now = p.now_ms](const Version& v, const RecallSignal&, double base) {
+    if (!(v == version)) return base;
+    const auto s = frozen.strength(now);
+    return base + 0.1 * s / (1 + s);
+}; // example only: set before freezing p and retaining the snapshot
+```
+
+- A host may select none, simple decay, frequency, a mixture or a custom
+  function per **admitted exact version** in one frozen profile. Prefer
+  a single resolved policy per pair. A profile fallback plus sparse
+  overrides suffices; no mandatory hierarchy, second copy of knowledge
+  or per-record array. With heterogeneous decay keep the common policy
+  neutral and implement the chosen scoring in the adjustment. For records
+  without signals return the unmodified base.
+- Scope all values by space/instance, exact record revision, authorized
+  audience, consumer and role. Independently bind the algorithm, parameters,
+  policy epoch and time basis. Each uses its own snapshot; a role or
+  consumer is not an ACL. Content, proofs and shared importance remain
+  separate. Eligibility, negative clauses, dense floors and candidate
+  shortages cannot be repaired by an adjustment after selection.
+- Empty packed state is empty. Otherwise the payload contains one
+  big-endian uint64 last-use time and 8/16/32 big-endian binary64 masses:
+  72/136/264 bytes. This excludes the key, framing, history, allocation
+  overhead and indexes. Store only in a compatible trusted envelope.
+  Unpack verifies the shape and component bounds, not provenance or
+  accidental substitution by another well-formed state.
+- Preserve an exact state only for the same compatible model and tuple.
+  Last use alone is an exact projection of that field, not a reconstruction
+  of usage. Changing basis (including 16 to 32) requires replay of a
+  complete retained history or an explicit reset. A host may offer a
+  separately labelled approximation, for example restarting from just
+  the last use. Never advertise it as replay. To remove an event, replay
+  the surviving authorized events with that ID excluded. If the necessary
+  history is absent, refuse the exact operation, or discard the entire
+  cell under an explicit erasure policy. Revoke stale snapshots first.
+  New revisions, splits, joins or restored instances do not inherit use.
+
 ### 2.1. DecayMode
 
 ```cpp

@@ -1549,6 +1549,78 @@ void shared_analysis() {
     REQUIRE(f.store->context(prepared, audience(), 64).text == "Coffees\n");
 }
 
+void optional_spacing() {
+    const auto rejects = [](auto action) {
+        try { action(); }
+        catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    REQUIRE(rejects([] { (void)SpacingState(static_cast<SpacingWidth>(24)); }));
+    for (auto width : {SpacingWidth::Eight, SpacingWidth::Sixteen, SpacingWidth::ThirtyTwo}) {
+        SpacingState state(width);
+        REQUIRE(state.empty() && state.strength(0) == 0 && state.pack().empty());
+        REQUIRE(SpacingState::unpack(width, {}).empty());
+        state.used(0);
+        const auto once = state.strength(0);
+        REQUIRE(once > 0 && std::isfinite(once));
+        state.used(0);
+        REQUIRE(state.strength(0) == 2 * once);
+        state.used(1250);
+        REQUIRE(state.strength(1250) > once);
+        REQUIRE(state.strength(1250) > state.strength(1251));
+        const auto bytes = state.pack();
+        REQUIRE(bytes.size() == 8 + 8 * static_cast<unsigned>(width));
+        REQUIRE(rejects([&] { (void)state.strength(1249); }));
+        REQUIRE(rejects([&] { state.used(1249); }));
+        REQUIRE(bytes == state.pack());
+        REQUIRE(rejects([&] { (void)SpacingState::unpack(width, bytes.substr(1)); }));
+        auto corrupt = bytes;
+        corrupt[8] = static_cast<char>(255);
+        REQUIRE(rejects([&] { (void)SpacingState::unpack(width, corrupt); }));
+        REQUIRE(rejects([&] { (void)SpacingState::unpack(width, std::string(bytes.size(), 0)); }));
+        const auto alternate = width == SpacingWidth::Eight ? SpacingWidth::Sixteen : SpacingWidth::Eight;
+        REQUIRE(rejects([&] { (void)SpacingState::unpack(alternate, bytes); }));
+        auto copy = SpacingState::unpack(width, bytes);
+        REQUIRE(state.strength(1350) == copy.strength(1350));
+        state.used(2100);
+        copy.used(2100);
+        REQUIRE(state.pack() == copy.pack());
+        REQUIRE(state.strength(std::numeric_limits<std::uint64_t>::max()) >= 0);
+    }
+
+    Fixture f;
+    const auto one = f.evidence("first");
+    const auto two = f.evidence("second");
+    auto hidden = body(Kind::Evidence, b, "secret");
+    hidden.access = "other";
+    const auto denied = f.put(hidden);
+    SpacingState state(SpacingWidth::Sixteen);
+    state.used(1000);
+    RecallProfile active;
+    active.audience = audience().audience;
+    active.frontier = f.store->cut();
+    active.generation = audience().generation;
+    active.now_ms = 2000;
+    active.signal = [](const Version&) -> std::optional<RecallSignal> { return {}; };
+    active.adjust = [state, two, denied](const Version& v, const RecallSignal&, double base) {
+        REQUIRE(!(v == denied));
+        return v == two ? base + std::min(0.5, state.strength(2000)) : base;
+    };
+    Query q;
+    q.page_size = 1;
+    q.kind = Kind::Evidence;
+    REQUIRE(f.store->search(q, now()).hits.at(0).finding.record.version == one);
+    auto held = std::make_shared<const RecallProfile>(active);
+    q.activation = held;
+    const auto page = f.store->search(q, now());
+    REQUIRE(page.status == Status::Ok && page.next && page.hits.at(0).finding.record.version == two);
+    const auto prepared = f.store->prepare(q, now());
+    REQUIRE(f.store->deliver(prepared, audience()).hits.at(0).finding.record.version == two);
+    held.reset();
+    REQUIRE(f.store->deliver(prepared, audience()).status == Status::Stale);
+    REQUIRE(f.store->search(q, now(), page.next).status == Status::Stale);
+}
+
 void recall_arithmetic() {
     DecayPolicy p;
     REQUIRE(decay_factor(p, 100000) == 1.0);
@@ -2551,6 +2623,7 @@ void run() {
     tokenless_document();
     configured_scoring();
     shared_analysis();
+    optional_spacing();
     recall_arithmetic();
     recall_is_not_evidence();
     recall_across_revisions();

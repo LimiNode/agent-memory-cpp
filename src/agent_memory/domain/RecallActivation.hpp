@@ -12,6 +12,35 @@ namespace agent_memory::revision {
 enum class DecayMode { None, Linear, Exponential, Logistic };
 enum class UsageEvent { Delivered, Used, Reinforced };
 
+/// Optional approximation of sum(1 / sqrt(1 + age_seconds)). Not an
+/// event history or an authorization decision. No storage is added to
+/// Content, UsageStats, Query or the ordinary decay path.
+enum class SpacingWidth : std::uint8_t { Eight = 8, Sixteen = 16, ThirtyTwo = 32 };
+
+/// Create only for an actually used (Version, consumer, audience) tuple.
+/// Used is explicit. Never infer it from delivery, search or reinforcement.
+/// Width and algorithm version are part of the external profile identity.
+class SpacingState final {
+public:
+    explicit SpacingState(SpacingWidth width);
+    [[nodiscard]] SpacingWidth width() const noexcept { return m_width; }
+    [[nodiscard]] bool empty() const noexcept { return m_mass.empty(); }
+    /// Reject backward time or a non-representable update without mutation.
+    void used(std::uint64_t at_ms);
+    /// Zero for no observations. Apply host scaling and clipping separately.
+    [[nodiscard]] double strength(std::uint64_t now_ms) const;
+
+    /// v1 big-endian timestamp and IEEE-754 masses. Empty state has no
+    /// payload. Bind the key, algorithm, width and lifecycle outside it.
+    [[nodiscard]] std::string pack() const;
+    [[nodiscard]] static SpacingState unpack(SpacingWidth, std::string_view bytes);
+
+private:
+    SpacingWidth m_width;
+    std::uint64_t m_last_ms = 0;
+    std::vector<double> m_mass;
+};
+
 struct DecayPolicy final {
     DecayMode mode = DecayMode::None;
     double half_life_ms = 0;

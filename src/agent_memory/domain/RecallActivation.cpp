@@ -1,10 +1,116 @@
 #include "RecallActivation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace agent_memory::revision {
+
+namespace {
+
+struct Basis final {
+    std::array<double, 32> rate{}, weight{};
+
+    explicit Basis(unsigned count) {
+        const double step = 35.0 / count;
+        for (unsigned i = 0; i < count; ++i) {
+            rate[i] = std::exp(-32.0 + (i + 0.5) * step);
+            weight[i] = step * std::sqrt(rate[i] / std::acos(-1.0)) * std::exp(-rate[i]);
+        }
+    }
+};
+
+const Basis& basis(SpacingWidth width) {
+    switch (width) {
+    case SpacingWidth::Eight: { static const Basis model(8); return model; }
+    case SpacingWidth::Sixteen: { static const Basis model(16); return model; }
+    case SpacingWidth::ThirtyTwo: { static const Basis model(32); return model; }
+    default: throw std::invalid_argument("Unsupported spacing width");
+    }
+}
+
+double seconds_since(std::uint64_t last, std::uint64_t now) {
+    if (now < last) throw std::invalid_argument("Backward spacing time");
+    return static_cast<double>(now - last) / 1000;
+}
+
+// At 2^53 a further coincident unit event would no longer be representable.
+constexpr double maximum_mass = 9007199254740992.0;
+static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
+
+} // namespace
+
+SpacingState::SpacingState(SpacingWidth width) : m_width(width) {
+    (void)basis(width);
+}
+
+void SpacingState::used(std::uint64_t at_ms) {
+    if (empty()) {
+        m_mass.assign(static_cast<std::size_t>(m_width), 1.0);
+    } else {
+        const auto& model = basis(m_width);
+        const auto age = seconds_since(m_last_ms, at_ms);
+        std::array<double, 32> fresh{};
+        for (std::size_t i = 0; i < m_mass.size(); ++i) {
+            const auto prior = m_mass[i] * std::exp(-model.rate[i] * age);
+            if (prior >= maximum_mass) throw std::overflow_error("Spacing mass overflow");
+            fresh[i] = prior + 1;
+        }
+        std::copy_n(fresh.begin(), m_mass.size(), m_mass.begin());
+    }
+    m_last_ms = at_ms;
+}
+
+double SpacingState::strength(std::uint64_t now_ms) const {
+    if (empty()) return 0;
+    const auto age = seconds_since(m_last_ms, now_ms);
+    const auto& model = basis(m_width);
+    double sum = 0;
+    for (std::size_t i = 0; i < m_mass.size(); ++i)
+        sum += model.weight[i] * m_mass[i] * std::exp(-model.rate[i] * age);
+    return sum;
+}
+
+std::string SpacingState::pack() const {
+    if (empty()) return {};
+    std::string bytes;
+    bytes.reserve((m_mass.size() + 1) * 8);
+    auto append = [&](std::uint64_t x) {
+        for (auto i = 8; i; --i) bytes.push_back(static_cast<char>((x >> (8 * (i - 1))) & 255U));
+    };
+    append(m_last_ms);
+    for (const auto& mass : m_mass) {
+        std::uint64_t word;
+        std::memcpy(&word, &mass, 8);
+        append(word);
+    }
+    return bytes;
+}
+
+SpacingState SpacingState::unpack(SpacingWidth width, std::string_view bytes) {
+    SpacingState state(width);
+    if (bytes.empty()) return state;
+    const auto count = static_cast<std::size_t>(width);
+    if (bytes.size() != (count + 1) * 8) throw std::invalid_argument("Invalid spacing payload");
+    auto next = [&] {
+        std::uint64_t word = 0;
+        for (const char c : bytes.substr(0, 8)) word = (word << 8) | static_cast<unsigned char>(c);
+        bytes.remove_prefix(8);
+        return word;
+    };
+    state.m_last_ms = next();
+    state.m_mass.resize(count);
+    double limit = maximum_mass;
+    for (auto& mass : state.m_mass) {
+        const auto word = next();
+        std::memcpy(&mass, &word, 8);
+        if (!(mass >= 1 && mass <= limit)) throw std::invalid_argument("Invalid spacing component");
+        limit = mass;
+    }
+    return state;
+}
 
 static bool valid_usage(const UsageStats& u, std::uint64_t time) {
     auto valid = [&](std::optional<std::uint64_t> t) {
