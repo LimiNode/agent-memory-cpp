@@ -45,6 +45,8 @@ foreach(_agent_memory_include_dir IN LISTS _agent_memory_include_dirs)
         "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
         "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
         "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
+        "agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp"
+        "agent_memory/infrastructure/mdbx/MdbxOriginalBindingInternal.hpp"
         "agent_memory/domain/ExternalObjectRefEncodingInternal.hpp"
         "agent_memory/storage/RecordLogicalCharge.hpp")
         set(_agent_memory_internal_header

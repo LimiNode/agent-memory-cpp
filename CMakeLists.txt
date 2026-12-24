@@ -2652,6 +2652,7 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
         PATTERN "DurableRecordRecoveryInternal.hpp" EXCLUDE
         PATTERN "MdbxCompactDirectoryInternal.hpp" EXCLUDE
+        PATTERN "MdbxOriginalBindingInternal.hpp" EXCLUDE
         PATTERN "ConversationDurableCodecInternal.hpp" EXCLUDE
         PATTERN "ExternalObjectRefEncodingInternal.hpp" EXCLUDE
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE

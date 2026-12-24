@@ -5,6 +5,7 @@
 #include "MdbxStorageContext.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
+#include <agent_memory/domain/KnowledgeUnit.hpp>
 #include <mdbx_containers/KeyValueTable.hpp>
 
 #include <array>
@@ -66,6 +67,47 @@ struct Work {
 
 class Directory;
 
+// One closed profile: Original active Chunks in one scope. Model and recipe
+// identify immutable artifacts, not mutable filenames or caller callbacks.
+// The physical order is slot -> canonical ID, not sorted document order.
+class ChunkInputs final {
+    friend class Directory;
+    ChunkInputs() = default;
+    std::weak_ptr<MdbxStorageContext> opening;
+    std::string prefix;
+    std::string directory;
+    std::array<std::uint64_t, 3> modifications{};
+    Id size = 0;
+    Digest index{};
+public:
+    [[nodiscard]] static ChunkInputs inspect(
+        const std::shared_ptr<MdbxStorageContext>& context, const std::string& prefix,
+        const mdbxc::KeyValueTable<std::string, std::string>& units,
+        const mdbxc::KeyValueTable<std::string, std::string>& projections,
+        const mdbxc::KeyValueTable<std::string, std::string>& manifests,
+        const ScopeId& scope, const std::vector<KnowledgeUnitId>& order,
+        const Digest& recipe, const Digest& model, mdbxc::ReadBudget& budget);
+    [[nodiscard]] Digest index_id() const noexcept { return index; }
+};
+
+// Process-local and inseparable from the approving opening. No borrowed views,
+// mutable callbacks or transactions survive the preparation.
+class Renewal final {
+    friend class Directory;
+    Renewal() = default;
+    std::weak_ptr<MdbxStorageContext> opening;
+    std::string directory;
+    Seal previous{};
+    std::uint64_t snapshot = 0;
+    std::array<std::uint64_t, 3> source_versions{};
+    std::uint64_t directory_version = 0;
+};
+
+struct PublicationTime {
+    std::uint64_t wait_ns = 0;
+    std::uint64_t hold_ns = 0;
+};
+
 // Process-local proof of a committed stage. Never deserialize from user bytes.
 class Certificate {
     friend class Directory;
@@ -98,6 +140,12 @@ public:
     Certificate certify(Seal staged, const Rows& authoritative, Work& work) const;
     Seal activate(const Certificate& proof);
     Seal revalidate(const Seal& approved, Work& work);
+    // Narrower fence only for an externally approved ChunkInputs layout.
+    // Re-present the currently authorized immutable inputs at publication.
+    [[nodiscard]] Renewal prepare_refresh(Seal approved, const ChunkInputs& inputs,
+                                          mdbxc::ReadBudget& budget, Work& work) const;
+    [[nodiscard]] Seal publish_refresh(const Renewal& proof, const ChunkInputs& current,
+                                       Work& work, PublicationTime* time = nullptr);
     // Require one row per representation. Retain the old path for
     // byte-identical layers. A failure in a later layer rolls back all.
     Seal replace(const Seal& approved, Id ordinal, const std::vector<std::string_view>& rows, Work& work);
@@ -110,6 +158,7 @@ public:
 
 private:
     using Table = mdbxc::KeyValueTable<std::string, std::string>;
+    std::shared_ptr<MdbxStorageContext> opening;
     std::shared_ptr<mdbxc::Connection> connection;
     Layout shape;
     Digest identity;
@@ -122,6 +171,9 @@ private:
     std::string key(Id layer, Id level, Id index, Id epoch) const;
     std::string selector(const Seal& seal) const;
     void pin(const mdbxc::Transaction& txn, const Seal& seal, mdbxc::ReadBudget& budget) const;
+    void check_inputs(const ChunkInputs& inputs, const mdbxc::Transaction& txn) const;
+    void walk(const mdbxc::Transaction& txn, const Seal& approved,
+              mdbxc::ReadBudget& budget, Work& work) const;
     std::string block(const mdbxc::Transaction& txn, Id layer, Id level, Id index,
         const Ref& ref, mdbxc::ReadBudget& budget, Work& work) const;
 };
