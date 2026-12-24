@@ -112,7 +112,9 @@ cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$MDBX_PREFIX" -DAGENT_MEMORY_MDBX_DEPS_MODE=SYSTEM
 cmake --build "$BUILD" --target pm1_storage
 ctest --test-dir "$BUILD" --output-on-failure
-python native_replay.py "$BUILD/bin/pm1_storage" "$BUILD" "$OUT"
+# The single-config CMake target is emitted directly under BUILD.  For a
+# multi-config generator use the corresponding configuration subdirectory.
+python native_replay.py "$BUILD/pm1_storage" "$BUILD" "$OUT"
 python scale.py "$OUT/scale.jsonl"
 ```
 
