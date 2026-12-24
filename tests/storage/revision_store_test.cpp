@@ -1550,6 +1550,115 @@ void shared_analysis() {
     REQUIRE(f.store->context(prepared, audience(), 64).text == "Coffees\n");
 }
 
+void token_phrase() {
+    Fixture f;
+    const auto basis = f.evidence();
+    auto add = [&](std::uint64_t id, const std::string& text, bool hide = false) {
+        auto row = card(actor(id), text, {basis});
+        if (hide) row.access = "staff";
+        return f.put(row, Action::Publish);
+    };
+    add(2, "doctor helps pilot");
+    add(3, "pilot never helps doctor");
+    add(4, "pilot helps doctor", true);
+    auto good = add(5, "Pilot helps doctor");
+    const auto two = add(6, "very very hot");
+    add(7, "very hot very");
+    add(8, "read_only");
+    auto read = add(9, "read only");
+    auto punctuated = add(11, "read, only");
+
+    for (auto mode : {Retrieval::All, Retrieval::Lexical, Retrieval::Vector, Retrieval::Hybrid}) {
+        auto q = ranked(mode);
+        q.text = "pilot helps doctor";
+        q.page_size = 1;
+        q.required_phrase = q.text;
+        REQUIRE(f.store->search(q, now()).status == Status::Invalid);
+        q.token_options.emit_identifier_parts = false;
+        f.search(q, {good});
+        q.exclude_terms = {"pilot"};
+        f.search(q, {});
+        q.exclude_terms.clear();
+        q.include_terms = {"never"};
+        f.search(q, {});
+        q.include_terms.clear();
+        q.required_phrase = q.text = "VERY very hot";
+        f.search(q, {two});
+        q.required_phrase = q.text = "read only";
+        q.page_size = 2;
+        f.search(q, {read, punctuated});
+        q.token_options.emit_symbol_tokens = true;
+        f.search(q, {read});
+        q.token_options.emit_symbol_tokens = false;
+        q.required_phrase = "";
+        REQUIRE(f.store->search(q, now()).status == Status::Invalid);
+        q.required_phrase = "!";
+        REQUIRE(f.store->prepare(q, now()).status() == Status::Invalid);
+    }
+
+    auto q = ranked(Retrieval::Vector);
+    q.token_options.emit_identifier_parts = false;
+    q.required_phrase = "pilot helps doctor";
+    auto& route = q.binary.emplace();
+    route.encoder = std::make_shared<CoordinateSignBinaryEncoder>(CoordinateSignBinaryEncoderOptions{2});
+    route.shortlist = 1;
+    auto page = f.store->search(q, now());
+    REQUIRE(page.status == Status::Ok && page.hits.size() == 1 && page.binary_work);
+    REQUIRE(page.binary_work->population == 1 && page.hits.front().finding.record.version == good);
+
+    q.binary.reset();
+    auto more = add(10, "Pilot helps doctor again");
+    q.page_size = 1;
+    page = f.store->search(q, now());
+    REQUIRE(page.next && page.hits.front().finding.record.version == good);
+    const auto later = f.store->prepare(q, now(), page.next);
+    const auto kept = f.store->context(later, audience(), 512);
+    REQUIRE(kept.included == Proof{more} && kept.text == "Pilot helps doctor again\n");
+    q.required_phrase = "doctor helps pilot";
+    REQUIRE(f.store->prepare(q, now(), page.next).status() == Status::Stale);
+    q.required_phrase.reset();
+    REQUIRE(f.store->search(q, now(), page.next).status == Status::Stale);
+    f.change(basis, Action::Block);
+    REQUIRE(f.store->context(later, audience(), 512).text.empty());
+
+    Fixture limits;
+    auto root = limits.evidence();
+    auto book = limits.put(card(a, "read only", {root}), Action::Publish);
+    q = ranked(Retrieval::All);
+    q.token_options.emit_identifier_parts = false;
+    q.required_phrase = "READ only";
+    q.max_lexical_bytes = 18;
+    q.max_tokens = 4;
+    limits.search(q, {book});
+    for (auto budget : {&Query::max_tokens, &Query::max_lexical_bytes}) {
+        auto less = q;
+        --(less.*budget);
+        const auto exhausted = limits.store->search(less, now());
+        REQUIRE(exhausted.status == Status::Exhausted && exhausted.hits.empty() && !exhausted.next);
+        REQUIRE(limits.store->prepare(less, now()).status() == Status::Exhausted);
+    }
+    q = ranked(Retrieval::All);
+    q.token_options.emit_identifier_parts = false;
+    std::string phrase;
+    for (int i = 0; i < 64; ++i) phrase += "read ";
+    q.required_phrase = phrase;
+    limits.search(q, {});
+    q.required_phrase = phrase + "only";
+    REQUIRE(limits.store->search(q, now()).status == Status::Invalid);
+
+    struct Overlap final : ITokenizer {
+        TokenizationResult tokenize(std::string_view text, const TokenizeOptions& options) const override {
+            auto result = StandardTokenizer{}.tokenize(text, options);
+            if (text == "read only") result.tokens.at(1).source_range.offset = 0;
+            return result;
+        }
+    };
+    q.required_phrase = "READ only";
+    q.tokenizer = std::make_shared<Overlap>();
+    q.analysis_id = "fixture:overlap/v1";
+    REQUIRE(limits.store->prepare(q, now()).status() == Status::Invalid);
+}
+
 void binary_admission() {
     Fixture f;
     auto q = ranked(Retrieval::Vector);
@@ -2632,6 +2741,7 @@ void run() {
     tokenless_document();
     configured_scoring();
     shared_analysis();
+    token_phrase();
     binary_admission();
     recall_arithmetic();
     recall_is_not_evidence();
