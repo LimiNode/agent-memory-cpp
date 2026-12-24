@@ -65,7 +65,8 @@ static void fuse(const Scores& scores, Scores& result) {
     for (const auto& row : ranked) result[row.first] += 1.0 / (60.0 + static_cast<double>(++rank));
 }
 
-Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
+Page View::select(const Query& q, std::size_t offset, std::size_t& next, ProjectionRead* trace) try {
+    m_inputs = trace;
     Page page;
     next = 0;
     page.status = status;
@@ -235,6 +236,11 @@ static bool compatible(const detail::Ticket& t, const Query& q, const Read& read
 }
 
 Page RevisionStore::search(const Query& q, const Read& read, const Cursor& cursor) const {
+    return search_impl(q, read, cursor, nullptr);
+}
+
+Page RevisionStore::search_impl(const Query& q, const Read& read, const Cursor& cursor,
+                                detail::ProjectionRead* inputs) const {
     auto held = m_engine->lock();
     const auto& state = m_engine->state;
     Page page;
@@ -251,7 +257,7 @@ Page RevisionStore::search(const Query& q, const Read& read, const Cursor& curso
     auto remaining = ceiling;
     detail::View view(state, read, q.full_scan, &remaining);
     std::size_t next = 0;
-    page = view.select(q, previous ? previous->offset : 0, next);
+    page = view.select(q, previous ? previous->offset : 0, next, inputs);
     if (next) {
         page.next.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
@@ -290,6 +296,11 @@ Prepared RevisionStore::prepare(const Query& q, const Read& read, const Cursor& 
 }
 
 Page RevisionStore::deliver(const Prepared& prepared, const Access& access) const {
+    return deliver_impl(prepared, access, nullptr);
+}
+
+Page RevisionStore::deliver_impl(const Prepared& prepared, const Access& access,
+                                 detail::ProjectionRead* inputs) const {
     Page page;
     if (!prepared.m_ticket) {
         page.status = prepared.m_status;
@@ -298,7 +309,15 @@ Page RevisionStore::deliver(const Prepared& prepared, const Access& access) cons
     Cursor cursor;
     cursor.m_ticket = prepared.m_ticket;
     const auto& t = *cursor.m_ticket;
-    page = search(t.query, {access, t.valid_at, t.known_at, t.max_visits}, cursor);
+    if (inputs) {
+        if (t.known_at) {
+            page.status = Status::Invalid;
+            return page;
+        }
+        inputs->cut = t.prepared_at;
+        inputs->valid_at = t.valid_at;
+    }
+    page = search_impl(t.query, {access, t.valid_at, t.known_at, t.max_visits}, cursor, inputs);
     if (page.status != Status::Ok) return page;
     if (page.hits.size() != prepared.m_matches.size() ||
         !std::equal(page.hits.begin(), page.hits.end(), prepared.m_matches.begin(),
@@ -313,7 +332,10 @@ Page RevisionStore::deliver(const Prepared& prepared, const Access& access) cons
 }
 
 Context RevisionStore::context(const Prepared& prepared, const Access& access, std::size_t max_bytes) const {
-    auto page = deliver(prepared, access);
+    return detail::compose_context(deliver(prepared, access), max_bytes);
+}
+
+Context detail::compose_context(Page page, std::size_t max_bytes) {
     Context context;
     context.status = page.status;
     if (page.status != Status::Ok) return context;

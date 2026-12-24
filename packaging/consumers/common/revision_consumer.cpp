@@ -2,6 +2,7 @@
 #include <agent_memory/storage/RevisionStore.hpp>
 #if defined(AGENT_MEMORY_REVISION_DURABLE)
 #include <agent_memory/infrastructure/mdbx/MdbxRevisionStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxRevisionView.hpp>
 #endif
 
 #include <filesystem>
@@ -144,10 +145,19 @@ int main(int argc, char** argv) try {
     q.embedding_recipe = "words-v1";
     auto before = store->prepare(q, read);
     check(!store->context(before, read.access, 256).text.empty());
+#if defined(AGENT_MEMORY_REVISION_DURABLE)
+    // No Unit bindings in this query: use the admitted flat page.
+    auto flat = MdbxRevisionView(context).deliver(*store, before, read.access, {});
+    check(flat.source == ViewSource::Flat && flat.page.hits.size() == 1);
+#endif
     preference.text = "dislikes coffee";
     auto correct = write(error, Action::Correct, preference);
     check(store->get(source.id, read).findings.at(0).record.version == source);
     check(store->deliver(before, read.access).status == Status::Stale);
+#if defined(AGENT_MEMORY_REVISION_DURABLE)
+    auto stale = MdbxRevisionView(context).context(*store, before, read.access, {}, 256);
+    check(stale.status == Status::Stale && stale.text.empty());
+#endif
     check(store->search(q, read).hits.empty());
     write(source, Action::Erase, std::nullopt);
 #if defined(AGENT_MEMORY_REVISION_DURABLE)

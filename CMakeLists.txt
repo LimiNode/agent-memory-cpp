@@ -190,6 +190,7 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxStorageContext.cpp
             src/agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxRevisionStore.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxRevisionView.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationImportSink.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.cpp
             src/agent_memory/infrastructure/mdbx/MdbxStorageIdentityMapping.cpp
