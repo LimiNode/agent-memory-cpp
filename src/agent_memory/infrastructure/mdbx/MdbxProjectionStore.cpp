@@ -207,20 +207,29 @@ MdbxProjectionStore::MdbxProjectionStore(MdbxProjectionStoreOptions options)
 MdbxProjectionStore::~MdbxProjectionStore() = default;
 
 void MdbxProjectionStore::put(SearchProjection projection) {
+    put_with_transaction(std::move(projection), nullptr);
+}
+
+void MdbxProjectionStore::put_with_transaction(SearchProjection projection, mdbxc::Transaction* txn) {
     if(!is_valid_search_projection(projection)) {
         throw std::invalid_argument("invalid search projection");
     }
     const auto key = projection_key(projection);
     const auto payload = serialize(projection);
-    auto txn = m_impl->context->connection()->transaction(
-        mdbxc::TransactionMode::WRITABLE
-    );
-    const auto existing = m_impl->projections.find(key, txn);
-    if(existing && *existing != payload) {
-        throw std::invalid_argument("projection revision already has different content");
+    const auto write = [&](const mdbxc::Transaction& active) {
+        const auto existing = m_impl->projections.find(key, active);
+        if(existing && *existing != payload) {
+            throw std::invalid_argument("projection revision already has different content");
+        }
+        m_impl->projections.insert_or_assign(key, payload, active);
+    };
+    if(txn) {
+        write(*txn);
+        return;
     }
-    m_impl->projections.insert_or_assign(key, payload, txn);
-    txn.commit();
+    auto active = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    write(active);
+    active.commit();
 }
 
 std::vector<SearchProjection> MdbxProjectionStore::list(

@@ -42,6 +42,13 @@ head. Unrelated changes do not create a new unit or stale the old one.
 
 ## Persisted compatibility boundary (2026-12-14)
 
+The later [shared episode destination](2026-12-14-runtime-and-mixed-episode-preflight.md)
+retains these persisted bytes. Its new writes commit the unit, Summary
+projection and publication marker in a single destination transaction.
+Preparatory-row references in the original bounded-read qualification below
+describe the earlier implementation. Old staged rows are never interpreted
+as a published result without that marker.
+
 Compared with pre-Episode main, this slice adds the experimental
 `agent_memory.derived_publication.v3` **manifest** from #761. It is an additive
 persisted contract, not a byte-compatible downgrade. The existing derived DBI,
@@ -96,10 +103,11 @@ interpreting typed ConversationEpisode outputs.
 ## Consistency and work limits
 
 The destination uses existing DBI families in an isolated caller-selected
-prefix. Unit and projection writes precede the existing derived marker commit;
-this candidate claims neither cross-adapter atomicity nor orphan-free writes.
-No marker means no searchable unit; a missing/mismatched projection, canonical
-revision, lifecycle or exact source also suppresses the hit. Publication,
+prefix. Before the shared destination, unit and projection writes could survive
+failure of the final marker write. The shared destination stages all three in
+one local transaction, not a transaction spanning source adapters. No publication
+means no searchable unit. Missing committed rows refuse the whole window;
+verified lifecycle or revision changes instead suppress the stale hit. Publication,
 projection and typed unit are read together in one destination read transaction;
 that transaction closes before any source callback. Caller-held exclusive serialization
 of relevant source and destination writers is required across each operation.

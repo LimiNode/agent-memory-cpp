@@ -1,14 +1,7 @@
 #include "MdbxConversationEpisodeMemory.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
-#include "MdbxDerivedPublicationStore.hpp"
-#include "MdbxKnowledgeUnitTypedStore.hpp"
-#include "MdbxProjectionStore.hpp"
-#include "MdbxBoundedDestinationReadInternal.hpp"
-
-#include <agent_memory/domain/Sha256.hpp>
-#include <agent_memory/lexical/StandardTokenizer.hpp>
-#include <mdbx_containers/common.hpp>
+#include "MdbxEpisodeDestinationInternal.hpp"
 
 #include <algorithm>
 #include <set>
@@ -19,43 +12,16 @@ namespace agent_memory::experimental {
 namespace {
 
 constexpr std::size_t kMaxRoots = 8;
-constexpr std::size_t kMaxBody = 1024;
-constexpr std::size_t kMaxCandidates = 16;
-constexpr char kRecipe[] = "conversation-episode.selected-text.v1";
+using episode_detail::BindingReader;
+using episode_detail::SourceRefusal;
+using episode_detail::field;
+using episode_detail::kMaxBody;
+using episode_detail::number;
+using episode_detail::same_input;
+constexpr episode_detail::Recipe kRecipe{KnowledgeUnitKind::ConversationEpisode,
+    "conversation-episode.selected-text.v1", "selected-conversation-episode.v1:", 2, kMaxRoots * 2, 2};
 constexpr char kContent[] = "amce.selected-content.v1";
 constexpr char kState[] = "amce.selected-state.v1";
-
-void number(ByteBuffer& out, std::uint64_t value) {
-    for (unsigned shift = 64; shift != 0; shift -= 8)
-        out.push_back(static_cast<std::uint8_t>(value >> (shift - 8)));
-}
-
-void field(ByteBuffer& out, std::string_view text) {
-    number(out, text.size());
-    out.insert(out.end(), text.begin(), text.end());
-}
-
-std::array<std::uint8_t, 32> digest(const ByteBuffer& bytes) {
-    return sha256({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
-}
-
-struct Reader final {
-    const ByteBuffer& bytes;
-    std::size_t cursor = 0;
-    std::uint64_t take_number() {
-        if (bytes.size() - cursor < 8) throw std::invalid_argument("short episode binding");
-        std::uint64_t result = 0;
-        for (unsigned i = 0; i < 8; ++i) result = (result << 8U) | bytes[cursor++];
-        return result;
-    }
-    std::string take_field(std::size_t limit) {
-        const auto size = take_number();
-        if (size > limit || size > bytes.size() - cursor) throw std::invalid_argument("oversized episode binding");
-        std::string result(reinterpret_cast<const char*>(bytes.data() + cursor), static_cast<std::size_t>(size));
-        cursor += static_cast<std::size_t>(size);
-        return result;
-    }
-};
 
 struct Binding final {
     EntryRef ref;
@@ -64,7 +30,7 @@ struct Binding final {
 };
 
 Binding parse_binding(const ScopeId& scope, const DerivedDirectInput& stored) {
-    Reader reader{stored.binding};
+    BindingReader reader{stored.binding};
     if (reader.take_field(256) != scope.value()) throw std::invalid_argument("episode source scope mismatch");
     const ConversationRef conversation{reader.take_field(kMaxConversationNamespaceBytes),
         ConversationId{reader.take_number()}};
@@ -75,8 +41,6 @@ Binding parse_binding(const ScopeId& scope, const DerivedDirectInput& stored) {
         throw std::invalid_argument("invalid episode source binding");
     return {ref, root, generation};
 }
-
-struct SourceRefusal final { EpisodeReadStatus status; };
 
 template <typename Read>
 ConversationReadResult read_source(Read&& read, ConversationReadLimits limits, ConversationEpisodeSourceLimits* remaining,
@@ -139,16 +103,13 @@ DerivedDirectInput input(const IConversationHistory& history, const Conversation
     number(binding, ref.revision.value());
     number(binding, exact.commit_generation);
     greatest_generation = std::max(greatest_generation, exact.commit_generation);
-    return {profile, std::move(binding), digest(serialize_conversation_envelope(exact.envelope))};
-}
-
-bool same_input(const DerivedDirectInput& a, const DerivedDirectInput& b) {
-    return a.source_profile == b.source_profile && a.binding == b.binding && a.evidence_sha256 == b.evidence_sha256;
+    const auto encoded = serialize_conversation_envelope(exact.envelope);
+    return {profile, std::move(binding), episode_detail::digest({encoded.data(), encoded.size()})};
 }
 
 struct Derived final {
     std::string body;
-    DerivedDirectEvidence evidence{kRecipe, {}};
+    DerivedDirectEvidence evidence{std::string(kRecipe.id), {}};
     std::uint64_t generation = 0;
 };
 
@@ -186,63 +147,13 @@ Derived derive(const IConversationHistory& history, const ConversationStoreAcces
     return result;
 }
 
-std::array<std::uint8_t, 32> identity(const ScopeId& scope, std::string_view body, const DerivedDirectEvidence& evidence) {
-    ByteBuffer frame;
-    field(frame, scope.value());
-    field(frame, evidence.recipe_id);
-    field(frame, body);
-    number(frame, evidence.ordered_inputs.size());
-    for (const auto& input : evidence.ordered_inputs) {
-        field(frame, input.source_profile);
-        number(frame, input.binding.size());
-        frame.insert(frame.end(), input.binding.begin(), input.binding.end());
-        frame.insert(frame.end(), input.evidence_sha256.begin(), input.evidence_sha256.end());
-    }
-    return digest(frame);
-}
-
-std::string hex(const std::array<std::uint8_t, 32>& bytes) {
-    constexpr char alphabet[] = "0123456789abcdef";
-    std::string result;
-    result.reserve(bytes.size() * 2U);
-    for (const auto byte : bytes) {
-        result.push_back(alphabet[byte >> 4U]);
-        result.push_back(alphabet[byte & 15U]);
-    }
-    return result;
-}
-
-ContentHash short_hash(const std::array<std::uint8_t, 32>& bytes) {
-    ContentHash result;
-    std::copy_n(bytes.begin(), result.bytes.size(), result.bytes.begin());
-    return result;
-}
-
-std::string key(KnowledgeUnitId unit) { return "selected-conversation-episode.v1:" + std::to_string(unit.value()); }
-
-template<class Options>
-Options options(const std::shared_ptr<MdbxStorageContext>& context, const std::string& prefix) {
-    if (!context || prefix.empty() || prefix.size() > 32 || !std::all_of(prefix.begin(), prefix.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-    })) throw std::invalid_argument("episode memory requires isolated context and exact prefix");
-    Options result;
-    result.context = context;
-    result.table_prefix = prefix;
-    return result;
-}
-
 } // namespace
 
 struct MdbxConversationEpisodeMemory::Impl final {
-    std::shared_ptr<MdbxStorageContext> context;
-    MdbxKnowledgeUnitTypedStore units;
-    MdbxProjectionStore projections;
-    MdbxDerivedPublicationStore publications;
+    episode_detail::EpisodeDestination destination;
 
     Impl(std::shared_ptr<MdbxStorageContext> storage, const std::string& prefix)
-        : context(std::move(storage)), units(options<MdbxKnowledgeUnitTypedStoreOptions>(context, prefix)),
-          projections(options<MdbxProjectionStoreOptions>(context, prefix)),
-          publications(options<MdbxDerivedPublicationStoreOptions>(context, prefix)) {}
+        : destination(std::move(storage), prefix) {}
 };
 
 MdbxConversationEpisodeMemory::MdbxConversationEpisodeMemory(
@@ -256,38 +167,8 @@ KnowledgeUnitId MdbxConversationEpisodeMemory::publish(const IConversationHistor
     Derived episode;
     try { episode = derive(history, access, conversation, roots); }
     catch (const SourceRefusal&) { throw std::invalid_argument("episode requires bounded live source evidence"); }
-    const auto digest = identity(access.scope, episode.body, episode.evidence);
-    const auto stamp = hex(digest);
-    KnowledgeUnitCreateRequest unit;
-    unit.kind = KnowledgeUnitKind::ConversationEpisode;
-    unit.scope_id = access.scope;
-    unit.primary_text = episode.body;
-    unit.content_hash = short_hash(digest);
-    unit.content_hash_recipe_version = 1;
-    const auto stored = m_impl->units.create_or_get_unit(std::move(unit));
-    if (stored.primary_text != episode.body || stored.revision != 1 ||
-        stored.lifecycle_state != KnowledgeUnitLifecycleState::Active)
-        throw std::invalid_argument("episode unit collision, changed revision or inactive unit");
-
-    SearchProjection projection;
-    projection.scope_id = access.scope;
-    projection.unit_id = stored.id;
-    projection.kind = ProjectionKind::Summary;
-    projection.version = {stored.revision, 1, episode.generation, stamp};
-    projection.body = episode.body;
-    m_impl->projections.put(std::move(projection));
-
-    DerivedPublicationRequest request;
-    request.scope_id = access.scope;
-    request.publication_id = key(stored.id);
-    request.kind = ProjectionKind::Summary;
-    request.output_revision = stored.revision;
-    request.body = std::move(episode.body);
-    request.generation = episode.generation;
-    request.dependency_frontier = stamp;
-    request.direct_evidence = std::move(episode.evidence);
-    m_impl->publications.publish(std::move(request));
-    return stored.id;
+    return m_impl->destination.publish(kRecipe, access.scope, std::move(episode.body),
+        std::move(episode.evidence), episode.generation);
 }
 
 ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect(const IConversationHistory& history,
@@ -303,43 +184,19 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect_with_source_budge
     ConversationEpisodeSourceLimits* remaining, mdbx_detail::DestinationReadBudget* operation) const try {
     if (access.scope.empty() || access.policy_binding.empty()) return {EpisodeReadStatus::Denied, {}};
     if (id.empty()) return {EpisodeReadStatus::NotFound, {}};
-    auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    auto publication = mdbx_detail::BoundedDestinationReadAccess::publication(
-        m_impl->publications, access.scope, key(id), txn, *operation);
-    const auto source_status = publication.status;
-    if (source_status == DerivedPublicationReadStatus::ScopeMismatch) return {EpisodeReadStatus::Denied, {}};
-    if (source_status == DerivedPublicationReadStatus::NotFound) return {EpisodeReadStatus::NotFound, {}};
-    if (source_status != DerivedPublicationReadStatus::StoredMatch || !publication.publication) return {};
-    const auto projection = mdbx_detail::BoundedDestinationReadAccess::projection(
-        m_impl->projections, access.scope, id, ProjectionKind::Summary, 1, txn, 2048, *operation);
-    const auto unit = mdbx_detail::BoundedDestinationReadAccess::unit(m_impl->units, id, txn, *operation);
-    txn.commit();
-    const auto& request = publication.publication->request;
-    const auto& evidence = request.direct_evidence;
-    if (!evidence || evidence->recipe_id != kRecipe || evidence->ordered_inputs.empty() ||
-        evidence->ordered_inputs.size() > kMaxRoots * 2 || evidence->ordered_inputs.size() % 2 != 0 ||
-        request.kind != ProjectionKind::Summary || request.body.empty() || request.body.size() > kMaxBody)
-        return {};
-    const auto digest = identity(access.scope, request.body, *evidence);
-    const auto& stamp = request.dependency_frontier;
-    if (!unit || unit->scope_id != access.scope || unit->kind != KnowledgeUnitKind::ConversationEpisode ||
-        unit->lifecycle_state != KnowledgeUnitLifecycleState::Active || unit->revision != request.output_revision ||
-        unit->primary_text != request.body || unit->content_hash != short_hash(digest) || stamp != hex(digest))
-        return {EpisodeReadStatus::Stale, {}};
-    if (!projection || projection->body != request.body ||
-        projection->version.unit_revision_at_build != unit->revision ||
-        projection->version.derivation_generation != request.generation ||
-        projection->version.derivation_fingerprint != stamp) return {EpisodeReadStatus::Stale, {}};
-
-    ConversationEpisodeHit hit{id, unit->revision, request.body, {}};
+    const auto stored = m_impl->destination.read(kRecipe, access.scope, id, *operation);
+    if (!stored.episode) return {stored.status, {}};
+    const auto& request = stored.episode->request;
+    const auto& evidence = *request.direct_evidence;
+    ConversationEpisodeHit hit{id, request.output_revision, request.body, {}};
     std::vector<EntryId> roots;
     std::optional<ConversationRef> conversation;
     std::uint64_t generation = 0;
     std::string retained_body;
     try {
-        for (std::size_t i = 0; i < evidence->ordered_inputs.size(); i += 2U) {
-            const auto& first = evidence->ordered_inputs[i];
-            const auto& second = evidence->ordered_inputs[i + 1U];
+        for (std::size_t i = 0; i < evidence.ordered_inputs.size(); i += 2U) {
+            const auto& first = evidence.ordered_inputs[i];
+            const auto& second = evidence.ordered_inputs[i + 1U];
             if (first.source_profile != kContent || second.source_profile != kState) return {};
             const auto content = parse_binding(access.scope, first);
             const auto state = parse_binding(access.scope, second);
@@ -362,7 +219,7 @@ ConversationEpisodeRead MdbxConversationEpisodeMemory::inspect_with_source_budge
         if (!historical) {
             const auto fresh = derive(history, access, *conversation, roots, remaining, operation);
             if (fresh.body != request.body || !std::equal(fresh.evidence.ordered_inputs.begin(),
-                fresh.evidence.ordered_inputs.end(), evidence->ordered_inputs.begin(), evidence->ordered_inputs.end(), same_input))
+                fresh.evidence.ordered_inputs.end(), evidence.ordered_inputs.begin(), evidence.ordered_inputs.end(), same_input))
                 return {EpisodeReadStatus::Stale, {}};
         }
     } catch (const SourceRefusal& error) { return {error.status, {}}; }
@@ -385,30 +242,13 @@ ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const ICon
 ConversationEpisodeSearchResult MdbxConversationEpisodeMemory::search(const IConversationHistory& history,
     const ConversationStoreAccess& access, const std::vector<KnowledgeUnitId>& candidates, std::string_view query,
     const ConversationEpisodeSourceLimits& source_limits, const ConversationEpisodeReadLimits& limits) const {
-    if (candidates.size() > kMaxCandidates || query.empty() || query.size() > 256)
-        throw std::invalid_argument("episode query exceeds candidate or text limit");
-    StandardTokenizer tokenizer;
-    const auto words = tokenizer.tokenize(query);
-    if (words.empty()) return {EpisodeSearchStatus::Complete, {}};
-    std::vector<ConversationEpisodeHit> hits;
-    std::set<KnowledgeUnitId> seen;
     auto remaining = source_limits;
     mdbx_detail::DestinationReadBudget operation{limits.max_visited_records,
         limits.max_decoded_bytes, limits.max_output_bytes};
-    for (const auto id : candidates) {
-        if (!seen.insert(id).second) continue;
-        auto current = inspect_with_source_budget(history, access, id, false, &remaining, &operation);
-        if (current.status == EpisodeReadStatus::Stale || current.status == EpisodeReadStatus::NotFound ||
-            current.status == EpisodeReadStatus::Denied) continue;
-        if (current.status != EpisodeReadStatus::Current || !current.hit) return {};
-        const auto body = tokenizer.tokenize(current.hit->body);
-        if (std::all_of(words.tokens.begin(), words.tokens.end(), [&](const Token& query_word) {
-            return std::any_of(body.tokens.begin(), body.tokens.end(), [&](const Token& term) {
-                return term.text == query_word.text;
-            });
-        })) hits.push_back(std::move(*current.hit));
-    }
-    return {EpisodeSearchStatus::Complete, std::move(hits)};
+    return episode_detail::search_window<ConversationEpisodeSearchResult>(candidates, query,
+        EpisodeReadStatus::Current, [&](KnowledgeUnitId id) {
+            return inspect_with_source_budget(history, access, id, false, &remaining, &operation);
+        });
 }
 
 } // namespace agent_memory::experimental

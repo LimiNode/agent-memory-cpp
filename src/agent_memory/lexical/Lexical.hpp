@@ -129,7 +129,8 @@ namespace agent_memory {
 
     /// \brief Scores one query-term occurrence using the exact index's float BM25 convention.
     ///
-    /// Uses log(1 + (N - df + 0.5) / (df + 0.5)) and average length total_token_count / N.
+    /// Computes N - df as an integer, then evaluates IDF with double-precision log1p
+    /// and rounds it to float. Length normalization uses average length total_token_count / N.
     /// All counts must describe the same active snapshot; this helper does not establish that snapshot.
     /// Repeated query terms are scored separately by the caller. The numerical contract is owned by
     /// guides/persistent-lexical-index-foundation.md, "Opt-in flat BM25 candidate window".

@@ -35,6 +35,15 @@ integration can first land and be reflected in the initial baseline.
 Downstream PRs must use upstream APIs, not add production bypasses. Do not
 copy native helpers into RuntimeEpisode or mixed sources.
 
+For a prospective cut, use `--tree <commit-or-tree> --base <base-sha>`
+and add `--release` for the zero-debt gate. Both production sources and
+the declared inventory come from the selected tree, even if the checkout
+has a different ledger. A tree predating the gate has no declaration;
+use `--tree <commit-or-tree> --inventory` to enumerate it without asserting
+compliance. With no `--tree`, both inputs still come from the checkout.
+`--release`, `--inventory`, `--audit` and `--self-test` are separate modes;
+reporting results is not a successful release check.
+
 The initial gate installs the **exact** inventory of integrated main after
 #799 and #785: 322 references (including types and flags) in eight files.
 The earlier 187 references were measured before those two integrations.
