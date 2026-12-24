@@ -258,7 +258,7 @@ profile_deltas:
     schema_version: AMRK0002
     names_are_suffixes: true
     names: [revision_r1]
-    note: One attachment per explicitly issued space. Key zero is the profile header. Optional target tag 6 is space-relative. Not a replicated or default profile.
+    note: One attachment per explicit space. AMRK0002 by default; the alternative AMRK0004H profile reserves 2^63 plus block number for explicit schema symbols in the same table. Key zero is the profile header. Target tag 6 is space-relative. Not a replicated profile.
     dbi_entries:
       - name: revision_r1
         owner: revisable_knowledge
@@ -266,7 +266,7 @@ profile_deltas:
         opens: component_profile
         wire_sync_support: kv_supported
         replication_semantics: logical_adapter_required
-        physical_key: [LocalRecordIdOrReceiptOrZero]
+        physical_key: [LocalRecordIdOrSymbolOrReceiptOrZero]
         comparator: MDBX_INTEGERKEY
         key_encoding: native_uint64
         schema_version: AMRK0002

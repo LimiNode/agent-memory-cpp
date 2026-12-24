@@ -12,6 +12,11 @@
 
 namespace agent_memory::revision {
 
+namespace detail {
+inline constexpr std::string_view axis_prefix = "am:axis/";
+inline constexpr std::string_view predicate_prefix = "am:predicate/";
+} // namespace detail
+
 using ClassificationAxisId = detail::Ordinal<struct ClassificationAxisTag>;
 using CategoryId = detail::Ordinal<struct CategoryTag>;
 using PredicateId = detail::Ordinal<struct PredicateTag>;
@@ -30,6 +35,9 @@ struct TermDescriptor final {
     std::string name;
     std::string definition;
 };
+
+/// Validate the portable grammar without assigning a process-local ID.
+void validate_term(const TermDescriptor&);
 
 /// An optional append-only interner. No extra DBI or ambient vocabulary.
 /// Concurrent registration is supported. Import/export descriptors, not IDs.

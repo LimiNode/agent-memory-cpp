@@ -11,8 +11,8 @@
 namespace agent_memory::revision {
 namespace {
 
-constexpr std::string_view axis_prefix = "am:axis/";
-constexpr std::string_view predicate_prefix = "am:predicate/";
+using detail::axis_prefix;
+using detail::predicate_prefix;
 
 bool valid_name(std::string_view name) {
     const auto split = name.find(':');
@@ -47,6 +47,11 @@ Content make_claim(Selector selector, std::vector<Proof> alternatives, std::stri
 
 } // namespace
 
+void validate_term(const TermDescriptor& term) {
+    if (term.kind > TermKind::Predicate || !valid_name(term.name) || term.definition.empty()
+        || term.definition.size() > 4096) throw std::invalid_argument("Invalid knowledge term");
+}
+
 struct KnowledgeTerms::Impl {
     std::mutex mutex;
     std::map<std::uint64_t, TermDescriptor> entries;
@@ -54,8 +59,7 @@ struct KnowledgeTerms::Impl {
     std::map<std::string_view, std::uint64_t> names;
 
     std::uint64_t add(TermDescriptor term) {
-        if (term.kind > TermKind::Predicate || !valid_name(term.name) || term.definition.empty()
-            || term.definition.size() > 4096) throw std::invalid_argument("Invalid knowledge term");
+        validate_term(term);
         std::lock_guard<std::mutex> lock(mutex);
         if (const auto it = names.find(term.name); it != names.end()) {
             const auto& original = entries.at(it->second);

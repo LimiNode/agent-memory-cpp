@@ -28,14 +28,22 @@ using detail::validate_slot;
 // profile header. Dense local IDs grow up, immutable group receipts down.
 constexpr std::string_view legacy_magic = "AMRK0001H";
 constexpr std::string_view header_magic = "AMRK0002H";
+constexpr std::string_view symbol_magic = "AMRK0004H";
+constexpr std::string_view descriptor_magic = "AMRK0004D";
+constexpr std::uint64_t symbol_base = std::uint64_t{1} << 63;
+constexpr std::uint32_t symbols_per_block = 128;
+
+std::uint32_t blocks(std::uint32_t count) {
+    return count / symbols_per_block + (count % symbols_per_block != 0);
+}
 constexpr std::string_view receipt_magic = "AMRK0002G";
 constexpr std::string_view row_magic = "AMRK0001R";
 using detail::encoding::Writer;
 using detail::encoding::require;
 using detail::encoding::row_limit;
 
-std::string encode(const Header& h) {
-    Writer out{std::string(h.groups ? header_magic : legacy_magic)};
+std::string encode(const Header& h, std::optional<std::uint32_t> symbols = {}) {
+    Writer out{std::string(symbols ? symbol_magic : (h.groups ? header_magic : legacy_magic))};
     out.text(h.cut.space.instance);
     out.text(h.cut.space.scope.value());
     out.number(h.cut.sequence);
@@ -43,6 +51,10 @@ std::string encode(const Header& h) {
     out.number(h.policy);
     out.tag(h.quarantined);
     if (h.groups) out.number(h.receipt_count);
+    if (symbols) {
+        require(h.groups && h.high < symbol_base && h.receipt_count < symbol_base - *symbols);
+        out.number(*symbols, 4);
+    }
     out.size(h.coverage.size());
     for (const auto& topic : h.coverage) {
         out.text(topic.first);
@@ -52,8 +64,25 @@ std::string encode(const Header& h) {
     return std::move(out.bytes);
 }
 
-std::string encode(const Slot& slot) {
-    Writer out{std::string(row_magic)};
+std::string descriptors(std::uint32_t block, std::uint32_t count, const RevisionSymbols& vocabulary) {
+    const auto first = block * symbols_per_block;
+    require(first < count && count <= vocabulary.manifest().size());
+    const auto limit = std::min(first + symbols_per_block, count);
+    Writer out{std::string(descriptor_magic)};
+    out.number(first + 1, 4);
+    out.number(limit - first, 4);
+    for (auto i = first; i < limit; ++i) {
+        const auto& entry = vocabulary.manifest()[i];
+        out.tag(entry.kind);
+        out.text(entry.name);
+        out.number(entry.version, 4);
+        out.text(entry.definition);
+    }
+    return std::move(out.bytes);
+}
+
+std::string encode(const Slot& slot, const RevisionSymbols* vocabulary) {
+    Writer out{std::string(row_magic), vocabulary};
     out.number(slot.head.version.id.value());
     out.number(slot.operation);
     out.record(slot.head);
@@ -76,7 +105,8 @@ std::string encode(const Slot& slot) {
 
 class Reader final {
 public:
-    Reader(std::string_view bytes, std::string_view magic) : m_tail(bytes) {
+    Reader(std::string_view bytes, std::string_view magic, const RevisionSymbols* symbols = nullptr,
+           std::uint32_t published = 0) : m_tail(bytes), m_symbols(symbols), m_published(published) {
         require(bytes.size() <= row_limit && take(magic.size()) == magic);
     }
 
@@ -111,6 +141,21 @@ public:
 
     std::string text() { return std::string(take(uint32_field())); }
 
+    std::string symbol(std::optional<SymbolKind> kind) {
+        const auto n = uint32_field();
+        if (!(n & detail::encoding::reference_bit)) return std::string(take(n));
+        const auto ordinal = n ^ detail::encoding::reference_bit;
+        require(m_symbols && ordinal && ordinal <= m_published);
+        const auto& entry = m_symbols->manifest().at(ordinal - 1);
+        if (kind) {
+            require(entry.kind == *kind);
+            return entry.name;
+        }
+        require(entry.kind == SymbolKind::Axis || entry.kind == SymbolKind::Predicate);
+        return std::string(entry.kind == SymbolKind::Axis ? detail::axis_prefix : detail::predicate_prefix)
+            + entry.name;
+    }
+
     ExternalObjectRef key() {
         auto frame = take(uint32_field());
         return deserialize_external_object_ref_bytes({
@@ -139,16 +184,16 @@ public:
         c.kind = tag(Kind::Projection);
         c.target = target(space);
         c.role = tag(Role::Participant);
-        c.property = text();
-        c.context = text();
+        c.property = symbol(std::nullopt);
+        c.context = symbol(SymbolKind::Context);
         if (marker) return c;
         c.cardinality = tag(Cardinality::Exclusive);
         if (flag()) c.object = target(space);
         if (flag()) c.account = Account{key()};
         if (flag()) c.observed_at = tick();
         c.valid = {endpoint(), endpoint(), flag(), tag(Precision::Year)};
-        c.text = text();
-        c.embedding_recipe = text();
+        c.text = detail::encoding::category_field(c) ? symbol(SymbolKind::Category) : text();
+        c.embedding_recipe = symbol(SymbolKind::EmbeddingRecipe);
         const auto dimensions = uint32_field();
         require(dimensions <= 4096);
         for (auto i = dimensions; i; --i) {
@@ -159,8 +204,8 @@ public:
         }
         if (flag()) c.artifact = ArtifactId{text()};
         c.preserve_source = flag();
-        c.access = text();
-        c.topic = text();
+        c.access = symbol(SymbolKind::AccessLabel);
+        c.topic = symbol(SymbolKind::Topic);
         const auto count = uint32_field();
         require(count <= 64);
         for (auto i = count; i; --i) {
@@ -172,7 +217,7 @@ public:
             }
             c.alternatives.push_back(std::move(proof));
         }
-        if (flag()) c.coverage = Coverage{space, text(), number()};
+        if (flag()) c.coverage = Coverage{space, symbol(SymbolKind::Topic), number()};
         return c;
     }
 
@@ -189,7 +234,7 @@ public:
         r.content = content(space, r.use >= Use::Erased);
         if (r.content.coverage) r.coverage_end = number();
         if (r.use == Use::Pending) {
-            r.content.access = text();
+            r.content.access = symbol(SymbolKind::AccessLabel);
             r.content.cardinality = tag(Cardinality::Exclusive);
         }
         return r;
@@ -199,11 +244,14 @@ public:
 
 private:
     std::string_view m_tail;
+    const RevisionSymbols* m_symbols;
+    std::uint32_t m_published;
 };
 
-Header decode_header(const std::string& bytes, const Space& space) {
+Header decode_header(const std::string& bytes, const Space& space,
+                     std::optional<std::uint32_t>& symbols) {
     const bool legacy = std::string_view(bytes).substr(0, legacy_magic.size()) == legacy_magic;
-    Reader in(bytes, legacy ? legacy_magic : header_magic);
+    Reader in(bytes, symbols ? symbol_magic : (legacy ? legacy_magic : header_magic));
     Header h;
     h.groups = !legacy;
     h.cut.space = {in.text(), ScopeId{in.text()}};
@@ -213,6 +261,10 @@ Header decode_header(const std::string& bytes, const Space& space) {
     h.policy = in.number();
     h.quarantined = in.flag();
     if (h.groups) h.receipt_count = in.number();
+    if (symbols) {
+        *symbols = in.uint32_field();
+        require(h.high < symbol_base && h.receipt_count < symbol_base - *symbols);
+    }
     for (auto i = in.uint32_field(); i; --i) {
         auto topic = in.text();
         require(h.coverage.emplace(std::move(topic), in.number()).second);
@@ -254,8 +306,9 @@ bool same_header(const Header& x, const Header& y) {
         && x.coverage == y.coverage && x.groups == y.groups && x.receipt_count == y.receipt_count;
 }
 
-Slot decode_row(const std::string& bytes, const Header& h, RecordId id) {
-    Reader in(bytes, row_magic);
+Slot decode_row(const std::string& bytes, const Header& h, RecordId id,
+                const RevisionSymbols* vocabulary, std::uint32_t published) {
+    Reader in(bytes, row_magic, vocabulary, published);
     require(id.value() == in.number());
     Slot slot;
     slot.operation = in.number();
@@ -289,7 +342,7 @@ struct TransactionalSetup<Table, std::void_t<decltype(&Table::create_only),
 
 template<class Table, class Connection>
 std::unique_ptr<Table> attach(const std::shared_ptr<Connection>& connection, const std::string& name,
-                              const Space& space, OpenMode mode) {
+                              const Space& space, OpenMode mode, std::optional<std::uint32_t> symbols) {
     Header initial;
     initial.cut.space = space;
     if constexpr (TransactionalSetup<Table>::value) {
@@ -298,7 +351,7 @@ std::unique_ptr<Table> attach(const std::shared_ptr<Connection>& connection, con
             const auto info = connection->template inspect_table_for<std::uint64_t>(name, writer);
             using Status = decltype(info.status);
             if (info.status == Status::Missing)
-                Table::create_only(connection, name, writer, {{std::uint64_t{0}, encode(initial)}});
+                Table::create_only(connection, name, writer, {{std::uint64_t{0}, encode(initial, symbols)}});
             else require(mode != OpenMode::CreateNew && info.status == Status::FlagsMatch);
             writer.commit();
         }
@@ -322,7 +375,7 @@ std::unique_ptr<Table> attach(const std::shared_ptr<Connection>& connection, con
         require(mode != OpenMode::OpenExisting);
         auto table = std::make_unique<Table>(connection, name);
         auto txn = connection->transaction(mdbxc::TransactionMode::WRITABLE);
-        require(table->empty(txn) && table->insert(0, encode(initial), txn));
+        require(table->empty(txn) && table->insert(0, encode(initial, symbols), txn));
         txn.commit();
         return table;
     }
@@ -340,15 +393,17 @@ public:
             throw std::invalid_argument("Invalid revision attachment");
         }
         auto connection = m_context->connection();
-        m_table = attach<Table>(connection, prefix + "_revision_r1", space, options.mode);
+        m_symbols = std::move(options.symbols);
+        if (m_symbols) m_published = 0;
+        m_table = attach<Table>(connection, prefix + "_revision_r1", space, options.mode, m_published);
         if (options.recovery == RecoveryMode::Restored) {
             auto txn = connection->transaction(mdbxc::TransactionMode::WRITABLE);
-            auto h = header(space, txn);
+            auto h = header(space, txn, m_published);
             if (!h.quarantined) {
                 require(h.cut.sequence != std::numeric_limits<std::uint64_t>::max());
                 ++h.cut.sequence;
                 h.quarantined = true;
-                m_table->insert_or_assign(0, encode(h), txn);
+                m_table->insert_or_assign(0, encode(h, m_published), txn);
             }
             txn.commit();
         }
@@ -356,9 +411,10 @@ public:
 
     void refresh(State& state) override {
         auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        auto h = header(state.header.cut.space, txn);
+        auto published = m_published;
+        auto h = header(state.header.cut.space, txn, published);
         if (m_loaded && h.cut == state.header.cut) {
-            require(same_header(h, state.header));
+            require(same_header(h, state.header) && m_published == published);
             return;
         }
         State fresh;
@@ -367,7 +423,7 @@ public:
         for (std::uint64_t i = 1; i <= fresh.header.high; ++i) {
             require(m_table->try_get(i, bytes, txn));
             const RecordId id{i};
-            fresh.rows.emplace(id, decode_row(bytes, fresh.header, id));
+            fresh.rows.emplace(id, decode_row(bytes, fresh.header, id, m_symbols.get(), published.value_or(0)));
         }
         for (std::uint64_t i = 1; i <= fresh.header.receipt_count; ++i) {
             require(m_table->try_get(receipt_key(i), bytes, txn));
@@ -376,14 +432,31 @@ public:
         fresh.validate();
         fresh.rebuild();
         state = std::move(fresh);
+        m_published = published;
         m_loaded = true;
     }
 
     bool commit(const Header& expected, const Delta& delta) override {
         auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        const auto current = header(expected.cut.space, txn);
+        auto published = m_published;
+        const auto current = header(expected.cut.space, txn, published);
         if (!(current.cut == expected.cut)) return false;
-        require(same_header(current, expected));
+        require(same_header(current, expected) && published == m_published);
+        if (published && !delta.rows.empty() && *published < m_symbols->manifest().size()) {
+            const auto count = static_cast<std::uint32_t>(m_symbols->manifest().size());
+            for (auto block = *published / symbols_per_block; block < blocks(count); ++block) {
+                const auto key = symbol_base + block + 1;
+                auto bytes = descriptors(block, count, *m_symbols);
+                if (block < blocks(*published)) {
+                    // Extension may only complete the final partial block.
+                    std::string previous;
+                    require(m_table->try_get(key, previous, txn)
+                        && previous == descriptors(block, *published, *m_symbols));
+                    m_table->insert_or_assign(key, bytes, txn);
+                } else require(m_table->insert(key, bytes, txn));
+            }
+            published = count;
+        }
         // A restore validates the source-space cleanup before atomically
         // qualifying every relative row with the replacement instance.
         std::optional<Header> source;
@@ -395,7 +468,7 @@ public:
         }
         for (const auto& change : delta.rows) {
             validate_slot(change.second, source ? *source : delta.header, change.first);
-            auto bytes = encode(change.second);
+            auto bytes = encode(change.second, m_symbols.get());
             const auto key = change.first.value();
             if (key > current.high) require(m_table->insert(key, bytes, txn));
             else m_table->insert_or_assign(key, bytes, txn);
@@ -407,22 +480,38 @@ public:
             require(current.groups && cut == delta.header.cut.sequence &&
                 m_table->insert(receipt_key(number), encode_receipt(number, cut, receipt), txn));
         }
-        m_table->insert_or_assign(0, encode(delta.header), txn);
+        m_table->insert_or_assign(0, encode(delta.header, published), txn);
         txn.commit();
+        m_published = published;
         return true;
     }
 
 private:
-    Header header(const Space& space, const mdbxc::Transaction& txn) const {
+    Header header(const Space& space, const mdbxc::Transaction& txn,
+                  std::optional<std::uint32_t>& published) const {
         std::string bytes;
         require(m_table->try_get(0, bytes, txn));
-        auto h = decode_header(bytes, space);
-        require(m_table->count(txn) == h.high + 1 + h.receipt_count);
+        auto h = decode_header(bytes, space, published);
+        require(m_table->count(txn) == h.high + 1 + h.receipt_count + blocks(published.value_or(0)));
+        if (published) {
+            // Same append-only owner as revision slots. Validate the entire
+            // committed prefix at open and only extensions on later cuts.
+            const auto& entries = m_symbols->manifest();
+            require(*published <= entries.size() && *published >= *m_published);
+            if (!m_loaded || *published != *m_published) {
+                const auto first = m_loaded ? *m_published / symbols_per_block : 0U;
+                for (auto block = first; block < blocks(*published); ++block)
+                    require(m_table->try_get(symbol_base + block + 1, bytes, txn)
+                        && bytes == descriptors(block, *published, *m_symbols));
+            }
+        }
         return h;
     }
 
     std::shared_ptr<MdbxStorageContext> m_context;
     std::unique_ptr<Table> m_table;
+    std::shared_ptr<const RevisionSymbols> m_symbols;
+    std::optional<std::uint32_t> m_published;
     bool m_loaded = false;
 };
 

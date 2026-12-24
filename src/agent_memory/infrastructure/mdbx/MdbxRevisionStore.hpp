@@ -6,6 +6,7 @@
 /// \brief Explicit opt-in; no implicit upgrade, replication or profile repair.
 
 #include "MdbxStorageContext.hpp"
+#include <agent_memory/domain/RevisionSymbols.hpp>
 #include <agent_memory/storage/RevisionStore.hpp>
 
 #if AGENT_MEMORY_HAS_MDBX
@@ -17,6 +18,9 @@ enum class RecoveryMode : std::uint8_t { Normal, Restored };
 struct OpenOptions final {
     OpenMode mode = OpenMode::OpenOrCreate;
     RecoveryMode recovery = RecoveryMode::Normal;
+    /// Opt in at creation. Reopen with the same or a prefix-compatible
+    /// extended manifest. New descriptors commit with the first row write.
+    std::shared_ptr<const RevisionSymbols> symbols = {};
 };
 
 class MdbxRevisionStore final {

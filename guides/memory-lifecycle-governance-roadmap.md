@@ -449,6 +449,79 @@ Full history increases row rewrite cost. This reference path trades startup,
 space and multi-handle refresh for simple atomicity. It is not a large-store
 latency qualification.
 
+**Explicit revision symbols (experimental AMRK0004, not an upgrade).**
+The compact profile is only for a small, shared, non-sensitive vocabulary
+whose names have a stable public meaning. Leave OpenOptions::symbols empty
+for AMRK0001/2. Opt in at creation. Use the same ordered manifest on
+reopen. An attachment missing a published definition, or presenting a
+different name, namespace, definition version or definition at any
+published position, refuses the profile. Never retry by creating a table.
+The trusted host distributes descriptors with a backup or export and
+retains them through restore. There is no ambient registry.
+
+```cpp
+using namespace agent_memory::revision;
+auto names = std::make_shared<const RevisionSymbols>(
+    std::vector<SymbolDescriptor>{
+        {SymbolKind::AccessLabel, "team", 1, "Project members"},
+        {SymbolKind::Context, "team", 1, "Project work"}
+    });
+auto records = MdbxRevisionStore::open(context, space, "work",
+    {OpenMode::OpenOrCreate, RecoveryMode::Normal, names});
+Content body;
+body.access = "team";   // normal API, not an authorization decision
+auto label = names->resolve<SymbolKind::AccessLabel>("team").value();
+body.access = names->describe(label).name; // an already-resolved handle
+```
+
+- A handle belongs to one immutable manifest, not to an arbitrary store.
+  Share it with readers; do not retain references past the manifest's
+  lifetime. Explicit UI aliases resolve to canonical names. They cannot
+  change bytes, semantic identity or permissions. A presentation rename
+  affects no rows. A new meaning requires a new qualified name and version.
+  Archived names stay reserved, even when no record uses them. Retire
+  them in the host UI; do not physically remove or reuse their numbers.
+  Erasing a record removes the managed content per R1, **not** shared
+  vocabulary. Private, mutable or individually forgettable labels belong
+  outside the vocabulary. The host must also clear its derived caches,
+  aliases and exports. An older copy needs the usual restore quarantine,
+  a fresh instance, and re-resolution from descriptors.
+- One immutable ordered manifest (1..65536 entries) may be extended at
+  the tail. The next accepted transaction writing a slot registers the
+  entire pending suffix, not one row per occurrence. Races serialize
+  through the existing predecessor comparison. A conflicting extension
+  cannot change an assigned meaning. A failed operation publishes neither
+  descriptors nor slots. Repeated compatible opens and duplicate edits
+  publish nothing. Concurrent readers have immutable snapshots; no global
+  interner or lock is introduced.
+- Header AMRK0004H adds a four-byte count after receipt_count. The
+  existing integer DBI stores blocks of up to 128 AMRK0004D descriptors
+  at 2^63 + one-based block index. Only the last partial block may be
+  extended after checking its exact prefix. Normal IDs stay below 2^63 and
+  receipts descend without overlap. Row string lengths use the formerly
+  impossible high bit to distinguish four-byte typed references from
+  literal lengths. A wrong kind, zero, unpublished or foreign reference
+  fails validation. R1 operation witnesses stay portable and literal.
+  As with other slots, structural validation does not detect arbitrary
+  coordinated replacement of one valid reference by another.
+- Coverage headers, source prose, locators, actor names and ordinary text
+  remain literal. Only declared canonical access labels, contexts, topics,
+  recipes and encoded KnowledgeTerms axes, categories and predicates in
+  the corresponding fields are eligible. An embedding **space** has no
+  independent Content field: its name can be resolved in the same schema,
+  never substituted for an embedding recipe. The adapter expands names on
+  read before the domain engine sees them. No claim of faster scoring,
+  smaller in-memory rows or automatic interning. Import into another
+  profile by compatible meanings and portable rows, never raw ordinals;
+  `names->with_imported(foreign)` preserves the local order, admits new
+  descriptors and refuses conflicting definitions before combining them.
+  This transfers a schema, not records, grants, templates or UI aliases.
+- The lexical dictionary's document frequencies and clear semantics and
+  the document/block-only #658 mapping cannot represent these names.
+  KnowledgeTerms still owns the original classification grammar. Its
+  ephemeral IDs are not persisted. The manifest uses its term validation,
+  not a second ontology, and ordinary MDBX Containers transactions.
+
 **Explicit restore only.** A host that restores a copy must attach it
 with `{OpenMode::OpenExisting, RecoveryMode::Restored}` before making it available. This commits a quarantine
 which survives reopening. Obtain a complete list of revoked IDs for that
