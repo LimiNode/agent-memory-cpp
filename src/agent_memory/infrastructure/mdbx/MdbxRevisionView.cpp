@@ -125,6 +125,12 @@ MdbxRevisionView::MdbxRevisionView(std::shared_ptr<MdbxStorageContext> context, 
 
 ViewResult MdbxRevisionView::deliver(const RevisionStore& store, const Prepared& prepared,
                                      const Access& access, const ViewRecipe& recipe) const {
+    return select_page(store, prepared, access, recipe, nullptr);
+}
+
+ViewResult MdbxRevisionView::select_page(const RevisionStore& store, const Prepared& prepared,
+                                         const Access& access, const ViewRecipe& recipe,
+                                         Selection* selection) const {
     if (recipe.mode > ViewMode::Materialize || (recipe.mode != ViewMode::Flat
         && (recipe.id.empty() || recipe.id.size() > 256))) return refuse(Status::Invalid);
     detail::ProjectionRead trace;
@@ -139,6 +145,7 @@ ViewResult MdbxRevisionView::deliver(const RevisionStore& store, const Prepared&
         Proof retrieved;
         for (const auto& hit : page.hits) retrieved.push_back(hit.finding.record.version);
         if (positions) {
+            if (selection) *selection = *positions;
             std::vector<Hit> selected;
             for (auto index : *positions) selected.push_back(std::move(page.hits[index]));
             page.hits = std::move(selected);
@@ -202,9 +209,17 @@ ViewResult MdbxRevisionView::deliver(const RevisionStore& store, const Prepared&
 
 Context MdbxRevisionView::context(const RevisionStore& store, const Prepared& prepared, const Access& access,
                                   const ViewRecipe& recipe, std::size_t max_bytes) const {
-    auto result = deliver(store, prepared, access, recipe);
+    Selection positions;
+    auto result = select_page(store, prepared, access, recipe, &positions);
     auto context = detail::compose_context(std::move(result.page), max_bytes);
-    if (context.status == Status::Ok) context.retrieved = std::move(result.retrieved);
+    if (context.status == Status::Ok) {
+        // Selection changes page order, but retrieved describes the original page.
+        if (!positions.empty()) {
+            for (auto& slice : context.slices)
+                slice.retrieved_index = positions[slice.retrieved_index];
+        }
+        context.retrieved = std::move(result.retrieved);
+    }
     return context;
 }
 

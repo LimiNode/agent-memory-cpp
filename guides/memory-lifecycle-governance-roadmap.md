@@ -363,7 +363,9 @@ Do not split returned text at newlines or infer a support boundary by
 searching for the next cited ID. A body can contain newlines, and the same
 source can support multiple hits. Context::slices has one entry for each
 included version. Its retrieved_index addresses the original retrieval
-order, which can include empty records. The text span excludes the
+order, which can include empty records. For a selected Unit view the
+index still addresses the original page before selection or reordering.
+An empty selection can have retrieved entries but no slices. The text span excludes the
 separator inserted by context(). Read each citation range in order:
 
 ```cpp

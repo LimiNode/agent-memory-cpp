@@ -390,6 +390,9 @@ void personal_view() {
     REQUIRE(answer.text == "second\n" && answer.retrieved == Proof({one, two}));
     REQUIRE(answer.included == Proof{two} && answer.planner_inputs == Proof{planner});
     REQUIRE(answer.citations == Proof({two, author, alias}));
+    REQUIRE(answer.slices.size() == 1 && answer.slices[0].retrieved_index == 1);
+    REQUIRE(answer.slices[0].via_count == 2 && answer.slices[0].grounds_count == 0);
+    REQUIRE(answer.retrieved.at(answer.slices[0].retrieved_index) == answer.included[0]);
     REQUIRE(views.context(*f.store, ticket, audience(), recipe, 6).status == Status::Exhausted);
     recipe.max_units = 2;
     REQUIRE(view().page.status == Status::Exhausted && view().retrieved.empty());
@@ -420,7 +423,19 @@ void personal_view() {
     REQUIRE(views.deliver(*f.store, tomorrow, audience(), recipe).source == ViewSource::Flat);
     recipe.id = "most-recent/2";
     REQUIRE(view().source == ViewSource::Flat);
+    auto original = views.context(*f.store, ticket, audience(), recipe, 13);
+    REQUIRE(original.slices.size() == 2 && original.slices[0].retrieved_index == 0 &&
+            original.slices[1].retrieved_index == 1 && original.included == original.retrieved);
     recipe.mode = ViewMode::Lazy;
+    recipe.select = [](const auto&) { return std::vector<std::size_t>{1,0}; };
+    auto reversed = views.context(*f.store, ticket, audience(), recipe, 13);
+    REQUIRE(reversed.retrieved == Proof({one, two}) && reversed.included == Proof({two, one}));
+    REQUIRE(reversed.slices.size() == 2 && reversed.slices[0].retrieved_index == 1 &&
+            reversed.slices[1].retrieved_index == 0 && reversed.slices[1].text_offset == 7);
+    recipe.select = [](const auto&) { return std::vector<std::size_t>{}; };
+    auto empty = views.context(*f.store, ticket, audience(), recipe, 0);
+    REQUIRE(empty.status == Status::Ok && empty.retrieved == original.retrieved &&
+            empty.included.empty() && empty.slices.empty());
     recipe.select = [](const auto&) { return std::vector<std::size_t>{1,1}; };
     REQUIRE(view().page.status == Status::Invalid);
     recipe.select = [](const auto&) { return std::vector<std::size_t>{2}; };
