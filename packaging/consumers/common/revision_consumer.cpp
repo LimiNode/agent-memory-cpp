@@ -1,4 +1,5 @@
 // An installed C++17 application; no raw database API, models or test helpers.
+#include <agent_memory/retrieval/RevisionRetriever.hpp>
 #include <agent_memory/storage/RevisionStore.hpp>
 #if defined(AGENT_MEMORY_REVISION_DURABLE)
 #include <agent_memory/infrastructure/mdbx/MdbxRevisionStore.hpp>
@@ -144,10 +145,23 @@ int main(int argc, char** argv) try {
     q.embedding_recipe = "words-v1";
     auto before = store->prepare(q, read);
     check(!store->context(before, read.access, 256).text.empty());
-    preference.text = "dislikes coffee";
-    auto correct = write(error, Action::Correct, preference);
-    check(store->get(source.id, read).findings.at(0).record.version == source);
-    check(store->deliver(before, read.access).status == Status::Stale);
+    Version correct;
+    {
+        Query profile;
+        profile.kind = Kind::Projection;
+        profile.planner_inputs = {source};
+        RevisionRetriever retriever(*store, [&] { return read; }, {}, profile);
+        auto answer = retriever.search("coffee");
+        check(answer.status == Status::Ok && answer.hits.size() == 1);
+        auto pending = retriever.prepare("coffee");
+        check(store->context(pending, read.access, 256).text == "recommend coffee\n");
+        preference.text = "dislikes coffee";
+        correct = write(error, Action::Correct, preference);
+        check(store->get(source.id, read).findings.at(0).record.version == source);
+        check(store->deliver(before, read.access).status == Status::Stale);
+        check(store->deliver(pending, read.access).status == Status::Stale);
+        check(retriever.search("coffee").hits.empty());
+    }
     check(store->search(q, read).hits.empty());
     write(source, Action::Erase, std::nullopt);
 #if defined(AGENT_MEMORY_REVISION_DURABLE)

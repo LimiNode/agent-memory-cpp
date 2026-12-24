@@ -342,6 +342,61 @@ one. Zero disables a channel, not its mandatory constraints. Both disabled
 is invalid. Single-channel modes retain their native scores. Rank does not
 alter applicability, authorization, demotion tiers or propositional truth.
 
+### Text preparation and high-level search
+
+The same Query accepts manually prepared vectors. For text input use the
+shared TextQueryPipeline and the thin RevisionRetriever adapter:
+
+```cpp
+using namespace agent_memory;
+using namespace agent_memory::revision;
+// store, current_read, current_access and source are host bindings.
+Query profile;
+profile.kind = Kind::Observation;
+profile.planner_inputs = {source};
+profile.max_candidates = 5000;
+profile.max_lexical_bytes = 1024 * 1024;
+profile.max_tokens = 250000;
+RevisionRetriever retriever(store, current_read, {}, profile);
+auto result = retriever.search("coffee preferences");
+auto page = retriever.prepare("coffee preferences");
+auto context = store.context(page, current_access(), 8192);
+```
+
+Default text mode is lexical without a provider and hybrid with one.
+Use explicit Vector or Hybrid to require dense preparation. Bind the
+IEmbedder, its expected EmbeddingModelInfo and the complete portable recipe
+string (the same one as the indexed documents) in TextQueryPipeline.
+The host verifies model revision, transforms and instructions. The adapter
+checks advertised metadata before and after the call. The model receives
+the rewrite or raw text with EmbeddingPurpose::Query, not expanded keywords.
+An explicit QueryRun::reuse must match that exact input, purpose, recipe,
+dimension, finiteness and any advertised unit length. Never reuse a receipt,
+a vector, or a cache hit as evidence of permission.
+
+An optional IQueryAnalyzer must round-trip the original input and share
+a versioned analysis_id with the local tokenizer. Keywords replace lexical
+text, aliases expand it; include/exclude clauses narrow both channels.
+Entities and intent are hints only. Unsupported plans and mandatory metadata
+on records with no metadata are refused before contacting the model.
+Default-deny fallback: only a missing provider or runtime failure with
+explicit allow_lexical_fallback and an enabled lexical channel may degrade
+to lexical. Malformed results and incompatible recipes never degrade.
+Inspect QueryTrace for preparation outcomes and Page or Prepared status
+for store admission. An unsuccessful handoff returns no partial payload.
+
+Supply only independently authorized text to external providers. The
+adapter cannot infer or authorize sources hidden inside host callbacks;
+bind all such exact versions in planner_inputs. The read provider runs
+after planning and is called anew per request. No model or analyzer runs
+under a store lock, and neither is retained in a Prepared ticket. QueryRun
+limits calls and logical bytes/terms, not allocations inside providers.
+Cancellation and steady-clock deadlines are checked at stage boundaries;
+an in-flight provider needs its own timeout. Use the same synchronous API
+on a host executor with appropriate provider and store lifetimes. See the
+[installed example](../packaging/consumers/common/revision_consumer.cpp)
+and [async fixture](../tests/retrieval/text_query_pipeline_test.cpp).
+
 ### R1 planned retrieval and evidence
 
 The host supplies authority for each Version and label, including external

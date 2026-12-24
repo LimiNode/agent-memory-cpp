@@ -107,6 +107,7 @@ class Prepared final {
 public:
     [[nodiscard]] Status status() const noexcept { return m_status; }
 private:
+    friend class RevisionRetriever;
     friend class RevisionStore;
     Status m_status = Status::Unavailable;
     std::shared_ptr<const detail::Ticket> m_ticket;
