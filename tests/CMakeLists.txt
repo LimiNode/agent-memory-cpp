@@ -910,6 +910,12 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     set_tests_properties(agent_memory_mdbx_durable_record_store_test PROPERTIES TIMEOUT 120)
 
     if(AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY)
+        add_executable(agent_memory_mdbx_compact_publication_test
+            infrastructure/mdbx/mdbx_compact_publication_test.cpp)
+        target_link_libraries(agent_memory_mdbx_compact_publication_test
+            PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        add_test(NAME agent_memory_mdbx_compact_publication_test
+            COMMAND agent_memory_mdbx_compact_publication_test)
         add_executable(agent_memory_mdbx_compact_directory_test
             infrastructure/mdbx/mdbx_compact_directory_test.cpp)
         target_link_libraries(agent_memory_mdbx_compact_directory_test

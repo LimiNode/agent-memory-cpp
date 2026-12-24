@@ -1,4 +1,5 @@
 #include "MdbxResourceManifestStorage.hpp"
+#include "MdbxOriginalBindingInternal.hpp"
 
 #if AGENT_MEMORY_HAS_MDBX
 
@@ -407,6 +408,13 @@ namespace agent_memory {
 
     } // namespace
 
+    ResourceManifest mdbx_detail::decode_manifest_row(const ResourceId& id, std::string_view bytes) {
+        auto manifest = deserialize_manifest(bytes);
+        if(manifest.revision.resource_id != id)
+            throw std::runtime_error("Resource manifest key does not match payload resource id");
+        return manifest;
+    }
+
     class MdbxResourceManifestStorage::Impl final {
     public:
         explicit Impl(MdbxResourceManifestStorageOptions options)
@@ -532,13 +540,7 @@ namespace agent_memory {
             if(payload->size() > max_payload_bytes) {
                 throw std::runtime_error("resource manifest payload exceeds frontier read budget");
             }
-            auto manifest = deserialize_manifest(*payload);
-            if(manifest.revision.resource_id != resource_id) {
-                throw std::runtime_error(
-                    "Resource manifest key does not match payload resource id"
-                );
-            }
-            return manifest;
+            return mdbx_detail::decode_manifest_row(resource_id, *payload);
         }
 
         [[nodiscard]] bool erase_manifest(const ResourceId& resource_id) {

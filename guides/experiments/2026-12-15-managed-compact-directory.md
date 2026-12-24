@@ -514,3 +514,69 @@ lifetime rules, every relevant dependency (including the ordinal and
 source binding), and a same-writer comparison before publication. A
 counter read in an earlier transaction or a cached selector cannot supply
 that proof. Keep the existing fence, fail closed and hold integration.
+
+### 2026-12-24: predeclared source-bound selector renewal
+
+Base #844 `bf22fb04573414901238c68f3b182639e5ff2fe0`. Treat the
+local three-table experiment as a control, not a publication contract.
+Test one deliberately closed input set: active M0 Chunks of one scope
+in the matching primary KU namespace, exact physical ordinal permutation,
+immutable recipe/model, layer identities, geometry, schema, incarnation,
+approved selector and all reachable blocks. No new DBI or change to
+legacy activation/replace. Mutable external sources are not eligible.
+Compare this closure before changing the selector in a short writer.
+Reject missing inputs, reordered ordinals, stale/foreign preparation,
+concurrent publication, source and block edits, wrong schema, and
+restored openings. A non-input write to either watched table may
+conservatively refuse. Test progress for a different DBI separately.
+Record writer wait, hold including commit, full latency and effects on
+the other writer. No fairness guarantee or discovery/access claim.
+The population fence in #843 must still reject any unknown writer.
+Product activation and migration remain on hold. Dependency pins are unchanged.
+
+### Closed renewal profile and boundaries
+
+`ChunkInputs::inspect` admits one managed, bytewise, M0 Original Chunk
+population (V2 secondary marker, one scope, no dependent hydration). It
+compares **all** active scope members against the exact distinct physical
+ordinal list, then re-reads in slot order with a shared raw budget on the
+same snapshot. The existing KU, projection and manifest codecs and Original
+admission check verify source revision, projection revision, manifest
+ownership and schema. The framed identity covers namespace, scope, immutable
+recipe and model IDs, the permutation and exact visited input payloads.
+Use this value for `Layout::index`. The external owner still approves the
+independently certified selector, incarnation, geometry and layer identities.
+The binding cannot prove how codes were trained or detect omitted external
+state. No support for hot-swapping mutable artifact bytes behind the same ID.
+
+`prepare_refresh` checks the opening and all three source DBI versions,
+pins the approved selector and verifies every reachable block in a
+reader. `publish_refresh` requires the caller's current immutable approval,
+checks those source versions, the fourth (directory) DBI, forward snapshot
+order and the exact selector before its only write. The writer never calls
+a foreign callback or scans the tree. Inputs and preparation are local to
+one live StorageContext; close, restore or reconnect requires discarding
+all wrappers and proofs, establishing trust in the restored image and
+re-inspecting. No DBI may be dropped, closed or rebound under live wrappers.
+No durable freshness witness, replication or recovery from rollback to an
+older consistent externally approved snapshot is inferred.
+
+An unrelated DBI cannot by itself invalidate this comparison. Any write
+to a watched DBI can cause conservative refusal, even an unrelated scope
+or a restoration of identical bytes. Reinspect and obtain approval again;
+there is no blind retry or guarantee of admission under continuous churn.
+This does not renew a #843 scope fence, select a #855 codec, grant access,
+authenticate the external CAS, change legacy activation/path copying or
+replace per-result hydration. Do not mix the #843 population in this
+profile: its existing whole-catalog barrier sees the selector write.
+
+Run the additional private CTest `agent_memory_mdbx_compact_publication_test`,
+then the same executable with `--import ABSOLUTE_NEW_DIRECTORY` for the
+actual Raw Markdown importer, or `--writers 32768 64` for a disposable
+writer screen. Large publisher fixtures use real KU writes, projection and
+manifest APIs with synthetic vectors, not learned quality or full ingestion.
+One-time input admission and independent initial certification precede
+renewal timing. The timer measures the writer acquisition call, then
+successful hold through commit return, not internal lock instrumentation.
+The other writer performs synchronous independent KV updates. The first
+200000 of its durations are retained; commit counts include all.

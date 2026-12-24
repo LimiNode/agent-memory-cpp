@@ -1,8 +1,15 @@
 #include "MdbxCompactDirectoryInternal.hpp"
+#include "MdbxKnowledgeUnitStore.hpp"
+#include "MdbxOriginalBindingInternal.hpp"
 
 #include <agent_memory/domain/Sha256.hpp>
+#include <agent_memory/retrieval/ProjectionAwareLexicalRetriever.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -100,10 +107,170 @@ void successor(std::uint64_t before, std::uint64_t after) {
                         " -> " + std::to_string(after));
 }
 
+// Named-table versions only witness an interval within the same opening.
+// In particular, never accept zero, a missing DBI, or a flags mismatch.
+std::uint64_t version(const mdbxc::Connection& db, const std::string& name,
+                      const mdbxc::Transaction& tx) {
+    const auto info = db.inspect_table(name, tx);
+    check(info.status == mdbxc::TableStatus::FlagsMatch && info.entries &&
+          info.last_modification && info.last_modification <= tx.snapshot_id(),
+          "unavailable publication input");
+    return info.last_modification;
+}
+
+std::string_view view(mdbxc::MappedBytes value) {
+    return {reinterpret_cast<const char*>(value.data), value.size};
+}
+
+using KeyValues = mdbxc::KeyValueTable<std::string, std::string>;
+
+std::array<std::uint64_t, 3> input_versions(const mdbxc::Connection& db,
+                                          const std::string& prefix,
+                                          const mdbxc::Transaction& tx) {
+    return {version(db, prefix + "_knowledge_units", tx),
+            version(db, prefix + "_unit_projections", tx),
+            version(db, prefix + "_resource_manifests", tx)};
+}
+
+template<class Decode>
+auto point(const KeyValues& table, const std::string& key, const mdbxc::Transaction& read,
+           mdbxc::ReadBudget& budget, Sha256Accumulator& hash, Decode decode) {
+    using Result = decltype(decode(std::string_view{}));
+    std::optional<Result> row;
+    const auto status = table.with_value_view(key, budget, [&](auto value) {
+        check(value.size && value.size <= max_bytes, "invalid source extent");
+        std::string length;
+        append(length, static_cast<Id>(value.size));
+        hash.update(length);
+        hash.update(view(value));
+        row = decode(view(value));
+    }, read);
+    check(status == Status::Complete && row.has_value(), "incomplete source read");
+    return std::move(*row);
+}
+
+void original(const KeyValues& units, const KeyValues& projections, const KeyValues& manifests,
+              const mdbxc::Transaction& read, const ScopeId& scope, KnowledgeUnitId id,
+              const ProjectionAwareLexicalRetrieverOptions& policy,
+              mdbxc::ReadBudget& budget, Sha256Accumulator& hash) {
+    const auto unit = point(units, std::to_string(id.value()), read, budget, hash,
+                            MdbxKnowledgeUnitStore::decode_envelope_payload);
+    check(unit.id == id && unit.scope_id == scope && unit.sources.size() == 1 &&
+          unit.sources.front().reference_mode == SourceReferenceMode::RevisionBoundQuote &&
+          is_valid_source_ref_summary(unit.sources.front()), "unsupported chunk source");
+    const auto lookup = mdbx_detail::original_key(unit);
+    const auto project = [&](const ScopeId&, const KnowledgeUnitId&, ProjectionKind) {
+        return std::vector<SearchProjection>{point(projections, lookup, read, budget, hash,
+            [&](auto bytes) { return mdbx_detail::decode_projection_row(lookup, bytes); })};
+    };
+    const auto manifest = [&](const ResourceId& resource) {
+        return point(manifests, resource.value(), read, budget, hash,
+            [&](auto bytes) { return mdbx_detail::decode_manifest_row(resource, bytes); });
+    };
+    check(has_current_original_projection_with_readers(unit, project, manifest, policy),
+          "unpublished or stale original");
+}
+
+std::uint64_t decimal(std::string_view text) {
+    std::uint64_t value = 0;
+    check(!text.empty() && text.front() != '0', "invalid source metadata");
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, value);
+    check(parsed.ec == std::errc{} && parsed.ptr == end && value, "invalid source number");
+    return value;
+}
+
 } // namespace
 
+ChunkInputs ChunkInputs::inspect(const std::shared_ptr<MdbxStorageContext>& context,
+        const std::string& prefix, const KeyValues& units, const KeyValues& projections,
+        const KeyValues& manifests,
+        const ScopeId& scope, const std::vector<KnowledgeUnitId>& order,
+        const Digest& recipe, const Digest& model, mdbxc::ReadBudget& budget) {
+    const auto db = owner(context);
+    const auto directory = db_name(prefix);
+    check(units.connection() == db && units.dbi_name() == prefix + "_knowledge_units" &&
+          projections.connection() == db && projections.dbi_name() == prefix + "_unit_projections" &&
+          manifests.connection() == db && manifests.dbi_name() == prefix + "_resource_manifests" &&
+          !scope.empty() && scope.value().size() <= 4096 && !order.empty() &&
+          order.size() <= max_rows && recipe != Digest{} && model != Digest{},
+          "incomplete chunk inputs");
+
+    // Hash the full permutation independently of the canonical table order.
+    // SHA preimages are framed and portable, never native sizeof(Id) arrays.
+    std::string header = "AMCD.Original.Chunk.v1";
+    append(header, static_cast<Id>(prefix.size()));
+    header += prefix;
+    append(header, static_cast<Id>(scope.value().size()));
+    header += scope.value();
+    append(header, recipe);
+    append(header, model);
+    append(header, static_cast<Id>(order.size()));
+    Sha256Accumulator hash;
+    hash.update(header);
+    std::string word;
+    for(auto id : order) {
+        check(!id.empty(), "missing ordinal owner");
+        word.clear();
+        append(word, static_cast<Id>(id.value() >> 32));
+        append(word, static_cast<Id>(id.value()));
+        hash.update(word);
+    }
+    auto sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    check(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(),
+          "duplicate ordinal owner");
+
+    ChunkInputs evidence;
+    evidence.opening = context;
+    evidence.prefix = prefix;
+    evidence.directory = directory;
+    evidence.size = static_cast<Id>(order.size());
+    auto read = db->transaction(Mode::READ_ONLY);
+    evidence.modifications = input_versions(*db, prefix, read);
+    std::size_t visited = 0, matched = 0;
+    bool schema = false;
+    const auto status = units.for_each_prefix_view({}, budget, [&](auto k, auto v) {
+        const auto key = view(k);
+        const auto bytes = view(v);
+        ++visited;
+        if(key == "@next_id" || key == "@next_index_sequence") {
+            (void)decimal(bytes);
+        } else if(key == "@knowledge_units_by_kind_schema_version") {
+            check(bytes == "2", "unknown secondary schema");
+            schema = true;
+        } else if(key.substr(0, 6) == "@used:") {
+            check(bytes == "1" && decimal(key.substr(6)), "unknown used id");
+        } else {
+            check(bytes.size() <= max_bytes, "source outside compact profile");
+            const auto unit = MdbxKnowledgeUnitStore::decode_envelope_payload(bytes);
+            check(decimal(key) == unit.id.value(), "wrong source key");
+            if(unit.scope_id != scope || unit.kind != KnowledgeUnitKind::Chunk ||
+               unit.lifecycle_state != KnowledgeUnitLifecycleState::Active) return true;
+            check(unit.sources.size() == 1 && unit.sources.front().resource_revision &&
+                  unit.sources.front().resource_revision->generation &&
+                  std::binary_search(sorted.begin(), sorted.end(), unit.id),
+                  "unbound chunk or missing ordinal");
+            ++matched;
+        }
+        return true;
+    }, read);
+    check(status == Status::Complete && visited == units.count(read) && matched == order.size(),
+          "incomplete chunk census");
+    check(schema, "missing source schema");
+    // Managed views forbid nested reads from a callback. Resolve the exact
+    // rows in slot order after finishing the census, still on this snapshot.
+    ProjectionAwareLexicalRetrieverOptions policy;
+    policy.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
+    for(auto id : order)
+        original(units, projections, manifests, read, scope, id, policy, budget, hash);
+    evidence.index = hash.finish();
+    read.commit();
+    return evidence;
+}
+
 Directory::Directory(std::shared_ptr<MdbxStorageContext> context, std::string prefix, Layout layout)
-    : connection(owner(context)), shape(std::move(layout)), identity(identify(shape)),
+    : opening(context), connection(owner(context)), shape(std::move(layout)), identity(identify(shape)),
       name(db_name(std::move(prefix))), table(connection, name) {}
 
 Id Directory::count(Id layer, Id level) const {
@@ -276,21 +443,78 @@ Seal Directory::activate(const Certificate& proof) {
 }
 
 
-Seal Directory::revalidate(const Seal& approved, Work& w) {
-    auto read = connection->transaction(Mode::READ_ONLY);
-    auto budget = internal_budget(1);
-    pin(read, approved, budget);
-    const auto snapshot = read.snapshot_id();
-    check(snapshot >= approved.publication, "stale database");
+void Directory::walk(const mdbxc::Transaction& read, const Seal& approved,
+                     mdbxc::ReadBudget& budget, Work& w) const {
     const auto visit = [&](const auto& self, Id layer, Id level, Id index, const Ref& ref) -> void {
-        auto one = internal_budget(1);
-        const auto data = block(read, layer, level, index, ref, one, w);
+        const auto data = block(read, layer, level, index, ref, budget, w);
         if(level) {
             for(Id i = 0; i < data.size() / ref_width; ++i)
                 self(self, layer, level - 1, index * fanout + i, child(data, i, ref.epoch));
         }
     };
     for(Id l = 0; l < shape.layers.size(); ++l) visit(visit, l, height(l), 0, approved.roots[l]);
+}
+
+void Directory::check_inputs(const ChunkInputs& inputs, const mdbxc::Transaction& tx) const {
+    check(inputs.opening.lock() == opening && inputs.index == shape.index &&
+          inputs.size == shape.capacity && inputs.directory == name, "foreign source binding");
+    check(input_versions(*connection, inputs.prefix, tx) == inputs.modifications, "changed source tables");
+}
+
+Renewal Directory::prepare_refresh(Seal approved, const ChunkInputs& inputs,
+                                    mdbxc::ReadBudget& budget, Work& w) const {
+    auto read = connection->transaction(Mode::READ_ONLY);
+    check_inputs(inputs, read);
+    pin(read, approved, budget);
+    Renewal proof;
+    proof.snapshot = read.snapshot_id();
+    check(proof.snapshot >= approved.publication, "stale database");
+    proof.directory_version = version(*connection, name, read);
+    proof.source_versions = inputs.modifications;
+    proof.directory = name;
+    proof.opening = opening;
+    walk(read, approved, budget, w);
+    proof.previous = std::move(approved);
+    read.commit();
+    return proof;
+}
+
+Seal Directory::publish_refresh(const Renewal& proof, const ChunkInputs& current, Work& w,
+                                PublicationTime* time) {
+    check(proof.opening.lock() == opening && proof.directory == name &&
+          proof.source_versions == current.modifications && proof.previous.layout == identity,
+          "stale or foreign renewal");
+    auto next = proof.previous;
+    auto budget = internal_budget(1);
+    using Clock = std::chrono::steady_clock;
+    const auto start = time ? Clock::now() : Clock::time_point{};
+    auto tx = connection->transaction(Mode::WRITABLE);
+    const auto acquired = time ? Clock::now() : Clock::time_point{};
+    // Both inspections MUST precede the first mutation in the same writer.
+    // A changed table is not a retry signal: re-check the full contract.
+    check_inputs(current, tx);
+    check(version(*connection, name, tx) == proof.directory_version, "changed directory");
+    pin(tx, proof.previous, budget);
+    next.publication = tx.snapshot_id();
+    check(next.publication > proof.snapshot, "invalid snapshot order");
+    table.insert_or_assign(active, selector(next), tx);
+    tx.commit();
+    if(time) {
+        using Nanos = std::chrono::nanoseconds;
+        time->hold_ns = std::chrono::duration_cast<Nanos>(Clock::now() - acquired).count();
+        time->wait_ns = std::chrono::duration_cast<Nanos>(acquired - start).count();
+    }
+    ++w.writes;
+    return next;
+}
+
+Seal Directory::revalidate(const Seal& approved, Work& w) {
+    auto read = connection->transaction(Mode::READ_ONLY);
+    auto budget = internal_budget(std::numeric_limits<std::size_t>::max());
+    pin(read, approved, budget);
+    const auto snapshot = read.snapshot_id();
+    check(snapshot >= approved.publication, "stale database");
+    walk(read, approved, budget, w);
     read.commit();
     auto tx = connection->transaction(Mode::WRITABLE);
     Seal next = approved;
