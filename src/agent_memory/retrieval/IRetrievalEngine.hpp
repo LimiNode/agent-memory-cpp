@@ -34,8 +34,11 @@ namespace agent_memory {
         /// whitespace split: single-term queries are kept as one keyword
         /// and multi-term queries are split into one keyword per
         /// whitespace-separated token. If the analyzer produces no
-        /// keywords, the engine falls back to the raw `query` string as a
-        /// single term.
+        /// keywords, the engine uses the rewrite or, if absent, the raw
+        /// `query` as a single term. Analyzer-required metadata
+        /// filters and caller filters are conjunctive; neither grants access.
+        /// The default lexical path throws std::invalid_argument for Boolean
+        /// include/exclude clauses it cannot enforce.
         ///
         /// For real tokenization, stemming, query expansion, or
         /// synonym/structured-fact overlay, install a custom
