@@ -386,10 +386,26 @@ Inspect QueryTrace for preparation outcomes and Page or Prepared status
 for store admission. An unsuccessful handoff returns no partial payload.
 
 Supply only independently authorized text to external providers. The
-adapter cannot infer or authorize sources hidden inside host callbacks;
-bind all such exact versions in planner_inputs. The read provider runs
-after planning and is called anew per request. No model or analyzer runs
-under a store lock, and neither is retained in a Prepared ticket. QueryRun
+adapter cannot discover hidden inputs. Declare every exact R1 dependency
+in planner_inputs, including inputs that will not appear as hits. For a
+nonempty list RevisionRetriever obtains a fresh Read and checks the whole
+list before **each** external analyze/embed callback. It checks again in
+selection, after planning. Losing a grant, changing audience, authorization
+generation, conversation-gate presence or the requested time between
+stages refuses the handoff. A provider call already in progress cannot be
+recalled. The host still controls each provider's permission to receive
+data. QueryRun::permit_provider is an optional additional veto, called
+without text outside storage; refusal never enables lexical fallback.
+QueryTrace reports Refused for a stopped call; inspect the returned Page
+or Prepared for the specific store status.
+
+All these visits share the smallest per-call ceiling observed, including
+the incoming cursor limit. A continuation binds the ceiling, not the
+unspent remainder. No candidate enumeration is added before planning.
+Without declared inputs, a single fresh Read after planning suffices.
+No model or analyzer runs under a store lock, and neither is retained
+in a Prepared ticket. QueryRun limits calls and logical bytes/terms, not
+allocations inside providers.
 limits calls and logical bytes/terms, not allocations inside providers.
 Cancellation and steady-clock deadlines are checked at stage boundaries;
 an in-flight provider needs its own timeout. Use the same synchronous API

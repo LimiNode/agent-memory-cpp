@@ -174,6 +174,10 @@ public:
 
 private:
     friend class MdbxRevisionStore;
+    friend class RevisionRetriever;
+    Status check_inputs(const Query&, const Read&, const Cursor&, std::size_t& charged) const;
+    Page search_planned(const Query&, const Read&, const Cursor&, std::size_t charged) const;
+    Prepared prepare_planned(const Query&, const Read&, const Cursor&, std::size_t charged) const;
     RevisionStore(Space, std::unique_ptr<detail::Backend>, bool restored);
     std::unique_ptr<detail::Engine> m_engine;
 };

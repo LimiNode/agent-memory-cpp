@@ -12,13 +12,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <memory>
 
 namespace agent_memory {
 
     enum class PlanningStatus {
         Ok, Invalid, Unsupported, Exhausted, Cancelled, Deadline,
-        AnalysisFailed, ModelFailed, Incompatible
+        AnalysisFailed, ModelFailed, Incompatible, Refused
     };
 
     /// Trusted host reuse, never a document vector or an authorization cache.
@@ -38,6 +39,9 @@ namespace agent_memory {
         std::shared_ptr<const QueryVector> reuse;
         std::shared_ptr<const std::atomic<bool>> cancel;
         std::optional<std::chrono::steady_clock::time_point> deadline;
+        /// Optional host gate immediately before each analyze/embed call.
+        /// False stops planning without a fallback. No query text is passed.
+        std::function<bool()> permit_provider;
 
         /// Cooperative checks at stage boundaries; does not interrupt a provider.
         [[nodiscard]] PlanningStatus check() const noexcept;
