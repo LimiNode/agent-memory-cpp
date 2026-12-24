@@ -167,7 +167,12 @@ if(AGENT_MEMORY_ENABLE_UTF8PROC)
     if(NOT TARGET utf8proc::utf8proc)
         find_package(utf8proc 2.10 CONFIG REQUIRED)
     endif()
-    target_link_libraries(agent_memory PRIVATE utf8proc::utf8proc)
+    # A parent-owned non-imported target need not be in any export set.
+    # Reconnect the static link dependency at package consumption time.
+    add_library(agent_memory_utf8proc_dependency INTERFACE IMPORTED GLOBAL)
+    set_property(TARGET agent_memory_utf8proc_dependency PROPERTY
+        INTERFACE_LINK_LIBRARIES utf8proc::utf8proc)
+    target_link_libraries(agent_memory PRIVATE agent_memory_utf8proc_dependency)
 endif()
 
 set_target_properties(agent_memory PROPERTIES

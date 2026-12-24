@@ -102,6 +102,12 @@ in public interfaces. Reproduction used the upstream
 [v2.12.0](https://github.com/JuliaStrings/utf8proc/tree/79cdd5ab40c79afa559f689ffc13b76812dee1ac)
 static package. Check its MIT and Unicode data notices when redistributing.
 
+Parent integration check: configure `packaging/consumers/add_subdirectory`
+with `AGENT_MEMORY_SOURCE_DIR` and `AGENT_MEMORY_TEST_UTF8PROC_SOURCE`
+pointing to the two sources. Build and run the consumer. This intentionally
+enables Agent Memory install rules but keeps the parent provider out of
+all export sets. Installed static consumers still supply their own provider.
+
 Use `UnicodeTokenizer::available()` to select explicitly. Construction
 without the provider throws; it never silently downgrades an existing index.
 The standard tokenizer remains the dependency-free default. The optional
