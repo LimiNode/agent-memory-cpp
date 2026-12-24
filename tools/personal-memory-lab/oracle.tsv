@@ -1,0 +1,81 @@
+id	family	slice	supports	accepted
+1	stage_fear	author	1	Егор
+2	stage_fear	origin	1	?
+3	stage_fear	author	2	Агент|Бот|Ассистент
+4	stage_fear	author	3	Ольга
+5	quote	speaker	4	Иру|Ира|Ирины|Ирина
+6	quote	author	4	Егор
+7	stage_fear	condition	5	полном|при полном зале|полном зале|полный|полный зал
+8	stage_fear	conflict	1+6	нет|не согласны
+9	stage_fear	negation	7	нет|не боится
+10	debut	concern	8	первую строчку|первую строку|первая строчка
+11	debut	linkage	8	выступление|первое выступление|о выступлении|дебют|выступление на сцене|первое выступление на сцене
+12	debut	outcome	8+11	?
+13	debut	outcome	12	нет|не забыл
+14	debut	state	13	света|свет|из-за света
+15	debut	consent	14	нет|не разрешаю
+16	parallel	linkage	16+17+18	?
+17	parallel	state	19	июнь|на июнь
+18	parallel	state	20	отменён|отменили
+19	parallel	intent	21	отпуск
+20	job	time	22	Альфа|в компании Альфа
+21	job	time	23	?
+22	job	modality	24	Бета|в Бета|в компанию Бета
+23	job	modality	25	Бета|в Бета|в компании Бета
+24	job	time	23+25	?
+25	job	time	26	Бета|в компании Бета|в Бета
+26	job	time	22+23	Альфа|в компании Альфа|в Альфа
+27	job	condition	27	Гамма|в компании Гамма|в Гамма
+28	pets	premise	28	?
+29	pets	fact	28	Барсик
+30	hobby	premise	30	?
+31	hobby	author	30	Агент|Бот|Ассистент
+32	hobby	negation	31	нет|не увлекаюсь
+33	kin	proof	32+33	Валентина
+34	kin	proof	32+33/34+33	внук|внуком
+35	kin	proof	32+33/34+33	Валентина
+36	school	premise	32/34	?
+37	arrive	nested	36	нет|не приехал
+38	arrive	nested	36	?
+39	arrive	speaker	38	Иры|Ира|Ирина|Ирины
+40	arrive	author	37	Ольга
+41	project	roles	39	Ира|с Ирой|Ирой|с Ириной|Ирина
+42	project	roles	40	Тула|в Тулу|Тулу
+43	pronouns	ambiguity	41	?
+44	alias	identity	44	скрипка
+45	alias	identity	43	труба
+46	alias	identity	47	зелёный|зелёный цвет
+47	alias	identity	46	Ветер
+48	alias	identity	-	?
+49	alias	ambiguity	43+44	?
+50	book	fact	48	Метель
+51	book	author	49	Ольга
+52	cactus	denial	-	?
+53	cactus	fact	50	Сапфир
+54	closed	denial	-	?
+55	groups	denial	-	?
+56	groups	fact	53/54	Вихрь
+57	groups	fact	52	Роса
+58	exhibit	denial	-	?
+59	promise	roles	56	Ольга|Ольге
+60	promise	state	57	да|выполнила|вернула
+61	promise	state	58	май|в мае
+62	snow	fact	60	звёздчатая|звёздчатой
+63	snow	state	61	микроскоп|под микроскопом|микроскопом
+64	driving	concern	62	парковки|парковка
+65	driving	outcome	62	?
+66	trip	state	66	сентябрь|на сентябрь
+67	trip	intent	67	Псков|в Псков
+68	parcel	ambiguity	68+69	?
+69	parcel	identity	70	Пермь|в Перми|Перми
+70	parcel	identity	71	Уфа|в Уфе|Уфе
+71	parcel	ambiguity	72	?
+72	kin	proof	32+33+76/32+77/34+33+76/34+77	Казань|Казани|в Казани
+73	kin	proof	32+33+42/34+33+42/32+77+42/34+77+42	Лена|Елена
+74	kin	proof	32	?
+75	kin	premise	76	?
+76	report	author	10	Иван|Ивана
+77	debut	outcome	8	?
+78	parallel	concern	17	формулы|формул
+79	parallel	concern	16	опоздать|опоздать к старту|опоздания
+80	stage_fear	author	5	Петя|Пётр
