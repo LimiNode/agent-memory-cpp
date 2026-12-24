@@ -277,7 +277,7 @@ results, policy, work and cleanup counts are trusted maintenance metadata,
 not values to forward to arbitrary readers.
 
 `search` admits accessible records **before** temporary lexical statistics,
-exact cosine retrieval or RRF (offset 60). Use a complete embedding recipe
+exact cosine retrieval or RRF (default offset 60). Use a complete embedding recipe
 including dimensionality and any attributed inputs. Only reuse a plain-text
 embedding if its entire input is unchanged. Role lookup returns observations
 and their authorized path. Read::max_visits is a shared per-call computational
@@ -315,6 +315,32 @@ and checks the ordered versions. Use `context` at handoff for a byte-limited
 result with citations. Restart on `Stale`; never continue on a different
 generation silently. Any raw strings, embeddings, citations or exported
 pages already delivered are now the host's responsibility.
+
+### R1 exact analysis and rank fusion
+
+The low-level Query still accepts plain text and/or a caller vector. Supply
+one deterministic local ITokenizer for document and query processing, with
+a versioned analysis_id and fixed TokenizeOptions. StandardTokenizer remains
+the default. Never retain document text or perform I/O in this callback.
+Token normalization affects only the transient ExactLexicalIndex, not stored
+bytes, locations, evidence or version identity. A document without tokens
+has no lexical rank but remains eligible for dense retrieval.
+
+Each include_terms or exclude_terms clause (at most 64 of each) must
+normalize to exactly one token. All includes and no excludes must match
+before either rank list is built, including vector-only queries. These are
+terms, not phrases or a query parser. max_lexical_bytes charges tokenizer
+input, max_tokens charges emitted tokens, shared across query, clauses
+and admitted documents per call. They do not bound tokenizer internals.
+Raising these limits or max_candidates on a cursor returns Stale; retry
+the original cursor without the increase or restart. The tokenizer object,
+analysis version, options, constraints and fusion parameters are bound too.
+
+Hybrid uses the sum of weight / (constant + one-based rank) with RecordId
+tie breaks. Each parameter is finite in [0, 1000000]. Default weights are
+one. Zero disables a channel, not its mandatory constraints. Both disabled
+is invalid. Single-channel modes retain their native scores. Rank does not
+alter applicability, authorization, demotion tiers or propositional truth.
 
 ### R1 planned retrieval and evidence
 

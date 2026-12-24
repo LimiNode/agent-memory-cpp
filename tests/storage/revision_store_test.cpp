@@ -1,3 +1,4 @@
+#include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <agent_memory/storage/RevisionStore.hpp>
 
 #include <algorithm>
@@ -1396,6 +1397,134 @@ void planning_dependencies() {
     f.search(direct, {decision}, read);
 }
 
+void tokenless_document() {
+    Fixture f;
+    auto basis = f.evidence();
+    auto lexical_hit = f.put(card(a, "coffee", {basis}), Action::Publish);
+    auto symbol = f.put(card(b, "!", {basis}), Action::Publish);
+    f.search(ranked(Retrieval::Lexical), {lexical_hit});
+    f.search(ranked(Retrieval::Hybrid), {lexical_hit, symbol});
+    auto punctuation = ranked(Retrieval::Lexical);
+    punctuation.text = "?";
+    f.search(punctuation, {});
+    REQUIRE(f.store->get(symbol.id, now()).findings.front().record.content.text == "!");
+}
+
+void configured_scoring() {
+    Fixture f;
+    auto basis = f.evidence();
+    auto weak = card(a, "coffee coffee light", {basis});
+    weak.embedding = {0, 1};
+    auto first = f.put(weak, Action::Publish);
+    auto second = f.put(card(b, "coffee dark", {basis}), Action::Publish);
+    auto hidden = card(c, "coffee coffee coffee dark", {basis});
+    hidden.access = "staff";
+    auto secret = f.put(hidden, Action::Publish);
+
+    auto q = ranked(Retrieval::Hybrid);
+    q.fusion = {1, 3, 1};
+    auto page = f.store->search(q, now());
+    REQUIRE(page.status == Status::Ok && page.hits.size() == 2);
+    REQUIRE(page.hits[0].finding.record.version == first);
+    REQUIRE(page.hits[0].score == (3.0/2.0 + 1.0/3.0));
+    REQUIRE(page.hits[1].score == (3.0/3.0 + 1.0/2.0));
+    q.fusion = {1, 1, 3};
+    f.search(q, {second, first});
+    q.fusion = {60, 0, 1};
+    q.text.clear();
+    f.search(q, {second, first});
+    q.fusion = {60, 0, 0};
+    REQUIRE(f.store->search(q, now()).status == Status::Invalid);
+    q.fusion = {60, 1, std::numeric_limits<double>::quiet_NaN()};
+    q.text = "coffee";
+    REQUIRE(f.store->search(q, now()).status == Status::Invalid);
+    q.fusion = {60, 1, 0};
+    q.embedding.clear();
+    f.search(q, {first, second});
+    REQUIRE(!f.has(secret));
+    for (auto mode : {Retrieval::All, Retrieval::Lexical, Retrieval::Vector, Retrieval::Hybrid}) {
+        auto filter = ranked(mode);
+        filter.include_terms = {"COFFEE", "dark"};
+        f.search(filter, {second});
+        filter.exclude_terms = {"dark"};
+        f.search(filter, {});
+        filter.include_terms.clear();
+        f.search(filter, {first});
+        filter.exclude_terms = {"two words"};
+        REQUIRE(f.store->search(filter, now()).status == Status::Invalid);
+        filter.exclude_terms = {"!"};
+        REQUIRE(f.store->prepare(filter, now()).status() == Status::Invalid);
+    }
+    q = ranked(Retrieval::Hybrid);
+    q.include_terms = {"coffee"};
+    q.exclude_terms = {"tea"};
+    q.max_candidates = 2;
+    q.max_lexical_bytes = 6 + 3 + 6 + 19 + 11;
+    q.max_tokens = 1 + 1 + 1 + 3 + 2;
+    q.page_size = 1;
+    const auto one = f.store->search(q, now());
+    REQUIRE(one.status == Status::Ok && one.next && one.examined == 2);
+    auto prepared = f.store->prepare(q, now(), one.next);
+    REQUIRE(f.store->deliver(prepared, audience()).status == Status::Ok);
+    auto stale = [&](Query changed) {
+        REQUIRE(f.store->search(changed, now(), one.next).status == Status::Stale);
+        REQUIRE(f.store->prepare(changed, now(), one.next).status() == Status::Stale);
+    };
+    auto changed = q;
+    changed.token_options.emit_symbol_tokens = true;
+    stale(changed);
+    changed = q; changed.analysis_id = "new"; stale(changed);
+    changed = q; changed.fusion.constant = 50; stale(changed);
+    changed = q; changed.fusion.lexical = 0.1; stale(changed);
+    changed = q; changed.exclude_terms.clear(); stale(changed);
+    changed = q; ++changed.max_tokens; stale(changed);
+    changed = q; ++changed.max_candidates; stale(changed);
+    changed = q; ++changed.max_lexical_bytes; stale(changed);
+    for (auto budget : {&Query::max_tokens, &Query::max_lexical_bytes, &Query::max_candidates}) {
+        auto less = q;
+        --(less.*budget);
+        const auto exhausted = f.store->search(less, now(), one.next);
+        REQUIRE(exhausted.status == Status::Exhausted && !exhausted.next && exhausted.hits.empty());
+        const auto empty = f.store->prepare(less, now());
+        REQUIRE(empty.status() == Status::Exhausted && f.store->context(empty, audience(), 100).text.empty());
+    }
+    REQUIRE(f.store->search(q, now(), one.next).status == Status::Ok);
+}
+
+void shared_analysis() {
+    struct Stem final : ITokenizer {
+        TokenizationResult tokenize(std::string_view text, const TokenizeOptions& options) const override {
+            REQUIRE(text.find("staff") == std::string_view::npos);
+            auto words = StandardTokenizer{}.tokenize(text, options);
+            for (auto& word : words.tokens)
+                if (word.text == "coffees") word.text = "coffee";
+            return words;
+        }
+    };
+    Fixture f;
+    auto basis = f.evidence();
+    auto one = f.put(card(a, "Coffees", {basis}), Action::Publish);
+    auto two = f.put(card(b, "coffee", {basis}), Action::Publish);
+    auto denied = card(c, "staff coffees", {basis});
+    denied.access = "staff";
+    f.put(denied, Action::Publish);
+    auto q = ranked(Retrieval::Lexical);
+    f.search(q, {two});
+    q.tokenizer = std::make_shared<Stem>();
+    REQUIRE(f.store->search(q, now()).status == Status::Invalid);
+    q.analysis_id = "fixture:stem/v1";
+    q.text = "coffees";
+    f.search(q, {one, two});
+    q.page_size = 1;
+    auto page = f.store->search(q, now());
+    REQUIRE(page.next && page.hits.front().finding.record.content.text == "Coffees");
+    auto prepared = f.store->prepare(q, now());
+    q.tokenizer = std::make_shared<Stem>();
+    REQUIRE(f.store->search(q, now(), page.next).status == Status::Stale);
+    q.tokenizer.reset();
+    REQUIRE(f.store->context(prepared, audience(), 64).text == "Coffees\n");
+}
+
 void relevance_not_truth() {
     Fixture f;
     auto basis = f.evidence();
@@ -2197,6 +2326,9 @@ void run() {
     mandatory_retention();
     between_conversations();
     planning_dependencies();
+    tokenless_document();
+    configured_scoring();
+    shared_analysis();
     relevance_not_truth();
     invalid_inputs();
     changed_membership();

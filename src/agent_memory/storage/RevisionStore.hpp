@@ -6,7 +6,9 @@
 /// \brief Conditional edits and authorized reads in one explicitly bound space.
 
 #include <agent_memory/domain/RevisableKnowledge.hpp>
+#include <agent_memory/lexical/ITokenizer.hpp>
 
+#include <limits>
 #include <memory>
 
 namespace agent_memory::revision {
@@ -37,6 +39,13 @@ struct ByParty final {
     std::string context;
 };
 
+/// Hybrid weights only. Rank is one-based. Zero disables a channel.
+struct RankFusion final {
+    double constant = 60.0;
+    double lexical = 1.0;
+    double vector = 1.0;
+};
+
 struct Query final {
     std::optional<Kind> kind;
     std::optional<ByParty> by;
@@ -50,6 +59,19 @@ struct Query final {
     /// Every exact input actually used to form or expand the query, even
     /// when not a hit. They are required together and are not citations.
     Proof planner_inputs;
+    /// Deterministic local tokenizer shared by documents and queries. A
+    /// custom tokenizer requires a versioned analysis identifier. No I/O,
+    /// store reentry or retained text. Tickets keep this object alive.
+    std::shared_ptr<const ITokenizer> tokenizer;
+    std::string analysis_id;
+    TokenizeOptions token_options;
+    /// Each clause must produce one token. Applied to both channels.
+    std::vector<std::string> include_terms;
+    std::vector<std::string> exclude_terms;
+    RankFusion fusion;
+    /// Per call across query, clauses and all admitted documents.
+    std::size_t max_lexical_bytes = std::numeric_limits<std::size_t>::max();
+    std::size_t max_tokens = std::numeric_limits<std::size_t>::max();
 };
 
 struct Hit final {
