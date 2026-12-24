@@ -404,6 +404,56 @@ on a host executor with appropriate provider and store lifetimes. See the
 [installed example](../packaging/consumers/common/revision_consumer.cpp)
 and [async fixture](../tests/retrieval/text_query_pipeline_test.cpp).
 
+### R1 optional binary candidates
+
+Exact cosine remains the default. For an explicit comparison on an R1
+Vector or Hybrid profile, supply an existing deterministic local encoder.
+The following assumes an embedding of at least 64 dimensions and the
+default eight 8-bit tables. Keep the **embedding recipe** the same: the
+signature is a physical candidate representation, not a new embedding space.
+
+```cpp
+// Include agent_memory/index/CoordinateSignBinaryEncoder.hpp.
+auto& route = query.binary.emplace();
+route.encoder = std::make_shared<CoordinateSignBinaryEncoder>(
+    CoordinateSignBinaryEncoderOptions{query.embedding.size()});
+route.shortlist = 128;
+route.max_bytes = 4 * 1024 * 1024; // packed query + admitted records
+route.probes.emplace();            // omit for the flat Hamming control
+route.rerank_cosine = true;
+auto page = store.search(query, read);
+```
+
+This diagnostic route builds a transient index **after** admission and
+mandatory terms. No provider I/O, inference, retained inputs or store
+reentry is permitted inside the encoder. It runs under the same lock as
+the exact scorers. It does not accelerate the admission scan. No change
+to persistent indexes. The signature identity uses the encoder, query
+recipe, dimension, cosine source metric and local `r1:admitted` projection;
+it makes no source normalization assumption. Leave probe signature_info
+unset or supply the identical identity. Change the encoder object or
+parameters only on a fresh request. The issued byte ceiling can decrease
+but cannot increase across pages.
+
+The vector branch reports population, actual Hamming comparisons, visited
+postings, retained count and packed bytes in `Page::binary_work`. These
+exclude postings memory, encoder scratch and the R1 work set. Limit
+candidates independently. A shortlist is an approximation, **not** a
+resource refusal; a budget refusal returns no hits or work. Disabled
+vector channels (including explicit lexical fallback) do not run it.
+Recompute the same selection on Prepared delivery. An empty approximate
+answer does not prove absence.
+
+With cosine reranking, only shortlisted vectors enter the existing
+ExactVectorIndex. The inclusive floor still applies before RRF. Without it
+the vector signal is 1 - distance/bits, not a cosine; requesting a cosine
+floor in that mode is invalid. The lexical channel is independent. A
+shortlist of one can keep the wrong answer: for query (1,1,-1,-1), record
+(20,1,-0.01,-0.01) matches all signs but has lower cosine than
+(1,1,0.01,-1). No reranker can recover an excluded record. See
+`binary_admission` for current, permission, budget and pagination controls.
+These local exact/approximate comparisons do not qualify Product Search.
+
 ### R1 planned retrieval and evidence
 
 The host supplies authority for each Version and label, including external

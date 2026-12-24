@@ -1,5 +1,6 @@
 #include <agent_memory/lexical/StandardTokenizer.hpp>
 #include <agent_memory/storage/RevisionStore.hpp>
+#include <agent_memory/index/CoordinateSignBinaryEncoder.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -1549,6 +1550,86 @@ void shared_analysis() {
     REQUIRE(f.store->context(prepared, audience(), 64).text == "Coffees\n");
 }
 
+void binary_admission() {
+    Fixture f;
+    auto q = ranked(Retrieval::Vector);
+    q.embedding = {1,1,-1,-1};
+    const auto evidence = f.evidence();
+    auto add = [&](const Target& target, std::vector<float> embedding, std::string label = "public") {
+        auto row = card(target, "coffee", {evidence});
+        row.access = std::move(label);
+        row.embedding = std::move(embedding);
+        return f.put(row, Action::Publish);
+    };
+    add(actor(7), q.embedding, "hidden"); // exact match, never a candidate
+    auto signs = add(a, {20,1,-0.01F,-0.01F});
+    auto nearest = add(b, {1,1,0.01F,-1});
+    auto other = add(c, {1,-1,-1,-1});
+    // Independent cosine order: .86, .52, .50. Hamming order: 0,1,1.
+    f.search(q, {nearest, signs, other});
+    REQUIRE(!f.store->search(q, now()).binary_work);
+    auto& route = q.binary.emplace();
+    route.encoder = std::make_shared<CoordinateSignBinaryEncoder>(CoordinateSignBinaryEncoderOptions{4});
+    route.shortlist = 3;
+    route.max_bytes = 32;
+    f.search(q, {nearest, signs, other});
+    const auto base = f.store->search(q, now());
+    REQUIRE(base.binary_work && !base.binary_work->multiprobe && base.binary_work->reranked);
+    REQUIRE(base.binary_work->signature_bytes == 32 && base.binary_work->population == 3);
+    REQUIRE(base.binary_work->shortlisted == 3 && base.binary_work->compared == 3);
+    route.max_bytes = 31;
+    auto denied = f.store->search(q, now());
+    REQUIRE(denied.status == Status::Exhausted && denied.hits.empty() && !denied.binary_work);
+    route.max_bytes = 32;
+    route.rerank_cosine = false;
+    f.search(q, {signs, nearest, other});
+    auto hamming = f.store->search(q, now());
+    REQUIRE(hamming.hits[0].score == 1 && hamming.hits[1].score == 0.75);
+    q.min_cosine = 0.7F;
+    REQUIRE(f.store->prepare(q, now()).status() == Status::Invalid);
+    route.rerank_cosine = true;
+    f.search(q, {nearest});
+    q.min_cosine.reset();
+    route.shortlist = 1;
+    f.search(q, {signs}); // exact rescore cannot repair a lost candidate
+    route.shortlist = 3;
+    auto& probes = route.probes.emplace();
+    probes.table_count = 1;
+    probes.bits_per_table = 4;
+    probes.max_probe_radius = 0;
+    f.search(q, {signs});
+    auto matched = f.store->search(q, now());
+    REQUIRE(matched.binary_work->multiprobe && matched.binary_work->compared == 1);
+    REQUIRE(matched.binary_work->postings == 1 && matched.binary_work->shortlisted == 1);
+    probes.max_probe_radius = 1;
+    f.search(q, {nearest, signs, other});
+    q.page_size = 1;
+    auto first = f.store->search(q, now());
+    auto ticket = f.store->prepare(q, now());
+    REQUIRE(first.next && ticket.status() == Status::Ok);
+    REQUIRE(f.store->deliver(ticket, audience()).hits.front().finding.record.version == nearest);
+    auto next = f.store->search(q, now(), first.next);
+    REQUIRE(next.hits.at(0).finding.record.version == signs);
+    ++route.max_bytes;
+    REQUIRE(f.store->search(q, now(), first.next).status == Status::Stale);
+    --route.max_bytes;
+    probes.max_probe_radius = 0;
+    REQUIRE(f.store->search(q, now(), first.next).status == Status::Stale);
+    q.page_size = 10;
+    q.mode = Retrieval::Hybrid;
+    f.search(q, {signs, nearest, other}); // lexical channel can recover both
+    probes.signature_info.emplace();
+    REQUIRE(f.store->search(q, now()).status == Status::Invalid);
+    probes.signature_info.reset();
+    q.exclude_terms = {"coffee"};
+    f.search(q, {});
+    q.exclude_terms.clear();
+    f.change(evidence, Action::Erase);
+    REQUIRE(f.store->deliver(ticket, audience()).status == Status::Stale);
+    REQUIRE(f.store->context(ticket, audience(), 64).text.empty());
+    f.search(q, {});
+}
+
 void recall_arithmetic() {
     DecayPolicy p;
     REQUIRE(decay_factor(p, 100000) == 1.0);
@@ -2551,6 +2632,7 @@ void run() {
     tokenless_document();
     configured_scoring();
     shared_analysis();
+    binary_admission();
     recall_arithmetic();
     recall_is_not_evidence();
     recall_across_revisions();
