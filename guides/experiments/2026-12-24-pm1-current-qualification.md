@@ -67,6 +67,11 @@ ctest --test-dir tmp/pm1-870-build -C Release --output-on-failure \
 
 Result: **23/23 tests passed**, total test time 100.85 seconds.
 
+As a broader regression check, the same build then ran the complete CTest
+registration: **138/138 tests passed**, total test time 131.13 seconds. The
+focused result above is retained because it identifies the bounded-root
+contract explicitly; the full run does not widen that contract.
+
 The exercised assertions include the 64/65/341/342/512 message boundaries,
 first/last and scattered selected roots, both cache modes, cumulative source
 budgets, correction/edit, tombstone, restore, ambiguous state, reopen, and
