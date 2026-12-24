@@ -336,6 +336,29 @@ Raising these limits or max_candidates on a cursor returns Stale; retry
 the original cursor without the increase or restart. The tokenizer object,
 analysis version, options, constraints and fusion parameters are bound too.
 
+One optional required_phrase narrows **all** modes before scoring, binary
+shortlisting, fusion and paging. It is an explicit application constraint,
+not inferred from quotes, analysis aliases or the model. For example:
+
+```cpp
+agent_memory::revision::Query options;
+options.token_options.emit_identifier_parts = false;
+options.required_phrase = "pilot helps doctor";
+// Use options with RevisionRetriever or set mode/text for store.search.
+```
+
+Supply 1..64 consecutive whole normalized tokens. The phrase and each
+candidate use the same local tokenizer and share the other clause budgets.
+Do not enable overlapping identifier parts. A custom stream must preserve
+ordered, nonoverlapping original byte spans and consecutive zero-based
+positions. Stacked synonyms, holes and empty phrases are invalid. This
+tests token adjacency, not literal bytes, speaker identity, truth, or
+sentence boundaries. With symbols disabled a punctuation gap can match.
+Choose a symbol-aware profile when punctuation matters. Identifiers remain
+whole. The simple scan needs at most 64 token comparisons per starting
+position and adds no persistent postings. A different phrase requires a
+fresh query. This constraint does not change standalone index APIs.
+
 Hybrid uses the sum of weight / (constant + one-based rank) with RecordId
 tie breaks. Each parameter is finite in [0, 1000000]. Default weights are
 one. Zero disables a channel, not its mandatory constraints. Both disabled

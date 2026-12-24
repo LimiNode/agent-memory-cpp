@@ -106,6 +106,10 @@ struct Query final {
     std::optional<std::weak_ptr<const RecallProfile>> activation;
     /// Disabled by default. Applies only to the vector channel.
     std::optional<BinaryCandidates> binary;
+    /// Require 1..64 consecutive normalized whole tokens before scoring.
+    /// Set token_options.emit_identifier_parts=false. Not byte equality,
+    /// a sentence boundary, an inference or an implicit query rewrite.
+    std::optional<std::string> required_phrase;
 };
 
 struct Hit final {

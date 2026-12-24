@@ -14,6 +14,20 @@ namespace agent_memory::revision::detail {
 
 using Scores = std::map<RecordId, double>;
 
+// A flat sequence of overlapping identifier parts or stacked synonyms
+// cannot demonstrate adjacency. Only accept an ordered, whole-token stream.
+static void check_stream(const TokenizationResult& stream, std::size_t bytes) {
+    std::uint64_t end = 0;
+    std::size_t position = 0;
+    for (const auto& token : stream.tokens) {
+        const auto range = token.source_range;
+        if (token.text.empty() || token.position != position++ || range.offset < end
+            || !range.length || range.offset > bytes || range.length > bytes - range.offset)
+            throw std::invalid_argument("Phrase requires consecutive nonoverlapping tokens");
+        end = range.offset + range.length;
+    }
+}
+
 // Only records that already passed semantic and permission checks enter
 // this transient index. A punctuation-only document is not a lexical error.
 static Scores lexical(std::map<RecordId, Hit>& admitted, const Query& q, bool score) {
@@ -40,6 +54,15 @@ static Scores lexical(std::map<RecordId, Hit>& admitted, const Query& q, bool sc
     };
     const auto include = clauses(q.include_terms);
     const auto exclude = clauses(q.exclude_terms);
+    TokenizationResult phrase;
+    if (q.required_phrase) {
+        if (q.token_options.emit_identifier_parts)
+            throw std::invalid_argument("Disable identifier parts for phrase matching");
+        phrase = tokenize(*q.required_phrase);
+        if (phrase.empty() || phrase.size() > 64)
+            throw std::invalid_argument("Expected a bounded nonempty phrase");
+        check_stream(phrase, q.required_phrase->size());
+    }
     LexicalSearchQuery query;
     if (score) {
         auto result = tokenize(q.text);
@@ -49,13 +72,19 @@ static Scores lexical(std::map<RecordId, Hit>& admitted, const Query& q, bool sc
     ExactLexicalIndex index;
     std::map<std::string, RecordId> binding;
     for (auto it = admitted.begin(); it != admitted.end();) {
-        auto result = tokenize(it->second.finding.record.content.text);
+        const auto& text = it->second.finding.record.content.text;
+        auto result = tokenize(text);
+        if (q.required_phrase) check_stream(result, text.size());
         const auto contains = [&](const std::string& term) {
             return std::any_of(result.tokens.begin(), result.tokens.end(),
                 [&](const Token& token) { return token.text == term; });
         };
         if (!std::all_of(include.begin(), include.end(), contains)
-            || std::any_of(exclude.begin(), exclude.end(), contains)) {
+            || std::any_of(exclude.begin(), exclude.end(), contains)
+            || (q.required_phrase && std::search(result.tokens.begin(), result.tokens.end(),
+                phrase.tokens.begin(), phrase.tokens.end(), [](const Token& a, const Token& b) {
+                    return a.text == b.text;
+                }) == result.tokens.end())) {
             it = admitted.erase(it);
             continue;
         }
@@ -298,7 +327,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             (void)decay_factor(activation->policy, 0);
         }
         Scores sparse;
-        if (words || !q.include_terms.empty() || !q.exclude_terms.empty())
+        if (words || !q.include_terms.empty() || !q.exclude_terms.empty() || q.required_phrase)
             sparse = lexical(admitted, q, words);
         if (hybrid) {
             if (words) fuse(sparse, scores, f.constant, f.lexical);
@@ -402,6 +431,7 @@ static bool same_query(const Query& a, const Query& b) {
         && a.token_options.emit_symbol_tokens == b.token_options.emit_symbol_tokens
         && a.token_options.emit_identifier_parts == b.token_options.emit_identifier_parts
         && a.include_terms == b.include_terms && a.exclude_terms == b.exclude_terms
+        && a.required_phrase == b.required_phrase
         && a.fusion.constant == b.fusion.constant && a.fusion.lexical == b.fusion.lexical
         && a.fusion.vector == b.fusion.vector
         && a.min_cosine == b.min_cosine
