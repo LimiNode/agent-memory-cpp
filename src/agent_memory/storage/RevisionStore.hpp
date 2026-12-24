@@ -47,6 +47,9 @@ struct Query final {
     std::size_t page_size = 10;
     std::size_t max_candidates = 100000;
     bool full_scan = false;
+    /// Every exact input actually used to form or expand the query, even
+    /// when not a hit. They are required together and are not citations.
+    Proof planner_inputs;
 };
 
 struct Hit final {
@@ -73,6 +76,8 @@ struct Page final {
     std::vector<Hit> hits;
     Cursor next;
     std::size_t examined = 0;
+    /// Confirmed inputs of this plan, not semantic grounds for the hits.
+    Proof planner_inputs;
 };
 
 /// Opaque prepared work; only deliver() can hydrate it at today's permissions.
@@ -83,13 +88,23 @@ private:
     friend class RevisionStore;
     Status m_status = Status::Unavailable;
     std::shared_ptr<const detail::Ticket> m_ticket;
-    std::vector<Version> m_matches;
+    struct Selection final {
+        Version record;
+        Proof grounds;
+        Proof via;
+    };
+    std::vector<Selection> m_matches;
 };
 
 struct Context final {
     Status status = Status::Unavailable;
     std::string text;
     std::vector<Version> citations;
+    /// What was retrieved may differ from what contributed text. Citations
+    /// are exact links, not an attestation of any proposition about that text.
+    Proof retrieved;
+    Proof included;
+    Proof planner_inputs;
 };
 
 /// Trusted writer API. Use Read-bound methods for user-facing operations.

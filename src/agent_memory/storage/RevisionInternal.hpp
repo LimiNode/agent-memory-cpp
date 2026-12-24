@@ -89,6 +89,7 @@ struct Ticket final {
     std::optional<Cut> known_at;
     std::size_t offset = 0;
     std::size_t max_visits = 0;
+    bool conversation_gate = false;
 };
 
 struct Match final {

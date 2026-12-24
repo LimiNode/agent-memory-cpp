@@ -1296,6 +1296,106 @@ void between_conversations() {
     REQUIRE(f.store->history(closed.id, permitted, 20).events.empty());
 }
 
+void planning_dependencies() {
+    Fixture f;
+    const auto in = [](std::uint64_t id) {
+        return EntryRef{{"archive", ConversationId{id}}, EntryId{std::uint64_t{1}},
+                        EventRevision{std::uint64_t{1}}};
+    };
+    const auto elsewhere = f.put(body(Kind::Observation, in(101), "The subject is astronomy"));
+    const auto text = f.put(body(Kind::Observation, in(103), "Planet"));
+    const auto blank = f.put(body(Kind::Observation, in(102)));
+    const auto author = f.put(relation(in(101), a, elsewhere));
+    const auto alternate = f.put(body(Kind::Observation, in(104), "Planetary science"));
+    auto candidate = body(Kind::Claim, a, "Planet");
+    candidate.alternatives = {{text}, {alternate}};
+    const auto decision = f.put(candidate);
+    auto read = now();
+    read.access.allows_conversation = [](const ConversationRef&) { return true; };
+    Query plan;
+    plan.kind = Kind::Claim;
+    plan.mode = Retrieval::Lexical;
+    plan.text = "planet";
+    plan.planner_inputs = {author};
+    const auto prepared = f.store->prepare(plan, read);
+    REQUIRE(prepared.status() == Status::Ok);
+    const auto delivered = f.store->deliver(prepared, read.access);
+    REQUIRE(delivered.status == Status::Ok && delivered.planner_inputs == Proof{author});
+    REQUIRE(delivered.hits.size() == 1 && delivered.hits[0].finding.grounds == Proof{text});
+    const auto context = f.store->context(prepared, read.access, 7);
+    REQUIRE(context.status == Status::Ok && context.text == "Planet\n");
+    REQUIRE(context.planner_inputs == Proof{author} && context.citations == Proof({decision, text}));
+    REQUIRE(context.retrieved == Proof{decision} && context.included == context.retrieved);
+    const auto too_small = f.store->context(prepared, read.access, 6);
+    REQUIRE(too_small.status == Status::Exhausted && too_small.text.empty() && too_small.citations.empty() &&
+            too_small.retrieved.empty() && too_small.included.empty() && too_small.planner_inputs.empty());
+    Query raw;
+    raw.kind = Kind::Observation;
+    const auto evidence = f.store->context(f.store->prepare(raw, read), read.access, 1024);
+    REQUIRE(evidence.status == Status::Ok && evidence.retrieved == Proof({elsewhere, text, blank, alternate}));
+    REQUIRE(evidence.included == Proof({elsewhere, text, alternate}) && evidence.citations == evidence.included);
+    auto denied = read;
+    denied.access.allows_conversation = [](const ConversationRef& conversation) {
+        return conversation.id.value() != 101;
+    };
+    REQUIRE(f.store->deliver(prepared, audience()).status == Status::Stale);
+    REQUIRE(f.store->deliver(prepared, denied.access).status == Status::Unavailable);
+    REQUIRE(f.store->context(prepared, denied.access, 64).text.empty());
+    REQUIRE(f.store->prepare(plan, denied).status() == Status::Unavailable);
+    REQUIRE(f.store->history(elsewhere.id, denied, 20).events.empty());
+    REQUIRE(!f.has(author, denied) && !f.has(elsewhere, denied) && f.has(decision, denied));
+    f.search(by(a), {}, denied);
+    auto direct = plan;
+    direct.planner_inputs.clear();
+    f.search(direct, {decision}, denied);
+    ++denied.access.generation;
+    REQUIRE(f.store->deliver(prepared, denied.access).status == Status::Stale);
+    // A competing proof is legitimate for the decision, but an explicitly
+    // consumed record in a plan must still be usable in its own right.
+    auto other = read;
+    other.access.allows_conversation = [](const ConversationRef& conversation) {
+        return conversation.id.value() != 103;
+    };
+    const auto independent = f.store->search(plan, other);
+    REQUIRE(independent.hits.at(0).finding.grounds == Proof{alternate});
+    REQUIRE(f.store->deliver(prepared, other.access).status == Status::Stale);
+    REQUIRE(f.store->context(prepared, other.access, 64).citations.empty());
+    const auto fresh = f.store->prepare(plan, other);
+    REQUIRE(f.store->context(fresh, other.access, 64).citations == Proof({decision, alternate}));
+    auto explicit_basis = plan;
+    explicit_basis.planner_inputs.push_back(text);
+    REQUIRE(f.store->search(explicit_basis, other).status == Status::Unavailable);
+    raw.page_size = 1;
+    raw.planner_inputs = {author};
+    const auto page = f.store->search(raw, read);
+    REQUIRE(page.next);
+    raw.planner_inputs = {alternate};
+    REQUIRE(f.store->search(raw, read, page.next).status == Status::Stale);
+    auto malformed = plan;
+    malformed.planner_inputs = {author, author};
+    REQUIRE(f.store->search(malformed, read).status == Status::Invalid);
+    malformed.planner_inputs = {author};
+    malformed.planner_inputs[0].space.instance = "foreign";
+    REQUIRE(f.store->search(malformed, read).status == Status::Invalid);
+    auto measured = read;
+    std::size_t visits = 0;
+    for (; visits < 256; ++visits) {
+        measured.max_visits = visits;
+        if (f.store->search(direct, measured).status == Status::Ok) break;
+    }
+    REQUIRE(visits && visits < 256);
+    REQUIRE(f.store->search(plan, measured).status == Status::Exhausted);
+    REQUIRE(f.store->prepare(plan, measured).status() == Status::Exhausted);
+    const auto previous = f.store->cut();
+    auto old = read;
+    old.known_at = previous;
+    f.change(elsewhere, Action::Erase);
+    REQUIRE(f.store->deliver(prepared, read.access).status == Status::Stale);
+    REQUIRE(f.store->search(plan, old).status == Status::Unavailable);
+    REQUIRE(f.store->search(plan, read).status == Status::Unavailable);
+    f.search(direct, {decision}, read);
+}
+
 void relevance_not_truth() {
     Fixture f;
     auto basis = f.evidence();
@@ -2096,6 +2196,7 @@ void run() {
     historical_erasure();
     mandatory_retention();
     between_conversations();
+    planning_dependencies();
     relevance_not_truth();
     invalid_inputs();
     changed_membership();

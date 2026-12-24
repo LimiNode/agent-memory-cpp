@@ -203,6 +203,10 @@ struct Access final {
     std::string audience;
     std::uint64_t generation = 0;
     std::function<bool(const Version&, std::string_view)> allows;
+    /// Optional additional restriction for conversation entries, also through
+    /// proofs, roles and history. Never grants access. Advance generation on
+    /// any policy change. External records remain the host's responsibility.
+    std::function<bool(const ConversationRef&)> allows_conversation = {};
 };
 
 struct Read final {
