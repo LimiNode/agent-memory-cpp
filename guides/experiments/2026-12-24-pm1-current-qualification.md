@@ -10,8 +10,9 @@ replace the #699 performance criterion.
 
 * PR: [#870](https://github.com/LimiNode/agent-memory-cpp/pull/870)
 * head: `a61b0e06b7a2cc10178f72e7ff7f5b7b1b8f7902`
-* implementation parent: `1033e165`
-* base: `main` at `1682c0be`
+* implementation: `1033e16580c68b17bd1832817b229dba62b8d886`
+* direct parent (documentation): `cc01d08a2c096fb0f28cacd54140db891653f293`
+* base: `main` at `1682c0be6d183244401bb4eb4c32e19796cb8b0d`
 * dependency: bundled libmdbx `0.14.4`, mdbx-containers `v1.0.0-714-gb28ce3a`
 
 The tested worktree was `E:/_repoz/agent-memory-cpp/.worktrees/episode-roots`.
@@ -47,7 +48,8 @@ contracts:
 * `agent_memory_conversation_durable_correction_failure_test`
 * `agent_memory_conversation_durable_native_failure_test`
 * `agent_memory_conversation_durable_boundaries_test`
-* the four `agent_memory_conversation_durable_failure_test_*` cases
+* the five `agent_memory_conversation_durable_failure_test_*` cases
+  (create, composite_import, edit, tombstone, restore)
 * `agent_memory_mdbx_conversation_durable_test`
 * `agent_memory_conversation_current_runner_controls`
 * `agent_memory_mdbx_conversation_episode_memory_test`
@@ -90,7 +92,8 @@ const std::vector<agent_memory::EntryId> roots{
     agent_memory::EntryId{1}, agent_memory::EntryId{65}};
 const auto read = history.read_current_roots(access, conversation, roots, limits);
 if (read.status == agent_memory::ConversationReadStatus::Complete) {
-    // messages are in EntryId order and contain no partial view.
+    // In EntryId order. Complete can include Deleted and Ambiguous.
+    // Check each live state and exact content/state references before use.
     consume(read.messages);
 } else if (read.status == agent_memory::ConversationReadStatus::BudgetExhausted) {
     // Retry the same roots with a new call/frontier if the host permits it.
@@ -98,27 +101,30 @@ if (read.status == agent_memory::ConversationReadStatus::Complete) {
 }
 ```
 
-`read_current_roots` accepts at most 64 distinct roots. It returns no
-continuation and never turns a partial fold into a published prefix. The host
-must decide whether a retry is appropriate; the library does not silently
-switch to an unpinned current generation or to historical `read_exact`.
+`read_current_roots` accepts 1–64 distinct nonzero roots. The episode recipe
+still accepts at most eight. Each call observes one fresh frontier and returns
+no continuation. A new call is not a retry pinned to the previous snapshot.
+Do not substitute historical `read_exact`, or use a partial fold as evidence.
 
 ## What this establishes
 
-The PR's selected-root route can validate and publish requested roots at one
-Current frontier without requiring a complete output page. It preserves the
+The PR's selected-root route can validate requested roots at one Current
+frontier without returning a complete output page. Episode publication is a
+separate operation under the existing host serialization contract. It preserves the
 existing fail-closed behaviour when the selected root cannot be established.
 The result is a bounded access mechanism for the ConversationEpisodeMemory
 caller, not a proof that arbitrary cold Current reads are constant-time.
 
-## Fresh-process screen
+## Fresh-process screen: ordinary pages only (corrected 2026-12-24)
 
 After the replay, the standalone `conversation-current-screen` target was
 rebuilt from the same #870 worktree and run against two newly authored,
 verified fixtures. This is a small reproducibility screen, not the #699
 long-session matrix and not a controlled OS cold-cache measurement. The
-screen used cache capacity `0` because this historical executable exposes no
-optional Current-cache command-line setting.
+screen used cache capacity `0` with the build-time option
+`AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE=OFF`. The timing loop in
+[the exact driver](https://github.com/LimiNode/agent-memory-cpp/blob/a61b0e06b7a2cc10178f72e7ff7f5b7b1b8f7902/tools/agent-memory-bench/conversation_durable_current_screen.cpp#L489)
+calls `read_current` for frontier zero, **not** `read_current_roots`.
 
 The executable SHA-256 was
 `ffdd097251052d132fb85a4d8e9797faa99502447c5914b65dfaf60d2f646718`.
@@ -136,11 +142,11 @@ The retained `summary.json` files have SHA-256
 Both fixtures passed the oracle before timing and were byte-identical after
 the run. The 64-root oracle checked 576 canonical rows and 256 messages; the
 512-root oracle checked 616 canonical rows and 1,433 messages. The reported
-percentiles use the harness' declared sorted-order estimator. These points
-show that the bounded selected-root route remains executable on a larger
-authored fixture, while the much higher 512-root warm sequence p95 is a
-reminder that this screen does not establish constant-time behaviour or
-replace a workload-matched #699 campaign.
+percentiles use sorted[floor(p × (n−1))], i.e. rank nine of ten for fresh
+p95. The two sequences contain two and sixteen pages respectively, with
+different edit patterns and repeat counts. These numbers measure neither
+scaling at fixed workload nor selected-root latency. This correction
+supersedes the interpretation at `81f45a6d`, not the original samples.
 
 ## What remains open
 
@@ -152,6 +158,6 @@ replace a workload-matched #699 campaign.
   correctness tests, but no production activation or migration is authorized.
 * ASan, TSan, DRD and related sanitizer campaigns were intentionally omitted.
 
-Decision: **accept #870 as a qualified bounded-root research/implementation
-delta; keep production Current, Product Search, migration and release on
-HOLD**.
+Decision: **#870 is eligible for review of bounded-root correctness. Keep
+production Current, Product Search, migration and release on HOLD**.
+Rebuild static consumers after the history interface extension.
