@@ -970,6 +970,16 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             $<TARGET_FILE:agent_memory_revision_reopen_test>
             $<TARGET_FILE:agent_memory_revision_process_test>)
     set_tests_properties(agent_memory_revision_reopen_test PROPERTIES TIMEOUT 150)
+    add_dependencies(agent_memory_revision_reopen_test agent_memory_revision_process_test)
+
+    add_executable(agent_memory_revision_symbols_test infrastructure/mdbx/revision_symbols_test.cpp)
+    target_link_libraries(agent_memory_revision_symbols_test PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET} Threads::Threads)
+    add_test(NAME agent_memory_revision_symbols_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_revision_symbols.py
+            $<TARGET_FILE:agent_memory_revision_symbols_test>)
+    set_tests_properties(agent_memory_revision_symbols_test PROPERTIES TIMEOUT 90)
 
     add_executable(agent_memory_mdbx_durable_record_store_test
         infrastructure/mdbx/mdbx_durable_record_store_test.cpp)

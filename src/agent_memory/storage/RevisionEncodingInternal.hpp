@@ -3,6 +3,7 @@
 #define AGENT_MEMORY_HEADER_STORAGE_REVISION_ENCODING_INTERNAL_HPP_INCLUDED
 
 #include "RevisionInternal.hpp"
+#include <agent_memory/domain/RevisionSymbols.hpp>
 
 #include <cstring>
 #include <limits>
@@ -13,6 +14,13 @@ namespace agent_memory::revision::detail::encoding {
 // The operation witness and durable slot must agree on every identity and
 // content field. The reader and DBI grammar stay in the MDBX adapter.
 constexpr std::size_t row_limit = 64U * 1024U * 1024U;
+// Literal lengths never reach this bit. No extra tag for unmatched strings.
+constexpr std::uint32_t reference_bit = 0x80000000U;
+
+inline bool category_field(const Content& c) {
+    return c.kind == Kind::Claim && c.role == Role::Property && !c.object
+        && std::string_view(c.property).substr(0, axis_prefix.size()) == axis_prefix;
+}
 
 inline void require(bool ok) {
     if (!ok) throw std::runtime_error("Invalid or incompatible revision profile");
@@ -20,6 +28,8 @@ inline void require(bool ok) {
 
 struct Writer {
     std::string bytes;
+    // Operation receipts always use the portable, literal encoding.
+    const RevisionSymbols* vocabulary = nullptr;
 
     void number(std::uint64_t n, unsigned width = 8) {
         while (width) {
@@ -39,6 +49,24 @@ struct Writer {
         size(s.size());
         bytes.append(s);
         require(bytes.size() <= row_limit);
+    }
+
+    void symbol(SymbolKind kind, std::string_view s, std::size_t prefix = 0) {
+        if (vocabulary && s.size() > prefix) {
+            if (const auto id = vocabulary->ordinal(kind, s.substr(prefix))) {
+                number(reference_bit | id, 4);
+                return;
+            }
+        }
+        text(s);
+    }
+
+    void property(std::string_view s) {
+        if (s.substr(0, axis_prefix.size()) == axis_prefix)
+            symbol(SymbolKind::Axis, s, axis_prefix.size());
+        else if (s.substr(0, predicate_prefix.size()) == predicate_prefix)
+            symbol(SymbolKind::Predicate, s, predicate_prefix.size());
+        else text(s);
     }
 
     void key(const ExternalObjectRef& ref) {
@@ -86,8 +114,8 @@ struct Writer {
         tag(c.kind);
         target(c.target);
         tag(c.role);
-        text(c.property);
-        text(c.context);
+        property(c.property);
+        symbol(SymbolKind::Context, c.context);
         if (marker) return;
         tag(c.cardinality);
         tag(c.object.has_value());
@@ -100,8 +128,9 @@ struct Writer {
         endpoint(c.valid.end);
         tag(c.valid.point);
         tag(c.valid.precision);
-        text(c.text);
-        text(c.embedding_recipe);
+        if (category_field(c)) symbol(SymbolKind::Category, c.text);
+        else text(c.text);
+        symbol(SymbolKind::EmbeddingRecipe, c.embedding_recipe);
         size(c.embedding.size());
         for (auto v : c.embedding) {
             static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
@@ -112,8 +141,8 @@ struct Writer {
         tag(c.artifact.has_value());
         if (c.artifact) text(c.artifact->value());
         tag(c.preserve_source);
-        text(c.access);
-        text(c.topic);
+        symbol(SymbolKind::AccessLabel, c.access);
+        symbol(SymbolKind::Topic, c.topic);
         size(c.alternatives.size());
         for (const auto& group : c.alternatives) {
             size(group.size());
@@ -124,7 +153,7 @@ struct Writer {
         }
         tag(c.coverage.has_value());
         if (c.coverage) {
-            text(c.coverage->topic);
+            symbol(SymbolKind::Topic, c.coverage->topic);
             number(c.coverage->sequence);
         }
     }
@@ -146,7 +175,7 @@ struct Writer {
         content(r.content, r.use >= Use::Erased);
         if (r.content.coverage) number(r.coverage_end);
         if (r.use == Use::Pending) {
-            text(r.content.access);
+            symbol(SymbolKind::AccessLabel, r.content.access);
             tag(r.content.cardinality);
         }
         require(bytes.size() <= row_limit);
