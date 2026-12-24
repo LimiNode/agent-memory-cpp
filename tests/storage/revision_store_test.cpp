@@ -1,4 +1,5 @@
 #include <agent_memory/storage/RevisionStore.hpp>
+#include <agent_memory/retrieval/SourceTrust.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -509,6 +510,86 @@ Content card(Target subject, std::string text, Proof proof) {
     x.embedding = {1,0};
     x.embedding_recipe = "text-v1";
     return x;
+}
+
+void contextual_trust() {
+    Fixture f;
+    auto direct = f.evidence("subject-report");
+    auto copy = f.evidence("retelling");
+    auto firsthand = body(Kind::Claim, a, "tea");
+    firsthand.property = "preference";
+    firsthand.context = "drinks";
+    firsthand.cardinality = Cardinality::Exclusive;
+    firsthand.alternatives = {{direct}};
+    auto tea = f.put(firsthand);
+    auto indirect = firsthand;
+    indirect.text = "coffee";
+    indirect.alternatives = {{copy}};
+    auto coffee = f.put(indirect);
+    const Selector drinks{a, Role::Property, "preference", "drinks"};
+    auto q = ranked(Retrieval::Lexical);
+    q.kind = Kind::Claim;
+    REQUIRE(f.store->search(q, now()).hits.empty());
+
+    SourcePolicy policy;
+    policy.revision = f.store->policy();
+    policy.assess = [&](const Selector& topic, Tick at, const Finding& item) {
+        REQUIRE(topic.target == a && topic.property == "preference" && topic.context == "drinks");
+        bool primary = item.grounds == Proof{direct};
+        REQUIRE(primary || item.grounds == Proof{copy});
+        // Conditional authority for this subject and time, not a global score.
+        const int priority = primary == (at < 30) ? 2 : 1;
+        return SourceAssessment{priority, primary ? 0.6 : 0.95, 4, "reported:first"};
+    };
+    auto decision = assess_sources(*f.store, drinks, now(), policy);
+    REQUIRE(decision.answer.status == Status::Ok && decision.answer.truth == Truth::Disputed);
+    REQUIRE(decision.answer.findings.size() == 2 && decision.positions.size() == 2);
+    REQUIRE(decision.preferred && decision.positions[*decision.preferred].version == tea);
+    auto future = assess_sources(*f.store, drinks, now(30), policy);
+    REQUIRE(future.preferred && future.positions[*future.preferred].version == coffee);
+    auto& left = decision.positions[0];
+    auto& right = decision.positions[1];
+    REQUIRE(independence(left, right, true) == Independence::Dependent);
+    right.assessment.lineage = "second";
+    REQUIRE(independence(left, right) == Independence::Unknown);
+    REQUIRE(independence(left, right, true) == Independence::Independent);
+    right.assessment.lineage.clear();
+    REQUIRE(independence(left, right, true) == Independence::Unknown);
+
+    auto hidden = now();
+    hidden.access.allows = [&](const Version& v, std::string_view) { return !(v == copy); };
+    auto subset = assess_sources(*f.store, drinks, hidden, policy);
+    REQUIRE(subset.positions.size() == 1 && subset.positions.front().version == tea);
+    auto small = policy;
+    small.max_positions = 1;
+    auto exhausted = assess_sources(*f.store, drinks, now(), small);
+    REQUIRE(exhausted.answer.status == Status::Exhausted && exhausted.positions.empty());
+    auto uncertain = policy;
+    uncertain.assess = [](const Selector&, Tick, const Finding&) { return SourceAssessment{}; };
+    REQUIRE(!assess_sources(*f.store, drinks, now(), uncertain).preferred);
+    uncertain.assess = [](const Selector&, Tick, const Finding&) { return SourceAssessment{2, 0.8, 1, {}}; };
+    REQUIRE(!assess_sources(*f.store, drinks, now(), uncertain).preferred);
+    uncertain.assess = [](const Selector&, Tick, const Finding&) { return SourceAssessment{3, 1.2, 1, {}}; };
+    auto invalid = assess_sources(*f.store, drinks, now(), uncertain);
+    REQUIRE(invalid.answer.status == Status::Invalid && invalid.answer.findings.empty());
+
+    REQUIRE(f.store->resolve(drinks, now()).truth == Truth::Disputed);
+    f.change(coffee, Action::Withdraw);
+    auto derived_tea = f.put(card(a, "prefers tea", {tea}), Action::Publish);
+    REQUIRE(f.has(derived_tea));
+    auto raced = policy;
+    raced.assess = [&](const Selector&, Tick, const Finding&) {
+        REQUIRE(f.store->advance_policy(policy.revision) == Status::Ok);
+        return SourceAssessment{1, 0.7, 9, {}};
+    };
+    auto stale = assess_sources(*f.store, drinks, now(), raced);
+    REQUIRE(stale.answer.status == Status::Stale && stale.positions.empty());
+    REQUIRE(!f.has(derived_tea) && f.has(tea));
+    REQUIRE(assess_sources(*f.store, drinks, now(), policy).answer.status == Status::Stale);
+    policy.revision = f.store->policy();
+    REQUIRE(assess_sources(*f.store, drinks, now(), policy).answer.truth == Truth::Supported);
+    f.change(direct, Action::Erase);
+    REQUIRE(assess_sources(*f.store, drinks, now(), policy).positions.empty());
 }
 
 void negation() {
@@ -1605,6 +1686,19 @@ void opposing_positions() {
         auto dispute = f.store->resolve(selector, now());
         REQUIRE(dispute.truth == Truth::Disputed && dispute.findings.size() == 1);
         REQUIRE(dispute.rebuttals.size() == 1 && dispute.rebuttals.at(0).grounds == Proof{review});
+        SourcePolicy scoped;
+        scoped.revision = f.store->policy();
+        scoped.assess = [&](const Selector&, Tick, const Finding& item) {
+            const bool counter = item.grounds == Proof{review};
+            return SourceAssessment{counter ? 10 : 1, std::nullopt, 3, {}};
+        };
+        auto ranked = assess_sources(*f.store, selector, now(), scoped);
+        REQUIRE(ranked.answer.truth == Truth::Disputed && ranked.preferred);
+        REQUIRE(ranked.positions[*ranked.preferred].rebuttal);
+        REQUIRE(ranked.positions[*ranked.preferred].version == no);
+        auto historical = assess_sources(*f.store, selector, then(old), scoped);
+        REQUIRE(historical.answer.truth == Truth::Supported && !historical.preferred);
+        REQUIRE(historical.positions.size() == 2 && historical.answer.rebuttals.empty());
         REQUIRE(f.store->get(yes.id, now()).truth == Truth::Disputed);
         REQUIRE(!f.has(result) && f.has(result, then(old)));
         Query cards;
@@ -1616,9 +1710,13 @@ void opposing_positions() {
         };
         REQUIRE(f.store->resolve(selector, denied).truth == Truth::Supported);
         REQUIRE(f.store->resolve(selector, denied).rebuttals.empty());
+        auto limited = assess_sources(*f.store, selector, denied, scoped);
+        REQUIRE(limited.positions.size() == 1 && limited.positions[0].version == yes);
         f.search(cards, {result}, denied);
         f.change(yes, Action::Withdraw);
         REQUIRE(f.store->resolve(selector, now()).truth == Truth::Refuted);
+        auto negative = assess_sources(*f.store, selector, now(), scoped);
+        REQUIRE(negative.answer.truth == Truth::Refuted && negative.positions[0].rebuttal);
         REQUIRE(f.store->get(no.id, now()).truth == Truth::Refuted);
         f.change(review, Action::Withdraw);
         REQUIRE(f.store->resolve(selector, now()).truth == Truth::Unknown);
@@ -1979,6 +2077,7 @@ void run() {
     perspectives();
     other_entities();
     time_semantics();
+    contextual_trust();
     negation();
     proofs();
     book();

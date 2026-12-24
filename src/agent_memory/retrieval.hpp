@@ -13,6 +13,7 @@
 #include "retrieval/BoWTokenizer.hpp"
 #include "retrieval/HybridRetrievalEngine.hpp"
 #include "retrieval/OriginalProjection.hpp"
+#include "retrieval/SourceTrust.hpp"
 #include "retrieval/ProjectionAwareLexicalRetriever.hpp"
 #include "retrieval/RevisionBoundRetrieval.hpp"
 #include "retrieval/RevisionBoundRetrievalTrace.hpp"
