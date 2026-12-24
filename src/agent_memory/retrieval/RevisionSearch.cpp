@@ -1,7 +1,7 @@
 #include "../storage/RevisionInternal.hpp"
 
 #include "../index/ExactVectorIndex.hpp"
-#include "ExactLexicalRetriever.hpp"
+#include "../lexical/ExactLexicalIndex.hpp"
 #include "../lexical/StandardTokenizer.hpp"
 
 #include <algorithm>
@@ -12,27 +12,68 @@ namespace agent_memory::revision::detail {
 
 using Scores = std::map<RecordId, double>;
 
-static Scores lexical(const std::map<RecordId, Hit>& admitted, const Query& q) {
-    std::vector<std::string> ids, texts;
+// Only records that already passed semantic and permission checks enter
+// this transient index. A punctuation-only document is not a lexical error.
+static Scores lexical(std::map<RecordId, Hit>& admitted, const Query& q, bool score) {
+    StandardTokenizer fallback;
+    const ITokenizer& tokenizer = q.tokenizer ? *q.tokenizer : fallback;
+    auto bytes = q.max_lexical_bytes, tokens = q.max_tokens;
+    auto tokenize = [&](const std::string& text) {
+        if (text.size() > bytes) throw OutOfVisits{};
+        bytes -= text.size();
+        auto result = tokenizer.tokenize(text, q.token_options);
+        if (result.size() > tokens) throw OutOfVisits{};
+        tokens -= result.size();
+        return result;
+    };
+    auto clauses = [&](const std::vector<std::string>& values) {
+        std::vector<std::string> terms;
+        for (const auto& value : values) {
+            auto result = tokenize(value);
+            if (result.size() != 1 || result.tokens.front().empty())
+                throw std::invalid_argument("Expected one normalized term per clause");
+            terms.push_back(std::move(result.tokens.front().text));
+        }
+        return terms;
+    };
+    const auto include = clauses(q.include_terms);
+    const auto exclude = clauses(q.exclude_terms);
+    LexicalSearchQuery query;
+    if (score) {
+        auto result = tokenize(q.text);
+        for (auto& token : result.tokens) query.terms.push_back(std::move(token.text));
+    }
+    const ResourceRevision revision{ResourceId{"r1:admitted"}, 1, 0, 0, std::nullopt};
+    ExactLexicalIndex index;
     std::map<std::string, RecordId> binding;
-    for (const auto& [id, hit] : admitted) {
-        const auto& text = hit.finding.record.content.text;
-        if (text.empty()) continue;
-        // These are temporary corpus ordinals, not flattened domain keys.
-        ids.push_back(std::to_string(ids.size() + 1));
-        binding.emplace(ids.back(), id);
-        texts.push_back(text);
+    for (auto it = admitted.begin(); it != admitted.end();) {
+        auto result = tokenize(it->second.finding.record.content.text);
+        const auto contains = [&](const std::string& term) {
+            return std::any_of(result.tokens.begin(), result.tokens.end(),
+                [&](const Token& token) { return token.text == term; });
+        };
+        if (!std::all_of(include.begin(), include.end(), contains)
+            || std::any_of(exclude.begin(), exclude.end(), contains)) {
+            it = admitted.erase(it);
+            continue;
+        }
+        if (!query.terms.empty() && !result.empty()) {
+            // Temporary ordinal, not a flattened canonical key or locator.
+            const auto ordinal = std::to_string(binding.size() + 1);
+            binding.emplace(ordinal, it->first);
+            LexicalDocumentRecord record;
+            record.chunk_id = ChunkId{ordinal};
+            record.revision = revision;
+            record.tokens = std::move(result.tokens);
+            index.upsert(std::move(record));
+        }
+        ++it;
     }
     Scores scores;
-    if (ids.empty()) return scores;
-    const auto count = ids.size();
-    StandardTokenizer tokenizer;
-    ExactLexicalRetriever engine(std::move(ids), std::move(texts), {}, tokenizer, count);
-    RetrievalQuery query;
-    query.text = q.text;
-    query.limit = count;
-    for (const auto& chunk : engine.retrieve(query).chunks) {
-        scores.emplace(binding.at(chunk.chunk.id.value()), chunk.score);
+    if (index.size()) {
+        query.limit = index.size();
+        for (const auto& hit : index.search(query))
+            scores.emplace(binding.at(hit.chunk_id.value()), hit.score);
     }
     return scores;
 }
@@ -58,11 +99,12 @@ static bool better(const std::pair<RecordId, double>& a, const std::pair<RecordI
     return a.second != b.second ? a.second > b.second : a.first < b.first;
 }
 
-static void fuse(const Scores& scores, Scores& result) {
+static void fuse(const Scores& scores, Scores& result, double constant, double weight) {
     std::vector<std::pair<RecordId, double>> ranked(scores.begin(), scores.end());
     std::sort(ranked.begin(), ranked.end(), better);
     std::size_t rank = 0;
-    for (const auto& row : ranked) result[row.first] += 1.0 / (60.0 + static_cast<double>(++rank));
+    for (const auto& row : ranked)
+        result[row.first] += weight / (constant + static_cast<double>(++rank));
 }
 
 Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
@@ -70,9 +112,15 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     next = 0;
     page.status = status;
     if (status != Status::Ok) return page;
-    const bool words = q.mode == Retrieval::Lexical || q.mode == Retrieval::Hybrid;
-    const bool dense = q.mode == Retrieval::Vector || q.mode == Retrieval::Hybrid;
+    const auto& f = q.fusion;
+    const bool hybrid = q.mode == Retrieval::Hybrid;
+    const bool words = q.mode == Retrieval::Lexical || (hybrid && f.lexical > 0);
+    const bool dense = q.mode == Retrieval::Vector || (hybrid && f.vector > 0);
+    const auto bounded = [](double x) { return x >= 0.0 && x <= 1000000.0; };
     if (!q.page_size || q.mode > Retrieval::Hybrid || (q.kind && *q.kind > Kind::Projection)
+        || !bounded(f.constant) || !bounded(f.lexical) || !bounded(f.vector)
+        || (hybrid && !words && !dense) || (q.tokenizer && q.analysis_id.empty())
+        || q.analysis_id.size() > 1024 || q.include_terms.size() > 64 || q.exclude_terms.size() > 64
         || (words && q.text.empty()) || (dense && (q.embedding.empty() || q.embedding_recipe.empty()
             || q.embedding.size() > 4096
             || !std::all_of(q.embedding.begin(), q.embedding.end(), [](float v) { return std::isfinite(v); })
@@ -166,11 +214,14 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
 
     Scores scores;
     try {
-        if (q.mode == Retrieval::Hybrid) {
-            fuse(lexical(admitted, q), scores);
-            fuse(vectors(admitted, q), scores);
+        Scores sparse;
+        if (words || !q.include_terms.empty() || !q.exclude_terms.empty())
+            sparse = lexical(admitted, q, words);
+        if (hybrid) {
+            if (words) fuse(sparse, scores, f.constant, f.lexical);
+            if (dense) fuse(vectors(admitted, q), scores, f.constant, f.vector);
         } else if (words) {
-            scores = lexical(admitted, q);
+            scores = std::move(sparse);
         } else if (dense) {
             scores = vectors(admitted, q);
         } else {
@@ -179,6 +230,10 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     } catch (const std::invalid_argument&) {
         page = {};
         page.status = Status::Invalid;
+        return page;
+    } catch (const std::overflow_error&) {
+        page = {};
+        page.status = Status::Overflow;
         return page;
     }
     std::vector<std::pair<RecordId, double>> ranked(scores.begin(), scores.end());
@@ -220,6 +275,13 @@ namespace agent_memory::revision {
 static bool same_query(const Query& a, const Query& b) {
     return a.mode == b.mode && a.kind == b.kind && a.text == b.text
         && a.planner_inputs == b.planner_inputs
+        && a.tokenizer == b.tokenizer && a.analysis_id == b.analysis_id
+        && a.token_options.lowercase_ascii == b.token_options.lowercase_ascii
+        && a.token_options.emit_symbol_tokens == b.token_options.emit_symbol_tokens
+        && a.token_options.emit_identifier_parts == b.token_options.emit_identifier_parts
+        && a.include_terms == b.include_terms && a.exclude_terms == b.exclude_terms
+        && a.fusion.constant == b.fusion.constant && a.fusion.lexical == b.fusion.lexical
+        && a.fusion.vector == b.fusion.vector
         && a.embedding_recipe == b.embedding_recipe && a.embedding == b.embedding
         && a.by.has_value() == b.by.has_value() && (!a.by || (a.by->party == b.by->party
             && a.by->role == b.by->role && a.by->property == b.by->property && a.by->context == b.by->context));
@@ -228,6 +290,8 @@ static bool same_query(const Query& a, const Query& b) {
 static bool compatible(const detail::Ticket& t, const Query& q, const Read& read,
                        const detail::Engine& engine) {
     return t.attachment == engine.attachment && t.prepared_at == engine.state.header.cut
+        && q.max_candidates <= t.query.max_candidates && q.max_tokens <= t.query.max_tokens
+        && q.max_lexical_bytes <= t.query.max_lexical_bytes
         && t.audience == read.access.audience
         && t.conversation_gate == static_cast<bool>(read.access.allows_conversation)
         && t.generation == read.access.generation && t.valid_at == read.valid_at
