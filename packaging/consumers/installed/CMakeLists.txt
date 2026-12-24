@@ -18,6 +18,8 @@ add_executable(agent_memory_installed_consumer
 target_link_libraries(agent_memory_installed_consumer
     PRIVATE agent_memory::agent_memory)
 target_compile_features(agent_memory_installed_consumer PRIVATE cxx_std_17)
+target_compile_definitions(agent_memory_installed_consumer PRIVATE
+    AGENT_MEMORY_EXPECT_UNICODE=$<BOOL:${agent_memory_ENABLE_UTF8PROC}>)
 add_executable(agent_memory_external_identity_consumer
     "${CMAKE_CURRENT_LIST_DIR}/../../../examples/external_identity.cpp")
 target_link_libraries(agent_memory_external_identity_consumer PRIVATE agent_memory::agent_memory)

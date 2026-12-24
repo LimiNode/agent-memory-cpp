@@ -3,6 +3,13 @@
 #include <iostream>
 
 int main() {
+#ifdef AGENT_MEMORY_EXPECT_UNICODE
+    if(agent_memory::UnicodeTokenizer::available() != (AGENT_MEMORY_EXPECT_UNICODE != 0)) return 2;
+    if(agent_memory::UnicodeTokenizer::available()) {
+        const auto tokens = agent_memory::UnicodeTokenizer{}.tokenize(u8"Stra\u00dfe");
+        if(tokens.size() != 1 || tokens.tokens.front().text != "strasse") return 3;
+    }
+#endif
     const auto& version = agent_memory::library_version();
 #if !defined(AGENT_MEMORY_EXPECTED_VERSION_MAJOR) \
     || !defined(AGENT_MEMORY_EXPECTED_VERSION_MINOR) \
