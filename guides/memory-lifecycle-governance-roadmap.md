@@ -261,6 +261,17 @@ without inferring agreement or a world fact. Model n-ary relationships
 using one event and predicates for each participant. A domain predicate
 does not implement Same or another built-in relation.
 
+The [classified_worlds example](../tests/storage/revision_store_test.cpp)
+stores an episode and a perceptual facet of one note. Interpretations,
+skills, questions and associations are distinct claims. An association
+does not merge subjects, a question does not entail its answer, and a
+statement about retained knowledge does not execute a task. A figure's
+fictional and counterfactual descriptions use explicit contexts with
+their own exact premises. Changing the real model revision does not
+rewrite either world. The host chooses these boundaries: classification
+alone is neither a context filter for free-text search nor a reason to
+treat a hit as a fact.
+
 The host owns stable names and definitions. Export manifest() alongside
 the data. Before interpreting imported terms, concatenate trusted local
 and incoming descriptors and construct a fresh KnowledgeTerms: conflicting
