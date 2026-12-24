@@ -75,6 +75,52 @@ research choices; this contract does not prescribe an ancestry encoding. See
 [`canonical-content-storage-roadmap.md`](canonical-content-storage-roadmap.md)
 for the capability-qualified retention rules.
 
+## R1 contextual preference (opt-in)
+
+Use the existing authorized resolution, not raw records or counts of search
+hits. The [SourceTrust](../src/agent_memory/retrieval/SourceTrust.hpp)
+adapter resolves once, reports all visible findings and rebuttals and then
+asks the host about **each** admitted position. The selector, context,
+effective time, exact record, available grounds and provenance can affect
+the decision. For example a direct report about one's own preference can
+outrank a guess without outranking the same source on a technical question.
+The host verifies subject, expertise, event-time attribution, source errors
+and copying independently; a storage label or author ID cannot do this.
+
+```cpp
+using namespace agent_memory::revision;
+SourcePolicy policy;
+policy.revision = store.policy(); // host binds these rules to this generation
+policy.assess = assess_admitted_report;
+auto result = assess_sources(store, selector, read, policy);
+if (result.preferred) {
+    const auto& choice = result.positions.at(*result.preferred);
+    // Inspect choice.rebuttal and choice.assessment.reason. A disputed
+    // answer is still disputed; never publish the preference as a proof.
+}
+```
+
+Higher integer priority wins only if every position is assessed and the
+maximum is unique. A priority requires a nonzero host reason. Optional
+confidence in [0,1] does not break ties. Fact::confidence or the confidence
+of a SourceRefSummary may be evidence *about an extraction*, not a global
+trust rank. Positions follow findings, then rebuttals. Missing lineage is
+unknown; equal observation families or the same version are dependent.
+Different families alone do not prove independence. Only use the explicit
+attestation flag with a trusted assessment for this pair, topic, frontier
+and policy. This helper neither discovers lineage nor counts votes.
+
+The read visit allowance covers ordinary resolution; max_positions caps
+additional host calls before any assessment. Supply deterministic callbacks
+and separately bound their own expense. Do not fetch extra hidden evidence.
+A policy mismatch or intervening write refuses the entire decision. Bind
+rule changes to advance_policy: invalidates older projections, not the
+canonical reports. Historical cuts still use current grants and current
+policy. Decisions are transient reads, not reusable grants or Prepared
+payloads. Reassess at use time. Retain versioned evidence and an explicit
+accepted Claim to model a trusted semantic attestation; a lookup receipt
+or a higher priority alone is insufficient.
+
 ## Epistemic non-laundering
 
 Derived processing may improve structure, accessibility, localization or

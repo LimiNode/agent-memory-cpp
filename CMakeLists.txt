@@ -115,6 +115,7 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/RevisionInternal.cpp
     src/agent_memory/storage/RevisionStore.cpp
     src/agent_memory/storage/RevisionView.cpp
+    src/agent_memory/retrieval/SourceTrust.cpp
     src/agent_memory/retrieval/RevisionSearch.cpp
     src/agent_memory/storage/ConversationStoreInternal.cpp
     src/agent_memory/ingestion/ConversationSourceImporter.cpp
