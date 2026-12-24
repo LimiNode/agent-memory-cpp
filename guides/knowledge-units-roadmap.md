@@ -1345,8 +1345,8 @@ double apply_decay_and_boost(
     const DecayPolicy& policy,
     uint64_t now_ms,
     uint64_t last_used_at_ms) {
-    double elapsed = double(now_ms - last_used_at_ms);
-    double factor = std::exp(-elapsed / policy.half_life_ms);
+    auto elapsed = now_ms >= last_used_at_ms ? now_ms - last_used_at_ms : 0;
+    double factor = std::exp2(-double(elapsed) / policy.half_life_ms);
     return base_score * factor + policy.use_boost * std::log1p(double(usage.use_count));
 }
 
@@ -1371,19 +1371,19 @@ double apply_filters(
 }
 ```
 
-### 6.4.2. После успешного retrieval
+### 6.4.2. Delivery is not use
 
 ```cpp
-// В post-retrieval hook (НЕ FSM transition):
-usage.cooldown_until_ms = now_ms + policy.cooldown_ms;
-usage.use_count += 1;
-usage.last_used_at_ms = now_ms;
+// Pseudocode: explicit events only, not a retrieval hook.
+if (delivered) usage.cooldown_until_ms = checked_add(now_ms, policy.cooldown_ms);
+if (actually_used) usage.use_count = checked_add(usage.use_count, 1);
+if (actually_used) usage.last_used_at_ms = now_ms;
 // LifecycleState НЕ меняется.
 // envelope.revision НЕ инкрементится.
 // Постинги/эмбеддинги остаются валидными.
 ```
 
-Подсвинок активируется при `SpeakerComponent.speaker_id == agent_self_id` (см. `memory-stacks-roadmap.md` ADR-008).
+Self-echo suppression applies when `SpeakerComponent.speaker_id == agent_self_id` (см. `memory-stacks-roadmap.md` ADR-008).
 
 ### 6.4.3. Миграция с FSM SoftSuppressed
 

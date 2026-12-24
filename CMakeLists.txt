@@ -118,6 +118,7 @@ add_library(agent_memory STATIC
     src/agent_memory/retrieval/RevisionSearch.cpp
     src/agent_memory/retrieval/RevisionRetriever.cpp
     src/agent_memory/retrieval/TextQueryPipeline.cpp
+    src/agent_memory/domain/RecallActivation.cpp
     src/agent_memory/storage/ConversationStoreInternal.cpp
     src/agent_memory/ingestion/ConversationSourceImporter.cpp
     src/agent_memory/ingestion/ConversationSourceImporterInternal.cpp

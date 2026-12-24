@@ -869,7 +869,7 @@ to reconstruct source content from a summary.
 ```cpp
 double decay_factor(uint64_t elapsed_ms, double half_life_ms) {
     if (half_life_ms <= 0) return 1.0;
-    return std::exp(-double(elapsed_ms) / half_life_ms);
+    return std::exp2(-double(elapsed_ms) / half_life_ms);
 }
 
 double apply_decay_and_boost(

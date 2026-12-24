@@ -113,6 +113,13 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     next = 0;
     page.status = status;
     if (status != Status::Ok) return page;
+    const auto activation = q.activation ? q.activation->lock() : nullptr;
+    if (q.activation && (!activation || activation->audience != m_read.access.audience
+        || activation->generation != m_read.access.generation
+        || !(activation->frontier == m_read.known_at.value_or(m_state.header.cut)))) {
+        page.status = Status::Stale;
+        return page;
+    }
     const auto& f = q.fusion;
     const bool hybrid = q.mode == Retrieval::Hybrid;
     const bool words = q.mode == Retrieval::Lexical || (hybrid && f.lexical > 0);
@@ -216,6 +223,10 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
 
     Scores scores;
     try {
+        if (activation) {
+            if (!activation->signal) throw std::invalid_argument("Missing recall signal provider");
+            (void)decay_factor(activation->policy, 0);
+        }
         Scores sparse;
         if (words || !q.include_terms.empty() || !q.exclude_terms.empty())
             sparse = lexical(admitted, q, words);
@@ -228,6 +239,30 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             scores = vectors(admitted, q);
         } else {
             for (const auto& pair : admitted) scores.emplace(pair.first, 0.0);
+        }
+        if (activation) for (auto& [id, relevance] : scores) {
+            auto& hit = admitted.at(id);
+            hit.score = relevance;
+            const auto& version = hit.finding.record.version;
+            auto signal = activation->signal(version);
+            // A missing hint is neutral. It cannot provide an extra candidate.
+            if (!signal) {
+                signal.emplace();
+                signal->usage.since_ms = activation->now_ms;
+            }
+            // Suppressing a negative cosine by multiplication alone would
+            // improve its rank. Shift the whole dense list to [0,1] first.
+            const double base = q.mode == Retrieval::Vector ? (1.0 + relevance) * 0.5
+                : q.mode == Retrieval::All ? 1.0 : relevance;
+            auto score = recall_score(activation->policy, *signal, activation->now_ms, base);
+            if (activation->adjust) {
+                const double adjusted = activation->adjust(version, *signal, base * score.decay + score.boost);
+                if (!std::isfinite(adjusted) || adjusted < 0)
+                    throw std::invalid_argument("Invalid recall adjustment");
+                score.value = adjusted * score.suppression;
+            }
+            hit.recall = score;
+            relevance = score.value;
         }
     } catch (const std::invalid_argument&) {
         page = {};
@@ -252,7 +287,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     const auto end = offset + std::min(q.page_size, ranked.size() - offset);
     for (auto i = offset; i < end; ++i) {
         auto& hit = admitted.at(ranked[i].first);
-        hit.score = ranked[i].second;
+        if (!activation) hit.score = ranked[i].second;
         page.hits.push_back(std::move(hit));
     }
     if (end < ranked.size()) next = end;
@@ -285,6 +320,9 @@ static bool same_query(const Query& a, const Query& b) {
         && a.fusion.constant == b.fusion.constant && a.fusion.lexical == b.fusion.lexical
         && a.fusion.vector == b.fusion.vector
         && a.min_cosine == b.min_cosine
+        && a.activation.has_value() == b.activation.has_value()
+        && (!a.activation || (!a.activation->owner_before(*b.activation)
+            && !b.activation->owner_before(*a.activation) && a.activation->lock() == b.activation->lock()))
         && a.embedding_recipe == b.embedding_recipe && a.embedding == b.embedding
         && a.by.has_value() == b.by.has_value() && (!a.by || (a.by->party == b.by->party
             && a.by->role == b.by->role && a.by->property == b.by->property && a.by->context == b.by->context));
