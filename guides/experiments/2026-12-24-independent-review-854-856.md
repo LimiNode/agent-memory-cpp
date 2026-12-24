@@ -23,7 +23,8 @@ lab base rather than directly to `main`; manifests and source hashes must stay
 bound to that worktree. The rerun of its macOS Framed Zstd check is still
 pending.
 
-Two additional synthetic controls were added on the lab branch at
+Two additional synthetic controls were added on the separate Search Serving
+lab branch (PR #852) at
 `3bda2e9bef0fd6171af31bf09e437976e4d3a40e`: `filtered_ann_control.py` and
 `activation_pool_control.py`. Both pass Python syntax and produce deterministic
 receipts; neither is a production qualification.
