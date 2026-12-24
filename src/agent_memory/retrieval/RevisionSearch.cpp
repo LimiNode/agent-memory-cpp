@@ -349,6 +349,8 @@ Context detail::compose_context(Page page, std::size_t max_bytes) {
             context.status = Status::Exhausted;
             return context;
         }
+        context.slices.push_back({context.retrieved.size() - 1, context.text.size(), text.size(),
+                                  context.citations.size(), hit.finding.grounds.size(), hit.via.size()});
         context.text.append(text).push_back('\n');
         context.included.push_back(hit.finding.record.version);
         context.citations.push_back(hit.finding.record.version);

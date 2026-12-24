@@ -359,6 +359,32 @@ not entailment. A host accepting a semantic assessment must bind its own
 versioned rule, subject, exact evidence, assessment and accountable actor
 as revisable knowledge; never infer that assessment from a valid link.
 
+Do not split returned text at newlines or infer a support boundary by
+searching for the next cited ID. A body can contain newlines, and the same
+source can support multiple hits. Context::slices has one entry for each
+included version. Its retrieved_index addresses the original retrieval
+order, which can include empty records. For a selected Unit view the
+index still addresses the original page before selection or reordering.
+An empty selection can have retrieved entries but no slices. The text span excludes the
+separator inserted by context(). Read each citation range in order:
+
+```cpp
+for (const auto& part : result.slices) {
+    const auto body = std::string_view(result.text).substr(part.text_offset, part.text_bytes);
+    const auto& version = result.citations.at(part.citation_offset);
+    const auto first_ground = part.citation_offset + 1;
+    const auto first_role = first_ground + part.grounds_count;
+    // Grounds: [first_ground, first_role); role path: the next via_count entries.
+    // Use body and version only while the result and host grant remain valid.
+}
+```
+
+These are offsets into the returned owning value, not portable receipts.
+Failure or insufficient space discards every range. Do not retain offsets
+after editing text, citations or inclusion order. A host combining results
+must track the final bytes separately. This appends a member to the draft
+Context aggregate: rebuild consumers and update structured bindings.
+
 ### R1 views on current Knowledge Units
 
 A personal view is a selection of an already authorized page, not another

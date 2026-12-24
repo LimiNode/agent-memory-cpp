@@ -55,6 +55,8 @@ public:
     [[nodiscard]] Context context(const RevisionStore&, const Prepared&, const Access&,
                                   const ViewRecipe&, std::size_t max_bytes) const;
 private:
+    [[nodiscard]] ViewResult select_page(const RevisionStore&, const Prepared&, const Access&,
+                                         const ViewRecipe&, std::vector<std::size_t>* positions) const;
     std::shared_ptr<MdbxStorageContext> m_context;
     std::string m_prefix;
 };
