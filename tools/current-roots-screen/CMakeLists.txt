@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(current-roots-screen LANGUAGES CXX)
+
+set(AGENT_MEMORY_ENABLE_MDBX ON)
+set(AGENT_MEMORY_ENABLE_JSON OFF)
+set(AGENT_MEMORY_BUILD_TESTS OFF)
+set(AGENT_MEMORY_BUILD_EXAMPLES OFF)
+set(AGENT_MEMORY_BUILD_BENCHMARKS OFF)
+set(AGENT_MEMORY_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Agent Memory source checkout")
+add_subdirectory("${AGENT_MEMORY_SOURCE_DIR}" agent-memory EXCLUDE_FROM_ALL)
+
+add_executable(current-roots-screen current_roots_screen.cpp)
+target_compile_features(current-roots-screen PRIVATE cxx_std_17)
+set_target_properties(current-roots-screen PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(current-roots-screen PRIVATE agent_memory::agent_memory agent_memory_mdbx_dependency)
