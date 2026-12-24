@@ -4,7 +4,7 @@
 #include "MdbxConversationImportSink.hpp"
 #include <agent_memory/ingestion/ConversationSourceImporterInternal.hpp>
 #include <agent_memory/storage/ConversationStoreInternal.hpp>
-#include <mdbx_containers/TransactionTable.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -218,15 +218,15 @@ std::uint64_t content_live_bytes(const ConversationContent& content) {
     return charge;
 }
 
-// These bindings are local to one journal operation. Never retain a table
-// binding or a mapped value across a commit, reset, or other activation.
+// Tables belong to the initialized profile. Transactions, cursors and views are per call.
+using PhysicalTable = mdbxc::KeyValueTable<std::string, std::string>;
 struct JournalTxn final {
     mdbxc::Transaction guard;
-    std::array<mdbxc::TransactionTable, 3> tables;
+    const std::vector<PhysicalTable>& tables;
 
-    JournalTxn(const DurableOptions& options, bool writing)
+    JournalTxn(const DurableOptions& options, const std::vector<PhysicalTable>& handles, bool writing)
         : guard(options.context->connection()->transaction(writing ?
-            mdbxc::TransactionMode::WRITABLE : mdbxc::TransactionMode::READ_ONLY)) {}
+            mdbxc::TransactionMode::WRITABLE : mdbxc::TransactionMode::READ_ONLY)), tables(handles) {}
 };
 
 mdbxc::MappedBytes mapped(ByteView bytes) { return {bytes.data, bytes.size}; }
@@ -245,7 +245,7 @@ bool read_row(const JournalTxn& txn, std::size_t table, ByteView key, Work& work
     std::uint64_t max_value_bytes, Visitor&& visitor, CurrentReadPhase phase = CurrentReadPhase::RowLookup) {
     const CurrentPhaseScope observation(work.phase_profile, phase);
     mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, 1, SIZE_MAX, 1});
-    const auto status = txn.tables[table].with_value_view(mapped(key), budget, [&](mdbxc::MappedBytes bytes) {
+    const auto status = txn.tables[table].with_bytes(mapped(key), budget, [&](mdbxc::MappedBytes bytes) {
         const auto raw = view(bytes);
         work.visit(key, raw, max_value_bytes);
         visitor(raw);
@@ -258,8 +258,8 @@ bool read_row(const JournalTxn& txn, std::size_t table, ByteView key, Work& work
 
 void put(const JournalTxn& txn, std::size_t table, const ByteBuffer& key, const ByteBuffer& value, bool immutable) {
     const auto& binding = txn.tables[table];
-    const auto stored = immutable ? binding.insert(mapped(view(key)), mapped(view(value)), txn.guard) :
-        binding.upsert(mapped(view(key)), mapped(view(value)), txn.guard);
+    const auto stored = immutable ? binding.insert_bytes(mapped(view(key)), mapped(view(value)), txn.guard) :
+        binding.store_bytes(mapped(view(key)), mapped(view(value)), txn.guard);
     if(!stored) corrupt();
 }
 
@@ -314,6 +314,7 @@ struct MdbxConversationDurable::Impl final {
     DurableOptions options;
     QualificationHooks hooks;
     std::array<std::string, 3> names;
+    std::vector<PhysicalTable> tables;
     Profile identity;
     // The marker, namespace, incarnation and table are invariant for this
     // open store. load() checks the identity before these prefixes are used.
@@ -331,12 +332,18 @@ struct MdbxConversationDurable::Impl final {
         descriptor = encode_descriptor(options.descriptor);
         const auto writable = bootstrap == ProfileBootstrap::CreateOnly ||
             (bootstrap == ProfileBootstrap::Qualification && options.allow_initialize);
-        JournalTxn txn(options, writable);
+        JournalTxn txn(options, tables, writable);
         const auto info = validate_environment(options, txn, writable, bootstrap != ProfileBootstrap::Qualification);
-        const auto missing = bind(txn, mdbxc::TableOpenMode::Existing);
-        capacity(options, info, missing);
-        if(bootstrap == ProfileBootstrap::CreateOnly && missing == 0)
-            throw ConversationDurableProfileError(ConversationDurableProfileFailure::AlreadyExists);
+        const auto connection = options.context->connection();
+        std::size_t missing = 0;
+        for(const auto& name : names) {
+            const auto status = connection->inspect_table_for<std::string>(name, txn.guard).status;
+            if(status == mdbxc::TableStatus::Missing) ++missing;
+            else if(status != mdbxc::TableStatus::FlagsMatch) unsupported();
+        }
+        // A missing profile must fit before creation. For an existing profile
+        // preserve the provider's failure if the real DBIs cannot be opened.
+        if(missing) capacity(options, info, missing);
         if(bootstrap == ProfileBootstrap::OpenExisting && missing == names.size())
             throw ConversationDurableProfileError(ConversationDurableProfileFailure::Missing);
         if(missing) {
@@ -352,9 +359,32 @@ struct MdbxConversationDurable::Impl final {
             const auto key = encode_profile_key();
             const auto value = wrap_value(identity, TableKind::Metadata, view(key), view(body));
             // No wrapper-owned per-table transaction: all DBIs and marker commit together.
-            bind(txn, mdbxc::TableOpenMode::CreateOnly);
-            put(txn, 0, key, value, true);
-        } else {
+            PhysicalTable::create_only(connection, names[0], txn.guard,
+                {{std::string(key.begin(), key.end()), std::string(value.begin(), value.end())}});
+            for(std::size_t i = 1; i < names.size(); ++i)
+                PhysicalTable::create_only(connection, names[i], txn.guard);
+            step(WriteStep::BeforeSchemaCommit);
+            step(WriteStep::BeforeCommit);
+        }
+        if(missing) {
+            txn.guard.commit();
+            committed();
+        } else if(writable) txn.guard.rollback();
+        // Existing DBIs can be retained across readers. A new DBI cannot escape its writer.
+        const auto attach = [&](const JournalTxn& opening) {
+            tables.reserve(names.size());
+            try {
+                for(const auto& name : names)
+                    tables.push_back(PhysicalTable::open_existing(connection, name, opening.guard));
+            } catch(const mdbxc::MdbxException& error) {
+                if(error.failure() == mdbxc::StorageFailure::Incompatible) unsupported();
+                throw;
+            }
+            const auto opened = writable ? validate_environment(options, opening, false,
+                bootstrap != ProfileBootstrap::Qualification) : info;
+            capacity(options, opened, 0);
+            if(bootstrap == ProfileBootstrap::CreateOnly && missing == 0)
+                throw ConversationDurableProfileError(ConversationDurableProfileFailure::AlreadyExists);
             // Schema bootstrap is a separate, fixed-size verification operation;
             // local per-read limits may legitimately be zero after open.
             auto startup = options;
@@ -362,19 +392,23 @@ struct MdbxConversationDurable::Impl final {
             startup.max_read_rows = 1;
             startup.max_live_bytes = 65536;
             Work work{startup};
-            if(!read_row(txn, 0, view(encode_profile_key()), work, kMaxProfileValueBytes, [&](ByteView bytes) {
-                identity = stored([&bytes] { return decode_profile_value(bytes); });
+            if(!read_row(opening, 0, view(encode_profile_key()), work, kMaxProfileValueBytes, [&](ByteView bytes) {
+                const auto decoded = stored([&bytes] { return decode_profile_value(bytes); });
+                if(missing && identity.incarnation != decoded.incarnation) unsupported();
+                identity = decoded;
             })) unsupported();
             compatible(identity);
+        };
+        if(writable) {
+            JournalTxn reader(options, tables, false);
+            attach(reader);
+            reader.guard.commit();
+        } else {
+            attach(txn);
+            txn.guard.commit();
         }
         metadata_prefix = value_digest_prefix(identity, TableKind::Metadata);
         events_prefix = value_digest_prefix(identity, TableKind::Events);
-        if(missing) {
-            step(WriteStep::BeforeSchemaCommit);
-            step(WriteStep::BeforeCommit);
-        }
-        txn.guard.commit();
-        if(missing) committed();
     }
 
     void compatible(const Profile& profile) const {
@@ -387,20 +421,9 @@ struct MdbxConversationDurable::Impl final {
             profile.mapping_count != profile.entry_count || profile.generation < profile.conversation_count ||
             profile.entry_count > profile.generation - profile.conversation_count) corrupt();
     }
-    std::size_t bind(JournalTxn& txn, mdbxc::TableOpenMode mode) const {
-        std::size_t missing = 0;
-        for(std::size_t i = 0; i < names.size(); ++i) {
-            const auto code = txn.tables[i].open(options.context->connection(), names[i], mode, txn.guard);
-            if(code == mdbxc::TableOpenStatus::NotFound && mode == mdbxc::TableOpenMode::Existing) ++missing;
-            else if(code != mdbxc::TableOpenStatus::Opened) unsupported();
-        }
-        return missing;
-    }
-
     Profile load(JournalTxn& txn, Work& work, bool writing) const {
         const auto info = validate_environment(options, txn, writing);
         capacity(options, info, 0);
-        if(bind(txn, mdbxc::TableOpenMode::Existing)) unsupported();
         Profile result;
         if(!read_row(txn, 0, view(encode_profile_key()), work, kMaxProfileValueBytes, [&](ByteView raw) {
             result = stored([&raw] { return decode_profile_value(raw); });
@@ -454,7 +477,7 @@ struct MdbxConversationDurable::Impl final {
         const auto start = encode_source_key({ref.id, hashed, 0});
         Bucket result;
         mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX});
-        completed(txn.tables[2].for_each_prefix_view({start.data(), 42}, budget, [&](auto key, auto raw) {
+        completed(txn.tables[2].scan_prefix({start.data(), 42}, budget, [&](auto key, auto raw) {
             if(result.rows >= profile.descriptor.bucket_rows) corrupt();
             work.visit(view(key), view(raw), profile.descriptor.bucket_bytes - result.bytes);
             const auto physical = decode_source_key(view(key));
@@ -562,7 +585,7 @@ struct MdbxConversationDurable::Impl final {
         std::optional<EntryRef> selected;
         mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, 1, SIZE_MAX, 1});
         const CurrentPhaseScope seek_phase(work.phase_profile, CurrentReadPhase::CursorSeek);
-        completed(txn.tables[1].for_each_from_view(mapped(view(start)), budget, [&](auto key, auto raw) {
+        completed(txn.tables[1].scan_from(mapped(view(start)), budget, [&](auto key, auto raw) {
             if(key.size < 18 || std::memcmp(key.data, start.data(), 18) != 0) return false;
             work.visit(view(key), view(raw), profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
             const auto physical = decode_revision_key(view(key));
@@ -728,7 +751,7 @@ ConversationWriteResult MdbxConversationDurable::create_conversation(
     try {
         Work work{m_impl->options};
         m_impl->step(WriteStep::BeforeTransaction);
-        JournalTxn txn(m_impl->options, true);
+        JournalTxn txn(m_impl->options, m_impl->tables, true);
         auto profile = m_impl->load(txn, work, true);
         const auto key = encode_conversation_key(ref.id);
         if(read_row(txn, 0, view(key), work,
@@ -782,7 +805,7 @@ ConversationWriteResult MdbxConversationDurable::import_observation(
     try {
         Work work{m_impl->options};
         m_impl->step(WriteStep::BeforeTransaction);
-        JournalTxn txn(m_impl->options, true);
+        JournalTxn txn(m_impl->options, m_impl->tables, true);
         auto profile = m_impl->load(txn, work, true);
         auto conversation = m_impl->conversation(txn, profile, input.conversation, access, work);
         if(!conversation) return refused(ConversationWriteStatus::NotFound);
@@ -932,7 +955,7 @@ ConversationWriteResult MdbxConversationDurable::correct(const ConversationStore
     try {
         Work work{m_impl->options};
         m_impl->step(WriteStep::BeforeTransaction);
-        JournalTxn txn(m_impl->options, true);
+        JournalTxn txn(m_impl->options, m_impl->tables, true);
         auto profile = m_impl->load(txn, work, true);
         if(!m_impl->conversation(txn, profile, ref.conversation, access, work))
             return refused(ConversationWriteStatus::NotFound);
@@ -1024,7 +1047,7 @@ ConversationReadResult MdbxConversationDurable::read_exact(const ConversationSto
         !valid_limits(limits)) return refused(ConversationReadStatus::InvalidRequest);
     try {
         Work work{m_impl->options};
-        JournalTxn txn(m_impl->options, false);
+        JournalTxn txn(m_impl->options, m_impl->tables, false);
         const auto profile = m_impl->load(txn, work, false);
         if(!m_impl->conversation(txn, profile, ref.conversation, access, work)) return refused(ConversationReadStatus::NotFound);
         if(!limits.max_items || !limits.max_visited_records) return refused(ConversationReadStatus::BudgetExhausted);
@@ -1069,7 +1092,7 @@ ConversationReadResult MdbxConversationDurable::Impl::history(const Conversation
     }
     try {
         Work work{options};
-        JournalTxn txn(options, false);
+        JournalTxn txn(options, tables, false);
         const auto profile = load(txn, work, false);
         const auto stream = conversation(txn, profile, ref, access, work);
         if(!stream) return refused(ConversationReadStatus::NotFound);
@@ -1100,7 +1123,7 @@ ConversationReadResult MdbxConversationDurable::Impl::history(const Conversation
                     std::optional<RevisionKey> position;
                     std::optional<RevisionRow> row;
                     mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, 1, SIZE_MAX, 1});
-                    completed(txn.tables[1].for_each_from_view(mapped(view(start)), budget, [&](auto key, auto raw) {
+                    completed(txn.tables[1].scan_from(mapped(view(start)), budget, [&](auto key, auto raw) {
                         if(key.size >= 10 && std::memcmp(key.data, start.data(), 10) == 0) {
                             work.visit(view(key), view(raw),
                                 profile.descriptor.codec.max_frame_bytes + kRevisionValueOverheadBytes);
@@ -1213,7 +1236,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             report.cached_live_bytes = current_cache->owned_bytes;
             work.prepare(current_cache->owned_bytes);
         }
-        JournalTxn txn(options, false);
+        JournalTxn txn(options, tables, false);
         const auto profile = load(txn, work, false);
         const auto stream = conversation(txn, profile, ref, access, work);
         if(!stream) return refused(ConversationReadStatus::NotFound);

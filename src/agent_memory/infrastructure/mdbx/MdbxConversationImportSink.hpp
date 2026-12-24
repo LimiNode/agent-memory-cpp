@@ -79,6 +79,9 @@ private:
 /// integrity failures may throw. If commit acknowledgement is lost, reconcile
 /// from the store (or retry the original observation under the same occurrence
 /// key); an exception does not establish that the transaction rolled back.
+/// Creation may have committed even if opening the committed tables fails.
+/// Resolve such a refusal with open-existing; recreate attached sinks after
+/// a host connection is disconnected and reopened.
 /// Calls may run concurrently using separate backend transactions. Do not
 /// close the connection or destroy the sink while operations or references to
 /// its borrowed history are in use. Owning results and continuations can

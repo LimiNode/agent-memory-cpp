@@ -8,6 +8,7 @@
 #include <agent_memory/storage/IKnowledgeUnitStore.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,9 +18,12 @@
 
 #include "MdbxStorageContext.hpp"
 
+namespace mdbxc { class Transaction; }
+
 namespace agent_memory {
 
 namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+namespace experimental::episode_detail { class EpisodeDestination; }
 
 /// \brief Configuration for the isolated typed numeric KnowledgeUnit store.
 ///
@@ -77,6 +81,10 @@ class MdbxKnowledgeUnitTypedStore final : public IKnowledgeUnitStore {
 
   private:
     friend struct mdbx_detail::BoundedDestinationReadAccess;
+    friend class experimental::episode_detail::EpisodeDestination;
+    [[nodiscard]] KnowledgeUnitEnvelope create_or_get_and_complete(
+        KnowledgeUnitCreateRequest,
+        const std::function<void(const KnowledgeUnitEnvelope&, mdbxc::Transaction&)>&);
     class Impl;
     std::unique_ptr<Impl> m_impl;
 };

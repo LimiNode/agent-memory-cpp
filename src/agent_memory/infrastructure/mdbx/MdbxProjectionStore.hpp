@@ -23,6 +23,7 @@ class Transaction;
 namespace agent_memory {
 
     namespace mdbx_detail { struct BoundedDestinationReadAccess; }
+    namespace experimental::episode_detail { class EpisodeDestination; }
 
     struct MdbxProjectionStoreOptions final {
         std::string path;
@@ -76,6 +77,8 @@ namespace agent_memory {
 
     private:
         friend struct mdbx_detail::BoundedDestinationReadAccess;
+        friend class experimental::episode_detail::EpisodeDestination;
+        void put_with_transaction(SearchProjection projection, mdbxc::Transaction*);
         class Impl;
         std::unique_ptr<Impl> m_impl;
     };

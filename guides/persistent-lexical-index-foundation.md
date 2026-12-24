@@ -111,9 +111,11 @@ serialized payload bytes, active unit count, active token occurrences,
 historical dictionary entries, and one normalized-token byte length. Limits
 are checked before rebuilding the flat oracle, before decoding untrusted
 collection counts, and again against the complete post-state before the MDBX
-write. The implementation is an O(N)
-read-modify-write prototype; it must not be described as an incremental or
-scalable persistent backend until segmented storage replaces the value rewrite.
+write. Writer admission checks the persisted dictionary's string-key order once
+and uses binary lookup to count distinct new terms against the historical cap.
+It does not reorder input occurrences or reassign IDs. The writer still decodes
+and replays the full stored state and rewrites the value on a change; this is not
+an incremental or scalable persistent backend.
 
 The dependency-free baseline also exposes a bounded posting partition helper.
 For one token it emits deterministic, unit-id-ordered segments with contiguous
@@ -409,11 +411,16 @@ snapshot. Repeated query terms contribute repeatedly, as in the exact oracle;
 only positive finite scores are candidates. Equal scores sort by increasing
 `KnowledgeUnitId` (there is one active revision per unit).
 
-The primitive uses the existing float BM25 convention: positive Robertson IDF
-`log(1 + (N - df + 0.5) / (df + 0.5))`, `k1=1.5`, `b=0.75` unless explicitly
-overridden. Invalid options or impossible count relationships are rejected;
-non-finite arithmetic is an error, not a sortable score. Numeric goldens use
-absolute tolerance `1e-6`; comparisons with the exact index use `1e-5`.
+The primitive uses positive Robertson IDF
+`log1p((N - df + 0.5) / (df + 0.5))`, with `k1=1.5`, `b=0.75` unless explicitly
+overridden. It subtracts validated integer counts before conversion and uses
+double precision for the ratio and `log1p`, then rounds IDF to float. Length
+normalization and the returned score remain float. This preserves small
+positive IDFs for common terms; near ties need not be bitwise identical to
+the former float IDF calculation. Invalid options or impossible count
+relationships are rejected; non-finite arithmetic is an error, not a sortable
+score. Ordinary numeric goldens use absolute tolerance `1e-6`; small IDF
+goldens check relative error, and comparisons with the exact index use `1e-5`.
 
 The added scoring members retain source compatibility with existing
 three-member `PersistentLexicalCandidateOptions` aggregate initializers: omitted

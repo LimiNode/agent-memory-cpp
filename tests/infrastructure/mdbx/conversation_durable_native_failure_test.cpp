@@ -1,8 +1,11 @@
 #include <agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxDurableRecordStore.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <chrono>
+#include <atomic>
+#include <iostream>
 #include <condition_variable>
 #include <cstdio>
 #include <filesystem>
@@ -14,6 +17,7 @@
 
 namespace am = agent_memory;
 namespace cd = agent_memory::detail::conversation_durable;
+namespace ex = agent_memory::experimental;
 
 namespace {
 constexpr std::uint64_t kMiB = 1024U * 1024U;
@@ -103,9 +107,11 @@ struct Fixture final {
     std::uint64_t map_bytes;
     std::int64_t max_dbs;
     bool use_writemap = false;
+    std::int64_t page_size = 0;
 
-    explicit Fixture(const char* label, std::uint64_t size = kNormalMapBytes, std::int64_t dbis = 96)
-        : map_bytes(size), max_dbs(dbis) {
+    explicit Fixture(const char* label, std::uint64_t size = kNormalMapBytes,
+                     std::int64_t dbis = 96, std::int64_t pages = 0)
+        : map_bytes(size), max_dbs(dbis), page_size(pages) {
         static unsigned serial = 0;
         path = std::filesystem::temp_directory_path() / (std::string{"agent_memory_native_failure_"} + label +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
@@ -122,6 +128,7 @@ struct Fixture final {
         mdbxc::Config config;
         config.pathname = path.string(); config.relative_to_exe = false; config.no_subdir = true;
         config.max_dbs = max_dbs; config.max_readers = 4;
+        config.page_size = page_size;
         config.size_lower = static_cast<std::int64_t>(kMiB);
         config.size_now = static_cast<std::int64_t>(kMiB);
         config.size_upper = static_cast<std::int64_t>(map_bytes);
@@ -456,12 +463,103 @@ void actual_flags_geometry_and_profile_fail_closed() {
     expect(valid.create_conversation(access(), conversation()).status == am::ConversationWriteStatus::Applied,
         "Fresh durable reopen failed after WRITEMAP refusal");
 }
+ex::MdbxDurableRecordOptions record_options(const Fixture& fixture) {
+    ex::MdbxDurableRecordOptions o;
+    o.context=fixture.context;
+    o.table_prefix="fixture_record";
+    o.identity={{"fixture","localhost","tests","record-store",std::nullopt,{std::uint64_t{1}}},{}};
+    o.identity.incarnation.back()=1;
+    o.limits.scope=am::ScopeId{"runtime-fixture"};
+    o.limits.max_streams=12;
+    o.limits.max_records=512;
+    o.limits.max_commits=512;
+    return o;
+}
+void conversation_after_commit() {
+    Fixture fixture("new_conv_attach");
+    const auto p=fixture.public_options();
+    unsigned max=0;
+    checked(mdbx_env_get_maxreaders(fixture.env(),&max),"reader capacity");
+    {
+        ReaderPressure pressure(fixture.env());
+        pressure.fill(max);
+        backend_failure([&] { (void)am::create_mdbx_conversation_import_sink(fixture.context,p); },
+                        MDBX_READERS_FULL,"attach did not refuse");
+    }
+    const auto sink=am::open_mdbx_conversation_import_sink(fixture.context,p);
+    expect(sink->create_conversation(access(),conversation()).status==am::ConversationWriteStatus::Applied,"created profile lost");
+    expect(sink->import_observation(access(),observation("first")).status==am::ConversationWriteStatus::Applied,"first observation");
+    std::puts("PASS Conversation create commit survives reader attach failure");
+}
+void record_after_commit() {
+    Fixture fixture("new_record_attach",kNormalMapBytes,32,4096);
+    auto opt=record_options(fixture);
+    const auto env=opt.context->connection()->env_handle();
+    unsigned max=0;
+    checked(mdbx_env_get_maxreaders(env,&max),"reader capacity");
+    {
+        ReaderPressure pressure(env);
+        pressure.fill(max);
+        bool refused=false;
+        try { ex::MdbxDurableRecordStore db(opt,ex::RecordProfileOpenMode::CreateOnly); }
+        catch(const ex::RecordProfileError& e) {
+            std::cout<<"record refusal "<<static_cast<int>(e.code())<<": "<<e.what()<<'\n';
+            refused=e.code()==ex::RecordProfileRefusal::Unavailable;
+        }
+        expect(refused,"record attach did not refuse with unavailable");
+    }
+    ex::MdbxDurableRecordStore db(opt,ex::RecordProfileOpenMode::ExistingOnly);
+    expect(db.head({opt.limits.scope,"empty"}).status==am::RecordReadStatus::Found,"empty record head");
+    std::puts("PASS Record create commit survives reader attach failure");
+}
+template<class Fn>
+void two_creators(Fn fn) {
+    std::atomic<unsigned> ready{0},wins{0},refused{0};
+    std::exception_ptr errors[2];
+    auto work=[&fn,&ready,&wins,&refused,&errors](unsigned i) {
+        ++ready;
+        while(ready.load()<2) std::this_thread::yield();
+        try { fn(); ++wins; }
+        catch(const am::ConversationDurableProfileError& e) {
+            if(e.code()==am::ConversationDurableProfileFailure::AlreadyExists) ++refused;
+            else errors[i]=std::current_exception();
+        }
+        catch(const ex::RecordProfileError& e) {
+            if(e.code()==ex::RecordProfileRefusal::AlreadyExists) ++refused;
+            else errors[i]=std::current_exception();
+        }
+        catch(...) { errors[i]=std::current_exception(); }
+    };
+    std::thread a(work,0),b(work,1);
+    a.join(); b.join();
+    for(auto& e:errors) if(e) std::rethrow_exception(e);
+    expect(wins==1 && refused==1,"one creator / one already exists");
+}
+void concurrent_profiles() {
+    for(unsigned i=0;i<16;++i) {
+        Fixture conv("init_race_conv");
+        const auto p=conv.public_options();
+        two_creators([&conv,&p] { (void)am::create_mdbx_conversation_import_sink(conv.context,p); });
+        auto sink=am::open_mdbx_conversation_import_sink(conv.context,p);
+        expect(sink->create_conversation(access(),conversation()).status==am::ConversationWriteStatus::Applied,"conversation reopen");
+        Fixture record("init_race_record",kNormalMapBytes,32,4096);
+        auto o=record_options(record);
+        two_creators([&o] { ex::MdbxDurableRecordStore db(o,ex::RecordProfileOpenMode::CreateOnly); });
+        ex::MdbxDurableRecordStore db(o,ex::RecordProfileOpenMode::ExistingOnly);
+        expect(db.head({o.limits.scope,"empty"}).status==am::RecordReadStatus::Found,"record reopen");
+    }
+    std::puts("PASS 16 + 16 pairs of concurrent profile creators");
+}
+
 } // namespace
 
 int main() {
     try {
         map_full_rolls_back_and_retries_after_explicit_growth();
         readers_full_is_a_transaction_start_failure();
+        conversation_after_commit();
+        record_after_commit();
+        concurrent_profiles();
         dbi_exhaustion_and_reserved_capacity_refusal_are_distinct();
         actual_flags_geometry_and_profile_fail_closed();
         std::puts("PASS native map-full/readers-full/DBI failures and separate fail-closed environment/profile validation");

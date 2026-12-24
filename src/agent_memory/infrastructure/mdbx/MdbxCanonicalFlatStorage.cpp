@@ -209,19 +209,20 @@ std::shared_ptr<MdbxStorageContext> validate_context(const MdbxCanonicalFlatStor
     auto context = options.context ? options.context : MdbxStorageContext::open(
         options.path, options.relative_to_exe, options.max_dbs);
     auto txn = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-    const auto inspect = [&](std::string_view suffix, mdbxc::TableKeyOrder order) {
-        return context->connection()->inspect_table(table_name(options.table_prefix, suffix), txn, order).status;
+    const auto inspect = [&](std::string_view suffix) {
+        return context->connection()->inspect_table_for<std::string>(table_name(options.table_prefix, suffix), txn).status;
     };
     for(const auto* suffix : {"canonical_flat_meta_v1", "canonical_flat_heads_v1",
                              "canonical_flat_structures_v1", "canonical_flat_blocks_v1"}) {
-        if(inspect(suffix, mdbxc::TableKeyOrder::Bytewise) != mdbxc::TableStatus::Missing)
+        if(inspect(suffix) != mdbxc::TableStatus::Missing)
             throw std::runtime_error("flat v1 requires explicit export/rebuild into a fresh namespace");
     }
     for(const auto* suffix : {"canonical_flat_meta_v2", "canonical_flat_structures_v2", "canonical_flat_blocks_v2"}) {
-        if(inspect(suffix, mdbxc::TableKeyOrder::Bytewise) == mdbxc::TableStatus::Incompatible)
+        if(inspect(suffix) == mdbxc::TableStatus::Incompatible)
             throw std::runtime_error("incompatible flat DBI comparator flags");
     }
-    if(inspect("canonical_flat_heads_v2", mdbxc::TableKeyOrder::UInt64) == mdbxc::TableStatus::Incompatible)
+    if(context->connection()->inspect_table_for<std::uint64_t>(
+            table_name(options.table_prefix, "canonical_flat_heads_v2"), txn).status == mdbxc::TableStatus::Incompatible)
         throw std::runtime_error("incompatible flat DBI comparator flags");
     txn.commit();
     return context;

@@ -165,33 +165,25 @@ The original audit remains reproducible and all evidence-class restrictions
 above apply unchanged. See the [downstream corrective qualification
 receipt](experiments/2026-11-27-mdbx-335-336-downstream-qualification.md).
 
-Audit `mdbxc-managed-table-candidate-2026-12-15` adds a third exact
-destination from that same historical OLD external tree:
-`c5d734523d1ad3dbd095ff138f407c03268c9cf6`. The only changed entry
-is `mdbx-containers` -> `0ce676430043b8a41845fb2ea2495a1463faf8d8`
-([candidate #348](https://github.com/LimiNode/mdbx-containers/pull/348)).
-It retains both previous fixes and adds transaction identity, catalog
-inspection, mapped reads, strict table binding, capture failure handling
-and replay key-order corrections. The consumer uses sync OFF and unchanged
-flat libmdbx. The audit admits running the **historical** installed
-consumer, not approval of the upstream evidence stack or every table type.
-The [v1.0.1 compatibility failures](https://github.com/LimiNode/mdbx-containers/pull/346)
-are independent; this fixture neither uses that tag nor supports a downgrade.
-Changing even the candidate gitlink after upstream integration needs a
-new audit. The original source tree, other entries, direction, refusal
-controls and evidence class remain mandatory.
+Two **separate** audits cover the accepted [mdbx-containers #361](https://github.com/LimiNode/mdbx-containers/pull/361)
+merge `c890f934634f60ff7f05d0638b773cffa091d36d` (not the PR head).
+The destination external tree is `40eb87a6726a55af9c2b4d312c6e9704f575cce5`;
+libmdbx is `a032e40c1c06eaf695a163cfc32d4a01ffb8b26c` (v0.14.4).
 
-The header-only dependency belongs to each executable separately. A local
-WSL control at this candidate linked the historical archive with the new
-container headers in the consumer: OLD create stalled twice before taking
-a snapshot and timed out in a bounded repeat. With the **same archive**
-and OLD headers, all seven processes completed with the expected exits
-and one unchanged canonical digest. Do not mix header revisions within a
-process. Install the containers matching each library, compare their
-header inventories against the respective submodule, and check the CMake
-package paths before building either consumer. A shared, unchanged
-libmdbx provider is intentional. A successful replay tests persistence,
-not C++ ABI compatibility across different header sets.
+- `mdbxc-361-historical-2026-12-24` permits the pinned pre-numeric OLD
+  external tree above to change exactly those two dependencies. Packaging
+  continues to run `--allow-pre-numeric-baseline` as `HISTORICAL_ONLY`.
+- `mdbxc-361-main-pin-2026-12-24` is a separate opt-in control. Run
+  `--verify-main-pin --old-commit 1682c0be6d183244401bb4eb4c32e19796cb8b0d`
+  with clean checkouts and fresh build and artifact paths. It requires the
+  same `src` tree and only the containers gitlink to change from
+  `b28ce3a969ccde427e699cbb3ece74d35acc08c5` in external tree
+  `825d3249fd5574ffac5138ef2c5515ef76f098d0`. It runs the seven processes
+  above with each side's own installed packages as `MAIN_PIN_ONLY`.
+
+Neither control qualifies a managed adapter port, mixed-header ABI, Sync
+or numeric migration. A changed origin, destination or dependency needs a
+new audit. The main pin control does not broaden the historical CLI.
 
 The migration-backed numeric OLD/NEW gate is **NOT_EXECUTED**. Selecting
 `--post-numeric-upgrade` currently writes a `NOT_EXECUTED` receipt and exits with

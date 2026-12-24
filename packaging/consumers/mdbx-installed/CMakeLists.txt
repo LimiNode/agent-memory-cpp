@@ -24,6 +24,13 @@ target_link_libraries(agent_memory_conversation_episode_installed_consumer PRIVA
 set_target_properties(agent_memory_conversation_episode_installed_consumer PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 
+add_executable(agent_memory_runtime_episode_installed_consumer
+    "${CMAKE_CURRENT_LIST_DIR}/../../../tests/infrastructure/mdbx/mdbx_runtime_episode_memory_test.cpp")
+target_link_libraries(agent_memory_runtime_episode_installed_consumer PRIVATE
+    agent_memory::agent_memory mdbx_containers::mdbx_containers)
+set_target_properties(agent_memory_runtime_episode_installed_consumer PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
 add_executable(agent_memory_episode_destination_copy_installed_consumer
     "${CMAKE_CURRENT_LIST_DIR}/../../../tests/infrastructure/mdbx/episode_destination_copy_test.cpp")
 target_link_libraries(agent_memory_episode_destination_copy_installed_consumer PRIVATE

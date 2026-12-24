@@ -59,6 +59,7 @@ add_library(agent_memory STATIC
     src/agent_memory/ingestion/StructuralSegmentSet.cpp
     src/agent_memory/index/AggregateBinarySignature.cpp
     src/agent_memory/index/AsymmetricBinarySignatureScorer.cpp
+    src/agent_memory/index/PackedTq1Pq8ScorerInternal.cpp
     src/agent_memory/index/AutoencoderBinaryEncoder.cpp
     src/agent_memory/index/BinarySignature.cpp
     src/agent_memory/index/BinarySignatureEncoderRegistry.cpp
@@ -72,6 +73,7 @@ add_library(agent_memory STATIC
     src/agent_memory/index/IVectorIndex.cpp
     src/agent_memory/index/LearnedProjectionBinaryEncoder.cpp
     src/agent_memory/index/MultiProbeHammingIndex.cpp
+    src/agent_memory/index/PackedLsq32ScorerInternal.cpp
     src/agent_memory/index/PcaProjectionBinaryEncoder.cpp
     src/agent_memory/index/RandomizedHadamardBinaryEncoder.cpp
     src/agent_memory/index/RandomHyperplaneBinaryEncoder.cpp
@@ -127,6 +129,11 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/IPromptAssemblyProfileStorage.cpp
     src/agent_memory/storage/StorageIdentityMapping.cpp
 )
+
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    target_sources(agent_memory PRIVATE src/agent_memory/index/SharedInt8ScoringInternal.cpp)
+    target_sources(agent_memory PRIVATE src/agent_memory/index/Thq4IntervalAdcInternal.cpp)
+endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
 target_compile_features(agent_memory PUBLIC cxx_std_17)
@@ -187,6 +194,8 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             src/agent_memory/infrastructure/mdbx/MdbxProjectionStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxDerivedPublicationStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxConversationEpisodeMemory.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxEpisodeDestinationInternal.cpp
+            src/agent_memory/infrastructure/mdbx/MdbxRuntimeEpisodeMemory.cpp
             src/agent_memory/infrastructure/mdbx/MdbxArtifactCatalog.cpp
             src/agent_memory/infrastructure/mdbx/MdbxResourceArtifactBindingStore.cpp
             src/agent_memory/infrastructure/mdbx/MdbxVerifiedArtifactHydration.cpp
@@ -2639,6 +2648,9 @@ install(TARGETS agent_memory
 install(DIRECTORY src/agent_memory/
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/agent_memory
     FILES_MATCHING
+        PATTERN "SharedInt8ScoringInternal.hpp" EXCLUDE
+        PATTERN "PackedLsq32ScorerInternal.hpp" EXCLUDE
+        PATTERN "Thq4IntervalAdcInternal.hpp" EXCLUDE
         PATTERN "CanonicalContentStoreInternal.hpp" EXCLUDE
         PATTERN "ConversationSourceImporterInternal.hpp" EXCLUDE
         PATTERN "ConversationStoreInternal.hpp" EXCLUDE
@@ -2648,7 +2660,12 @@ install(DIRECTORY src/agent_memory/
         PATTERN "ConversationReadDiagnosticsInternal.hpp" EXCLUDE
         PATTERN "MdbxConversationDurableInternal.hpp" EXCLUDE
         PATTERN "MdbxBoundedDestinationReadInternal.hpp" EXCLUDE
+        PATTERN "MdbxEpisodeDestinationInternal.hpp" EXCLUDE
         PATTERN "RecordLogicalCharge.hpp" EXCLUDE
+        PATTERN "ExactCosineScoringInternal.hpp" EXCLUDE
+        PATTERN "ExactNumericalPrimitivesInternal.hpp" EXCLUDE
+        PATTERN "PackedTq1Pq8ScorerInternal.hpp" EXCLUDE
+        PATTERN "PackedLsq32ScorerInternal.hpp" EXCLUDE
         PATTERN "*.hpp"
         PATTERN "*.h"
         PATTERN "*.ipp"

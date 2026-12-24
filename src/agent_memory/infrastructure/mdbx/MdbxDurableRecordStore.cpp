@@ -4,7 +4,7 @@
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/storage/DurableRecordRecoveryInternal.hpp>
 #include <agent_memory/storage/RecordLogicalCharge.hpp>
-#include <mdbx_containers/TransactionTable.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
 #include <array>
@@ -239,11 +239,13 @@ struct Work final {
     }
 };
 
+using PhysicalTable = mdbxc::KeyValueTable<std::string, std::string>;
 struct RecordTxn final {
     const mdbxc::Transaction& guard;
-    std::array<mdbxc::TransactionTable, 3> tables;
+    const std::vector<PhysicalTable>& tables;
 
-    explicit RecordTxn(const mdbxc::Transaction& input) : guard(input) {}
+    RecordTxn(const mdbxc::Transaction& input, const std::vector<PhysicalTable>& handles)
+        : guard(input), tables(handles) {}
 };
 
 void check_read(mdbxc::ReadStatus status) {
@@ -256,7 +258,7 @@ void check_read(mdbxc::ReadStatus status) {
 template<typename Visitor>
 bool get(const RecordTxn& tx, std::size_t table, std::string_view key, Work& work, Visitor&& visit) {
     mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, work.rows, work.remaining_bytes, 1});
-    const auto status = tx.tables[table].with_value_view(mapped(key), budget, [&](mdbxc::MappedBytes value) {
+    const auto status = tx.tables[table].with_bytes(mapped(key), budget, [&](mdbxc::MappedBytes value) {
         work.consume(key.size(), value.size);
         visit(bytes(value));
         return true;
@@ -272,7 +274,7 @@ bool get(const RecordTxn& tx, std::size_t table, std::string_view key, Work& wor
 template<typename Visitor>
 void for_each_row(const RecordTxn& tx, std::size_t table, Work& work, Visitor&& visit) {
     mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, work.rows, work.remaining_bytes, work.rows + 1});
-    check_read(tx.tables[table].for_each_prefix_view({}, budget, [&](auto key, auto value) {
+    check_read(tx.tables[table].scan_prefix({}, budget, [&](auto key, auto value) {
         work.consume(key.size, value.size);
         visit(bytes(key), bytes(value));
         return true;
@@ -282,8 +284,8 @@ void for_each_row(const RecordTxn& tx, std::size_t table, Work& work, Visitor&& 
 void put(const RecordTxn& tx, std::size_t table, std::string_view key, const Writer& writer, bool replace = false) {
     const auto value = mapped(bytes(writer.data));
     const auto& binding = tx.tables[table];
-    const bool inserted = replace ? binding.upsert(mapped(key), value, tx.guard) :
-        binding.insert(mapped(key), value, tx.guard);
+    const bool inserted = replace ? binding.store_bytes(mapped(key), value, tx.guard) :
+        binding.insert_bytes(mapped(key), value, tx.guard);
     if (!inserted) corrupt();
 }
 
@@ -293,7 +295,7 @@ bool key_has_prefix(const RecordTxn& tx, std::size_t table, std::string_view key
     // decode or copy a value belonging to an unrelated stream.
     mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, 1, SIZE_MAX, 1});
     bool found = false, match = false;
-    check_read(tx.tables[table].for_each_from_view(mapped(key), budget, [&](auto actual, auto) {
+    check_read(tx.tables[table].scan_from(mapped(key), budget, [&](auto actual, auto) {
         work.consume(actual.size, 0);
         found = true;
         match = bytes(actual).substr(0, prefix.size()) == prefix;
@@ -347,6 +349,7 @@ struct MdbxDurableRecordStore::Impl final {
     ByteBuffer descriptor;
     Sha256Accumulator bound_prefix;
     std::array<std::string, 3> table_names;
+    std::vector<PhysicalTable> tables;
     std::shared_ptr<const void> instance = std::make_shared<const bool>(true);
     void (*write_checkpoint)(WriteStage) = nullptr;
     bool break_native_commit = false;
@@ -378,27 +381,52 @@ struct MdbxDurableRecordStore::Impl final {
         try {
             auto transaction = options.context->connection()->transaction(create ?
                 mdbxc::TransactionMode::WRITABLE : mdbxc::TransactionMode::READ_ONLY);
-            RecordTxn tx{transaction};
+            RecordTxn tx{transaction, tables};
             const auto info = inspect(tx);
-            const auto missing = open_tables(tx, mdbxc::TableOpenMode::Existing, true);
-            if (missing && missing != tx.tables.size())
+            const auto connection = options.context->connection();
+            std::size_t missing = 0;
+            for (const auto& name : table_names) {
+                const auto status = connection->inspect_table_for<std::string>(name, transaction).status;
+                if (status == mdbxc::TableStatus::Missing) ++missing;
+                else if (status != mdbxc::TableStatus::FlagsMatch) throw ReadFailure{RecordReadStatus::IncompatibleProfile};
+            }
+            if (missing && missing != table_names.size())
                 throw RecordProfileError(RecordProfileRefusal::Incompatible, "partial record profile");
-            if (create && !missing)
-                throw RecordProfileError(RecordProfileRefusal::AlreadyExists, "record profile already exists");
             if (!create && missing)
                 throw RecordProfileError(RecordProfileRefusal::Missing, "record profile not found");
-            validate_capacity(info, missing);
-            if (create) {
-                open_tables(tx, mdbxc::TableOpenMode::CreateOnly);
-                Writer initial{descriptor};
-                put(tx, 0, kDescriptorKey, initial);
-                write_state(tx, {});
-            } else {
-                Work work{2, kMaxExternalObjectRefBytes + 1024};
-                static_cast<void>(bound_snapshot(tx, work));
+            if (create && missing) {
+                validate_capacity(info, missing);
+                const auto initial = encode_state({});
+                PhysicalTable::create_only(connection, table_names[0], transaction, {
+                    {std::string(kDescriptorKey), std::string(bytes(descriptor))},
+                    {std::string(kStateKey), std::string(bytes(initial.data))}
+                });
+                for (std::size_t i = 1; i < table_names.size(); ++i)
+                    PhysicalTable::create_only(connection, table_names[i], transaction);
+                committing = true;
             }
-            committing = create;
-            transaction.commit();
+            const auto open = [&](const RecordTxn& reading) {
+                tables.reserve(table_names.size());
+                for (const auto& name : table_names)
+                    tables.push_back(PhysicalTable::open_existing(connection, name, reading.guard));
+                if (create && !missing)
+                    throw RecordProfileError(RecordProfileRefusal::AlreadyExists, "record profile already exists");
+                validate_capacity(create ? inspect(reading) : info, 0);
+                Work work{2, kMaxExternalObjectRefBytes + 1024};
+                static_cast<void>(snapshot(reading, work));
+            };
+            if (create) {
+                if (missing) {
+                    transaction.commit();
+                    committing = false;
+                } else transaction.rollback();
+                auto reader = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
+                open(RecordTxn{reader, tables});
+                reader.commit();
+            } else {
+                open(tx);
+                transaction.commit();
+            }
         } catch (ReadFailure failure) {
             throw RecordProfileError(failure.status == RecordReadStatus::IncompatibleProfile ?
                 RecordProfileRefusal::Incompatible : RecordProfileRefusal::Corrupt, "record profile validation refused");
@@ -444,21 +472,6 @@ struct MdbxDurableRecordStore::Impl final {
         }
     }
 
-    std::size_t open_tables(RecordTxn& tx, mdbxc::TableOpenMode mode, bool bootstrap = false) const {
-        std::size_t missing = 0;
-        for (std::size_t i = 0; i < tx.tables.size(); ++i) {
-            const auto result = tx.tables[i].open(options.context->connection(), table_names[i], mode, tx.guard);
-            if (result == mdbxc::TableOpenStatus::Opened) continue;
-            if (bootstrap && mode == mdbxc::TableOpenMode::Existing &&
-                result == mdbxc::TableOpenStatus::NotFound) {
-                ++missing;
-                continue;
-            }
-            throw ReadFailure{RecordReadStatus::IncompatibleProfile};
-        }
-        return missing;
-    }
-
     mdbxc::EnvironmentInfo inspect(const RecordTxn& tx) const {
         const auto info = options.context->connection()->inspect_environment(tx.guard);
         if (info.read_only || info.relaxed_sync || info.write_map || info.transaction_relaxed_sync)
@@ -474,12 +487,7 @@ struct MdbxDurableRecordStore::Impl final {
             throw RecordProfileError(RecordProfileRefusal::Capacity, "insufficient shared record DBI budget");
     }
 
-    State snapshot(RecordTxn& tx, Work& work) const {
-        open_tables(tx, mdbxc::TableOpenMode::Existing);
-        return bound_snapshot(tx, work);
-    }
-
-    State bound_snapshot(const RecordTxn& tx, Work& work) const {
+    State snapshot(const RecordTxn& tx, Work& work) const {
         if (!get(tx, 0, kDescriptorKey, work, [&](std::string_view row) {
             if (row.substr(0, kMarker.size()) != kMarker)
                 throw ReadFailure{RecordReadStatus::IncompatibleProfile};
@@ -503,14 +511,18 @@ struct MdbxDurableRecordStore::Impl final {
         return state;
     }
 
-    void write_state(const RecordTxn& tx, const State& state) const {
+    Writer encode_state(const State& state) const {
         Writer writer;
         writer.u64(state.frontier);
         writer.u64(state.stream_count);
         writer.u64(state.record_count);
         writer.u64(state.retained_bytes);
         seal(writer, bound_prefix, 'S', kStateKey);
-        put(tx, 0, kStateKey, writer, true);
+        return writer;
+    }
+
+    void write_state(const RecordTxn& tx, const State& state) const {
+        put(tx, 0, kStateKey, encode_state(state), true);
     }
 
     std::optional<RecordCommit> receipt(const RecordTxn& tx, const RecordBatchId& id, const State& state,
@@ -764,7 +776,7 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
             return Status::ResourceLimit;
 
         auto transaction = options.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        RecordTxn tx{transaction};
+        RecordTxn tx{transaction, store.tables};
         store.validate_capacity(store.inspect(tx), 0);
         Work work{options.max_guard_rows, options.max_guard_bytes};
         auto state = store.snapshot(tx, work);
@@ -865,7 +877,7 @@ RecordHeadResult MdbxDurableRecordStore::head(const RecordStreamId& stream, cons
     if (!store.accepts(stream) || !valid_limits(limits)) return {};
     return read_call<RecordHeadResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{txn};
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         auto found = store.scan(tx, stream, state, work,
@@ -884,7 +896,7 @@ RecordCommitResult MdbxDurableRecordStore::lookup_commit(const RecordBatchId& id
     if (frontier && !pin) return refusal<RecordCommitResult>(RecordReadStatus::InvalidFrontier);
     return read_call<RecordCommitResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{txn};
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         if (pin && *pin > state.frontier) return refusal<RecordCommitResult>(RecordReadStatus::InvalidFrontier);
@@ -907,7 +919,7 @@ ExactRecordResult MdbxDurableRecordStore::read_exact(const RecordRef& ref, const
     if (frontier && !pin) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
     return read_call<ExactRecordResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{txn};
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         if (pin && *pin > state.frontier) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
@@ -938,7 +950,7 @@ RecordFrontierResult MdbxDurableRecordStore::capture_frontier(const RecordReadLi
         return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{txn};
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         return RecordFrontierResult{RecordReadStatus::Found, make_frontier(store.instance, state.frontier)};
@@ -955,7 +967,7 @@ RecordFrontierResult MdbxDurableRecordStore::resolve_frontier(const RecordHistor
         return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{txn};
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         const auto commit = store.receipt(tx, ref.batch, state, work);
@@ -975,7 +987,7 @@ RecordRangeResult MdbxDurableRecordStore::read_range(const RecordStreamId& strea
     if (!pin) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
     return read_call<RecordRangeResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{txn};
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         if (*pin > state.frontier) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
@@ -1006,7 +1018,7 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
         agent_memory::detail::RecordRecoveryAudit audit(request, store.scope());
         if (!(request.store == store.options.identity)) return {Status::ForeignStore, std::nullopt};
         auto transaction = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        RecordTxn tx{transaction};
+        RecordTxn tx{transaction, store.tables};
         Work work{request.max_work_items, request.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         if (state.frontier > request.max_batches || state.record_count > request.max_records ||

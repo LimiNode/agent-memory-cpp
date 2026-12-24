@@ -39,6 +39,9 @@ private:
 
 /// Bounded, strict, opt-in neutral MDBX journal. No runtime effects or semantic interpretation.
 /// A lost commit acknowledgment must be resolved from the original batch receipt and exact bytes.
+/// A profile creation can commit before attachment of the committed tables
+/// fails. A failed constructor does not prove rollback; reconcile by opening
+/// ExistingOnly. Recreate this store after disconnect/reconnect of its context.
 class MdbxDurableRecordStore final : public IDurableRecordStore {
 public:
     explicit MdbxDurableRecordStore(MdbxDurableRecordOptions, RecordProfileOpenMode);

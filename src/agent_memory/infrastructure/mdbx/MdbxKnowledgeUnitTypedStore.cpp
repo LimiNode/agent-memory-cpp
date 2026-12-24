@@ -442,6 +442,13 @@ std::vector<KnowledgeUnitId> MdbxKnowledgeUnitTypedStore::scan_by_scope(
 KnowledgeUnitEnvelope MdbxKnowledgeUnitTypedStore::create_or_get_unit(
     KnowledgeUnitCreateRequest request
 ) {
+    return create_or_get_and_complete(std::move(request), {});
+}
+
+KnowledgeUnitEnvelope MdbxKnowledgeUnitTypedStore::create_or_get_and_complete(
+    KnowledgeUnitCreateRequest request,
+    const std::function<void(const KnowledgeUnitEnvelope&, mdbxc::Transaction&)>& complete
+) {
     const auto hash = validate_request(request);
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     auto txn = m_impl->context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
@@ -453,6 +460,7 @@ KnowledgeUnitEnvelope MdbxKnowledgeUnitTypedStore::create_or_get_unit(
            || existing.content_hash != key.content_hash) {
             throw std::runtime_error("Typed content index identity mismatch");
         }
+        if(complete) complete(existing, txn);
         txn.commit();
         return existing;
     }
@@ -472,6 +480,7 @@ KnowledgeUnitEnvelope MdbxKnowledgeUnitTypedStore::create_or_get_unit(
     envelope.priority_weight = request.priority_weight;
     validate_envelope(envelope);
     m_impl->insert_new(envelope, txn);
+    if(complete) complete(envelope, txn);
     txn.commit();
     return envelope;
 }

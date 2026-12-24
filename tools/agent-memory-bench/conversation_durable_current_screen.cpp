@@ -453,45 +453,6 @@ void verify(const std::string& path, std::size_t roots, const std::string& regim
     std::cout << "]}\n";
 }
 
-// Separate from the serving screen: compare physical adapters on the same
-// immutable authored fixture. Opening the host is outside all query timers.
-void history_screen(const std::string& path, std::size_t roots, const std::string& regime, std::size_t repeats) {
-    const auto count = authored_event_count(roots, regime);
-    require(std::filesystem::exists(path) && repeats > 0 && repeats <= 1000, "invalid history screen");
-    Store durable(path, false);
-    std::vector<double> exact, history;
-    const auto read_limits = limits(32, true);
-    for(std::size_t i = 0; i <= repeats; ++i) {
-        const auto start = Clock::now();
-        for(std::size_t j = 0; j < 128; ++j) {
-            const am::EntryRef ref{conversation(), am::EntryId{(j * 337u + i) % count + 1}, am::EventRevision{std::uint64_t{1}}};
-            const auto row = durable.sink->read_exact(access(), ref);
-            require(row.status == am::ConversationReadStatus::Complete && row.records.size() == 1 &&
-                row.records.front().envelope.metadata.ref == ref, "wrong exact reference");
-        }
-        if(i) exact.push_back(elapsed_ms(start));
-        const auto scan_start = Clock::now();
-        std::optional<am::ConversationContinuation> token;
-        std::uint64_t visited = 0;
-        do {
-            const auto page = durable.sink->read_history(access(), conversation(), read_limits, token);
-            require(!page.records.empty() && page.commit_generation == count + 1 && page.status ==
-                (page.continuation ? am::ConversationReadStatus::Partial : am::ConversationReadStatus::Complete),
-                "history page mismatch");
-            for(const auto& record : page.records)
-                require(record.envelope.metadata.ref.entry.value() == ++visited, "non-contiguous history");
-            token = page.continuation;
-        } while(token);
-        require(visited == count, "short history");
-        if(i) history.push_back(elapsed_ms(scan_start));
-    }
-    std::cout << "{\"mode\":\"history\",\"events\":" << count << ',';
-    latency("exact_128", exact);
-    std::cout << ',';
-    latency("history_32", history);
-    std::cout << "}\n";
-}
-
 void query(const std::string& path, std::size_t roots, std::size_t page, std::size_t warmups,
     std::size_t repeats, bool extended, std::size_t page_limit, std::uint64_t cache_bytes,
     std::uint64_t frontier) {
@@ -691,7 +652,7 @@ void operator delete[](void* pointer, std::size_t) noexcept { std::free(pointer)
 int main(int argc, char** argv) {
     try {
         if(argc == 2 && std::string{argv[1]} == "verify-self-test") { verify_comparator_self_test(); return 0; }
-        require(argc >= 5, "usage: current-screen build|verify|query|first|history DB ROOTS REGIME|PAGE [OPTIONS]");
+        require(argc >= 5, "usage: current-screen build|verify|query|first DB ROOTS REGIME|PAGE [OPTIONS]");
         const std::string mode = argv[1]; const auto roots = static_cast<std::size_t>(std::stoull(argv[3]));
         if(mode == "memory") {
 #if defined(_WIN32) && AGENT_MEMORY_QUALIFICATION_READ_METRICS && AGENT_MEMORY_QUALIFICATION_CURRENT_CACHE
@@ -706,10 +667,6 @@ int main(int argc, char** argv) {
             const auto cache_mib = argc == 6 ? std::stoull(argv[5]) : 0;
             require((argc == 5 || argc == 6) && cache_mib <= 64, "build needs REGIME [CACHE_MIB<=64]");
             build(argv[2], roots, argv[4], cache_mib * kMiB);
-        }
-        else if(mode == "history") {
-            require(argc == 6, "history needs DB ROOTS REGIME REPEATS");
-            history_screen(argv[2], roots, argv[4], std::stoull(argv[5]));
         }
         else if(mode == "verify") {
             require(argc == 9, "verify needs DB ROOTS REGIME PAGE EXTENDED CACHE_MIB FRONTIER");
