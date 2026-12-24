@@ -435,6 +435,120 @@ void nonlinear_attribution() {
     REQUIRE(f.store->resolve(author, then(baseline, 50)).findings.empty());
 }
 
+void classified_worlds() {
+    Fixture f;
+    KnowledgeTerms terms;
+    const auto form = terms.axis("memory:form", "Form of retained information");
+    const auto mode = terms.axis("logic:mode", "Epistemic or discourse role");
+    const auto category = [&](const std::string& name) {
+        return terms.category(name, "Application definition of " + name);
+    };
+    const auto asks = terms.predicate("logic:asks", "Question about a proposition");
+    const auto represents = terms.predicate("model:represents", "Can represent, not prove");
+    const auto shape = terms.predicate("math:shape", "Described geometric shape");
+    const auto step = terms.predicate("process:step", "Part of a task");
+    const auto needs = terms.predicate("process:needs", "Required skill");
+    const auto cue = terms.predicate("recall:cue", "Association, not equivalence");
+    const auto knows = terms.predicate("meta:retains", "Knowledge of a retained version");
+    const auto school = entity("workshop");
+    const auto triangle = entity("abstract-triangle");
+    const auto process = entity("drawing");
+    const auto machine = entity("memory-system");
+    const auto skill = entity("use-a-ruler");
+    const auto figure = entity("figure");
+    const auto note = f.put(body(Kind::Observation, message("workshop"),
+                                 "I saw a triangle. Can I draw it tomorrow?"));
+    auto model = body(Kind::Rule, entity("classifier"), "description guide edition 1");
+    const auto rule = f.put(model);
+    const auto practice = f.put(body(Kind::Context, school, "classroom"));
+    const auto novel = f.put(body(Kind::Context, entity("novel"), "fiction"));
+    const auto contrary = f.put(body(Kind::Context, entity("suppose"), "counterfactual"));
+
+    auto group = f.store->plan_group(891);
+    const auto put = [&](Content c) {
+        const auto i = group.edits.size();
+        group.edits.push_back(f.edit(group.create(i), Action::Create, std::move(c)));
+        return group.created(i);
+    };
+    std::vector<std::pair<Version, std::string>> expected;
+    const auto tag = [&](Version v, ClassificationAxisId axis, const std::string& name) {
+        const auto created = put(terms.classify(v, {axis, category(name)}, {{v}}, "public"));
+        expected.emplace_back(created, name);
+        return created;
+    };
+    const auto relation = [&](Target subject, PredicateId pred, Target object, Proof support) {
+        return put(terms.relate(subject, pred, object, {std::move(support)}, "public"));
+    };
+    // Two facets of one account and separate interpretations, not six copies.
+    const auto episode = tag(note, form, "memory:episodic");
+    const auto sight = tag(note, form, "memory:perceptual");
+    auto description = relation(figure, shape, triangle, {sight, rule, practice});
+    tag(description, form, "memory:semantic");
+    tag(description, mode, "logic:reported-fact");
+    const auto question = relation(a, asks, description, {description, note});
+    tag(question, mode, "logic:question");
+    tag(question, mode, "logic:uncertain");
+    const auto reminder = relation(process, step, entity("draw-tomorrow"), {episode});
+    tag(reminder, form, "memory:prospective");
+    const auto method = relation(process, needs, skill, {rule, practice});
+    tag(method, form, "memory:procedural");
+    const auto link = relation(episode, cue, method, {episode, method});
+    tag(link, form, "memory:associative");
+    const auto abstraction = relation(rule, represents, triangle, {rule});
+    const auto retained = relation(machine, knows, link, {link, abstraction});
+    tag(retained, mode, "logic:belief");
+    const auto world = [&](Version premise, std::string context, const std::string& value) {
+        return put(terms.relate(figure, shape, entity(value), {{premise}}, "public", std::move(context)));
+    };
+    const auto imaginary = world(novel, "fiction", "singing-circle");
+    const auto hypothetical = world(contrary, "counterfactual", "square");
+    tag(hypothetical, mode, "logic:hypothesis");
+    const auto result = f.store->apply_group(group);
+    REQUIRE(result.status == Status::Ok);
+    f.reload();
+
+    // A name supports transport, not interpretation in an unrelated dictionary.
+    KnowledgeTerms imported(terms.manifest());
+    auto axis = imported.axis("memory:form", "Form of retained information");
+    for (const auto& pair : expected) {
+        const auto answer = f.store->get(pair.first.id, now());
+        REQUIRE(answer.status == Status::Ok && answer.findings.size() == 1);
+        const auto& item = answer.findings.front();
+        REQUIRE(item.record.version == pair.first);
+        const auto label = imported.recognize(item.record.content);
+        REQUIRE(label && label->category == imported.category(
+            pair.second, "Application definition of " + pair.second));
+    }
+    const auto labels = f.store->resolve(imported.classes(note, axis), now());
+    REQUIRE(labels.status == Status::Ok && labels.findings.size() == 2);
+    for (const auto& row : labels.findings) {
+        REQUIRE(row.grounds == Proof{note});
+        const auto label = imported.recognize(row.record.content);
+        REQUIRE(label && label->axis == axis);
+    }
+    f.expect(terms.relation(figure, shape), triangle);
+    f.expect(terms.relation(figure, shape, "fiction"), entity("singing-circle"));
+    f.expect(terms.relation(figure, shape, "counterfactual"), entity("square"));
+    f.expect(terms.relation(a, asks), description);
+    f.expect(terms.relation(machine, knows), link);
+    f.expect(terms.relation(episode, cue), method);
+    f.expect(terms.relation(rule, represents), triangle);
+    f.expect(terms.relation(process, needs), skill);
+    REQUIRE(f.store->resolve({episode, Role::Same, {}, {}}, now()).truth == Truth::Unknown);
+    REQUIRE(f.store->resolve(terms.relation(a, knows), now()).truth == Truth::Unknown);
+    REQUIRE(f.store->resolve(terms.relation(machine, knows, "fiction"), now()).truth == Truth::Unknown);
+    // A changed model retires dependent readings, never other stories.
+    model.text = "description guide edition 2";
+    const auto replacement = f.change(rule, Action::Correct, model);
+    REQUIRE(f.has(replacement) && f.has(note) && f.has(episode) && f.has(reminder));
+    REQUIRE(!f.has(description) && !f.has(method) && !f.has(link) && !f.has(retained));
+    REQUIRE(f.has(imaginary) && f.has(hypothetical));
+    REQUIRE(f.store->resolve(terms.relation(figure, shape), now()).truth == Truth::Unknown);
+    f.expect(terms.relation(machine, knows), link, then(result.cut));
+    f.change(novel, Action::Block);
+    REQUIRE(!f.has(imaginary) && !f.has(imaginary, then(result.cut)) && f.has(hypothetical));
+}
+
 void open_stories() {
     Fixture f;
     KnowledgeTerms terms;
@@ -2390,6 +2504,7 @@ void run() {
     reported_statements();
     many_uses_one_record();
     nonlinear_attribution();
+    classified_worlds();
     open_stories();
     book();
     operator_interval();
