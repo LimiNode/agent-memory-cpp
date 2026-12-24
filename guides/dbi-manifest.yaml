@@ -258,7 +258,7 @@ profile_deltas:
     schema_version: AMRK0002
     names_are_suffixes: true
     names: [revision_r1]
-    note: One attachment per explicitly issued space. Key zero is the profile header. Not a replicated or default profile.
+    note: One attachment per explicitly issued space. Key zero is the profile header. Optional target tag 6 is space-relative. Not a replicated or default profile.
     dbi_entries:
       - name: revision_r1
         owner: revisable_knowledge

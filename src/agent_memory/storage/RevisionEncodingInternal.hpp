@@ -67,6 +67,9 @@ struct Writer {
                 number(x.revision);
             } else if constexpr (std::is_same_v<T, ActorRef>) {
                 actor(x);
+            } else if constexpr (std::is_same_v<T, Version>) {
+                number(x.id.value());
+                number(x.revision.value());
             } else {
                 key(x.key);
                 if constexpr (std::is_same_v<T, ExternalRecord>) number(x.revision);

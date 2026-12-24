@@ -112,6 +112,7 @@ add_library(agent_memory STATIC
     src/agent_memory/storage/ConversationStore.cpp
     src/agent_memory/storage/DurableRecordStore.cpp
     src/agent_memory/domain/RevisableKnowledge.cpp
+    src/agent_memory/domain/KnowledgeTerms.cpp
     src/agent_memory/storage/RevisionInternal.cpp
     src/agent_memory/storage/RevisionStore.cpp
     src/agent_memory/storage/RevisionView.cpp

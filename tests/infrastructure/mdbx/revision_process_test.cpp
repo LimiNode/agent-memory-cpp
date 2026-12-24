@@ -211,6 +211,16 @@ void process(const std::string& path, const std::string& mode) {
         require(store->get(id, read_as).findings.at(0).record.content.text == "later");
         require(store->cut().sequence == 3 && store->next().id.value() == 3);
     } else if (mode == "check-legacy") {
+        auto bad = command(0, Action::Create);
+        bad.expected = store->next();
+        const auto first = store->get(id, read_as).findings.at(0).record.version;
+        Content nested;
+        nested.access = "local";
+        nested.target = first;
+        nested.text = "quoted";
+        nested.alternatives = {{first}};
+        bad.content = nested;
+        require(store->apply(bad).status == Status::Invalid);
         require(store->apply_group(proposal(900)).status == Status::Invalid);
         require(store->apply(command(1, Action::CorrectImport, current)).status == Status::Ok);
     } else if (mode == "check-max") {
@@ -310,6 +320,18 @@ void process(const std::string& path, const std::string& mode) {
         auto z = apply(store->next(), Kind::Projection, "old-c-357", {y});
         auto new_x = apply(x, Kind::Projection, "new-a-642", {second});
         apply(z, Kind::Projection, "new-c-542", {new_x});
+        if (mode == "seed-fork") {
+            auto report = command(0, Action::Create);
+            report.expected = store->next();
+            Content nested;
+            nested.target = second;
+            nested.object = new_x;
+            nested.property = "speech:reports";
+            nested.alternatives = {{second, new_x}};
+            nested.access = "local";
+            report.content = nested;
+            require(store->apply(report).status == Status::Ok);
+        }
         if (mode == "cascade") require(store->apply(command(1, Action::Erase)).status == Status::Ok);
     } else if (mode == "fork") {
         require(store->get(id, read_as).status == Status::Quarantined);
@@ -326,6 +348,12 @@ void process(const std::string& path, const std::string& mode) {
         const auto& finding = former.findings.at(0);
         require(finding.record.version.space == forked && finding.record.since.space == forked);
         require(finding.grounds.at(0).space == forked && finding.grounds.at(0).id == id);
+        const auto nested = store->get(RecordId{std::uint64_t{6}}, read_as);
+        const auto& claim = nested.findings.at(0);
+        require(std::get<Version>(claim.record.content.target).space == forked);
+        require(std::get<Version>(*claim.record.content.object).space == forked);
+        require(claim.grounds == Proof{std::get<Version>(claim.record.content.target),
+                                      std::get<Version>(*claim.record.content.object)});
         refuses([&] { open({OpenMode::OpenExisting}); });
     } else if (mode == "inspect-cascade") {
         Table raw(connection, "native_revision_r1", {});

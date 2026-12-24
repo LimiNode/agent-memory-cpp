@@ -119,7 +119,7 @@ public:
 
     ActorRef actor() { return {text(), ActorId{number()}}; }
 
-    Target target() {
+    Target target(const Space& space) {
         switch (number(1)) {
         case 0: return EntryRef{{text(), ConversationId{number()}}, EntryId{number()}, EventRevision{number()}};
         case 1: return ExternalRecord{key(), number()};
@@ -127,6 +127,7 @@ public:
         case 3: return actor();
         case 4: return Entity{key()};
         case 5: return UnitVersion{ScopeId{text()}, KnowledgeUnitId{number()}, number()};
+        case 6: return Version{space, RecordId{number()}, RecordRevision{number()}};
         default: throw std::runtime_error("Unknown revision target");
         }
     }
@@ -136,13 +137,13 @@ public:
     Content content(const Space& space, bool marker) {
         Content c;
         c.kind = tag(Kind::Projection);
-        c.target = target();
+        c.target = target(space);
         c.role = tag(Role::Participant);
         c.property = text();
         c.context = text();
         if (marker) return c;
         c.cardinality = tag(Cardinality::Exclusive);
-        if (flag()) c.object = target();
+        if (flag()) c.object = target(space);
         if (flag()) c.account = Account{key()};
         if (flag()) c.observed_at = tick();
         c.valid = {endpoint(), endpoint(), flag(), tag(Precision::Year)};

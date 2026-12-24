@@ -14,6 +14,7 @@
 #include "domain/ExternalObjectRef.hpp"
 #include "domain/Conversation.hpp"
 #include "domain/RevisableKnowledge.hpp"
+#include "domain/KnowledgeTerms.hpp"
 #include "domain/ByteView.hpp"
 #include "domain/ConversationEnvelope.hpp"
 #include "domain/conversation_codec.hpp"
