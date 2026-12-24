@@ -2,6 +2,12 @@
 
 include(CMakeFindDependencyMacro)
 
+# Version-only consumers may configure with LANGUAGES NONE. FindThreads
+# requires an enabled compiler, even on platforms with implicit linkage.
+if(CMAKE_CXX_COMPILER_LOADED OR CMAKE_C_COMPILER_LOADED)
+    find_dependency(Threads)
+endif()
+
 set(agent_memory_ENABLE_MDBX @AGENT_MEMORY_ENABLE_MDBX@)
 set(agent_memory_ENABLE_ZSTD @AGENT_MEMORY_ENABLE_ZSTD@)
 set(agent_memory_ENABLE_JSON @AGENT_MEMORY_ENABLE_JSON@)
