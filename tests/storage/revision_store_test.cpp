@@ -366,6 +366,137 @@ void many_uses_one_record() {
     }
 }
 
+void nonlinear_attribution() {
+    Fixture f;
+    const auto file = message("archive");
+    const auto source = f.put(body(Kind::Observation, file, "Archive entry"));
+    const auto author = role(file);
+    auto first = relation(file, a, source);
+    first.valid = Validity::between(10, 90);
+    auto early = f.put(first);
+    const auto baseline = f.store->cut();
+    auto second = relation(file, b, source);
+    first.valid = Validity::between(10, 50);
+    second.valid = Validity::between(50, 90);
+    auto split = f.store->plan_group(931);
+    split.edits = {f.edit(early, Action::ChangePeriod, first), f.edit(split.create(0), Action::Create, second)};
+    const auto halves = f.store->apply_group(split);
+    REQUIRE(halves.status == Status::Ok);
+    early = halves.versions.at(0);
+    auto late = halves.versions.at(1);
+    // Repair the later attribution first, then revise both earlier bounds.
+    second.object = c;
+    late = f.change(late, Action::Correct, second);
+    const auto late_cut = f.store->cut();
+    first.valid = Validity::between(5, 65);
+    auto overlap = f.edit(early, Action::ChangePeriod, first);
+    overlap.audit = {actor(8), 72, 81};
+    early = f.apply(overlap).version;
+    const auto disputed = f.store->cut();
+    first.valid.end = Endpoint::unknown();
+    early = f.change(early, Action::ChangePeriod, first);
+    const auto uncertain = f.store->cut();
+    // Withdraw the second attribution and restore the original period in
+    // one decision. Registration clocks need not be monotone across authors.
+    auto join = f.store->plan_group(932);
+    first.valid = Validity::between(10, 90);
+    auto repair = f.edit(early, Action::ChangePeriod, first);
+    repair.audit = {actor(9), 12, 83};
+    join.edits = {f.edit(late, Action::Withdraw), repair};
+    const auto joined = f.store->apply_group(join);
+    REQUIRE(joined.status == Status::Ok);
+    f.reload();
+    f.expect(author, a, then(baseline, 50));
+    f.expect(author, a, then(halves.cut, 49));
+    f.expect(author, b, then(halves.cut, 50));
+    f.expect(author, c, then(late_cut, 50));
+    f.expect(author, a, then(disputed, 5));
+    REQUIRE(f.store->resolve(author, then(disputed, 4)).truth == Truth::Unknown);
+    REQUIRE(f.store->resolve(author, then(disputed, 50)).truth == Truth::Disputed);
+    REQUIRE(f.store->resolve(author, then(disputed, 64)).truth == Truth::Disputed);
+    f.expect(author, c, then(disputed, 65));
+    REQUIRE(f.store->resolve(author, then(uncertain, 40)).truth == Truth::Unknown);
+    f.expect(author, c, then(uncertain, 50));
+    f.expect(author, a, now(10));
+    f.expect(author, a, now(50));
+    REQUIRE(f.store->resolve(author, now(90)).truth == Truth::Unknown);
+    const auto history = f.store->history(early.id, now(), 12);
+    REQUIRE(history.status == Status::Ok && history.events.size() == 5);
+    REQUIRE(history.events[2].since == disputed && history.events[2].details->audit.actor == actor(8));
+    REQUIRE(history.events[2].reason == 81 && history.events[2].recorded_at == 72);
+    REQUIRE(history.events.back().since == joined.cut && history.events.back().details->audit.actor == actor(9));
+    REQUIRE(history.events.back().reason == 83 && history.events.back().recorded_at == 12);
+    REQUIRE(f.store->history(late.id, now(), 12).events.back().since == joined.cut);
+    REQUIRE(f.store->apply_group(split).cut == halves.cut);
+    REQUIRE(f.store->apply_group(join).status == Status::Duplicate);
+    REQUIRE(f.store->cut() == joined.cut);
+    f.change(source, Action::Block);
+    REQUIRE(f.store->resolve(author, then(disputed, 50)).findings.empty());
+    REQUIRE(f.store->resolve(author, then(baseline, 50)).findings.empty());
+}
+
+void open_stories() {
+    Fixture f;
+    KnowledgeTerms terms;
+    const auto intent = terms.category("task:intention", "Intended action");
+    const auto duty = terms.category("task:commitment", "Obligation");
+    const auto episode = terms.category("event:unfinished", "Open story");
+    const auto axis = terms.axis("system:purpose", "How the source can be used");
+    const auto state = terms.predicate("event:state", "Confirmed state");
+    const auto next = terms.predicate("event:possible", "Possible continuation, not execution");
+    const auto trip = entity("journey");
+    const auto call = entity("appointment");
+    const auto pending = entity("planned");
+    const auto completed = entity("completed");
+    const auto email = entity("email");
+    const auto spoken = f.put(body(Kind::Observation, message("intent"), "I will call before departure"));
+    const auto plan = f.put(body(Kind::Observation, message("journey"), "The train is scheduled"));
+    const auto label = [&](Version v, CategoryId what) {
+        return f.put(terms.classify(v, {axis, what}, {{v}}, "public"));
+    };
+    const auto intended = label(spoken, intent);
+    const auto promised = label(spoken, duty);
+    const auto unfinished = label(plan, episode);
+    auto progress = terms.relate(call, state, pending, {{spoken, promised}}, "public");
+    progress.cardinality = Cardinality::Exclusive;
+    progress.text = "Call pending";
+    const auto open = f.put(progress);
+    const auto journey = f.put(terms.relate(trip, state, pending, {{plan, unfinished}}, "public"));
+    auto possibility = terms.relate(call, next, email, {{open}}, "public");
+    possibility.text = "Possible email follow-up";
+    const auto potential = f.put(possibility);
+    const auto proposed = f.put(terms.relate(call, next, entity("sms"), {{intended}}, "public"),
+                                Action::Propose);
+    REQUIRE(!f.has(proposed));
+    Query q;
+    q.mode = Retrieval::Lexical;
+    q.kind = Kind::Claim;
+    q.text = "pending";
+    f.search(q, {open});
+    const auto prepared = f.store->prepare(q, now());
+    const auto old = f.store->cut();
+    f.expect(terms.relation(call, next), email);
+    f.expect(terms.relation(call, state), pending);
+    const auto verified = f.put(body(Kind::Observation, message("receipt"), "Call connected"));
+    progress.object = completed;
+    progress.text = "Call confirmed";
+    progress.alternatives = {{spoken, promised, verified}};
+    const auto result = f.change(open, Action::Correct, progress);
+    f.reload();
+    REQUIRE(f.store->deliver(prepared, audience()).status == Status::Stale);
+    f.search(q, {});
+    f.search(q, {open}, then(old));
+    q.text = "confirmed";
+    f.search(q, {result});
+    REQUIRE(!f.has(potential) && f.has(potential, then(old)));
+    f.expect(terms.relation(call, state), completed);
+    f.expect(terms.relation(trip, state), pending);
+    f.change(verified, Action::Block);
+    f.search(q, {});
+    REQUIRE(f.store->resolve(terms.relation(call, state), now()).truth == Truth::Unknown);
+    REQUIRE(f.has(journey) && f.has(intended) && f.has(promised));
+}
+
 void book() {
     Fixture f;
     auto target = message("book-2010");
@@ -2258,6 +2389,8 @@ void run() {
     extensible_terms();
     reported_statements();
     many_uses_one_record();
+    nonlinear_attribution();
+    open_stories();
     book();
     operator_interval();
     collision(false);
