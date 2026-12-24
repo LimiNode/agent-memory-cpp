@@ -1,6 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+find_dependency(Threads)
 
 set(agent_memory_ENABLE_MDBX @AGENT_MEMORY_ENABLE_MDBX@)
 set(agent_memory_ENABLE_ZSTD @AGENT_MEMORY_ENABLE_ZSTD@)

@@ -136,6 +136,9 @@ if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
 endif()
 add_library(agent_memory::agent_memory ALIAS agent_memory)
 
+# The static archive itself uses std::mutex, including in the minimal build.
+find_package(Threads REQUIRED)
+target_link_libraries(agent_memory PRIVATE Threads::Threads)
 target_compile_features(agent_memory PUBLIC cxx_std_17)
 
 if(MSVC)

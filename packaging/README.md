@@ -4,6 +4,11 @@ This directory contains independent CMake consumers for the install/export
 surface. The consumers intentionally use only the public target and headers;
 they do not enable tests, examples, benchmarks, research tooling, or Python.
 
+The static library uses standard mutexes even in the minimal profile. Its
+CMake target carries the platform thread link requirement, resolved by
+CMake's FindThreads module. Consumers need no explicit pthread flags.
+This does not start background threads.
+
 The minimal profile is configured with MDBX and JSON disabled:
 
 ```text
