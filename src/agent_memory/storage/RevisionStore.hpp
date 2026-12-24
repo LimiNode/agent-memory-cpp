@@ -7,6 +7,8 @@
 
 #include <agent_memory/domain/RecallActivation.hpp>
 #include <agent_memory/domain/RevisableKnowledge.hpp>
+#include <agent_memory/index/IBinarySignatureEncoder.hpp>
+#include <agent_memory/index/MultiProbeHammingIndex.hpp>
 #include <agent_memory/lexical/ITokenizer.hpp>
 
 #include <limits>
@@ -47,6 +49,29 @@ struct RankFusion final {
     double vector = 1.0;
 };
 
+/// Optional per-call candidate stage after R1 admission. The encoder must
+/// be deterministic, local, non-reentrant and must not keep input vectors.
+struct BinaryCandidates final {
+    std::shared_ptr<const IBinarySignatureEncoder> encoder;
+    std::size_t shortlist = 0;
+    /// No probe options selects exact Hamming. The dense ranking can still
+    /// lose recall when the shortlist is smaller than the eligible population.
+    std::optional<MultiProbeHammingIndexOptions> probes;
+    bool rerank_cosine = true;
+    /// Packed signature bytes, query included; not an allocator or CPU limit.
+    std::size_t max_bytes = std::numeric_limits<std::size_t>::max();
+};
+
+struct BinaryWork final {
+    std::size_t population = 0;
+    std::size_t compared = 0;
+    std::size_t shortlisted = 0;
+    std::size_t signature_bytes = 0;
+    std::size_t postings = 0;
+    bool multiprobe = false;
+    bool reranked = false;
+};
+
 struct Query final {
     std::optional<Kind> kind;
     std::optional<ByParty> by;
@@ -79,6 +104,8 @@ struct Query final {
     /// Host must hold a strong reference through use. Never retain usage
     /// history in cursors. Expired snapshots fail Stale, not unranked.
     std::optional<std::weak_ptr<const RecallProfile>> activation;
+    /// Disabled by default. Applies only to the vector channel.
+    std::optional<BinaryCandidates> binary;
 };
 
 struct Hit final {
@@ -109,6 +136,8 @@ struct Page final {
     std::size_t examined = 0;
     /// Confirmed inputs of this plan, not semantic grounds for the hits.
     Proof planner_inputs;
+    /// Local candidate work on authorized records, not a completeness claim.
+    std::optional<BinaryWork> binary_work;
 };
 
 /// Opaque prepared work; only deliver() can hydrate it at today's permissions.

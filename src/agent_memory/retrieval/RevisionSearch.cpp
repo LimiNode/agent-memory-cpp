@@ -1,12 +1,14 @@
 #include "../storage/RevisionInternal.hpp"
 
 #include "../index/ExactVectorIndex.hpp"
+#include "../index/FlatBinarySignatureIndex.hpp"
 #include "../lexical/ExactLexicalIndex.hpp"
 #include "../lexical/StandardTokenizer.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 
 namespace agent_memory::revision::detail {
 
@@ -78,18 +80,86 @@ static Scores lexical(std::map<RecordId, Hit>& admitted, const Query& q, bool sc
     return scores;
 }
 
-static Scores vectors(const std::map<RecordId, Hit>& admitted, const Query& q) {
-    Scores scores;
+using Ordinals = std::map<std::string, RecordId>;
+
+static std::vector<BinarySignatureSearchResult> shortlist(
+    const std::map<RecordId, Hit>& admitted, const Ordinals& ids, const Query& q, BinaryWork& work) {
+    const auto& route = *q.binary;
+    if (!route.encoder || !route.shortlist || (!route.rerank_cosine && q.min_cosine))
+        throw std::invalid_argument("Invalid binary route");
+    const auto& encoder = *route.encoder;
+    EmbeddingModelInfo model;
+    // The local signature family is qualified by the complete recipe.
+    model.model_id = q.embedding_recipe;
+    model.dimension = q.embedding.size();
+    const auto identity = make_binary_signature_info(encoder.info(), model, "r1:admitted");
+    const auto width = binary_signature_word_count(identity.bit_count) * sizeof(std::uint64_t);
+    if (!width || ids.size() >= route.max_bytes / width) throw OutOfVisits{};
+    work.population = ids.size();
+    work.signature_bytes = (work.population + 1) * width;
+    work.multiprobe = route.probes.has_value();
+    work.reranked = route.rerank_cosine;
+    auto run = [&](auto& index) {
+        for (const auto& pair : ids) {
+            const auto& c = admitted.at(pair.second).finding.record.content;
+            index.upsert({ChunkId{pair.first}, encoder.encode(Embedding{c.embedding}), identity, {}});
+        }
+        BinarySignatureSearchQuery query{encoder.encode(Embedding{q.embedding}), identity,
+                                         std::min(ids.size(), route.shortlist), {}};
+        if constexpr (std::is_same_v<std::decay_t<decltype(index)>, MultiProbeHammingIndex>) {
+            auto result = index.search_with_diagnostics(query);
+            work.compared = result.candidate_count;
+            work.postings = result.visited_posting_count;
+            return std::move(result.results);
+        } else {
+            work.compared = ids.size();
+            return index.search(query);
+        }
+    };
+    if (route.probes) {
+        auto options = *route.probes;
+        if (options.signature_info && *options.signature_info != identity)
+            throw std::invalid_argument("Binary projection identity mismatch");
+        options.signature_info = identity;
+        MultiProbeHammingIndex index(std::move(options));
+        return run(index);
+    }
+    FlatBinarySignatureIndex index({identity});
+    return run(index);
+}
+
+static Scores vectors(const std::map<RecordId, Hit>& admitted, const Query& q, Page& page) {
     ExactVectorIndex engine({q.embedding.size(), SimilarityMetric::Cosine, false});
-    std::map<std::string, RecordId> binding;
+    Ordinals binding;
     for (const auto& [id, hit] : admitted) {
         const auto& c = hit.finding.record.content;
         if (c.embedding.empty() || c.embedding_recipe != q.embedding_recipe) continue;
-        const auto ordinal = std::to_string(binding.size() + 1);
+        if (c.embedding.size() != q.embedding.size())
+            throw std::invalid_argument("Inconsistent vector recipe dimension");
+        // Preserve ID order across decimal boundaries on Hamming ties.
+        auto ordinal = std::to_string(binding.size() + 1);
+        if (q.binary) ordinal.insert(0, 20 - ordinal.size(), '0');
         binding.emplace(ordinal, id);
-        engine.upsert({ChunkId{ordinal}, Embedding{c.embedding}, {}});
+        if (!q.binary) engine.upsert({ChunkId{ordinal}, Embedding{c.embedding}, {}});
     }
-    for (const auto& hit : engine.search({Embedding{q.embedding}, binding.size(), {}})) {
+    Scores scores;
+    if (q.binary) {
+        auto& work = page.binary_work.emplace();
+        const auto rows = shortlist(admitted, binding, q, work);
+        work.shortlisted = rows.size();
+        for (const auto& row : rows) {
+            const auto id = binding.at(row.chunk_id.value());
+            if (!q.binary->rerank_cosine) {
+                const auto bits = q.binary->encoder->info().bit_count;
+                scores.emplace(id, 1.0 - static_cast<double>(row.hamming_distance) / static_cast<double>(bits));
+            } else {
+                const auto& c = admitted.at(id).finding.record.content;
+                engine.upsert({row.chunk_id, Embedding{c.embedding}, {}});
+            }
+        }
+        if (!q.binary->rerank_cosine) return scores;
+    }
+    for (const auto& hit : engine.search({Embedding{q.embedding}, engine.size(), {}})) {
         if (q.min_cosine && hit.score < *q.min_cosine) continue;
         scores.emplace(binding.at(hit.chunk_id.value()), hit.score);
     }
@@ -232,11 +302,11 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             sparse = lexical(admitted, q, words);
         if (hybrid) {
             if (words) fuse(sparse, scores, f.constant, f.lexical);
-            if (dense) fuse(vectors(admitted, q), scores, f.constant, f.vector);
+            if (dense) fuse(vectors(admitted, q, page), scores, f.constant, f.vector);
         } else if (words) {
             scores = std::move(sparse);
         } else if (dense) {
-            scores = vectors(admitted, q);
+            scores = vectors(admitted, q, page);
         } else {
             for (const auto& pair : admitted) scores.emplace(pair.first, 0.0);
         }
@@ -252,7 +322,8 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
             }
             // Suppressing a negative cosine by multiplication alone would
             // improve its rank. Shift the whole dense list to [0,1] first.
-            const double base = q.mode == Retrieval::Vector ? (1.0 + relevance) * 0.5
+            const bool cosine = q.mode == Retrieval::Vector && (!q.binary || q.binary->rerank_cosine);
+            const double base = cosine ? (1.0 + relevance) * 0.5
                 : q.mode == Retrieval::All ? 1.0 : relevance;
             auto score = recall_score(activation->policy, *signal, activation->now_ms, base);
             if (activation->adjust) {
@@ -309,8 +380,22 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
 
 namespace agent_memory::revision {
 
+static bool same_route(const std::optional<BinaryCandidates>& a, const std::optional<BinaryCandidates>& b) {
+    if (!a || !b) return a.has_value() == b.has_value();
+    if (a->encoder != b->encoder || a->shortlist != b->shortlist
+        || a->rerank_cosine != b->rerank_cosine || a->probes.has_value() != b->probes.has_value()
+        || b->max_bytes > a->max_bytes) return false;
+    if (!a->probes) return true;
+    const auto& x = *a->probes;
+    const auto& y = *b->probes;
+    return x.signature_info == y.signature_info && x.table_count == y.table_count
+        && x.bits_per_table == y.bits_per_table && x.max_probe_radius == y.max_probe_radius
+        && x.candidate_multiplier == y.candidate_multiplier && x.minimum_candidate_count == y.minimum_candidate_count;
+}
+
 static bool same_query(const Query& a, const Query& b) {
     return a.mode == b.mode && a.kind == b.kind && a.text == b.text
+        && same_route(a.binary, b.binary)
         && a.planner_inputs == b.planner_inputs
         && a.tokenizer == b.tokenizer && a.analysis_id == b.analysis_id
         && a.token_options.lowercase_ascii == b.token_options.lowercase_ascii
