@@ -5,6 +5,7 @@
 /// \file RevisionStore.hpp
 /// \brief Conditional edits and authorized reads in one explicitly bound space.
 
+#include <agent_memory/domain/RecallActivation.hpp>
 #include <agent_memory/domain/RevisableKnowledge.hpp>
 #include <agent_memory/lexical/ITokenizer.hpp>
 
@@ -75,6 +76,9 @@ struct Query final {
     /// Optional inclusive cosine floor on the dense channel, before fusion.
     /// Not a semantic truth threshold; no universal default.
     std::optional<float> min_cosine;
+    /// Host must hold a strong reference through use. Never retain usage
+    /// history in cursors. Expired snapshots fail Stale, not unranked.
+    std::optional<std::weak_ptr<const RecallProfile>> activation;
 };
 
 struct Hit final {
@@ -82,6 +86,8 @@ struct Hit final {
     double score = 0;
     /// Role and equivalence path, not an authorization grant.
     Proof via;
+    /// Only present when activation was requested. score remains relevance.
+    std::optional<RecallScore> recall = std::nullopt;
 };
 
 namespace detail { struct Ticket; class Backend; class Engine; }

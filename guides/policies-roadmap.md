@@ -281,6 +281,63 @@ Validation matrix:
 
 ## 2. DecayPolicy
 
+### R1 recall contract
+
+Knowledge validity and accessibility in recall are independent. This is
+the opt-in implementation; the stack names and pseudocode below describe
+the roadmap, **not** extra shipped classes. See
+[RecallActivation](../src/agent_memory/domain/RecallActivation.hpp).
+A plain search, preparation, delivery or context construction never writes
+usage. The host can record Delivered, Used and Reinforced separately.
+Only actual use increments uses. Independent confirmation requires new
+evidence; reinforcement of accessibility is not confirmation.
+
+Use one UsageStats value per exact Version, audience and task. Serialize
+updates in the host, deduplicate notifications there, and use one monotone
+clock. Only transfer stats with the same identity and time basis. Do not
+silently pool stats on an entity merge or split, attach them to a corrected
+revision or restore them from an abandoned branch. On reset or erasure
+release all matching snapshots, clear the affected values and invalidate
+external copies. These values are not new persistent storage. The library
+cannot erase host copies. No per-hit runtime lock or unbounded event log.
+
+A RecallProfile is a **frozen** view of host signals at now_ms. Retain the
+strong reference through delivery and drop it on invalidation. The query
+and its tickets retain a weak reference only. Expiry, another snapshot,
+different audience, access generation or knowledge cut refuses reuse.
+Historical reads require that historical cut and an appropriate signal
+snapshot; current permissions still apply. The snapshot performs no I/O,
+permission decisions or other retrieval. Missing hints do not age an item.
+Only scored, authorized, applicable records are visited (at most once per
+scoring pass, after the candidate ceiling). Demotion tiers remain in force.
+
+All enabled decay modes start at 1 and reach 1/2 at one half-life:
+linear max(0, 1-x/2), exponential 2^(-x), normalized logistic
+2/(1+3^x), x = elapsed/half_life. Use the latest actual use, explicit
+reinforcement or creation as the anchor. Boost is capped: log1p(uses)
+and log1p(reinforcements) have separate nonnegative weights plus host
+importance in [0,1]. Weights and cap are finite in [0,1000000]. Apply an
+optional nonnegative host adjustment before multiplying by cooldown and
+self-echo factors in [0,1]. The base is 1 for All, (1+cosine)/2 for Vector
+(to avoid promoting negative scores through suppression) and native
+lexical/RRF relevance otherwise. Hit::score remains the unmodified relevance;
+Hit::recall describes the separate ordering decision. No scores bypass
+permissions, dispute, withdrawal, erasure or missing premises.
+
+```cpp
+using namespace agent_memory::revision;
+RecallProfile p;
+p.frontier = store.cut();
+p.audience = read.access.audience;
+p.generation = read.access.generation;
+p.now_ms = now_ms;
+p.policy = {DecayMode::Exponential, 86400000};
+p.signal = frozen_lookup; // Version -> optional<RecallSignal>
+auto snapshot = std::make_shared<const RecallProfile>(std::move(p));
+query.activation = snapshot;
+auto page = store.search(query, read);
+```
+
 ### 2.1. DecayMode
 
 ```cpp
@@ -310,12 +367,12 @@ Decay и boost разделены на две независимые компо�
 **Canonical apply_decay_and_boost (Exponential — default mode):**
 
 ```cpp
-// decay_factor (экспоненциально): exp(-elapsed_ms / half_life_ms)
+// Exponential half-life, not a time constant.
 // score = base_score * decay_factor + use_boost * log1p(use_count)
 
 double decay_factor(uint64_t elapsed_ms, double half_life_ms) {
     if (half_life_ms <= 0) return 1.0;
-    return std::exp(-double(elapsed_ms) / half_life_ms);
+    return std::exp2(-double(elapsed_ms) / half_life_ms);
 }
 
 double apply_decay_and_boost(
@@ -338,7 +395,7 @@ double apply_decay_and_boost(
 
 ```cpp
 // Exponential (canonical default):
-score = base_score * exp(-elapsed_ms / half_life_ms)
+score = base_score * exp2(-double(elapsed_ms) / half_life_ms)
       + use_boost * log1p(use_count)
 
 // Linear:
@@ -346,7 +403,8 @@ score = base_score * max(0, 1 - elapsed_ms / (2 * half_life_ms))
       + use_boost * log1p(use_count)
 
 // Logistic:
-score = base_score / (1 + exp((elapsed_ms - half_life_ms) / (half_life_ms * 2)))
+tail = exp(-log(3.0) * double(elapsed_ms) / half_life_ms)
+score = base_score * (2 * tail) / (1 + tail)
       + use_boost * log1p(use_count)
 ```
 
@@ -373,13 +431,13 @@ double apply_post_filters(
 
 ### 2.4. Anti-loop Cooldown
 
-Cooldown реализуется через `UsageStatsComponent`, не через `LifecycleState`. После успешного retrieval вызывается post-hook, который обновляет runtime-метрики без перехода FSM:
+Start cooldown only for explicit delivery. Record actual use separately; neither retrieval nor delivery proves use. See the [R1 opt-in contract](#r1-recall-contract).
 
 ```cpp
-// Post-retrieval hook (после успешного retrieval):
-usage.cooldown_until_ms = now_ms + policy.cooldown_ms;
-usage.use_count += 1;
-usage.last_used_at_ms = now_ms;
+// Pseudocode: host confirms delivery, separately from actual use.
+if (delivered) usage.cooldown_until_ms = checked_add(now_ms, policy.cooldown_ms);
+if (actually_used) usage.use_count = checked_add(usage.use_count, 1);
+if (actually_used) usage.last_used_at_ms = now_ms;
 // LifecycleState НЕ меняется.
 // envelope.revision НЕ инкрементится (runtime state, не content-bearing).
 ```

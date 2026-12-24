@@ -1894,7 +1894,7 @@ Migration tool встроен в CLI как `agent-memory-cli profile-migrate`.
 ```cpp
 // Decay multiplier (applied to base_score, not use_count)
 double decay_factor(uint64_t elapsed_ms, double half_life_ms) {
-    return std::exp(-double(elapsed_ms) / half_life_ms);
+    return std::exp2(-double(elapsed_ms) / half_life_ms);
 }
 
 // Final scoring (additive boost on top of decayed base):
@@ -1904,7 +1904,7 @@ double apply_decay_and_boost(
     const DecayPolicy& policy,
     uint64_t now_ms,
     uint64_t last_used_at_ms) {
-    double elapsed = double(now_ms - last_used_at_ms);
+    auto elapsed = now_ms >= last_used_at_ms ? now_ms - last_used_at_ms : 0;
     double factor = decay_factor(elapsed, policy.half_life_ms);
     return base_score * factor + policy.use_boost * std::log1p(double(usage.use_count));
 }

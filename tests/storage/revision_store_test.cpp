@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 
@@ -1547,6 +1549,204 @@ void shared_analysis() {
     REQUIRE(f.store->context(prepared, audience(), 64).text == "Coffees\n");
 }
 
+void recall_arithmetic() {
+    DecayPolicy p;
+    REQUIRE(decay_factor(p, 100000) == 1.0);
+    p.half_life_ms = 100;
+    for (auto mode : {DecayMode::Linear, DecayMode::Exponential, DecayMode::Logistic}) {
+        p.mode = mode;
+        REQUIRE(decay_factor(p, 0) == 1.0);
+        REQUIRE(std::abs(decay_factor(p, 100) - 0.5) < 1e-14);
+        REQUIRE(decay_factor(p, 101) < decay_factor(p, 100));
+        REQUIRE(decay_factor(p, std::numeric_limits<std::uint64_t>::max()) == 0.0);
+    }
+    REQUIRE(std::abs(decay_factor(p, 200) - 0.2) < 1e-14);
+    p.mode = DecayMode::Exponential;
+    REQUIRE(decay_factor(p, 200) == 0.25);
+    p.mode = DecayMode::Linear;
+    REQUIRE(decay_factor(p, 200) == 0.0);
+    p.mode = DecayMode::Exponential;
+    p.cooldown_ms = 10;
+    p.cooldown_factor = 0.125;
+    p.self_echo_factor = 0.5;
+    p.use_boost = 1;
+    p.reinforcement_boost = 1;
+    p.max_boost = 0.75;
+    RecallSignal s;
+    s.self_echo = true;
+    s.usage.since_ms = 10;
+    REQUIRE(!s.usage.record(UsageEvent::Used, 9));
+    REQUIRE(s.usage.record(UsageEvent::Delivered, 105));
+    auto recent = recall_score(p, s, 110, 1.0);
+    REQUIRE(recent.decay == 0.5 && recent.suppression == 0.0625 && recent.value == 0.03125);
+    REQUIRE(recall_score(p, s, 115, 1).suppression == 0.5);
+    REQUIRE(!s.usage.uses && !s.usage.reinforcements);
+    REQUIRE(s.usage.record(UsageEvent::Used, 115));
+    REQUIRE(s.usage.record(UsageEvent::Reinforced, 116));
+    REQUIRE(!s.usage.record(UsageEvent::Delivered, 114));
+    REQUIRE(s.usage.uses == 1 && s.usage.reinforcements == 1);
+    REQUIRE(recall_score(p, s, 116, 1).boost == 0.75);
+    s.usage.uses = std::numeric_limits<std::uint64_t>::max();
+    REQUIRE(!s.usage.record(UsageEvent::Used, 117) && s.usage.last_use == 115);
+    REQUIRE(recall_score(p, s, 100000, 1).value <= 0.375);
+
+    // Independent host-owned cells. One lock per test session, not per hit.
+    UsageStats usage;
+    std::mutex guard;
+    std::vector<std::thread> writers;
+    for (int i = 0; i != 4; ++i) writers.emplace_back([&] {
+        for (int j = 0; j != 100; ++j) {
+            std::lock_guard<std::mutex> hold(guard);
+            REQUIRE(usage.record(UsageEvent::Used, 12));
+        }
+    });
+    for (auto& writer : writers) writer.join();
+    REQUIRE(usage.uses == 400 && usage.reinforcements == 0);
+    auto transferred = usage;
+    usage = {};
+    REQUIRE(!usage.uses && transferred.uses == 400);
+}
+
+void recall_is_not_evidence() {
+    Fixture f;
+    auto cause = f.evidence();
+    auto old = f.put(card(a, "coffee", {cause}), Action::Publish);
+    auto fresh = f.put(card(b, "coffee", {cause}), Action::Publish);
+    auto hidden = card(c, "coffee", {cause});
+    hidden.access = "other";
+    auto denied = f.put(hidden, Action::Publish);
+    auto q = ranked(Retrieval::Hybrid);
+    f.search(q, {old, fresh});
+
+    RecallProfile p;
+    p.frontier = f.store->cut();
+    p.audience = audience().audience;
+    p.generation = audience().generation;
+    p.now_ms = 100;
+    p.policy.mode = DecayMode::Exponential;
+    p.policy.half_life_ms = 100;
+    std::size_t visits = 0;
+    p.signal = [&](const Version& v) -> std::optional<RecallSignal> {
+        REQUIRE(!(v == denied));
+        ++visits;
+        RecallSignal info;
+        if (v == old) return info;
+        return std::nullopt;
+    };
+    auto held = std::make_shared<const RecallProfile>(p);
+    q.activation = held;
+    for (auto mode : {Retrieval::All, Retrieval::Lexical, Retrieval::Vector, Retrieval::Hybrid}) {
+        q.mode = mode;
+        visits = 0;
+        auto page = f.store->search(q, now());
+        REQUIRE(page.status == Status::Ok && visits == 2 && page.hits.size() == 2);
+        REQUIRE(page.hits[0].finding.record.version == fresh && page.hits[1].finding.record.version == old);
+        REQUIRE(page.hits[1].recall->decay == 0.5);
+        REQUIRE(page.hits[0].recall->value > page.hits[1].recall->value);
+        if (mode == Retrieval::Hybrid) REQUIRE(page.hits[1].score > page.hits[0].score);
+    }
+    auto negative = q;
+    negative.mode = Retrieval::Vector;
+    negative.embedding = {-1,1};
+    auto reduced = f.store->search(negative, now());
+    REQUIRE(reduced.hits.size() == 2 && reduced.hits.front().finding.record.version == fresh);
+    REQUIRE(reduced.hits[0].score < 0 && reduced.hits[0].score == reduced.hits[1].score);
+    REQUIRE(reduced.hits[0].recall->value > reduced.hits[1].recall->value);
+    auto tiny = q;
+    tiny.max_candidates = 1;
+    visits = 0;
+    REQUIRE(f.store->search(tiny, now()).status == Status::Exhausted);
+    REQUIRE(visits == 0);
+    q.page_size = 1;
+    auto first = f.store->search(q, now());
+    auto prepared = f.store->prepare(q, now());
+    REQUIRE(first.next && prepared.status() == Status::Ok);
+    REQUIRE(f.store->deliver(prepared, audience()).hits.front().finding.record.version == fresh);
+    auto next = f.store->search(q, now(), first.next);
+    REQUIRE(next.hits.front().finding.record.version == old);
+    REQUIRE(f.store->search(q, {audience(true), 20, {}}, {}).status == Status::Stale);
+    auto other = q;
+    auto alias = std::make_shared<const RecallProfile>(p);
+    other.activation = alias;
+    REQUIRE(f.store->search(other, now(), first.next).status == Status::Stale);
+    held.reset();
+    REQUIRE(f.store->search(q, now(), first.next).status == Status::Stale);
+    REQUIRE(f.store->deliver(prepared, audience()).status == Status::Stale);
+    REQUIRE(f.store->context(prepared, audience(), 64).text.empty());
+
+    p.adjust = [](const Version&, const RecallSignal&, double) { return -1.0; };
+    held = std::make_shared<const RecallProfile>(p);
+    q.activation = held;
+    REQUIRE(f.store->prepare(q, now()).status() == Status::Invalid);
+    p.adjust = [&](const Version& v, const RecallSignal&, double base) {
+        return v == old ? 1e6 : base;
+    };
+    held = std::make_shared<const RecallProfile>(p);
+    q.activation = held;
+    REQUIRE(f.store->search(q, now()).hits.at(0).finding.record.version == old);
+    f.change(cause, Action::Erase);
+    REQUIRE(f.store->search(q, now()).status == Status::Stale);
+    p.frontier = f.store->cut();
+    held = std::make_shared<const RecallProfile>(p);
+    q.activation = held;
+    visits = 0;
+    f.search(q, {});
+    REQUIRE(visits == 0);
+}
+
+void recall_across_revisions() {
+    Fixture f;
+    auto one = message("one"), two = message("two");
+    auto x = f.put(body(Kind::Observation, one, "rare"));
+    auto y = f.put(body(Kind::Observation, two, "frequent"));
+    auto ev = f.evidence();
+    f.put(relation(one, a, x));
+    auto author = f.put(relation(two, b, y));
+    auto merged = f.put(relation(a, b, ev, Role::Same));
+    auto q = by(a);
+    RecallProfile p;
+    p.frontier = f.store->cut();
+    p.audience = audience().audience;
+    p.generation = audience().generation;
+    p.now_ms = 100000;
+    p.policy = {DecayMode::Exponential, 100, 1, 0, 0.75, 1};
+    p.signal = [=](const Version& v) -> std::optional<RecallSignal> {
+        RecallSignal s;
+        if (v == x) s.importance = 1;
+        else if (v == y) {
+            for (int i = 0; i != 10; ++i) REQUIRE(s.usage.record(UsageEvent::Used, 100000));
+        } else return std::nullopt;
+        return s;
+    };
+    auto freeze = [&] {
+        auto snapshot = std::make_shared<const RecallProfile>(p);
+        q.activation = snapshot;
+        return snapshot;
+    };
+    auto held = freeze();
+    const auto joined = p.frontier;
+    auto page = f.store->search(q, now());
+    REQUIRE(page.hits.size() == 2 && page.hits[0].finding.record.version == y);
+    REQUIRE(page.hits[0].recall->value == 2 && page.hits[1].recall->value == 0.75);
+    auto split = f.change(merged, Action::Withdraw);
+    REQUIRE(f.store->search(q, now()).status == Status::Stale);
+    f.search(q, {y, x}, then(joined));
+    p.frontier = f.store->cut();
+    held = freeze();
+    f.search(q, {x});
+    REQUIRE(f.store->search(q, now()).hits.at(0).recall->value == 0.75);
+    f.change(split, Action::Reinstate);
+    auto blocked = f.change(y, Action::Block);
+    auto restored = f.change(blocked, Action::Reinstate);
+    f.change(author, Action::Correct, relation(two, b, restored));
+    REQUIRE(f.store->search(q, now()).status == Status::Stale);
+    p.frontier = f.store->cut();
+    held = freeze();
+    page = f.store->search(q, now());
+    REQUIRE(page.hits.size() == 2 && page.hits[0].finding.record.version == restored);
+    REQUIRE(page.hits[0].recall->value == 1 && page.hits[0].recall->boost == 0);
+}
+
 void relevance_not_truth() {
     Fixture f;
     auto basis = f.evidence();
@@ -2351,6 +2551,9 @@ void run() {
     tokenless_document();
     configured_scoring();
     shared_analysis();
+    recall_arithmetic();
+    recall_is_not_evidence();
+    recall_across_revisions();
     relevance_not_truth();
     invalid_inputs();
     changed_membership();
