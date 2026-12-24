@@ -82,6 +82,26 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         page.status = Status::Invalid;
         return page;
     }
+    // Validate the actual recipe, not just the hits. An alternative may
+    // justify a result but cannot replace a planner input retroactively.
+    if (q.planner_inputs.size() > 64) {
+        page.status = Status::Invalid;
+        return page;
+    }
+    Ids inputs;
+    for (const auto& version : q.planner_inputs) {
+        if (!(version.space == m_state.header.cut.space) || version.id.empty() || version.revision.empty()
+            || !inputs.insert(version.id).second) {
+            page.status = Status::Invalid;
+            return page;
+        }
+        const auto* r = at(version.id);
+        if (!r && gap(version.id)) throw MissingHistory{};
+        if (!r || !(r->version == version) || !usable(*r)) {
+            page.status = Status::Unavailable;
+            return page;
+        }
+    }
     Ids pool;
     for (auto id : potential_gaps(q.by ? nullptr : &pool)) {
         const auto& c = m_state.rows.at(id).head.content;
@@ -179,6 +199,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
         page.hits.push_back(std::move(hit));
     }
     if (end < ranked.size()) next = end;
+    page.planner_inputs = q.planner_inputs;
     return page;
 } catch (const MissingHistory&) {
     next = 0;
@@ -198,6 +219,7 @@ namespace agent_memory::revision {
 
 static bool same_query(const Query& a, const Query& b) {
     return a.mode == b.mode && a.kind == b.kind && a.text == b.text
+        && a.planner_inputs == b.planner_inputs
         && a.embedding_recipe == b.embedding_recipe && a.embedding == b.embedding
         && a.by.has_value() == b.by.has_value() && (!a.by || (a.by->party == b.by->party
             && a.by->role == b.by->role && a.by->property == b.by->property && a.by->context == b.by->context));
@@ -207,6 +229,7 @@ static bool compatible(const detail::Ticket& t, const Query& q, const Read& read
                        const detail::Engine& engine) {
     return t.attachment == engine.attachment && t.prepared_at == engine.state.header.cut
         && t.audience == read.access.audience
+        && t.conversation_gate == static_cast<bool>(read.access.allows_conversation)
         && t.generation == read.access.generation && t.valid_at == read.valid_at
         && t.known_at == read.known_at && same_query(t.query, q);
 }
@@ -232,7 +255,7 @@ Page RevisionStore::search(const Query& q, const Read& read, const Cursor& curso
     if (next) {
         page.next.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
-            read.valid_at, read.known_at, next, ceiling});
+            read.valid_at, read.known_at, next, ceiling, static_cast<bool>(read.access.allows_conversation)});
     }
     return page;
 }
@@ -259,8 +282,9 @@ Prepared RevisionStore::prepare(const Query& q, const Read& read, const Cursor& 
     if (page.status == Status::Ok) {
         prepared.m_ticket = std::make_shared<detail::Ticket>(detail::Ticket{
             m_engine->attachment, q, state.header.cut, read.access.audience, read.access.generation,
-            read.valid_at, read.known_at, offset, ceiling});
-        for (const auto& hit : page.hits) prepared.m_matches.push_back(hit.finding.record.version);
+            read.valid_at, read.known_at, offset, ceiling, static_cast<bool>(read.access.allows_conversation)});
+        for (auto& hit : page.hits) prepared.m_matches.push_back({
+            hit.finding.record.version, std::move(hit.finding.grounds), std::move(hit.via)});
     }
     return prepared;
 }
@@ -278,7 +302,10 @@ Page RevisionStore::deliver(const Prepared& prepared, const Access& access) cons
     if (page.status != Status::Ok) return page;
     if (page.hits.size() != prepared.m_matches.size() ||
         !std::equal(page.hits.begin(), page.hits.end(), prepared.m_matches.begin(),
-            [](const Hit& hit, const Version& v) { return hit.finding.record.version == v; })) {
+            [](const Hit& hit, const Prepared::Selection& selected) {
+                return hit.finding.record.version == selected.record && hit.finding.grounds == selected.grounds
+                    && hit.via == selected.via;
+            })) {
         page = {};
         page.status = Status::Stale;
     }
@@ -290,7 +317,9 @@ Context RevisionStore::context(const Prepared& prepared, const Access& access, s
     Context context;
     context.status = page.status;
     if (page.status != Status::Ok) return context;
+    context.planner_inputs = std::move(page.planner_inputs);
     for (const auto& hit : page.hits) {
+        context.retrieved.push_back(hit.finding.record.version);
         const auto& text = hit.finding.record.content.text;
         if (text.empty()) continue;
         if (text.size() >= max_bytes - context.text.size()) {
@@ -299,6 +328,7 @@ Context RevisionStore::context(const Prepared& prepared, const Access& access, s
             return context;
         }
         context.text.append(text).push_back('\n');
+        context.included.push_back(hit.finding.record.version);
         context.citations.push_back(hit.finding.record.version);
         context.citations.insert(context.citations.end(), hit.finding.grounds.begin(), hit.finding.grounds.end());
         context.citations.insert(context.citations.end(), hit.via.begin(), hit.via.end());

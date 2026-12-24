@@ -316,6 +316,49 @@ result with citations. Restart on `Stale`; never continue on a different
 generation silently. Any raw strings, embeddings, citations or exported
 pages already delivered are now the host's responsibility.
 
+### R1 planned retrieval and evidence
+
+The host supplies authority for each Version and label, including external
+records. A host can further restrict EntryRef records by conversation using
+Access::allows_conversation. It only narrows grants. A conversation does not
+become readable by matching an actor, role, account or metadata. Omission of
+this optional restriction leaves the original mandatory host checks. Advance
+the access generation for **any** policy change, including purpose, consent or
+membership. Do not retain authority across operations.
+
+Collect the exact inputs used by rewriting, query expansion, planning or
+reranking, including records absent from the returned page. If a stage used
+specific evidence, include that evidence as well. Pass the combined set in
+Query::planner_inputs (up to 64 distinct local records). It is conjunctive:
+a newly available input cannot retroactively justify an earlier plan. The
+host must report all such inputs; the store cannot inspect an external model.
+Recompute rather than truncate an over-limit plan.
+
+```cpp
+revision::Query plan;
+plan.mode = revision::Retrieval::Lexical;
+plan.text = "planet";
+plan.planner_inputs = {sourceUsedByPlanner};
+auto ticket = store.prepare(plan, read);
+auto result = store.context(ticket, currentAccess, 4096);
+```
+
+The view rechecks the plan at the requested time and cut using the same
+visit budget as candidate admission. Cursors bind that plan and presence of
+the additional gate. Delivery rechecks the selected record, direct grounds
+and role path. A changed proof requires a new preparation, even if a fresh
+query could use independent evidence. Missing or barred inputs produce no
+partial response. Historical selection remains subject to current grants.
+
+Operation receipts record a commit. Page hits record retrieval. Context
+retains retrieved versions separately from those **included** as text;
+citations include direct supporting and role links. Planner inputs are not
+citations. These are receipts for this returned context, not proof the host
+used it, not evidence that a different final prompt contained the text, and
+not entailment. A host accepting a semantic assessment must bind its own
+versioned rule, subject, exact evidence, assessment and accountable actor
+as revisable knowledge; never infer that assessment from a valid link.
+
 ### R1 storage and forgetting
 
 | Request | What remains, and what can be recovered |

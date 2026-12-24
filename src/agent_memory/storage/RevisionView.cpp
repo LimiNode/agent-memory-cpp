@@ -34,6 +34,11 @@ const Record* View::at(RecordId id) const {
     return past->details ? &*past->details : nullptr;
 }
 
+static bool in_conversation(const Record& r, const Access& access) {
+    const auto* entry = std::get_if<EntryRef>(&r.content.target);
+    return !entry || !access.allows_conversation || access.allows_conversation(entry->conversation);
+}
+
 // A revision-only row cannot prove when its first version was created.
 // Never treat a missing permitted body as proof of absence. A denied row,
 // however, must behave just like a row that was never inserted.
@@ -47,7 +52,8 @@ bool View::gap(RecordId id) const {
     // and access boundary. It is not a permanent revocation or a usable
     // body, but the missing earlier version can affect an old dispute.
     if (slot.head.use == Use::Pending) {
-        return m_read.access.allows(slot.head.version, slot.head.content.access);
+        return in_conversation(slot.head, m_read.access)
+            && m_read.access.allows(slot.head.version, slot.head.content.access);
     }
     if (!allowed(slot.head)) return false;
     if (!slot.past.empty() && slot.past.front().version.revision.value() == 1
@@ -112,7 +118,8 @@ bool View::allowed(const Record& r) const {
     const auto& slot = m_state.rows.at(r.version.id);
     const auto& now = slot.head;
     // Test current admission before exposing even the existence of an old version.
-    return now.use < Use::Blocked && m_read.access.allows(now.version, now.content.access)
+    return now.use < Use::Blocked && in_conversation(now, m_read.access)
+        && m_read.access.allows(now.version, now.content.access)
         && (now.version == r.version || m_read.access.allows(r.version, r.content.access));
 }
 
