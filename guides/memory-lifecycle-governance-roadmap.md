@@ -383,6 +383,89 @@ after editing text, citations or inclusion order. A host combining results
 must track the final bytes separately. This appends a member to the draft
 Context aggregate: rebuild consumers and update structured bindings.
 
+### R1 views on current Knowledge Units
+
+A personal view is a selection of an already authorized page, not another
+card store. Use an opt-in MDBX adapter for plans touching `UnitVersion`.
+This narrow path caches **positions**, not generated summaries, original
+bodies, embeddings, permissions or a new interpretation of a statement.
+A substantive assertion still belongs in a revisable Claim or Projection
+with exact grounds. The host chooses roles, the selection policy and its
+version. PM1's synthetic labels never enter this path.
+
+```cpp
+using namespace agent_memory::revision;
+Query q;
+q.by = ByParty{speaker, Role::Speaker, {}, "meeting"};
+q.planner_inputs = {ruleUsedByPlanner};
+auto prepared = store.prepare(q, read);
+MdbxRevisionView views(unitContext);
+ViewRecipe view;
+view.mode = ViewMode::Materialize; // store only when explicitly requested
+view.id = "meeting.first-two/1";
+view.select = [](const ViewRecipe::Records& records) {
+    std::vector<std::size_t> keep;
+    for (std::size_t i = 0; i < records.size() && i < 2; ++i) keep.push_back(i);
+    return keep;
+};
+auto result = views.deliver(store, prepared, currentAccess, view);
+// At handoff revalidate. Do not format a previously delivered page.
+auto context = views.context(store, prepared, freshAccess, view, 4096);
+```
+
+| Mode | On a verified hit | On miss |
+|---|---|---|
+| Flat | No lookup | Return verified R1 order |
+| Lazy | No lookup | Select locally, no publication |
+| Cached | Use positions | Return verified R1 order |
+| Materialize | Use positions | Select and publish with the existing write fence |
+
+The callable sees only admitted immutable records in page order. Use a
+deterministic local function of those records alone. It can return a subset
+in a new order (no duplicates, no promotion above normal use), an empty
+selection, or `nullopt` to decline. A page larger than 64 hits, an empty
+page, or no Unit dependencies keeps flat order. Paging follows the original
+query: a selection is **not** global top-k. R1 without Units still requires
+normal host grants and exact planner inputs. Neither identity nor metadata
+is authority for a Unit. Host policy maps each R1 version/label to its
+authorized domain, including the underlying Unit and conversation(s).
+
+1. Deliver once with the issued R1 work budget and today's Access. Reject
+   historical tickets. Collect exact Unit versions while checking permitted
+   proof branches, roles, aliases, planner dependencies and candidates,
+   including off-page ones. This is intentionally conservative: a stale
+   consulted premise can force a fresh plan, not a silently truncated plan.
+   No extra search per result. The host declares actual external dependencies
+   via planner_inputs and must advance the access generation on any change.
+2. Resolve those revisions, their unique source and current manifest in one
+   B1 snapshot. A separate max_units can tighten B1's existing limits (4096
+   inputs, 1 MiB decoded); exceeding the request's allowance is Exhausted.
+   A failed frontier is Unavailable, never evidence of absence. Release the
+   pinned read before running host selection or starting a write.
+3. Bind the cache key to instance, scope, R1 Cut (including policy changes),
+   domain time, audience and generation, recipe, ordered versions, direct
+   grounds and role paths, planner and exact frontier. This invalidates even
+   on unrelated edits. Optimize only with a measured need and a coverage
+   proof. Publish only by B2, read only by B3 with exact input/format checks.
+   Plain StoredMatch cannot serve a view. A stale, denied or malformed entry
+   does not authorize even the flat fallback.
+4. Recheck the R1 Cut around the operation. For Lazy (and explicit decline)
+   recheck the Unit frontier after the callback. A concurrent change can
+   leave an unusable plan row; there is no distributed transaction. One
+   authoritative R1 space and Unit namespace, unique instance names, stable
+   grants through handoff and serialized restoration are host prerequisites.
+   Repeat external checks after any out-of-band delay. Use the adapter's
+   `context`, not bare R1 formatting, when a Unit frontier is required.
+
+The existing Summary envelope holds a reserved `r1-selection:` identity
+and a binary `R1V1` ordinal payload; it is **not** searchable or generated
+text. Treat the Unit manifest, digests and access patterns as sensitive
+metadata even when text is absent. This is opt-in: the store is immutable,
+not a bounded eviction service. It does not erase old publications or
+control external copies. Disable durable selection for profiles requiring
+physical removal until namespace disposal or selective cleanup is qualified.
+This is not a production activation or a latency claim.
+
 ### R1 storage and forgetting
 
 | Request | What remains, and what can be recovered |

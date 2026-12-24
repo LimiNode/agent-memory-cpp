@@ -9,7 +9,10 @@
 #include <thread>
 
 #if defined(AM_REVISION_REOPEN)
+#include <agent_memory/infrastructure/mdbx/MdbxCurrentDerivedPublicationReader.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxResourceFrontierSnapshot.hpp>
 #include <agent_memory/infrastructure/mdbx/MdbxRevisionStore.hpp>
+#include <agent_memory/infrastructure/mdbx/MdbxRevisionView.hpp>
 #endif
 
 using namespace agent_memory;
@@ -307,6 +310,194 @@ void proposal() {
     f.change(withdrawn, Action::Reinstate);
     f.expect(role(x.target), b);
 }
+
+#if defined(AM_REVISION_REOPEN)
+void personal_view() {
+    // Deliberately separate authorities: no distributed transaction assumed.
+    Fixture f;
+    const auto path = root / std::to_string(++test_number);
+    std::filesystem::create_directories(path);
+    auto context = MdbxStorageContext::open(path.string());
+    MdbxResourceManifestStorage manifests({"", "agent_memory", false, kDefaultMdbxMaxDbs, context});
+    MdbxKnowledgeUnitStoreOptions options;
+    options.context = context;
+    MdbxKnowledgeUnitStore units(options);
+    auto manifest = [](std::string name, std::uint64_t generation, std::uint8_t seed) {
+        ResourceManifest m;
+        m.revision.resource_id = ResourceId{std::move(name)};
+        m.revision.generation = generation;
+        m.revision.body_digest.emplace().bytes.fill(seed);
+        m.payload_version = ResourceManifestPayloadVersion::V6;
+        return m;
+    };
+    auto make_unit = [&](std::string name, std::uint8_t seed) {
+        auto m = manifest(name, 1, seed);
+        manifests.upsert_manifest(m);
+        SourceRefSummary source;
+        source.resource_id = m.revision.resource_id;
+        source.resource_revision = ResourceRevisionRef{source.resource_id, 1, *m.revision.body_digest};
+        source.uri = "memory://" + name;
+        source.excerpt = TextRange{0, 4};
+        source.preview = name;
+        source.quote_hash = compute_quote_hash(source.preview);
+        source.confidence = 1.0;
+        KnowledgeUnitCreateRequest unit;
+        unit.scope_id = space.scope;
+        unit.primary_text = name;
+        unit.display_text = name;
+        unit.sources = {source};
+        unit.created_at_ms = 1;
+        unit.observed_at_ms = 2;
+        auto created = units.create_or_get_unit(unit);
+        return UnitVersion{space.scope, created.id, created.revision};
+    };
+    auto first = make_unit("first", 1), last = make_unit("second", 2);
+    auto hint = make_unit("hint", 3);
+    auto one = f.put(body(Kind::Observation, first, "first"));
+    auto two = f.put(body(Kind::Observation, last, "second"));
+    auto planner = f.put(body(Kind::Observation, hint, "not a hit"));
+    f.put(relation(first, a, one));
+    auto author = f.put(relation(last, b, two));
+    auto alias = f.put(relation(a, b, f.evidence(), Role::Same));
+    auto q = by(a);
+    q.planner_inputs = {planner};
+    MdbxRevisionView views(context);
+    auto fresh = [&] { return f.store->prepare(q, now()); };
+    auto ticket = fresh();
+    REQUIRE(ticket.status() == Status::Ok);
+    unsigned calls = 0;
+    ViewRecipe recipe{ViewMode::Cached, "most-recent/1", [&](const ViewRecipe::Records& records) {
+        ++calls;
+        REQUIRE(records.size() == 2 && records.front().get().version == one);
+        return std::vector<std::size_t>{1};
+    }};
+    auto view = [&] { return views.deliver(*f.store, ticket, audience(), recipe); };
+    auto flat = view();
+    REQUIRE(flat.source == ViewSource::Flat && flat.page.hits.size() == 2 && calls == 0);
+    REQUIRE(flat.retrieved == Proof({one, two}) && flat.page.planner_inputs == Proof{planner});
+    recipe.mode = ViewMode::Lazy;
+    auto lazy = view();
+    REQUIRE(lazy.source == ViewSource::Computed && calls == 1 && lazy.publication_id.empty());
+    REQUIRE(lazy.page.hits.size() == 1 && lazy.page.hits.front().finding.record.version == two);
+    REQUIRE(lazy.page.hits.front().via == Proof({author, alias}));
+    recipe.mode = ViewMode::Materialize;
+    auto published = view();
+    REQUIRE(published.source == ViewSource::Published && !published.publication_id.empty() && calls == 2);
+    auto cached = view();
+    REQUIRE(cached.source == ViewSource::Cached && cached.publication_id == published.publication_id);
+    REQUIRE(cached.page.hits.front().finding.record.version == two && calls == 2);
+    auto answer = views.context(*f.store, ticket, audience(), recipe, 7);
+    REQUIRE(answer.text == "second\n" && answer.retrieved == Proof({one, two}));
+    REQUIRE(answer.included == Proof{two} && answer.planner_inputs == Proof{planner});
+    REQUIRE(answer.citations == Proof({two, author, alias}));
+    REQUIRE(views.context(*f.store, ticket, audience(), recipe, 6).status == Status::Exhausted);
+    recipe.max_units = 2;
+    REQUIRE(view().page.status == Status::Exhausted && view().retrieved.empty());
+    recipe.max_units = 3;
+    REQUIRE(view().source == ViewSource::Cached);
+    MdbxCurrentDerivedPublicationReader current(context);
+    const auto row = current.read_current(space.scope, published.publication_id);
+    REQUIRE(row.publication && row.publication->request.inputs.size() == 3);
+    REQUIRE(row.publication->request.body == std::string("R1V1\x02", 5));
+    REQUIRE(row.publication->request.inputs[2].unit_id == hint.id);
+    // Producer is not invoked on cached delivery, even by a fresh R1 attachment.
+    f.reload();
+    REQUIRE(view().page.status == Status::Stale);
+    ticket = fresh();
+    REQUIRE(view().source == ViewSource::Cached && calls == 2);
+    auto denied = audience();
+    denied.allows = [&](const Version& v, std::string_view) { return !(v == planner); };
+    auto missing = views.deliver(*f.store, ticket, denied, recipe);
+    REQUIRE(missing.page.status == Status::Unavailable && missing.page.hits.empty()
+            && missing.retrieved.empty() && missing.publication_id.empty());
+    REQUIRE(views.context(*f.store, ticket, denied, recipe, 64).text.empty());
+    ++denied.generation;
+    REQUIRE(views.deliver(*f.store, ticket, denied, recipe).page.status == Status::Stale);
+    recipe.mode = ViewMode::Cached;
+    REQUIRE(views.deliver(*f.store, f.store->prepare(q, then(f.store->cut())), audience(), recipe)
+            .page.status == Status::Invalid);
+    auto tomorrow = f.store->prepare(q, now(21));
+    REQUIRE(views.deliver(*f.store, tomorrow, audience(), recipe).source == ViewSource::Flat);
+    recipe.id = "most-recent/2";
+    REQUIRE(view().source == ViewSource::Flat);
+    recipe.mode = ViewMode::Lazy;
+    recipe.select = [](const auto&) { return std::vector<std::size_t>{1,1}; };
+    REQUIRE(view().page.status == Status::Invalid);
+    recipe.select = [](const auto&) { return std::vector<std::size_t>{2}; };
+    REQUIRE(view().page.status == Status::Invalid);
+    recipe.select = [](const auto&) { return std::optional<std::vector<std::size_t>>{}; };
+    REQUIRE(view().source == ViewSource::Flat);
+    recipe.mode = ViewMode::Materialize;
+    recipe.select = [&](const auto&) {
+        REQUIRE(f.store->advance_policy(f.store->policy()) == Status::Ok);
+        return std::vector<std::size_t>{0};
+    };
+    REQUIRE(view().page.status == Status::Stale);
+    ticket = fresh();
+    recipe.mode = ViewMode::Cached;
+    recipe.id = "most-recent/1";
+    REQUIRE(view().source == ViewSource::Flat);
+    auto split = f.change(alias, Action::Withdraw);
+    REQUIRE(view().page.status == Status::Stale);
+    ticket = fresh();
+    REQUIRE(view().retrieved == Proof{one});
+    f.change(split, Action::Reinstate);
+    ticket = fresh();
+    REQUIRE(view().retrieved == Proof({one, two}));
+    recipe.mode = ViewMode::Materialize;
+    recipe.select = [&](const auto&) {
+        manifests.upsert_manifest(manifest("hint", 2, 4));
+        return std::vector<std::size_t>{0};
+    };
+    REQUIRE(view().page.status == Status::Stale);
+    // A changed non-hit used to plan the query also blocks flat fallback.
+    recipe.mode = ViewMode::Flat;
+    REQUIRE(view().page.status == Status::Unavailable && view().retrieved.empty());
+    REQUIRE(views.context(*f.store, ticket, audience(), recipe, 64).text.empty());
+    REQUIRE(current.read_current(space.scope, published.publication_id).status
+            == MdbxCurrentDerivedPublicationStatus::Stale);
+    q.planner_inputs.clear();
+    ticket = fresh();
+    REQUIRE(view().source == ViewSource::Flat && view().page.hits.size() == 2);
+    f.change(one, Action::Erase);
+    REQUIRE(view().page.status == Status::Stale);
+    ticket = fresh();
+    REQUIRE(view().retrieved == Proof{two});
+    REQUIRE(units.erase(last.id));
+    REQUIRE(view().page.status == Status::Unavailable && view().page.hits.empty());
+
+    // Off-page candidates can affect ranking, even when only one result
+    // fits. Do not confuse the page size with the dependency budget.
+    Fixture large;
+    auto discussion = by(c);
+    discussion.page_size = 1;
+    for (unsigned i = 0; i != 65; ++i) {
+        auto text = "item" + std::to_string(i);
+        auto unit = make_unit(text, static_cast<std::uint8_t>(i + 1));
+        auto obs = large.put(body(Kind::Observation, unit, text));
+        large.put(relation(unit, c, obs));
+    }
+    auto small = large.store->prepare(discussion, now());
+    auto first_only = ViewRecipe{ViewMode::Materialize, "first/1",
+        [](const auto&) { return std::vector<std::size_t>{0}; }, 64};
+    auto next = [&] { return views.deliver(*large.store, small, audience(), first_only); };
+    REQUIRE(next().page.status == Status::Exhausted);
+    first_only.max_units = 65;
+    auto picked = next();
+    REQUIRE(picked.source == ViewSource::Published && picked.page.next && picked.page.hits.size() == 1);
+    auto more = large.store->prepare(discussion, now(), picked.page.next);
+    auto later = views.deliver(*large.store, more, audience(), first_only);
+    REQUIRE(later.source == ViewSource::Published && later.publication_id != picked.publication_id);
+    REQUIRE(!(later.retrieved.front() == picked.retrieved.front()));
+    discussion.page_size = 65;
+    small = large.store->prepare(discussion, now());
+    auto all = next();
+    REQUIRE(all.source == ViewSource::Flat && all.page.hits.size() == 65);
+    // The last input changed without any change to the R1 cut.
+    manifests.upsert_manifest(manifest("item64", 2, 9));
+    REQUIRE(views.deliver(*large.store, more, audience(), first_only).page.status == Status::Unavailable);
+}
+#endif
 
 void aliases() {
     Fixture f;
@@ -2271,6 +2462,9 @@ void run() {
     collision(true);
     proposal();
     aliases();
+#if defined(AM_REVISION_REOPEN)
+    personal_view();
+#endif
 }
 
 } // namespace

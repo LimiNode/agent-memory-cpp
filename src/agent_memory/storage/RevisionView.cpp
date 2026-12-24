@@ -276,6 +276,15 @@ bool View::usable_path(const Record& r, Proof* selected, bool archive, Ids& visi
         if (conflict) *conflict = true;
     }
     if (ok && reusable && nested_before == m_nested_checks) m_verified_depth[r.version.id] = depth;
+    // Include successful premises of planner inputs, aliases, rival decisions
+    // and candidates outside this page. Memo hits already visited the subtree.
+    if (ok && m_inputs) {
+        if (const auto* unit = std::get_if<UnitVersion>(&c.target)) {
+            auto result = m_inputs->units.emplace(unit->id.value(), *unit);
+            if (m_inputs->units.size() > m_inputs->max_units) throw OutOfVisits{};
+            if (!(result.first->second == *unit)) m_inputs->conflicting_versions = true;
+        }
+    }
     return ok;
 }
 

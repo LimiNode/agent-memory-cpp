@@ -2,6 +2,7 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include <agent_memory/domain/RevisableKnowledge.hpp>
 #include <mdbx_containers/common.hpp>
 
 #include <algorithm>
@@ -241,6 +242,27 @@ MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read(
     const ScopeId& scope_id,
     const std::vector<MdbxResourceFrontierInput>& inputs
 ) const {
+    return read_impl(scope_id, inputs, false);
+}
+
+MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read_units(
+    const ScopeId& scope_id, const std::vector<revision::UnitVersion>& inputs
+) const {
+    if(inputs.size() > kMdbxResourceFrontierMaxInputs) return {};
+    std::vector<MdbxResourceFrontierInput> expected;
+    expected.reserve(inputs.size());
+    for(const auto& input : inputs) {
+        if(input.scope != scope_id)
+            return {MdbxResourceFrontierSnapshotStatus::ScopeMismatch, std::nullopt};
+        expected.push_back({input.id, input.revision, {}});
+    }
+    return read_impl(scope_id, expected, true);
+}
+
+MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read_impl(
+    const ScopeId& scope_id, const std::vector<MdbxResourceFrontierInput>& inputs,
+    const bool resolve_roots
+) const {
     if(scope_id.empty() || inputs.empty()
        || inputs.size() > kMdbxResourceFrontierMaxInputs) {
         return {MdbxResourceFrontierSnapshotStatus::Unavailable, std::nullopt};
@@ -250,8 +272,8 @@ MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read(
     ids.reserve(inputs.size());
     for(const auto& input : inputs) {
         if(input.unit_id.empty() || input.unit_revision == 0
-           || input.root_revision.resource_id.empty()
-           || input.root_revision.generation == 0) {
+           || (!resolve_roots && (input.root_revision.resource_id.empty()
+                                  || input.root_revision.generation == 0))) {
             return {MdbxResourceFrontierSnapshotStatus::Unavailable, std::nullopt};
         }
         if(!ids.insert(input.unit_id.value()).second) {
@@ -295,9 +317,13 @@ MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read(
         }
 
         const auto& stored_root = *unit->sources.front().resource_revision;
-        if(stored_root.resource_id != input.root_revision.resource_id
+        if(resolve_roots && (stored_root.resource_id.empty() || !stored_root.generation
+           || unit->sources.front().reference_mode != SourceReferenceMode::RevisionBoundQuote
+           || stored_root.body_digest.algorithm != ResourceBodyDigestAlgorithm::Sha256))
+            return {};
+        if(!resolve_roots && (stored_root.resource_id != input.root_revision.resource_id
            || stored_root.generation != input.root_revision.generation
-           || !same_digest(stored_root.body_digest, input.root_revision.body_digest)) {
+           || !same_digest(stored_root.body_digest, input.root_revision.body_digest))) {
             return {MdbxResourceFrontierSnapshotStatus::RootRevisionMismatch, std::nullopt};
         }
 
@@ -305,7 +331,7 @@ MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read(
         std::optional<ResourceManifest> root;
         try {
             root = m_manifests.find_manifest_in_transaction(
-                input.root_revision.resource_id, *transaction,
+                stored_root.resource_id, *transaction,
                 kMdbxResourceFrontierMaxDecodedBytes, &root_payload_bytes);
         } catch(const std::exception&) {
             return {MdbxResourceFrontierSnapshotStatus::Unavailable, std::nullopt};
@@ -313,11 +339,12 @@ MdbxResourceFrontierSnapshotResult MdbxResourceFrontierSnapshotReader::read(
         if(!root || root->state != ResourceManifestState::Active) {
             return {MdbxResourceFrontierSnapshotStatus::Unavailable, std::nullopt};
         }
-        if(root->revision.generation != input.root_revision.generation) {
+        if(root->revision.resource_id != stored_root.resource_id
+           || root->revision.generation != stored_root.generation) {
             return {MdbxResourceFrontierSnapshotStatus::RootRevisionMismatch, std::nullopt};
         }
         if(!root->revision.body_digest
-           || !same_digest(*root->revision.body_digest, input.root_revision.body_digest)) {
+           || !same_digest(*root->revision.body_digest, stored_root.body_digest)) {
             return {MdbxResourceFrontierSnapshotStatus::RootDigestMismatch, std::nullopt};
         }
 
