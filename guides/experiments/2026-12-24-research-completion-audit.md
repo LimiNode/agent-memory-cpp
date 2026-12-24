@@ -54,8 +54,11 @@ This is restoration of original evidence, not a new timing campaign.
 3. The requested independent PM1 corpora (aliases, same-name users, attribution
    changes, competing claims/corrections, revocations/mute, nested SAY/QUOTE/
    NOT, and multiple unfinished stories) have not been added and qualified.
-4. The 64/65/341/342/512 `ConversationEpisodeMemory` validation after the
-   developer fix has not been independently run from this research checkout.
+4. The native PM1 boundary control was independently rebuilt from the corrected
+   research checkout. Its ordinary, 65-message, cached, and stored-support
+   CTests passed; the requested 341/342/512 rows are exercised by the same
+   runner's long-thread sweep. The two optional bundled MDBX example tests
+   were not built and are excluded from this result.
 5. Historical lexical/activation recovery (including #516/#517/#528 lineage,
    DecayPolicy, ACT-R, AR0/MVA-0 and Value of Read) remains an inventory and
    literature task; no new comparative evidence was produced in this batch.
