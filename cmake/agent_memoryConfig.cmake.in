@@ -4,6 +4,7 @@ include(CMakeFindDependencyMacro)
 
 set(agent_memory_ENABLE_MDBX @AGENT_MEMORY_ENABLE_MDBX@)
 set(agent_memory_ENABLE_ZSTD @AGENT_MEMORY_ENABLE_ZSTD@)
+set(agent_memory_ENABLE_UTF8PROC @AGENT_MEMORY_ENABLE_UTF8PROC@)
 set(agent_memory_ENABLE_JSON @AGENT_MEMORY_ENABLE_JSON@)
 set(agent_memory_PACKAGE_VERSION "@PROJECT_VERSION@")
 
@@ -14,6 +15,10 @@ if(agent_memory_ENABLE_MDBX)
         set_property(TARGET agent_memory_mdbx_dependency PROPERTY
             INTERFACE_LINK_LIBRARIES mdbx_containers::mdbx_containers)
     endif()
+endif()
+
+if(agent_memory_ENABLE_UTF8PROC AND NOT TARGET utf8proc::utf8proc)
+    find_dependency(utf8proc 2.10 CONFIG)
 endif()
 
 if(agent_memory_ENABLE_ZSTD)

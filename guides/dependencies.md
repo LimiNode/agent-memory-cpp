@@ -92,6 +92,32 @@ Initialize it with:
 git submodule update --init external/simdcomp
 ```
 
+## Optional Unicode lexical lookup
+
+`AGENT_MEMORY_ENABLE_UTF8PROC` is OFF by default. When ON, supply
+`utf8proc::utf8proc` or install utf8proc 2.10+ and include the prefix in
+`CMAKE_PREFIX_PATH` at build and consumption time. The static library links
+the provider privately. No automatic download, submodule or provider headers
+in public interfaces. Reproduction used the upstream
+[v2.12.0](https://github.com/JuliaStrings/utf8proc/tree/79cdd5ab40c79afa559f689ffc13b76812dee1ac)
+static package. Check its MIT and Unicode data notices when redistributing.
+
+Use `UnicodeTokenizer::available()` to select explicitly. Construction
+without the provider throws; it never silently downgrades an existing index.
+The standard tokenizer remains the dependency-free default. The optional
+adapter validates UTF-8, separates non-ASCII punctuation, symbols, spacing
+and controls, reuses standard tokenization for code, paths and numbers and
+normalizes original token spans. It is not full word or grapheme segmentation.
+Opaque canonical text and original source byte ranges never change.
+
+For general text prefer NFC with case folding. Compatibility folding (NFKC)
+can merge distinct identifiers: select it only where explicitly intended.
+For case-sensitive source turn off both Unicode folding and the existing
+ASCII lowercase option. No transliteration, language detection, automatic
+stemming or cross-script equivalence. Malformed UTF-8 throws before any
+result is returned. Preserve the tokenizer fingerprint (including provider,
+Unicode data and options) with derived indexes, and rebuild them on drift.
+
 ## Planned Optional Dependencies
 
 Future optimization work may add optional dependencies, but each must stay
