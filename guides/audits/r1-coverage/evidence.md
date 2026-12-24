@@ -20,7 +20,7 @@ checkout.
   full output in the fixture; cold traversal still visited 1,024 entries.
   At 4096 cold, the ordinary allowance honestly exhausted. A complete
   cache hit is not a guarantee of cold progress.
-- **Unpublished C1+ control, not #870.** Same generated histories,
+- **Early unpublished C1 point control, not #870 or final C1+.** Same generated histories,
   control tree `5c82a0e3299d73afec52b8f1b65ccf3b61b5a068`, point tree
   `b0ab502b8879478cad794c3afd76726ab135dea0`. Two roots at 4096 and
   16384 decoded two entries instead of 4097 and 16385; the extra entry
@@ -30,6 +30,23 @@ checkout.
   strict oracle and missing-row controls. This composition includes a
   prospective managed port and private latest-reference format. No pin,
   migration or release decision follows.
+- **Local generation and points.** The above point tree used global
+  generation. Only the later composition `7c7afc9b` (tree
+  `fc3a52782b54c40946515554cde2179577f9b955`) combines both directions,
+  local generation and explicit page stops with the point API. On
+  2048 origins plus eight edits each, two readers and one writer:
+  726 selected pairs, 18 decodes each; 64 successful retries of old
+  input tokens at the pinned generation, after 320 visits yielded
+  refusal with no page or replacement token. The wide retry still
+  decodes 18432 events. No long-history serving approval.
+- **Slices and assessments.** A combined #887 and initial #895 selected
+  only the second record but assigned citation bytes to retrieved index
+  zero. Fixture 69 failed. #895 now passes the actual selection positions
+  through the formatter, including reversed and empty views. #896 binds
+  explicit reviewer decisions to exact propositions, rules and evidence.
+  #897 demonstrates soft recall with a planner-only cue and a distinct
+  unexpanded fallback. An arbitrary host callback cannot be inspected
+  for omitted dependencies.
 - **Proof work, #874.** A retry could spend a new allowance on a
   fallback scan within a page; the regression control first failed and
   now refuses without a partial answer. Each new call gets a new budget.
@@ -138,7 +155,29 @@ This is **not** an A/B latency comparison or a fix for #844. Preserve the
 refusal and require same-writer dependency validation plus scope coverage
 and restore rules before any replacement becomes eligible.
 
+The separate bounded control `3dde145a` reuses #844's original directory
+and complete walk. For 193 rows it validates the selector and all 170
+blocks in the publishing writer. Geometry must fit **both** 256 reachable
+blocks and 65536 bytes of keys and values including the selector. Three
+waves, identical binary, 128 attempts each: paced original 346/384 vs
+bounded 384/384; continuous original 0/768 vs bounded 768/768, with
+7907 and 7163 unrelated commits respectively. Both deliberately failing
+writers failed. The new continuous successes had run-level p95 from
+11.75 to 43.35 ms. This measures a selector refresh, not activation,
+replacement, fairness, large-index liveness or general publication.
+The original path and #844 remain unchanged.
+
 ## What to repeat
+
+The later combined tree `7488f2f6` built with the same options and
+passed 147/147 Release CTests. A relocated find_package consumer repeated
+the ES/RU admission checks (382 assertions), four Unit-selection fixtures
+and a separate RU/EN delivery example. The last used 12 processes and
+196 checks: a seven-edit group and retry, planner-only denial, exact
+multiline spans, independent support after erasure, retained revocations,
+a closed disposable copy opened in restored mode and a new instance.
+This tests the R1 fork, not a live backup algorithm or removal of external
+bytes. Two focused tests on `6d22640d` then also exercised #897.
 
 For the clean combined local tree in the [map](README.md), C++17
 MinGW/GCC 15.2 Release, bundled pinned MDBX, utf8proc 2.12.0 and JSON

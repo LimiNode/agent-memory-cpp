@@ -63,6 +63,9 @@ regressions. Do not divide counts by rows to infer completion.
   evidence where it changes an outcome. No claim to recover unrecorded
   conversations, deleted remote refs, private SDK guarantees or every user's
   implicit goal.
+- Follow-up through #897: added eight change snapshots (#890–897). The
+  #893 row is the first handoff commit, not a moving branch reference.
+  #889 is this register, not a product delta. No new inventory totals.
 - Compare `git log --all --diff-filter=D --name-status -- guides docs` with
   the deleting commit and its parent. Examples X01–X05 include a withdrawn
   promotion, replaced receipts, and documentation removed while its executable
@@ -91,6 +94,9 @@ not full qualification. Do not replace hosted macOS with another OS.
 | R1 base | #857 → #858 → #859 → #860 → #861 → #864 → #865 → unique #869 changes | Exact history gaps and rivals, release ledger, both storage profiles. #862 and #863 are evidence lanes. |
 | R1 writing | #869 → #871 → #872 → #876 → #877 | One cut, journal compatibility, attach and recovery, addressable version and role semantics. |
 | R1 reading | #869 → #874 → #878 → #882 → #883 → #884 → #886 → #888 | Shared visit ceiling; live access and planner provenance; exact baseline before optional activation or approximate routes. |
+| Follow-up reading | #883 → #890; #888 → #892; #886 → #897 | Preflight before external planning, optional ordered tokens before top-K, explicit dependencies of recall hints. Keep #890 when combining with #884. |
+| Follow-up knowledge | #877 → #891; #876 → #896; #887 → #895 | Combine the write and read fixtures without losing either set. #895 includes original ordinals for projected context; do not reuse its pre-view first commit alone. |
+| Measurement and evidence | #870 → #894; #889 and #893 from main | A standalone selected-root driver, a single register and a cross-reference. Neither private C1+ nor the local combined tree is a production PR. |
 | Other R1 consumers | #869 → #885; #878 → #887 | Keep policy preferences out of truth; retain current KU and flat controls. Reconcile includes and consumer tests with both lanes. |
 | General search | #879, #880, #881 independently on main | Model identity, Unicode build/relocation, mandatory filters and pinned benchmark. Combine with the text API only after standalone gates. |
 | Managed MDBX | accepted mdbx-containers #361 → refreshed #838 → #839 | Wait for the actual accepted commit. Preserve #845, libmdbx v0.14.4, old replay and a distinct current-main transition. Evaluate #840 and product consumers separately. |
@@ -117,6 +123,16 @@ delta relative to #869 onto the clean replay produced
 under `src/`. Adding #870 and #875 yielded
 `b3699b08cc888098597b4986900084d8382b199b`, no gitlink change. These are
 **local tree identities**, not new upstream commits or a new stack to merge.
+
+The #890–892 additions give local tree
+`407640f8fda4614f7b73be228995b705ff41dfc6`. The #895 and #896 deltas
+give `7488f2f6e00417cdb6fd174a60298b30a077509d` (commit
+`9383b94aef2bc5c0b153618948ac5008689e0c64`). This combines the initial
+context patch, assessment fixture and the **required** view correction,
+not the entire history of the #895 merge parent a second time. Local
+`395c315b0b012687c93a14442992dca70a1590f9` adds #897 (test and guide
+only, tree `6d22640d6c7366df098ac50584a1eb5ebdfed14a`).
+These compositions preserve all production dependency pins.
 
 ## First product plan
 
