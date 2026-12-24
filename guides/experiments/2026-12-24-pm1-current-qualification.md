@@ -111,6 +111,29 @@ existing fail-closed behaviour when the selected root cannot be established.
 The result is a bounded access mechanism for the ConversationEpisodeMemory
 caller, not a proof that arbitrary cold Current reads are constant-time.
 
+## Fresh-process screen
+
+After the replay, the standalone `conversation-current-screen` target was
+rebuilt from the same #870 worktree and run against two newly authored,
+verified fixtures. This is a small reproducibility screen, not the #699
+long-session matrix and not a controlled OS cold-cache measurement. The
+screen used cache capacity `0` because this historical executable exposes no
+optional Current-cache command-line setting.
+
+| roots | regime | page | fresh processes | warm repeats | fixture SHA-256 | open + first page p95 | warm sequence p95 | refused |
+| ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 64 | `edit8` | 32 | 10 | 100 | `ae4af30f79ef0b79c38b8cb8581afedd976375b0afbaa234310e1ad057b490af` | 10.85 ms | 10.42 ms | 0 |
+| 512 | `mixed` | 32 | 10 | 50 | `ff3d47cf26d6d3410f46d46da3e00f89506f39397fbd6030f88dd74384860507` | 11.37 ms | 95.90 ms | 0 |
+
+Both fixtures passed the oracle before timing and were byte-identical after
+the run. The 64-root oracle checked 576 canonical rows and 256 messages; the
+512-root oracle checked 616 canonical rows and 1,433 messages. The reported
+percentiles use the harness' declared sorted-order estimator. These points
+show that the bounded selected-root route remains executable on a larger
+authored fixture, while the much higher 512-root warm sequence p95 is a
+reminder that this screen does not establish constant-time behaviour or
+replace a workload-matched #699 campaign.
+
 ## What remains open
 
 * Cold Current reconstruction is still linear in the visited history. The
