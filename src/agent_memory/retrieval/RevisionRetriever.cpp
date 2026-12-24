@@ -1,5 +1,6 @@
 #include "RevisionRetriever.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -27,6 +28,7 @@ static Status refusal(PlanningStatus reason) {
         return Status::Exhausted;
     case PlanningStatus::AnalysisFailed:
     case PlanningStatus::ModelFailed:
+    case PlanningStatus::Refused:
     case PlanningStatus::Cancelled:
         return Status::Unavailable;
     default:
@@ -34,21 +36,49 @@ static Status refusal(PlanningStatus reason) {
     }
 }
 
-template<class Output, class Execute>
+template<class Output>
 Output RevisionRetriever::execute(const std::string& text, const QueryRun& run,
-                                  QueryTrace* trace, Execute call) const {
+                                  const Cursor& cursor, QueryTrace* trace) const {
     auto q = m_options;
     if (q.mode == Retrieval::All) q.mode = (m_pipeline.embedder || run.reuse)
         ? Retrieval::Hybrid : Retrieval::Lexical;
     const bool hybrid = q.mode == Retrieval::Hybrid;
     const bool dense = q.mode == Retrieval::Vector || (hybrid && q.fusion.vector > 0);
-    auto plan = m_pipeline.plan(text, dense, run);
+    Status admission = Status::Ok;
+    std::size_t charged = 0;
+    std::optional<Read> read;
+    auto refresh = [&] {
+        auto next = m_read();
+        if (read) {
+            if (read->access.audience != next.access.audience
+                || read->access.generation != next.access.generation
+                || bool(read->access.allows_conversation) != bool(next.access.allows_conversation)
+                || read->valid_at != next.valid_at || !(read->known_at == next.known_at)) {
+                admission = cursor ? Status::Stale : Status::Unavailable;
+                return false;
+            }
+            next.max_visits = std::min(next.max_visits, read->max_visits);
+        }
+        read = std::move(next);
+        return true;
+    };
+    auto guarded = run;
+    if (!q.planner_inputs.empty()) {
+        guarded.permit_provider = [&] {
+            if (run.permit_provider && !run.permit_provider()) return false;
+            if (!refresh()) return false;
+            admission = m_store->check_inputs(q, *read, cursor, charged);
+            return admission == Status::Ok;
+        };
+    }
+    auto plan = m_pipeline.plan(text, dense, guarded);
     if (trace) *trace = plan.trace;
     auto fail = [&](PlanningStatus reason) {
         if (trace) trace->status = reason;
         Output output;
-        if constexpr (std::is_same_v<Output, Page>) output.status = refusal(reason);
-        else output.m_status = refusal(reason);
+        const auto status = admission != Status::Ok ? admission : refusal(reason);
+        if constexpr (std::is_same_v<Output, Page>) output.status = status;
+        else output.m_status = status;
         return output;
     };
     if (plan.trace.status != PlanningStatus::Ok) return fail(plan.trace.status);
@@ -63,25 +93,25 @@ Output RevisionRetriever::execute(const std::string& text, const QueryRun& run,
     }
     q.include_terms.insert(q.include_terms.end(), plan.include_terms.begin(), plan.include_terms.end());
     q.exclude_terms.insert(q.exclude_terms.end(), plan.exclude_terms.begin(), plan.exclude_terms.end());
-    const auto read = m_read();
+    if (!refresh()) return fail(PlanningStatus::Refused);
     if (auto stop = run.check(); stop != PlanningStatus::Ok) return fail(stop);
-    auto output = call(q, read);
+    Output output;
+    if constexpr (std::is_same_v<Output, Page>)
+        output = m_store->search_planned(q, *read, cursor, charged);
+    else
+        output = m_store->prepare_planned(q, *read, cursor, charged);
     if (auto stop = run.check(); stop != PlanningStatus::Ok) return fail(stop);
     return output;
 }
 
 Page RevisionRetriever::search(const std::string& text, const QueryRun& run,
                                const Cursor& cursor, QueryTrace* trace) const {
-    return execute<Page>(text, run, trace, [&](const Query& q, const Read& read) {
-        return m_store->search(q, read, cursor);
-    });
+    return execute<Page>(text, run, cursor, trace);
 }
 
 Prepared RevisionRetriever::prepare(const std::string& text, const QueryRun& run,
                                     const Cursor& cursor, QueryTrace* trace) const {
-    return execute<Prepared>(text, run, trace, [&](const Query& q, const Read& read) {
-        return m_store->prepare(q, read, cursor);
-    });
+    return execute<Prepared>(text, run, cursor, trace);
 }
 
 } // namespace agent_memory::revision

@@ -46,6 +46,11 @@ namespace agent_memory {
             trace.bytes += n;
             return true;
         };
+        const auto before_call = [&] {
+            if(auto s = run.check(); s != PlanningStatus::Ok) return s;
+            if(run.permit_provider && !run.permit_provider()) return PlanningStatus::Refused;
+            return run.check();
+        };
         if(auto s = run.check(); s != PlanningStatus::Ok) return refuse(s);
         if(text.empty() || (analyzer && analysis_id.empty()) || analysis_id.size() > 1024
            || (run.reuse && !dense)) return refuse(PlanningStatus::Invalid);
@@ -53,6 +58,7 @@ namespace agent_memory {
         QueryAnalysis analysis;
         if(analyzer) {
             if(trace.calls == run.max_calls) return refuse(PlanningStatus::Exhausted);
+            if(auto s = before_call(); s != PlanningStatus::Ok) return refuse(s);
             ++trace.calls;
             try {
                 analysis = analyzer->analyze(text);
@@ -119,6 +125,7 @@ namespace agent_memory {
                     trace.reused = true;
                 } else {
                     if(trace.calls == run.max_calls) return refuse(PlanningStatus::Exhausted);
+                    if(auto s = before_call(); s != PlanningStatus::Ok) return refuse(s);
                     ++trace.calls;
                     try {
                         query.embedding = embedder->embed({input, EmbeddingPurpose::Query});

@@ -114,6 +114,7 @@ public:
     bool refuted(const Record&, Proof&) const;
     Finding finding(const Record&, const Proof&) const;
     Match resolve(const Selector&, const Target* = nullptr) const;
+    Status check_inputs(const Proof&) const;
     Page select(const Query&, std::size_t offset, std::size_t& next);
     Ids subjects(const Target&) const;
     bool link(const Target&, const Target&, const std::string&, Proof&) const;

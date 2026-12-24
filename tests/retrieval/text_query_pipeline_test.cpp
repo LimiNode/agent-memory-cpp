@@ -1,5 +1,6 @@
 #include <agent_memory/retrieval/RevisionRetriever.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <future>
 #include <iostream>
@@ -15,7 +16,9 @@ namespace {
 #define REQUIRE(x) do { if (!(x)) throw std::runtime_error(std::to_string(__LINE__) + ": " #x); } while (false)
 
 struct Analyzer final : IQueryAnalyzer {
+    std::function<void()> during;
     QueryAnalysis analyze(const std::string& text) const override {
+        if (during) during();
         QueryAnalysis a;
         a.original = text;
         if (text == "espresso") {
@@ -131,6 +134,77 @@ void planning() {
     REQUIRE(p.plan("espresso", true).trace.lexical_fallback);
 }
 
+void limits(RevisionStore& store, const Version& source, const TextQueryPipeline& p,
+            const std::function<Read()>& fresh) {
+    std::size_t visits = 0;
+    int reads = 0;
+    auto authority = [&] {
+        ++reads;
+        auto r = fresh();
+        r.max_visits = visits;
+        return r;
+    };
+    Query scope;
+    scope.planner_inputs = {source};
+    scope.page_size = 1;
+    Query exact = scope;
+    exact.text = "drink";
+    exact.mode = Retrieval::Hybrid;
+    exact.embedding = {1, 0};
+    exact.embedding_recipe = p.recipe;
+    // The final operation needs exactly the raw search budget. Checking one
+    // observation before each of two external calls needs two more visits.
+    for (; visits < 1000; ++visits) {
+        auto check = store.search(exact, authority());
+        if (check.status == Status::Ok) break;
+        REQUIRE(check.status == Status::Exhausted);
+    }
+    REQUIRE(visits < 1000);
+    const auto ceiling = visits + 2;
+    std::cout << "raw ceiling=" << visits << " planned ceiling=" << ceiling << '\n';
+    RevisionRetriever guarded(store, authority, p, scope);
+    QueryTrace trace;
+    for (visits = 0; visits < ceiling; ++visits) {
+        auto result = guarded.search("drink", {}, {}, &trace);
+        REQUIRE(result.status == Status::Exhausted && !result.next && result.hits.empty());
+        REQUIRE(trace.calls == std::min<std::size_t>(visits, 2));
+        REQUIRE(guarded.prepare("drink").status() == Status::Exhausted);
+    }
+    reads = 0;
+    auto first = guarded.search("drink");
+    REQUIRE(first.status == Status::Ok && first.next && reads == 3);
+    auto more = first.next;
+    --visits;
+    REQUIRE(guarded.search("drink", {}, more).status == Status::Exhausted);
+    REQUIRE(guarded.prepare("drink", {}, more).status() == Status::Exhausted);
+    visits = ceiling;
+    auto middle = guarded.prepare("drink", {}, more);
+    REQUIRE(middle.status() == Status::Ok);
+    auto second = store.deliver(middle, fresh().access);
+    REQUIRE(second.status == Status::Ok && second.next);
+    auto third = guarded.search("drink", {}, second.next);
+    REQUIRE(third.status == Status::Ok && third.next);
+    auto last = guarded.search("drink", {}, third.next);
+    REQUIRE(last.status == Status::Ok && !last.next && last.hits.size() == 1);
+    // A caller cannot grow the allowance after the first Read, nor can a
+    // reduction erase visits already charged to an earlier provider call.
+    for (int low : {1, 2, 3}) {
+        reads = 0;
+        auto variable = [&] {
+            auto r = fresh();
+            if (++reads == low) r.max_visits = ceiling - 1;
+            return r;
+        };
+        auto request = RevisionRetriever(store, variable, p, scope);
+        REQUIRE(request.search("drink").status == Status::Exhausted);
+        reads = 0;
+        REQUIRE(request.prepare("drink").status() == Status::Exhausted);
+    }
+    reads = 0;
+    REQUIRE(RevisionRetriever(store, authority, p).search("drink").status == Status::Ok);
+    REQUIRE(reads == 1);
+}
+
 void handoff() {
     const Space space{"site", ScopeId{"scope"}};
     RevisionStore store(space);
@@ -181,6 +255,7 @@ void handoff() {
     REQUIRE(prepared.status() == Status::Ok);
     REQUIRE(store.context(prepared, authority().access, 100).text == "Coffee drink\nTea drink\n");
 
+    limits(store, tea, p, authority);
     // Reentrant read is deliberate: external inference is outside the store.
     provider->during = [&] {
         REQUIRE(store.cut().sequence == 4);
@@ -192,6 +267,54 @@ void handoff() {
     REQUIRE(store.deliver(prepared, authority().access).status == Status::Stale);
     REQUIRE(store.context(prepared, authority().access, 100).text.empty());
     provider->during = {};
+    auto analysis = std::make_shared<Analyzer>();
+    std::size_t analyzed = 0;
+    analysis->during = [&] { ++analyzed; };
+    p.analyzer = analysis;
+    provider->requests.clear();
+    RevisionRetriever guarded(store, authority, p, scope);
+    auto denied = guarded.search("espresso");
+    auto rejected = guarded.prepare("espresso");
+    REQUIRE(denied.status == Status::Unavailable && denied.hits.empty());
+    REQUIRE(rejected.status() == Status::Unavailable);
+    std::cout << "denied plan: analyzed=" << analyzed
+              << " model=" << provider->requests.size() << '\n';
+    REQUIRE(analyzed == 0 && provider->requests.empty());
+    {
+        // A generation change between analysis and embedding must suppress the
+        // second external call even if the new audience can also read the input.
+        allow_second = true;
+        ++generation;
+        analysis->during = [&] { ++generation; };
+        QueryTrace trace;
+        auto switched = guarded.search("espresso", {}, {}, &trace);
+        REQUIRE(switched.status == Status::Unavailable && trace.calls == 1);
+        REQUIRE(trace.status == PlanningStatus::Refused && provider->requests.empty());
+        analysis->during = {};
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        QueryRun control;
+        control.cancel = cancel;
+        control.permit_provider = [&] { cancel->store(true); return true; };
+        REQUIRE(guarded.prepare("espresso", control, {}, &trace).status() == Status::Unavailable);
+        REQUIRE(trace.status == PlanningStatus::Cancelled && trace.calls == 0);
+        control = {};
+        int permits = 0;
+        control.permit_provider = [&] { return ++permits == 1; };
+        p.allow_lexical_fallback = true;
+        auto stopped = RevisionRetriever(store, authority, p, scope).search("espresso", control, {}, &trace);
+        REQUIRE(stopped.status == Status::Unavailable && !trace.lexical_fallback);
+        REQUIRE(trace.status == PlanningStatus::Refused && trace.calls == 1 && provider->requests.empty());
+        p.allow_lexical_fallback = false;
+        auto absent = scope;
+        absent.planner_inputs[0].id = RecordId{std::uint64_t{999}};
+        REQUIRE(RevisionRetriever(store, authority, p, absent).search("espresso", {}, {}, &trace)
+            .status == Status::Unavailable && trace.calls == 0);
+        absent.planner_inputs = {coffee, coffee};
+        REQUIRE(RevisionRetriever(store, authority, p, absent).prepare("espresso", {}, {}, &trace)
+            .status() == Status::Invalid && trace.calls == 0);
+        allow_second = false;
+        ++generation;
+    }
     auto local = RevisionRetriever(store, authority, p);
     auto later = std::async(std::launch::async, [&] { return local.search("espresso"); });
     REQUIRE(later.get().hits.size() == 1);
@@ -224,6 +347,49 @@ void handoff() {
     REQUIRE(strict.search("espresso").status == Status::Unavailable);
     REQUIRE(strict.prepare("private", {}, {}, &trace).status() == Status::Invalid);
     REQUIRE(trace.status == PlanningStatus::Unsupported && trace.calls == 1);
+
+    // An editable statement used to plan a query is not necessarily a hit.
+    // Revoke it from inside analysis, without changing the host's grants.
+    allow_second = true;
+    ++generation;
+    provider->during = {};
+    auto edit = [&](Version basis, Action action, std::optional<Content> body = {}) {
+        Edit change;
+        change.expected = basis;
+        change.operation = ++token;
+        change.action = action;
+        change.audit = {ActorRef{"author", ActorId{std::uint64_t{1}}}, 2, 4};
+        change.content = std::move(body);
+        auto result = store.apply(change);
+        REQUIRE(result.status == Status::Ok);
+        return result.version;
+    };
+    Content rule;
+    rule.kind = Kind::Claim;
+    rule.target = ActorRef{"author", ActorId{std::uint64_t{1}}};
+    rule.access = "local";
+    rule.property = "preferred";
+    rule.text = "coffee";
+    rule.alternatives = {{tea}};
+    const auto claim = edit(store.next(), Action::Create, rule);
+    scope.planner_inputs = {claim};
+    RevisionRetriever derived(store, authority, p, scope);
+    auto pending = derived.prepare("espresso");
+    REQUIRE(pending.status() == Status::Ok);
+    provider->requests.clear();
+    Version withdrawn;
+    analysis->during = [&] { withdrawn = edit(claim, Action::Withdraw); };
+    auto changed = derived.search("espresso", {}, {}, &trace);
+    REQUIRE(changed.status == Status::Unavailable && trace.calls == 1);
+    REQUIRE(trace.status == PlanningStatus::Refused && provider->requests.empty());
+    REQUIRE(store.deliver(pending, authority().access).status == Status::Stale);
+    analysis->during = {};
+    for (auto v : {claim, withdrawn, edit(tea, Action::Block)}) {
+        scope.planner_inputs = {v};
+        auto request = RevisionRetriever(store, authority, p, scope);
+        REQUIRE(request.prepare("espresso", {}, {}, &trace).status() == Status::Unavailable);
+        REQUIRE(trace.calls == 0 && provider->requests.empty());
+    }
 }
 
 } // namespace

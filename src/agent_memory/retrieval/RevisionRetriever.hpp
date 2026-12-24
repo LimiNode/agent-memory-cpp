@@ -13,8 +13,10 @@
 namespace agent_memory::revision {
 
 /// The store outlives this adapter. Each call obtains a fresh Read after
-/// planning. The host owns the input, provider authorization and any outside
-/// dependencies; declare their exact versions in options.planner_inputs.
+/// planning. With explicit planner_inputs, it also obtains a fresh Read
+/// before each analyzer/model call. All checks share one visit allowance.
+/// The host still owns authorization of raw input, providers and any
+/// undeclared dependencies; no in-flight callback can be recalled.
 /// All here means automatic (lexical, or hybrid with a dense provider).
 class RevisionRetriever final {
 public:
@@ -29,8 +31,8 @@ public:
                                    const Cursor& cursor = {}, QueryTrace* trace = nullptr) const;
 
 private:
-    template<class Output, class Execute>
-    Output execute(const std::string&, const QueryRun&, QueryTrace*, Execute) const;
+    template<class Output>
+    Output execute(const std::string&, const QueryRun&, const Cursor&, QueryTrace*) const;
 
     const RevisionStore* m_store;
     std::function<Read()> m_read;

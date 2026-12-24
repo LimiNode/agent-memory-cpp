@@ -107,6 +107,24 @@ static void fuse(const Scores& scores, Scores& result, double constant, double w
         result[row.first] += weight / (constant + static_cast<double>(++rank));
 }
 
+Status View::check_inputs(const Proof& versions) const try {
+    if (status != Status::Ok) return status;
+    if (versions.size() > 64) return Status::Invalid;
+    Ids inputs;
+    for (const auto& version : versions) {
+        if (!(version.space == m_state.header.cut.space) || version.id.empty() || version.revision.empty()
+            || !inputs.insert(version.id).second) return Status::Invalid;
+        const auto* r = at(version.id);
+        if (!r && gap(version.id)) return Status::HistoryUnavailable;
+        if (!r || !(r->version == version) || !usable(*r)) return Status::Unavailable;
+    }
+    return Status::Ok;
+} catch (const MissingHistory&) {
+    return Status::HistoryUnavailable;
+} catch (const OutOfVisits&) {
+    return Status::Exhausted;
+}
+
 Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     Page page;
     next = 0;
@@ -132,24 +150,8 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     }
     // Validate the actual recipe, not just the hits. An alternative may
     // justify a result but cannot replace a planner input retroactively.
-    if (q.planner_inputs.size() > 64) {
-        page.status = Status::Invalid;
-        return page;
-    }
-    Ids inputs;
-    for (const auto& version : q.planner_inputs) {
-        if (!(version.space == m_state.header.cut.space) || version.id.empty() || version.revision.empty()
-            || !inputs.insert(version.id).second) {
-            page.status = Status::Invalid;
-            return page;
-        }
-        const auto* r = at(version.id);
-        if (!r && gap(version.id)) throw MissingHistory{};
-        if (!r || !(r->version == version) || !usable(*r)) {
-            page.status = Status::Unavailable;
-            return page;
-        }
-    }
+    page.status = check_inputs(q.planner_inputs);
+    if (page.status != Status::Ok) return page;
     Ids pool;
     for (auto id : potential_gaps(q.by ? nullptr : &pool)) {
         const auto& c = m_state.rows.at(id).head.content;
@@ -287,18 +289,43 @@ static bool same_query(const Query& a, const Query& b) {
             && a.by->role == b.by->role && a.by->property == b.by->property && a.by->context == b.by->context));
 }
 
-static bool compatible(const detail::Ticket& t, const Query& q, const Read& read,
-                       const detail::Engine& engine) {
+static bool same_scope(const detail::Ticket& t, const Read& read, const detail::Engine& engine) {
     return t.attachment == engine.attachment && t.prepared_at == engine.state.header.cut
-        && q.max_candidates <= t.query.max_candidates && q.max_tokens <= t.query.max_tokens
-        && q.max_lexical_bytes <= t.query.max_lexical_bytes
         && t.audience == read.access.audience
         && t.conversation_gate == static_cast<bool>(read.access.allows_conversation)
         && t.generation == read.access.generation && t.valid_at == read.valid_at
-        && t.known_at == read.known_at && same_query(t.query, q);
+        && t.known_at == read.known_at;
+}
+
+static bool compatible(const detail::Ticket& t, const Query& q, const Read& read,
+                       const detail::Engine& engine) {
+    return same_scope(t, read, engine)
+        && q.max_candidates <= t.query.max_candidates && q.max_tokens <= t.query.max_tokens
+        && q.max_lexical_bytes <= t.query.max_lexical_bytes && same_query(t.query, q);
+}
+
+Status RevisionStore::check_inputs(const Query& q, const Read& read, const Cursor& cursor,
+                                   std::size_t& charged) const {
+    auto held = m_engine->lock();
+    if (m_engine->quarantined) return Status::Quarantined;
+    const auto& previous = cursor.m_ticket;
+    if (previous && (!same_scope(*previous, read, *m_engine)
+        || previous->query.planner_inputs != q.planner_inputs)) return Status::Stale;
+    const auto ceiling = previous ? std::min(previous->max_visits, read.max_visits) : read.max_visits;
+    if (charged > ceiling) return Status::Exhausted;
+    auto remaining = ceiling - charged;
+    detail::View view(m_engine->state, read, q.full_scan, &remaining);
+    const auto status = view.check_inputs(q.planner_inputs);
+    charged = ceiling - remaining;
+    return status;
 }
 
 Page RevisionStore::search(const Query& q, const Read& read, const Cursor& cursor) const {
+    return search_planned(q, read, cursor, 0);
+}
+
+Page RevisionStore::search_planned(const Query& q, const Read& read, const Cursor& cursor,
+                                   std::size_t charged) const {
     auto held = m_engine->lock();
     const auto& state = m_engine->state;
     Page page;
@@ -312,7 +339,11 @@ Page RevisionStore::search(const Query& q, const Read& read, const Cursor& curso
         return page;
     }
     const auto ceiling = previous ? std::min(previous->max_visits, read.max_visits) : read.max_visits;
-    auto remaining = ceiling;
+    if (charged > ceiling) {
+        page.status = Status::Exhausted;
+        return page;
+    }
+    auto remaining = ceiling - charged;
     detail::View view(state, read, q.full_scan, &remaining);
     std::size_t next = 0;
     page = view.select(q, previous ? previous->offset : 0, next);
@@ -325,6 +356,11 @@ Page RevisionStore::search(const Query& q, const Read& read, const Cursor& curso
 }
 
 Prepared RevisionStore::prepare(const Query& q, const Read& read, const Cursor& cursor) const {
+    return prepare_planned(q, read, cursor, 0);
+}
+
+Prepared RevisionStore::prepare_planned(const Query& q, const Read& read, const Cursor& cursor,
+                                        std::size_t charged) const {
     auto held = m_engine->lock();
     const auto& state = m_engine->state;
     Prepared prepared;
@@ -339,7 +375,11 @@ Prepared RevisionStore::prepare(const Query& q, const Read& read, const Cursor& 
     }
     const auto offset = previous ? previous->offset : 0;
     const auto ceiling = previous ? std::min(previous->max_visits, read.max_visits) : read.max_visits;
-    auto remaining = ceiling;
+    if (charged > ceiling) {
+        prepared.m_status = Status::Exhausted;
+        return prepared;
+    }
+    auto remaining = ceiling - charged;
     std::size_t next = 0;
     auto page = detail::View(state, read, q.full_scan, &remaining).select(q, offset, next);
     prepared.m_status = page.status;
