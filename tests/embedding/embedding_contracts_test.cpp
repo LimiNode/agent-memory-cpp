@@ -1,6 +1,9 @@
 #include <agent_memory.hpp>
 
 #include <iostream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -56,9 +59,57 @@ namespace {
         agent_memory::EmbeddingModelInfo m_info;
     };
 
+    bool recipe_identity() {
+        using namespace agent_memory;
+        static_assert(!std::is_convertible_v<EmbeddingSpaceId, EmbeddingRecipeId>);
+        const EmbeddingRecipe base{{"demo", 3, 128, SimilarityMetric::Cosine, PoolingMode::Mean, true},
+            "r3", "identity", {}, {"query: ", "nfc"}, {"passage: ", "nfc"}};
+        const auto id = base.id();
+        if(id.value() != "am:embedding/v1/3d1c3668f8823fd79239a328eaea2a0d7c21ec1353702ed883388bb076278851" ||
+            !base.matches(base.model)) return false;
+        // A changed generation procedure cannot reuse the old cache key
+        // even when it still emits coordinates of the same model.
+        auto input = base;
+        input.query.instruction = "search: ";
+        if(input.id() == id || !(input.space_id() == base.space_id())) return false;
+        input = base;
+        std::swap(input.query, input.document);
+        if(input.id() == id) return false;
+        input = base;
+        input.document.preprocessing = "nfkc";
+        if(input.id() == id) return false;
+        input = base;
+        ++input.model.max_tokens;
+        if(input.id() == id || base.matches(input.model)) return false;
+        auto changed = [&](auto mutate) {
+            auto other = base;
+            mutate(other);
+            return !(other.id() == id) && !(other.space_id() == base.space_id());
+        };
+        if(!changed([](auto& r) { ++r.model.dimension; }) ||
+           !changed([](auto& r) { r.model.normalized = false; }) ||
+           !changed([](auto& r) { r.model.pooling_mode = PoolingMode::Cls; }) ||
+           !changed([](auto& r) { r.model.similarity_metric = SimilarityMetric::DotProduct; }) ||
+           !changed([](auto& r) { r.model_revision = "r4"; }) ||
+           !changed([](auto& r) { r.model.model_id = "dem"; r.model_revision = "or3"; }) ||
+           !changed([](auto& r) { r.transform = "pca-3-v2"; }) ||
+           !changed([](auto& r) { r.configuration = std::string("x\0y", 3); })) return false;
+        auto fails = [&](auto mutate) {
+            auto other = base;
+            mutate(other);
+            try { (void)other.id(); } catch(const std::invalid_argument&) { return true; }
+            return false;
+        };
+        return fails([](auto& r) { r.model.dimension = 0; }) &&
+            fails([](auto& r) { r.model_revision.clear(); }) &&
+            fails([](auto& r) { r.model.pooling_mode = PoolingMode::Custom; }) &&
+            fails([](auto& r) { r.query.preprocessing.clear(); });
+    }
+
 } // namespace
 
 int main() {
+    if(!recipe_identity()) return fail("embedding space or recipe identity mismatch");
     agent_memory::Embedding embedding{{0.5F, 0.25F, 0.125F}};
     if(embedding.empty()) {
         return fail("embedding with values must not be empty");
