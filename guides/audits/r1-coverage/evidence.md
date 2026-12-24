@@ -187,3 +187,102 @@ build a fresh consumer and verify the same fixtures, then run episode,
 copy and host controls. No substitute for hosted cross-platform CI, an
 independently judged consumer campaign or release authorization. No
 additional special instrumentation campaign was part of this review.
+
+## Integration qualification, 24 December follow-up
+
+Still at the main baseline. The IDs and original requirements in this
+register did not change. Only S02 moved (RESEARCH_ONLY → PARTIAL).
+Evidence names below identify paths in the companion integration review
+packet; commits labelled local are reproducible controls, not upstream
+merges. Historical observations above are not silently replaced.
+
+### Queue and consumer boundary
+
+- P02: #870, installed and independently replayed at `a61b0e06`.
+  Preserve the 64/65/341/342/512/1024/2048/4096 cases. Selected Current
+  roots are not a free historical lookup or a general pagination fix.
+- X08/P02: compose #870, #802, #866 and #867 on main with the actual
+  deltas (11, 1, 3 and 2 files). Tree
+  `01f618ce8ea492d43da874d342a6bdc93da6e562`, 144/144 CTest. Adding
+  #901 gives `2acf1ccb8c1726775774fb1c740b5f5dea6a0e46`, 144/144
+  and 74 installed invocations across two prefixes, including both
+  intentional exits 24. See queue/clients.py. No hosted gate waiver.
+- Two local compositions include #895–897, the #899 logic and #900.
+  Pinned `16617c48b1da9f50621dfa50bc4c9ced54f2ea85`, tree
+  `68c330dc7748d7cf875a77944e2f8674c57c3def`, and managed
+  `441d4e1846aabf466d219d86c5ad8a324d30b733`, tree
+  `a83fb21c603f619aa965138a2ad3a38c33be5131`: MinGW C++17 Release
+  148/148 each. DBI and ratchet checks. 322 native references in eight
+  production files vs zero respectively. Same gitlinks; build override
+  mdbx-containers #361 `a3a3a469c4b318e3dcb6e31f937d92746bcbe0d6`
+  only on the latter. Repeat on the real accepted pair. No adoption.
+- #901 conflicts textually with the managed callback. Reproduce the
+  regression before transferring the lifetime rule, not the native call.
+  Local follow-up `6fd4adf10c86f612527b489653596c39bc28a9c9` on
+  `441d4e18`: previously failing focused test passes, 148/148 CTest and
+  zero production references. This is not a new pin or the final #839.
+- D06–08: independent external durable-record consumer, plus #875
+  adapter on ADELIA `30a27a22e4163e505ee7b6cae04667b7dd6d3186` and
+  separately installed session on `622f2b487c38d2cb0432a9db5bc1c65123ff5490`.
+  1/1 and 2/2 on each SDK. Delayed ACK after a newer publication, both
+  directions; no append, stable data file. In adelia/switch.py a session
+  started on one SDK finishes on the other exactly once; retries do not
+  change data. Not a default change or qualification of all host behavior.
+
+### Current and compact search
+
+- V07/P03: #699 originally asked for a screen, not an open per request.
+  Long-lived context and DBIs, short transactions and local cursors.
+  The original 215.1263 ms p95 includes opening; the first page on an
+  open instance was 3.9156 ms. In 210 further fresh processes the normal
+  HDD arm spent 94.7174 ms p95 in native open and 0.2870 ms in Store
+  construction. No forced eviction. Separate SSD series, 2048 × 8:
+  P4-4/C1/F first page 185.266/5.722/3.588 ms, same explicit budgets,
+  different providers, lower-order quantile. See current/RESULTS.ru.md.
+  Preserve +27.15% writes and 5/6 F/P4 balanced p95 ratios over 1.25.
+  Sampled non-data-file working set ≤8.676 MiB on 32768 × 0, not a bound.
+  #901 releases skipped-revision scratch only. F `7e0eb538` still decoded
+  18432 frames per old page after corrections; retry with the **original**
+  token on no progress. A new null-token request is not a pin.
+- S02: #898 `4610d689` validates active Original chunk membership,
+  resource/recipe bytes and local ordinals, layout, incarnation, selector
+  and all blocks in a reader. Compare the four contributing tables and
+  selector before the first write. Unrelated commits can cross a refresh:
+  64/64 at 32768 chunks, 9519 neighbor commits. Writer wait/hold/full
+  refresh p95 37.2631/0.9150/114.6377 ms. Changes within a watched DBI can
+  still refuse. Keep the #843 broad invalidation counterexample. No claim
+  for external content, every layout, arbitrary writers or fairness.
+  See compact/RESULTS.ru.md and peer-ordinal/PEER_REVIEW.ru.md.
+
+### Knowledge, retrieval and optional state
+
+- P04/P05/P07 and R20–22: knowledge/relations.cpp exercises a 17-record
+  group, roles, nested assertions, guarded slots and independently supported
+  meaning changes across the two SDKs. views/replay.py checks 1560 deliveries
+  over 78 cuts. At 32 units, one revision recomputed 31/496 distances.
+  Cached distances need a trusted scope; keep live admission and flat fallback.
+- R22: #899 `f5686962`, terms/fields.py and append.py. 144 fresh workers
+  checked storage, indexing and Hybrid results. At 4 KiB pages and long
+  names, plain / first 112 / frequent 112 / all occupied 2826240 / 4816896 /
+  2273280 / 2408448 bytes. 720 extension trials, 360 competing writers.
+  Not a universal space or latency win. Keep release field decisions open.
+- Q06–07: #900 `5bafa94a` supplies only optional numerical state.
+  6144 traces, top-ten set agreement 60/94/96 out of 96 at 8/16/32
+  components. Separate host controls: activation/assign.cpp,
+  guarded/control.cpp and issued/process.py. 100000 synthetic pairs
+  yielded 80000 rows and 30476800 active bytes in the mixed 256-byte-page
+  profile. Not a ten-million-pair run. In feedback.py, delivery alone
+  never created state. A deliberately mistaken host recording views as
+  uses reduced nDCG@10 from 0.84359 to 0.82967 by the third pass.
+  The stronger external issued/bound.cpp keeps the raw table private;
+  another 36 process phases passed, including 20 abrupt exits. Application
+  authority is still required: the counter is not an identity credential.
+- Q08–14: real offline multilingual-e5-small, MIRACL RU development subset
+  (1024 documents, 64 queries, 188 positives), no personal judgements.
+  Control and local `dac354ad`, 448 matching shared rows. Adding approximately
+  31 unrelated sparse hints to a 32-candidate shortlist improved overlap
+  with the fully adjusted control from 0.4375 to 0.9531 but **reduced**
+  judged nDCG@10 from 0.7541 to 0.5726. Independent paired replay preserved
+  the negative result. No new default. See activation/qa_verify.py.
+  Separate language/analyzed.cpp (seg-v2) and conditional.cpp
+  (`efe95068`, 128 replace/erase races) are index experiments, not R1 serving.

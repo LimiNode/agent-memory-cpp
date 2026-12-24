@@ -66,6 +66,9 @@ regressions. Do not divide counts by rows to infer completion.
 - Follow-up through #897: added eight change snapshots (#890–897). The
   #893 row is the first handoff commit, not a moving branch reference.
   #889 is this register, not a product delta. No new inventory totals.
+- Follow-up #898–901: preserve all 192 original IDs and requirement text.
+  S02 is now PARTIAL (scoped tested candidate, not an activated service).
+  R22 stays PARTIAL. The 45 implemented outside main are unchanged.
 - Compare `git log --all --diff-filter=D --name-status -- guides docs` with
   the deleting commit and its parent. Examples X01–X05 include a withdrawn
   promotion, replaced receipts, and documentation removed while its executable
@@ -101,6 +104,34 @@ not full qualification. Do not replace hosted macOS with another OS.
 | General search | #879, #880, #881 independently on main | Model identity, Unicode build/relocation, mandatory filters and pinned benchmark. Combine with the text API only after standalone gates. |
 | Managed MDBX | accepted mdbx-containers #361 → refreshed #838 → #839 | Wait for the actual accepted commit. Preserve #845, libmdbx v0.14.4, old replay and a distinct current-main transition. Evaluate #840 and product consumers separately. |
 | Labs | #843/#844, #847, #852/#855, #854, #856 | Do not merge a research branch as a production feature. Check selection, recall, progress, snapshots and physical cost independently. |
+| Additional candidates | #844 → #898; #876 → #899; #886 → #900 | Scoped renewal, opt-in typed manifest, opt-in spacing respectively. No bulk promotion or mandatory per-row state. |
+
+### Review inventory at the unchanged main boundary
+
+This table partitions the 45 `IMPLEMENTED_NOT_INTEGRATED` rows by their
+primary review lane, once each. Cross-lane prerequisites below still apply.
+The accompanying candidate checks do **not** make a row integrated.
+
+| Rows | Count | Review route / decision |
+|---|---:|---|
+| P02 | 1 | Independent #870; no #699 or Product Search dependency |
+| X08 | 1 | #802, then #867; #866 independent. No second application in #869 |
+| D06–D07 | 2 | #873 then #875; opt-in D1. No wholesale import of #779/#868 |
+| R1-01–16, R17–21, R24–26 | 24 | R1 base and write/read lanes below; preserve #865 and only the three unique #869 deltas |
+| P04–P07 | 4 | #876/#877, #878, #887, #891, #895, #897; require flat fallback and actual permissions |
+| Q06–Q14 | 9 | #879–#884, #886, #888, #890, #892; #900 is an optional policy, not a prerequisite |
+| L15, S04, S05 | 3 | #821, #848, #854: separate review of narrow Search controls, no serving approval |
+| X06 | 1 | #849 and #863 continuity; evidence only |
+
+Review #901 independently against main; carry the same scratch lifetime
+into the callback implementation in #839, not the native call site.
+
+The first proposed queue is **#870 → #802 → #866 → #867**. If one lane
+stalls, another independent lane can advance with fresh base, tree, reviews,
+hosted CI and installed tests. X08 represents one original requirement,
+not a new requirement for every supporting PR. The historical #802 review
+base is not an authoritative diff for its new two-parent head; compare
+against actual main and inspect the merge base before integrating.
 
 ### Why #869 is not another base implementation
 
@@ -167,3 +198,28 @@ M1a, M1b, M1c, M2+, A0–A4, PM research and adaptive retrieval keep their
 own owners and acceptance tests. Only the explicitly selected R1, content
 and product gates are additional release obligations. The individual
 priority of an experiment does not make every alternative mandatory.
+
+### First product scope vs experiments
+
+Use the row IDs below as filters over the one register, not as a second
+set of statuses. Keep scope and implementation maturity independent.
+
+- **Required**: R1-01–16 and R17–26, P02/P04–08, Q06–14; M00–07 and
+  Normalized-First N01–13, with V01–07, H01, H05–06 and H10–12 gates for
+  the surfaces that ship. Reuse an existing control where it meets the
+  contract. Require supported behavior, not every possible representation,
+  model or backend. In particular R22 does not prescribe universal interning.
+- **Unresolved product gates**: V07 plus long-lived Current, S01–02 plus
+  the full Search serving chain, H01–04 including #691, P08 application
+  ownership, R22 per-field disposition, R23 authority boundaries and
+  remaining M/N and retention/recovery obligations. Keep concrete blockers
+  in each row; a working lower layer does not retire them.
+- **Independent consumers**: D06–08 qualify D1; historical and external
+  interoperability are not a general release or a host-default change.
+- **Alternatives**: P03, V08, Q01–05, L01–13, S03 and S05–08 are not a
+  mandate to deploy each route. In particular #900 and an extra candidate
+  channel require independent opt-in, withdrawal and utility evidence.
+- **Deferred or separate**: H02–03 are blocked on the accepted upstream
+  (required before production, not waived); H14 is explicitly not a required
+  first-release external witness. Keep later milestones and advanced
+  research at their original owners unless separately promoted.

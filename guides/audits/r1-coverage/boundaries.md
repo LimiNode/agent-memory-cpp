@@ -141,3 +141,44 @@ Example representation checks:
 - Cooldown and recall operate on already admitted candidates. A boosted
   historical observation cannot overrule corrections, erase a rival,
   bypass a refusal or make a current profile adopt its former authority.
+
+## Additional opt-in boundaries, 24 December
+
+- Keep `body.access = "team"` and ordinary string literals. In #899 the
+  program can resolve typed handles in one immutable snapshot; physical
+  ordinals are local. Export kind, canonical name, semantic version and
+  definition. An import can remap an ordinal, never reinterpret an old
+  name. A display change or unambiguous alias does not change semantics
+  or confer rights. Changing a definition needs a new qualified name and
+  version. The host owns any earlier literal meanings and preserves the
+  ordered manifest for backups.
+- Publish the explicitly proposed suffix with the first successful row
+  mutation in the same writer. Never recycle committed meanings, even
+  when their last use disappears. Keep private or individually erasable
+  strings out of that vocabulary. No schema migration was authorized.
+  An embedding-space descriptor does not create a new Content field.
+- Separate a stable knowledge identity, versioned support, independent
+  importance and contextual activation. A host may choose no policy,
+  recency, frequency, spacing or custom behavior per authorized use.
+  Profile, collection, category or exact-version rules are alternatives;
+  no hierarchy is required. A consulted classification is a planner
+  input even if it is not shown. Never silently fall through when a
+  required classification is unavailable.
+- Bind any personal state to the exact version, instance and scope,
+  consumer, role, audience, parameters and issuance. Allocate only on
+  qualifying use. Keep the profile alive for the plan, recheck rights
+  at delivery and retire issued copies when policy changes. Do not copy
+  aggregates on correction, merge, split or audience change.
+- An exact transfer needs sufficient statistics for the target. Otherwise
+  require complete replay, explicitly declared approximation or reset.
+  For an individual event, refuse selective revocation without adequate
+  history or reset explicitly. Preserve a non-reused issuance after the
+  last row is gone. A host demonstration of transactional revocation is
+  not a deployed policy service. After restore quarantine prior state and
+  revoke old grants before issuing new ones. A local generation cannot
+  prove freshness of a self-consistent restored image.
+- A per-call work ceiling is not CPU, latency or RSS. New pages, delivery
+  and context are separate calls. A multi-stage host must reserve total
+  work for fallback and retries, declare external planner inputs, enforce
+  deadlines at boundaries and handle provider-specific cancellation.
+  A boundary check cannot preempt arbitrary foreign code.
