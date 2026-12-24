@@ -342,6 +342,13 @@ one. Zero disables a channel, not its mandatory constraints. Both disabled
 is invalid. Single-channel modes retain their native scores. Rank does not
 alter applicability, authorization, demotion tiers or propositional truth.
 
+An unconstrained dense top-K may return a nearest neighbour even for an
+unanswerable request. An application can set Query::min_cosine in [-1,1]
+to omit weaker vector hits **before** rank fusion. This inclusive cutoff
+does not veto a lexical hit. Bind it to the cursor. Calibrate per model,
+input recipe and task; neither a score nor an empty result proves truth or
+absence of evidence. No threshold is enabled by default.
+
 ### Text preparation and high-level search
 
 The same Query accepts manually prepared vectors. For text input use the
