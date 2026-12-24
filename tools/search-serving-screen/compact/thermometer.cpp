@@ -116,7 +116,89 @@ Json ladder(const agent_memory::HammingDistanceComputer& hamming,
     return result;
 }
 
-Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false) {
+// Independent filters for all held-out prefixes. Evaluate the union of
+// each pair of ordered lists with the existing packed final scorers.
+// This path is not a timing implementation.
+Json ranges(const Json& cfg, const Geometry& geo, const Bytes& ord,
+            const std::vector<Word>& packed, const Vector& q,
+            const agent_memory::HammingDistanceComputer& hamming, Id topics) {
+    constexpr Id n=1000000, tile=512;
+    require(cfg.at("n")==n && geo.levels==4 && topics>0 && topics<=q.size()/dim,
+            "wrong range control");
+    const auto fp=load<Byte>(cfg.at("fp").get<std::string>(),n*fp_bytes);
+    const auto i8=load<Byte>(cfg.at("int8").get<std::string>(),n*i8_bytes);
+    const auto pq=load<Byte>(cfg.at("pq").get<std::string>(),n*64);
+    Model integers({},shape("int8")), residual(cfg.at("books").get<std::string>(),shape("pq"));
+    Bytes half(n*2*dim);
+    Vector row(dim);
+    for(Id i=0;i<n;++i) {
+        std::memcpy(row.data(),fp.data()+i*fp_bytes,fp_bytes);
+        pack_half(row.data(),half.data()+i*2*dim);
+    }
+    const Ids cuts={100,300,500,1000,1250,2000,5000,7500,10000,12500,15000,17500,
+                    20000,25000,50000,100000,250000,500000,750000,n};
+    auto ids=[](Best b) {
+        Ids answer;
+        for(auto hit:b.finish()) answer.push_back(hit.id);
+        return answer;
+    };
+    Json reports;
+    for(Id qi=0; qi<topics; ++qi) {
+        Vector query(q.begin()+dim*qi,q.begin()+dim*(qi+1));
+        const auto code=geo.encode(query.data());
+        const auto lut=geo.lut(query.data());
+        Prepared ints(integers,query), packed_pq(residual,query);
+        auto quant=[&](Id i) {return ints.score(i8.data()+i*i8_bytes);};
+        auto reduced=[&](Id i) {return fp_score(half.data()+i*dim*2,query.data(),true);};
+        Best direct(10), f16(10), int8(10), l1(2049), adc(2049);
+        std::array<std::size_t,tile> d{};
+        Id start=0;
+        Json results;
+        for(Id end:cuts) {
+            while(start<end) {
+                const auto used=std::min(end-start,tile);
+                hamming.compute_distances(code.thermometer,packed.data()+start*geo.words,used,d.data());
+                for(Id j=0;j<used;++j) {
+                    const Id i=start+j;
+                    direct.offer(fp_score(fp.data()+i*fp_bytes,query.data(),false),i);
+                    f16.offer(reduced(i),i);
+                    int8.offer(quant(i),i);
+                    l1.offer(-double(d[j]),i);
+                    adc.offer(-distance(lut,ord.data()+i*96),i);
+                }
+                start+=used;
+            }
+            Json& r=results[std::to_string(end)];
+            r["fp"]=ids(direct);
+            r["half"]=ids(f16);
+            r["int8"]=ids(int8);
+            auto add=[&](const std::string& tag,Best ranked) {
+                Best a(10), b(10), c(10);
+                const auto& hits=ranked.finish();
+                Id j=0;
+                for(Id w:{128,512,1024,2048}) {
+                    for(;j<std::min(end,w);++j) {
+                        const auto i=hits.at(j).id;
+                        a.offer(quant(i),i);
+                        b.offer(reduced(i),i);
+                        c.offer(packed_pq.score(pq.data()+64*i,ord.data()+96*i),i);
+                    }
+                    auto key=tag+"."+std::to_string(w)+".";
+                    r[key+"int8"]=ids(a);
+                    r[key+"half"]=ids(b);
+                    r[key+"pq"]=ids(c);
+                    r[key+"tie"]=end>w && hits.at(w-1).score==hits.at(w).score;
+                }
+            };
+            add("l1",l1);
+            add("adc",adc);
+        }
+        reports.push_back(std::move(results));
+    }
+    return reports;
+}
+
+Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false,Id prefixes=0) {
     const auto n=cfg.at("n").get<Id>();
     const auto count=cfg.at("q").get<Id>();
     require(n>=128 && n<=1000000 && count<=2048,"invalid population");
@@ -141,6 +223,7 @@ Json explore(const Json& cfg,Id levels,const fs::path& cuts,bool wide=false) {
         require(load<Byte>(cfg.at("adc").get<std::string>(),n*96)==ord,"unexpected canonical bytes");
         canonical.emplace(cfg.at("books").get<std::string>());
     }
+    if(prefixes) return ranges(cfg,geo,ord,packed,q,hamming,prefixes);
     Json r={{"build_us",build},{"thermometer_width",geo.words*8},{"ordinal_width",96},
             {"kernel",std::string(agent_memory::hamming_distance_backend_name(hamming.backend()))}};
     constexpr Id tile=512;
@@ -201,8 +284,11 @@ int main(int argc,char** argv) try {
     auto cfg=Json::parse(std::ifstream(argv[1]));
     Json report;
     const bool wide=std::string(argv[2])=="--wide";
-    if(!wide) report["3"]=compact::explore(cfg,3,argv[2]);
-    report["4"]=compact::explore(cfg,4,fs::path(cfg.at("books").get<std::string>())/"thresholds",wide);
+    const Id prefixes=std::string(argv[2])=="--all-ranges" ? cfg.at("q").get<Id>() :
+                      (std::string(argv[2])=="--ranges" ? 32 : 0);
+    if(!wide && !prefixes) report["3"]=compact::explore(cfg,3,argv[2]);
+    report["4"]=compact::explore(cfg,4,fs::path(cfg.at("books").get<std::string>())/"thresholds",
+                                  wide,prefixes);
     std::ofstream out(argv[3]);
     out<<report.dump()<<'\n';
     out.close();

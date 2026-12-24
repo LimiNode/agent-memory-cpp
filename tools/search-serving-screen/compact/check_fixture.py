@@ -111,7 +111,7 @@ def exercise(args, folder):
         must(r["shortlist"] == order and not r["lut"] and not r["adc_tiles"], "ordinal L1")
     for opt in (dict(limit=32), dict(eligible=n-1), dict(stage=True), dict(sweep=True)):
         run(args.serve, dict(exercise_l1, jobs=[dict(traced, **opt)]), "unsupported query shape")
-    # Wider untraced probes are restricted to the INT8 comparison.
+    # The untraced INT8 width comparison must not enable an FP32 prefix.
     prefix = dict(job, eligible=43, limit=32, ordinal_l1=True)
     run(args.serve, dict(exercise_l1, jobs=[prefix]), "unsupported query shape")
     identical = struct.pack("<384bf", 1, *([0]*383), 1.)*n

@@ -2186,3 +2186,537 @@ identifies its own trial. Fresh executable files are not guaranteed
 to hash identically. Rebuild and compare results, not timestamps.
 Separate GNU/MSVC CTest and physical controls were run locally; a
 successful repository CI lane does **not** certify these experiments.
+
+## 2026-12-21 — compact continuity, transfer and bounded memory
+
+[Premeasurement plan](../../tools/search-serving-screen/compact/next/PROTOCOL.md)
+at `70d60115` on #852 `644aacf4` ·
+[commands, inputs and audit](../../tools/search-serving-screen/compact/next/README.md).
+Research only. The physical screen combines **private** headers from
+#817 and #854 with the old and optimized controls, not a change to the
+library, public surface, production defaults, storage pins or release.
+
+### Same documents, different questions
+
+The 775 earlier exposed topics had no L1-2048→INT8 order failure.
+Would that persist? Use the first 256 distinct non-overlapping GermanQuAD
+test questions by normalized text hash on the same MIRACL DE million
+(zero exact matches to DE dev/test-b), and **all** 648 FiQA test
+topics on 57,638 passages (1,706 judgments). Same E5 revision, prefixes,
+transforms, DE thresholds and residual books. These are new queries for
+this experiment, not evidence about encoder pretraining. GermanQuAD
+answers do not identify MIRACL passages; do not score relevance there.
+
+Ordered tens identical to direct INT8 (L1 / ADC). Both compilers
+agreed on all 31,640 result rows including tie flags and all 3,702,784
+filter trace IDs. The two selectors on the same bytes are not equivalent.
+
+| Population | 128 | 512 | 1024 | 2048 |
+| --- | ---: | ---: | ---: | ---: |
+| DE-1M, 256 | 182 / 239 | 243 / 255 | 251 / 256 | 255 / 256 |
+| FiQA, 648 | 347 / 539 | 584 / 622 | 620 / 638 | 637 / 642 |
+
+Counterexample: DE question `41362`, source row 923671, seventh in
+direct INT8, L1 distance 408 vs 403 cutoff, position 3898. This is
+not an ID tie. On FiQA, 30 of the 35 direct INT8 positions missed by
+L1-2048 were blank passages. None was tied at the cutoff. Excluding all
+38 blank texts in a **post hoc** diagnostic (same queries, still count
+the unavailable positive for topic `5206`) gives 641/648 L1 and
+647/648 ADC. Do not select a default or silently suppress blanks based
+on this. Even FP64 cosine reorders near-identical blank embeddings
+relative to the optimized FP32 teacher.
+
+The first two columns below count **missing FP32 positions**, split
+as filter + final for cascades. FP32 uses the same fixed reduction
+for the teacher and the rerank. Relevance is **only FiQA**; large
+drops count topics losing at least .10 nDCG@10 vs FP32.
+
+| Path | DE / 2560 | FiQA / 6480 | nDCG@10 | MRR@10 | Large drops |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct FP32 | 0 | 0 | .33298 | .40858 | 0 |
+| Direct FP16 | 1 | 24 | .33300 | .40866 | 0 |
+| Direct INT8 | 38 | 101 | .33169 | .40799 | 4 |
+| L1-2048 → FP16 | 1+1 | 35+23 | .33333 | .40891 | 0 |
+| ADC-2048 → FP16 | 0+1 | 25+23 | .33333 | .40891 | 0 |
+| L1-2048 → INT8 | 1+38 | 35+99 | .33203 | .40825 | 4 |
+| ADC-2048 → INT8 | 0+38 | 25+98 | .33203 | .40825 | 4 |
+| L1-2048 → TQ1+PQ8 | 1+416 | 35+1650 | .31529 | .39813 | 68 |
+| ADC-2048 → TQ1+PQ8 | 0+417 | 25+1659 | .31529 | .39813 | 68 |
+
+The FiQA L1-2048 → INT8 nDCG delta was −.00095 (paired topic
+bootstrap 95% interval [−.00293, +.00081]; 11 down, 13 up, worst
+−.3691). For TQ1+PQ8 it was −.01769 [−.02626, −.00917], 145 down,
+74 up, worst −.6667. An interval crossing zero is **not** equivalence.
+The apparent improvement in label metrics of a subset over exhaustive
+search need not imply better teacher retention.
+
+A post hoc necessity check on the **exposed** 775 topics only:
+with a common INT8 final, marginal quantiles from the same first 100k
+DE rows and genuine thermometer bits, three/four/five levels matched
+direct INT8 order 683/737/752 times at 512, 774/775/775 at 2048.
+Three levels need to reject ordinal 3; five do not fit two bits.
+The larger thermometer (192 vs 144 bytes) was an in-memory control,
+not a new stored projection or a timing. No reason here to expand the
+narrow #854 transfer beyond four levels; recheck if a narrow-pool
+requirement justifies fitting and validating another model.
+
+The [#854 test](https://github.com/LimiNode/agent-memory-cpp/blob/aa8c885a3d9e36953c810c42708a72555bffef87/tests/index/thq4_ordinal_hamming_test.cpp)
+also ran from a single static Linux GNU x86-64 baseline image in
+diskless QEMU TCG boots. Actual reported AVX / AVX2 bits and chosen
+wide path: Nehalem 0/0 scalar, SandyBridge 1/0 scalar, Haswell 1/1
+AVX2. All three passed, including explicit unsupported requests,
+scalar and unary oracles. This is a dispatch check under CPU emulation,
+not latency evidence or a test of the separate MSVC CPUID path.
+
+### Why the historical answers differ
+
+Restore **the same** 152 DE dev queries, million-row teacher, frozen
+bytes and relevance labels. Earlier routed A8192 supplied 5,000–5,099
+IDs before the ADC-128 selection, not the entire collection. The old
+and scan ADC-128 ordered lists agreed on just one topic, averaging
+89.76 shared rows. FP32 after filtering hit 1,509/1,520 old vs 1,520
+new. Position overlap with the full FP32 teacher:
+
+| Final | Saved, old pool | Flat assignments, old | Flat, scan-128 | Flat, exhaustive | Unnormalized dot, scan-128 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TQ1+PQ8 | 1373 | 1373 | 1383 | 1382 | 1274 |
+| LSQ32 | 1354 | 1316 | 1324 | 1324 | 1181 |
+| PLSQ8×4 | 1364 | 1335 | 1342 | 1342 | 1189 |
+| PLSQ8×6 | 1382 | 1365 | 1371 | 1371 | 1238 |
+| RSLM1 | 1358 | 1358 | 1365 | 1365 | 1276 |
+| TQ1 | — | 1367 | 1376 | 1376 | 1271 |
+
+All four stored PQ/LSQ/PLSQ ranking sequences decoded exactly; the
+native scorers and reconstructed norm-aware controls agree on the new
+scan. PQ assignments agreed on 18,362/18,362 unique finalists; RSLM1
+matched all 463,258 candidates byte-for-byte, including both scales,
+and the archived cosine and stored inverse-norm rankings. Recomputing
+rather than storing the RSLM1 norm gains one position on scan-128.
+Dropping the norm is a **different** scoring rule. The earlier
+[152/152 backend parity](2026-10-02-native-plsq-packed-cascade.md)
+is not full-teacher retention. Likewise the frozen ArguAna nDCG change
+.390467 → .389358 (about −0.28%) and 1,312 final teacher losses have
+a different population and denominator; neither is a DE target.
+
+For LSQ/PLSQ, none of the old finalist codes matched the cheap flat
+assignments (1/1/1 encoding ILS/ICM/perturbations vs 16/4/4).
+Strong assignment on the sorted original unique union restored all
+18,362 codes of both PLSQs with seed 74565. LSQ32 with the archived
+CLI seed 20260925 restored **zero**; [v4](https://github.com/LimiNode/agent-memory-cpp/blob/348efbd24e088e2e59728df622750f89fad7c8eb/tools/agent-memory-bench/run-thq-faiss-lsq-replay.py)
+added the width. The effective 20260957 restored all 18,362 and 152
+ordered tens. Preserve implementation, batch partition, row order,
+effort, book and effective seed. A correct decoder does not establish
+assignment equivalence.
+
+As a second intervention, fix one assignment on the **combined**
+23,664-document union before switching pools. For PLSQ8×6 strong vs
+flat gives 1,400 vs 1,365 old and 1,403 vs 1,371 new. Yet on the old
+pool nDCG changes from .65241 (flat) to .64674 (strong), and large
+losses from 6 to 12. Do not select by teacher overlap or code equality
+alone. Changing the union changes the stochastic input too; it is not
+the original assignment replay.
+
+### Separating corpus transfer from scoring
+
+Exposed small-corpus diagnostic: refit only THQ centers, then both cuts
+and centers, using a fixed random half of each document population;
+keep DE residual books. TQ1+PQ8 teacher hits on the old ADC-128 IDs:
+NFCorpus 2,460 → 2,581 → 2,653 / 3,230 and SciFact 2,373 → 2,447 →
+2,546 / 3,000. Rebuilding the filter with the new cuts then gives
+2,640 and 2,543, respectively. Filter coverage itself **drops**
+3,132 → 3,103 and 2,978 → 2,972. Gains are primarily on the final
+representation in this experiment, not evidence that a locally fitted
+prefilter always wins.
+
+FiQA transfer LSQ32 checks: the standalone subquantizer and the matched
+wrapper with seed 20260921 produced the same 57,638 codes. Only 88
+matched the effective v4 seed; hit counts were 4,449 vs 4,501 of 6,480.
+At the latter seed, keeping the book and corpus fixed but reducing
+effort from 16/4/4 to 1/1/1 changed hits 4,501 → 4,207, nDCG .31856 →
+.30702 and large drops 77 → 104. The observed encoding times (about
+1,509 vs 31 seconds with four Faiss threads **under concurrent fits**)
+are not isolated throughput estimates or per-query costs. Trade
+assignment quality against ingestion and rebuild budgets explicitly.
+
+### Shrinking the R4 fine bank without changing its numerical policy
+
+Post hoc, independent of codec fitting. Use the same 256 GermanQuAD
+questions on the fixed DE million, three K1 coarse streams, the same
+historical ordered postings and an INT8 final. A8192 / A16384 set the
+coarse depth **per stream**. FF16 / FF32 are **prefix counts** of fine
+representatives per posting, not floating-point widths. A hard cap of
+5,000 **unique** documents precedes the final, unlike historical
+whole-posting overshoot. This is a serving comparison, not a second
+historical replay. Hits against full FP32, out of 2,560:
+
+| First representatives (document INT8) | A8192 | A16384 |
+| --- | ---: | ---: |
+| Coarse only | 1428 | 1428 |
+| 1 | 1013 | 1020 |
+| 2 | 1312 | 1331 |
+| 4 | 1730 | 1766 |
+| 8 | 2207 | 2245 |
+| 16 | 2430 | 2451 |
+| 32 | 2496 | 2509 |
+
+Just retaining fewer fine examples is costly. An IVF2048 prefix of
+5,000 reached 1,626. With **one** IVF-permuted THQ column, visit
+65,536 / 196,608 / 393,216 / all one million rows, run L1-2048, then
+the same document-order INT8: 2,349 / 2,466 / 2,502 / 2,521. The
+all-lists control reproduced every unindexed L1-2048 ranking. Keep
+the IVF order binding; this is not a request for a second THQ column.
+
+FF32 has 2,666,557 occurrences but 991,442 unique IDs. Changing the scale or reduction
+can change the routing scores even when sharing is lossless. In this **specific** pair of fixtures,
+after subtracting 127 all 380,713,728 historical coordinate bytes
+equaled their signed document counterparts. However, the historical
+multiplier is the original quantization step, not an inverse norm;
+991,309 of 991,442 float multipliers differed. Their ratio ranged
+from 0.998447 to 1.001533. A four-byte sidecar indexed by document
+preserves the former. It cannot be inferred exactly from INT8 and its
+inverse norm alone. Reject other columns unless identity, compatible
+coordinates, versions and the scale witness are established.
+
+| FF32 arrangement | Router payload, MB | Changed pools A8192 / A16384 | Changed tens | Hits |
+| --- | ---: | ---: | ---: | ---: |
+| Original per occurrence | 1124.00 | reference | reference | 2496 / 2509 |
+| Shared INT8 representatives, original arithmetic | 476.50 | 0 / 0 | 0 / 0 | 2496 / 2509 |
+| Shared INT8, different reduction | 476.50 | 1 / 1 | 0 / 0 | 2496 / 2509 |
+| Shared 15-level fine codes (`q4`) | 286.14 | 256 / 256 | 4 / 6 | 2494 / 2505 |
+| Reuse normalized document INT8 | 87.82 | 244 / 244 | 0 / 0 | 2496 / 2509 |
+| Reuse + historical scale (`step8`) | 91.82 | 1 / 1 | 0 / 0 | 2496 / 2509 |
+| Reuse + scale + coordinate order (`step`) | 91.82 | 0 / 0 | 0 / 0 | 2496 / 2509 |
+
+Decimal MB of active arrays, **not** peak process RAM. All require
+another 388 MB of document INT8 in this comparison. Add 4.125 MB of
+query-local score table and bitmap in the memoized / address-ordered
+variants, plus ordinary routing scratch. The FF16 original harness
+retains a full FF32 bank in memory. Loading / converting archived
+representatives is not per-query work. No memory admission follows
+without accounting for all of these.
+
+The new exact-order control gathers selected rows by increasing ID,
+transposes groups of eight in registers, multiplies by the original
+step then by the query coordinate and accumulates in dimension order.
+The other reduction (`step8`) changed the pools for zero-based topics
+66 at A8192 and 236 at A16384. Both compilers reproduced these two
+exceptions. The exact-order path matched **all 1,024 sorted pool SHA-256
+values** and ordered tens in fresh comparisons to the occurrence bank.
+This is equality with the matched **router**, not equality with exact
+FP32 search. An independent synthetic scalar check covers partial groups
+and untouched lanes. No claim of byte compatibility on other inputs.
+
+For FF32, query-local memoization cuts 74,652,945 / 154,900,000
+fine visits to 52,375,070 / 96,193,698 evaluations. Marking the whole
+union first and visiting in address order preserved pools, top tens,
+work counts and scratch in all 2,048 comparisons against on-demand
+memoization (normalized INT8 and Q4, two depths and compilers).
+The full quality grid contains 63 method/depth cells on GNU; the
+33-cell MSVC subset agreed on all 8,448 pool checks and rankings.
+Initial cells have a rolling ID check, later ones a sorted SHA-256.
+Do not use the quality runs, concurrent with training, as timings.
+
+### A copy of a source is not an independent vote
+
+Replay the earlier **mixed** NFCorpus three-MDBX-store rankings and
+their workspace checks at depths 16, 64 and 256. The same 65 topics
+fit the per-source calibrators; evaluate 258. Duplicate source A, B,
+or C with its original logical group and generation, and reverse
+fan-out order. Recompute common INT8 and FP32 rankings independently
+over the union. This is a new perturbation of recorded physical reads,
+not a new distributed transaction or four simultaneous live stores.
+
+For overlapping stores at depth 64, one exact replica changes ordinary
+RRF order on 253–258/258 topics. Truncating by unprotected RRF to
+64 unique candidates **before** common INT8 still changes 247–258/258.
+For disjoint partitions the ranges are 258/258 and 217–258/258.
+Grouping replicas before votes and before truncation gave zero changes.
+Group protection alone cannot remove the bias of **overlap across
+distinct groups**. At 256 per source on the original overlap:
+nDCG@10 raw / group RRF .08715, strongest vote per document .24374,
+calibrated .29341, common INT8 .30046 and common FP32 .30017.
+The previous "strongest replica vote" row is a maximum per document,
+not proof that source replicas and overlapping documents are equivalent.
+
+Against that common FP32 order, INT8 preserved 2,556/2,580 positions
+but just 144/258 exact tens. Mean paired nDCG change +.00029
+[−.00096,+.00191], 10 down / 12 up, no drops of .10 or more;
+calibration instead had 61 down / 52 up and 15 such drops. This is
+a comparison within the union, **not** to the global FP32 scan.
+
+[Handoff to development](https://github.com/LimiNode/agent-memory-cpp/pull/838#issuecomment-7899831318):
+bind authority, logical namespace + document incarnation and revision,
+source, replica group and valid generation separately. Verify visibility
+and representation before voting and again before materialization.
+Common INT8 requires a compatible space, preprocessing, quantization,
+normalization and metric, not just 384 bytes of matching shape.
+Persist authorized placement for writes, deletes and idempotent retries;
+a read fan-out is not a write plan. Do not infer publication validity
+from global MDBX transaction arithmetic.
+
+### Source-domain refits and paired FiQA transfer controls
+
+The original DE cut population was the **first 100,000 corpus rows**.
+It reproduces all 1,152 threshold words. The separate archived
+25,000 training rows yield different cuts in all coordinates, but
+with the archived cuts reproduce all 1,536 centroid words. Starting
+from this latter residual matrix and the archived knobs reproduces
+the PQ8 book word-for-word. The other refits are not identical model
+artifacts, even when they reproduce every answer:
+
+| DE refit | Changed book words | Max absolute change | Original codes after reassignment | Exact old top-10 order |
+| --- | ---: | ---: | ---: | ---: |
+| PQ8 | 0 / 98,304 | 0 | Same book | Same book |
+| LSQ32 | 185 / 3,145,728 | 2.33e−10 | 18,362 / 18,362 | 152 / 152 |
+| PLSQ8×4 | 38 / 393,216 | 9.31e−10 | 18,362 / 18,362 | 152 / 152 |
+| PLSQ8×6 | 73,746 / 589,824 | 0.006397 | 178 / 18,362 | 24 / 152 |
+
+PLSQ8×6's material drift is isolated to the sixth 48-coordinate split:
+all 73,728 words there differ, while the largest error in any other
+split is below 8e−12. Using saved assignments with the different book
+gives 54/152 identical order, versus 24/152 after reassignment. The
+latter retains 1,378/1,520 FP32 positions versus 1,382/1,520 for the
+saved model. This does not make the models interchangeable, and does
+not isolate the cause of the one-split training divergence. The exact
+archived book and settings still reproduce the original codes.
+
+A subsequent controlled single-split experiment varies **only the BLAS
+thread limit** (Faiss OMP remains eight) in separate processes, holding
+the residual SHA, seed, tuning, binary and library fixed. With BLAS=1
+all 73,728 words match the new sixth split; with BLAS=36 all match the
+archived split. Both cross-comparisons differ in every word with the
+same max error .0063970564. Thus the split is sensitive to the
+BLAS execution policy, and this control reproduces each endpoint
+without changing the algorithm. The archived full wrapper did not
+record its BLAS policy, and the isolated split does not repeat its
+allocation history: do not claim historical process reconstruction
+from this control. Record the native Faiss and OpenBLAS digests and
+thread policies in future fits. These fit times were not measured in
+isolation and are not compared as throughput.
+
+On FiQA (648 judged queries) hold IDs, metric, transforms and evaluation
+fixed. Five fit variants separate the original DE model, new residual
+books only, a base refit with prior cuts, a new base with target cuts,
+and a joint refit. Only the 25,000 sampled FiQA **documents** enter the
+target fits. These exhaustive decoded-cosine results report FP32 overlap
+and judged quality separately (direct FP32 nDCG@10 .332975):
+
+| Final | DE transported: hits / nDCG | FiQA joint: hits / nDCG | Queries losing ≥.10 nDCG vs FP32, before → after |
+| --- | ---: | ---: | ---: |
+| TQ1+PQ8 | 4,793 / .315289 | 5,373 / .324197 | 68 → 43 |
+| LSQ32 | 4,501 / .318563 | 5,055 / .324998 | 77 → 51 |
+| PLSQ8×4 | 4,564 / .312708 | 5,191 / .324735 | 83 → 46 |
+| PLSQ8×6 | 4,863 / .324022 | 5,347 / .328092 | 62 → 34 |
+| RSLM1 | 4,609 / .315523 | 5,371 / .328532 | 81 → 38 |
+
+The maximum overlap denominator is 6,480. Refit is useful on this
+panel, not a proof of transfer or a ranking of production codecs. RSLM1
+has no residual dictionary to fit; its base changes. Holding the DE
+base fixed and fitting only PQ moves the full result to 4,847/.317466;
+changing the base and keeping the DE PQ book moves it to 5,358/.319730.
+The recorded contrasts also hold the **same candidates** at widths 128
+and 2048 to isolate final scoring, and record dot-vs-cosine, rotation,
+MRR, per-topic losses and fit membership in separate columns.
+
+An additional post hoc control rebuilds both THQ filtering and PQ8.
+First 25k DE cuts, followed by fitting centers/PQ on the same separate DE
+training rows, produce Hamming-2048→PQ8 4,738 hits vs 4,795 with the
+original configuration, but nDCG changes by +.01060 [.00402,.01744], with
+114 improving, 78 degrading and 32 losing at least .10 against the
+original model. Changing to cuts from those separate 25k DE training
+rows gives +.00161 [−.00557,.00865]. These are related contrasts on
+the same FiQA labels, not new independent confirmation. Using FiQA
+cuts, centers and books gives 5,356 hits and .324197 for both filters
+at 2048. Against direct INT8, order agreement rises from 637 to
+646/648 for Hamming and from 642 to 648/648 for ADC. Keep the primary
+transported-model results; never choose cut populations on query
+judgments. No codec is promoted or excluded by this experiment.
+
+### Isolated resident serving measurements
+
+Two full, opposite-order passes on the same host, 64 of the frozen
+GermanQuAD queries, no concurrent training/builds. Report medians of
+queries 1–63; record query 0, column loading and model conversion
+separately. This is RAM serving, not an MDBX timing or a p99 guarantee.
+
+| Method | GNU p50 ms, forward / reverse | MSVC p50 ms, forward / reverse | Full 256-query FP32 hits |
+| --- | ---: | ---: | ---: |
+| Optimized FP32 | 156.92 / 147.03 | 168.86 / 156.65 | 2,560 |
+| Direct INT8 | 92.21 / 91.05 | 106.02 / 103.98 | 2,522 |
+| Hamming-512 → INT8 | 16.25 / 16.06 | 19.43 / 19.79 | 2,510 |
+| Hamming-1024 → INT8 | 16.86 / 16.82 | 20.20 / 20.61 | 2,517 |
+| Hamming-2048 → INT8 | 18.20 / 18.24 | 21.16 / 20.86 | 2,521 |
+| IVF393216 → Hamming2048 → INT8 | 9.50 / 9.45 | 11.10 / 10.35 | 2,502 |
+| R4 FF32 A16384 native → INT8 | 78.04 / 80.32 | 81.01 / 81.20 | 2,509 |
+| R4 FF32 A16384 step → INT8 | 68.49 / 67.56 | 73.80 / 73.88 | 2,509 |
+
+R4 step uses 91.82 MB of router data plus 4.125 MB query scratch,
+against 1,124.00 MB native; both use the same 388 MB INT8 document
+column. It preserves current native candidate pools and answers, not
+just approximate recall. FF32 remains a fine-representative count,
+not floating-point bit width. Under these RAM conditions, reducing the
+bank does not make R4 faster than the unindexed compact cascade. The
+IVF screen is faster but has a distinct routing-loss tail; it is not a
+quality-equivalent substitute. All p95/p99, first-use and load figures,
+both turns and compiler-specific series remain in `ram.csv`.
+
+### ADC corrective verification, not integration
+
+The bound query copy failure on #795 was reproduced: after allocation
+failure, old costs could be accepted under the replacement profile.
+The fix `6defc29d` makes copy assignment all-or-nothing. Its isolated
+allocation test fails on the previous source and passes on corrected
+GCC and MSVC Debug/Release. This does not make concurrent mutation safe.
+
+For #817, Haswell with contraction enabled made the independent byte
+oracle fuse a multiply-add that the historical materialized-loss LUT
+does not fuse. Scoped strict flags in `e3c72478` preserve the stated
+policy; the actual GitHub candidate `085938fb` has tree
+`b1633c04750cad485ca1e150f1fdf24479039544`. A CMake build of the exact
+committed source slice with upstream `-ffp-contract=fast` confirms
+`-fno-fast-math -ffp-contract=off` last for ADC and its test. Both
+CTest cases pass. New source-slice review checks pass GCC ASan+UBSan
+for seeds 123 and 456. These are author tests, not GitHub APPROVED.
+
+Existing search measurements still identify #817 `34d39cb2` and
+the separately scoped #854 source. Their standalone CMake already
+used strict arithmetic. Do not retroactively label those binaries
+as the corrective candidate. The new #817 CI first failed only after
+two macOS jobs received no hosted runner; its gate correctly refused.
+Retain attempt one and report the single infrastructure retry
+separately. Attempt two also failed to acquire the core macOS runner:
+30 successful jobs, one cancelled and the gate failed; packaging is
+8/8 successful. No further retries or gate changes were made. A fresh
+source-only review of the exact #795 and effective #817 candidate found
+no blockers, but is not a GitHub APPROVED review or CI replacement.
+The subsequent #854 `315c39f2` only moves a CMake registration line;
+its GNU/MSVC Hamming CTest passes and the corrected combined tree is
+`144938d34901acc5a62067a469f4567ec16b8b97`. It does not relabel old
+timings as measurements of a new source. No merge or product/default
+admission is made here.
+
+### Whole-machine pressure and physical I/O (primary 28 cells)
+
+One vCPU, 368 MiB including kernel and cache, no swap, measured
+MemTotal about 335,100 KiB. INT8 is 388 MB, FP32 1,536 MB.
+All 28 canonical cells pass resident-pool, answer, memory, swap and
+launcher checks. These are **raw virtio columns, not MDBX timings**.
+R4 Q4 here is four-bit representative quantization; it is not the
+two-bit packed ordinal representation of four-level THQ4.
+
+Median elapsed ms for topics 1–31 (writeback) and 1–7 (none):
+query zero and model loading stay separate. Use the same first eight
+topics in `vm-matched-eight.csv` for direct cache-policy comparisons.
+
+| Method | Host-cache-eligible p50 ms | Unbuffered p50 ms | Unbuffered model/map setup ms |
+| --- | ---: | ---: | ---: |
+| FP32 | 3,763 | 23,846 | 3 |
+| Direct INT8 | 781 | 9,413 | 2 |
+| Hamming-512 → INT8 | 158 | 5,086 | 6 |
+| Hamming-1024 → INT8 | 274 | 7,272 | 4 |
+| Hamming-2048 → INT8 | 441 | 8,557 | 5 |
+| IVF5000 → INT8 | 681 | 11,169 | 227 |
+| IVF393216 → Hamming2048 → INT8 | 421 | 9,177 | 251 |
+| R4 Q4 FF32 A16384 → INT8 | 1,541 | 12,691 | 8,557 |
+| R4 step FF32 A16384 → INT8 | 1,748 | 15,996 | 2,585 |
+
+Direct INT8 reads 2,997,694,976 physical-drive bytes in the unbuffered
+boot versus zero observed in writeback; FP32 12,187,881,984 versus
+44,544. These are whole-boot, whole-drive counters, not per-query or
+per-process media reads. Other host activity and hardware disk cache
+are not controlled. File placement differs too: disposable FP32 has
+**18** NTFS extents, the original INT8 **998**, with 4 KiB clusters.
+Do not assign every latency difference to codec arithmetic.
+
+Page-aligned controls preserve all answers and pool digests.
+Hamming-2048 changes 8,557 → 7,962 ms while median issued bytes rise
+7.91 → 8.53 MB. R4 Q4 A8192 changes 12,704 → 8,182 ms, with nearly
+unchanged 21.42 / 21.45 MB, and whole-boot host read operations
+343,274 → 49,284. Reading once per page changes both request size
+and guest cache reuse, not just seek cost. This is not a new MDBX reader.
+
+The reduced R4 bank makes the route feasible, not the fastest here.
+Step depends on the shared INT8 column, which is not free for another
+compact-only final. The 96 MB THQ column can still fit under this
+guest cap. Report the lower-RAM check separately; this is not evidence
+for multi-gigabyte cold code columns.
+
+### Strict lower-RAM boundary control
+
+Post hoc, same first eight topics, binary and candidate pools. The
+initial 128 MiB attempt measured 94,008–94,032 KiB MemTotal: just
+**above** the 96,000,000-byte THQ column. Its strict qualification
+failed and is preserved, including the unchanged launcher, six raw
+cases and failure log. The condition was not weakened.
+
+The distinct 120 MiB screen has about 87.88–87.90 MB visible RAM,
+zero swap, and checks the same pool/answer digests in all six cases.
+Here THQ exceeds **total** visible RAM, not merely available cache.
+The INT8 file stays the same; regenerated THQ/list copies can change
+physical allocation between the primary and this extra screen.
+
+| Strategy | Writeback p50 ms | Unbuffered p50 ms | Whole unbuffered boot reads |
+| --- | ---: | ---: | ---: |
+| Direct INT8 | 1,097 | 9,925 | 2,997,672,448 B |
+| Hamming-2048 → INT8 | 697 | 10,475 | 730,123,264 B |
+| IVF393216 → Hamming2048 → INT8 | 685 | 10,449 | 518,479,872 B |
+
+These are medians of seven warmed topics, not a significance claim.
+Both compact variants issue fewer bytes but do **not** show a latency
+advantage in this HDD screen over sequential INT8. R4 step's 91.82 MB
+router alone exceeds this visible memory; it is not measured here.
+Memory residency, physical access and I/O shape belong in the policy
+decision, not just collection size. This does not select defaults.
+
+### Completed physical Auto panels
+
+Seven disposable million-row MDBX layouts per compiler, 20 directly
+accessible population prefixes, MIRACL dev and GermanQuAD, four shortlist
+widths and both filters. All 232,960 timed-panel rankings match their
+separate oracle. Both optimized FP32 block widths (21 and 128) and
+direct INT8 are mandatory competitors. These are native MDBX results,
+unlike the raw-column VM screen above. First use, environment opening,
+model loading, p50/p95/p99 and physical update probes are separate in
+`startup.csv`, `auto.csv` and `fixtures.csv`.
+
+The following are observed grid points, not defaults or interpolated
+crossovers. Each entry is **first pass / first uninterrupted suffix**.
+The speed gate requires lower p50 and p95 plus a negative paired upper
+bound against all three controls on all four compiler/query panels.
+Quality is checked on all 152 + 256 topics, not only the timed first 32;
+its gate below is at least 99% aggregate Top-10 overlap with **direct
+INT8**, not with original FP32.
+
+| Filter → INT8 | Speed | Speed + ≥99% INT8 overlap | Speed + identical INT8 order |
+| --- | ---: | ---: | ---: |
+| Hamming-512 | 12,500 / 12,500 | 12,500 / 500,000 | none |
+| Hamming-1024 | 17,500 / 17,500 | 17,500 / 17,500 | none |
+| Hamming-2048 | 100,000 / 100,000 | 100,000 / 100,000 | 250,000 / none |
+| ADC-512 | 100,000 / 100,000 | 100,000 / 100,000 | none |
+| ADC-1024 | 100,000 / 100,000 | 100,000 / 100,000 | 100,000 / 500,000 |
+| ADC-2048 | 250,000 / 250,000 | 250,000 / 250,000 | 250,000 / 250,000 |
+
+The full-prefix check removes all perfect passes of Hamming-1024 and
+ADC-512 that the first 32 topics suggested. Hamming-2048 has only the
+250k perfect pass; the new million-row query failure is retained.
+Shortlist 128 is fast earlier but never passes the perfect gate, and
+Hamming-128 never passes the 99% overlap gate. `thresholds.csv` keeps
+every pass, failure, first point and suffix, including p99 separately.
+
+The secondary `frontier.csv` does not replace these primary gates.
+Against FP32 itself, Hamming-512/1024/2048 → FP16 first passes the 99%
+gate at 12,500/17,500/25,000, with the same suffix points; none preserves
+every FP32 order. Hamming-2048 → INT8 passes that FP32 gate at 100k only,
+without a suffix. The TQ1+PQ8 cascade has no FP32-99% passing point in
+this transported-model screen. Different teachers must not be collapsed
+into one quality-equivalent strategy.
+
+The process-ABBA inline/kernel control preserves every output but does
+**not** show an end-to-end speed improvement from the checked #854
+interface over the existing local inline ordinal implementation.
+Kernel/local p50 ratios are 1.027–1.081 on GNU and 1.085–1.174 on MSVC;
+all 16 paired median differences are positive. The kernel provides
+checked reuse and scalar/runtime dispatch, not a measured serving win
+over the already optimized inline control. No causal overhead breakdown
+was measured. Startup query sizes differ by design (GNU starts at 100,
+MSVC at one million); `first_plan` accompanies every first-use latency.
