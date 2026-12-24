@@ -59,6 +59,41 @@ This is an architectural requirement, not a claim that one prefix scheme is
 universally better. It keeps asymmetric retrieval encoders compatible with
 future symmetric encoders and task-instruction models.
 
+## Portable recipe identity
+
+`EmbeddingRecipe` augments (does not replace) `EmbeddingModelInfo`.
+The space ID binds model ID and revision, dimension, comparison metric,
+pooling, normalization, coordinate transform and other model settings.
+The recipe ID additionally binds max tokens and **both** input procedures,
+in query/document order. One asymmetric recipe thus identifies a compatible
+pair without pretending the two instructions are identical. Treat a changed
+recipe as incompatible for reuse even when its coordinate space is unchanged.
+
+```cpp
+agent_memory::EmbeddingRecipe recipe{
+    provider.info(), "weights-r3", "identity", {},
+    {"query: ", "nfc-v1"}, {"passage: ", "nfc-v1"}};
+const auto portable = recipe.id().value();
+```
+
+Keep the complete descriptor next to the index. The host checks the declared
+provider revision and behavior; matches() can only check IEmbedder metadata.
+These strings identify what the provider already does, not instructions
+for generic retrieval code to prepend. Include all truncation, tokenizer,
+custom pooling and other compatibility-affecting settings. Use a distinct
+key for the text and purpose when caching a particular computed vector.
+FP32, FP16, INT8, THQ, ADC and other physical codecs are separate downstream
+choices. The binary encoder fingerprint is not a substitute for this contract.
+
+The v1 identity uses the existing SHA-256 helper. Fields are length-prefixed
+bytes and integer fields are unsigned big-endian, both with eight-byte
+lengths or widths. The space domain is `am:space/v1`, followed by the fields
+above in order (stable enum strings and `normalized` or `raw`). The recipe
+domain is `am:embedding/v1`, then the raw space digest, max tokens and each
+role's instruction and preprocessing. The stable text key is that domain,
+a slash and lowercase digest hex. The C++17 embedding contract test freezes
+a cross-implementation vector. The descriptor does not activate a backend.
+
 ## Backends
 
 Concrete backends should live behind adapter boundaries, for example:
