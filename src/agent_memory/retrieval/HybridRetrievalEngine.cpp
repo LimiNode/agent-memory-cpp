@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
 #include <utility>
 
@@ -125,16 +126,25 @@ namespace agent_memory {
         }
 
         const QueryAnalysis analysis = m_analyzer->analyze(request.query);
+        if(!analysis.include_terms.empty() || !analysis.exclude_terms.empty()) {
+            // ILexicalIndex exposes scoring terms, not Boolean clauses.
+            throw std::invalid_argument("Mandatory terms require a Boolean-capable query path");
+        }
 
         LexicalSearchQuery lexical_query;
         lexical_query.terms = analysis.keywords;
         if(lexical_query.terms.empty()) {
-            lexical_query.terms.push_back(request.query);
+            lexical_query.terms.push_back(analysis.rewritten.empty() ? request.query : analysis.rewritten);
         }
         lexical_query.limit = request.limit;
         lexical_query.metadata_filters = request.metadata_filters;
+        lexical_query.metadata_filters.insert(lexical_query.metadata_filters.end(),
+            analysis.required_filters.begin(), analysis.required_filters.end());
 
         std::vector<LexicalSearchResult> hits = m_index->search(lexical_query);
+        if(std::any_of(hits.begin(), hits.end(), [&](const auto& hit) {
+            return !matches_metadata_filters(hit.metadata, lexical_query.metadata_filters);
+        })) return response;
         if(hits.size() > request.limit) {
             hits.resize(request.limit);
         }
