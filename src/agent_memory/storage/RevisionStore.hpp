@@ -59,7 +59,7 @@ struct Hit final {
     Proof via;
 };
 
-namespace detail { struct Ticket; class Backend; class Engine; }
+namespace detail { struct Ticket; struct ProjectionRead; class Backend; class Engine; }
 
 /// Bound to this open store. A different attachment or reopening makes it
 /// stale. It contains the supplied query, never returned text or embeddings.
@@ -151,6 +151,9 @@ public:
 
 private:
     friend class MdbxRevisionStore;
+    friend struct detail::ProjectionRead;
+    Page search_impl(const Query&, const Read&, const Cursor&, detail::ProjectionRead*) const;
+    Page deliver_impl(const Prepared&, const Access&, detail::ProjectionRead*) const;
     RevisionStore(Space, std::unique_ptr<detail::Backend>, bool restored);
     std::unique_ptr<detail::Engine> m_engine;
 };

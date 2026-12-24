@@ -92,6 +92,21 @@ struct Ticket final {
     bool conversation_gate = false;
 };
 
+// Internal only. Do not expose consulted dependencies outside the adapter:
+// contributing records need not be visible on the final page.
+struct ProjectionRead final {
+    Cut cut;
+    Tick valid_at = 0;
+    std::map<std::uint64_t, UnitVersion> units;
+    std::size_t max_units = 0;
+    bool conflicting_versions = false;
+    Page run(const RevisionStore& store, const Prepared& prepared, const Access& access) {
+        return store.deliver_impl(prepared, access, this);
+    }
+};
+
+Context compose_context(Page, std::size_t max_bytes);
+
 struct Match final {
     Answer answer;
     Proof via;
@@ -114,7 +129,7 @@ public:
     bool refuted(const Record&, Proof&) const;
     Finding finding(const Record&, const Proof&) const;
     Match resolve(const Selector&, const Target* = nullptr) const;
-    Page select(const Query&, std::size_t offset, std::size_t& next);
+    Page select(const Query&, std::size_t offset, std::size_t& next, ProjectionRead* = nullptr);
     Ids subjects(const Target&) const;
     bool link(const Target&, const Target&, const std::string&, Proof&) const;
     Ids candidates(const ByParty&) const;
@@ -131,6 +146,7 @@ private:
     bool m_full_scan;
     std::unique_ptr<Index> m_snapshot;
     const ByParty* m_filter = nullptr;
+    ProjectionRead* m_inputs = nullptr;
     std::map<Target, Proof, TargetOrder> m_paths;
     std::uint64_t m_sequence;
     mutable std::optional<Ids> m_gaps;

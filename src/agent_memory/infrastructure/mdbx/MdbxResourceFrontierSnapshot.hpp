@@ -26,6 +26,8 @@ class Transaction;
 
 namespace agent_memory {
 
+namespace revision { struct UnitVersion; }
+
 /// \brief Move-only owner for one MDBX read transaction.
 ///
 /// MDBX transactions are thread-bound. Moving or destroying this owner on a
@@ -130,6 +132,12 @@ public:
         const std::vector<MdbxResourceFrontierInput>& inputs
     ) const;
 
+    /// Resolve the single canonical root of each exact active Unit in the
+    /// same snapshot. Use read() if a particular root must also be asserted.
+    [[nodiscard]] MdbxResourceFrontierSnapshotResult read_units(
+        const ScopeId& scope_id, const std::vector<revision::UnitVersion>& inputs
+    ) const;
+
     /// \brief Installs a deterministic test seam invoked after each input read.
     ///
     /// This hook is for conformance fixtures only; production callers should
@@ -137,6 +145,9 @@ public:
     void set_read_hook_for_testing(std::function<void(std::size_t)> hook);
 
 private:
+    [[nodiscard]] MdbxResourceFrontierSnapshotResult read_impl(
+        const ScopeId&, const std::vector<MdbxResourceFrontierInput>&, bool resolve_roots
+    ) const;
     std::shared_ptr<MdbxStorageContext> m_context;
     std::string m_table_prefix;
     MdbxResourceManifestStorage m_manifests;
