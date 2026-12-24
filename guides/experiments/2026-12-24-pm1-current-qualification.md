@@ -120,6 +120,14 @@ long-session matrix and not a controlled OS cold-cache measurement. The
 screen used cache capacity `0` because this historical executable exposes no
 optional Current-cache command-line setting.
 
+The executable SHA-256 was
+`ffdd097251052d132fb85a4d8e9797faa99502447c5914b65dfaf60d2f646718`.
+The retained `summary.json` files have SHA-256
+`f21be1fd3335a3c600433d781c152f625ed70c650b6d5423b89a77fb71e3fe01`
+(64 roots) and
+`3445e1216bcdb6fc1e6e6afd4543ac760766186943b7e798cd9bb93414eb1a87`
+(512 roots).
+
 | roots | regime | page | fresh processes | warm repeats | fixture SHA-256 | open + first page p95 | warm sequence p95 | refused |
 | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
 | 64 | `edit8` | 32 | 10 | 100 | `ae4af30f79ef0b79c38b8cb8581afedd976375b0afbaa234310e1ad057b490af` | 10.85 ms | 10.42 ms | 0 |
