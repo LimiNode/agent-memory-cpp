@@ -7,7 +7,9 @@ they do not enable tests, examples, benchmarks, research tooling, or Python.
 The static library uses standard mutexes even in the minimal profile. Its
 CMake target carries the platform thread link requirement, resolved by
 CMake's FindThreads module. Consumers need no explicit pthread flags.
-This does not start background threads.
+This does not start background threads. Version-only queries can use
+`LANGUAGES NONE`. For linking, call `find_package` with C++ enabled;
+repeat it after `enable_language(CXX)` if first probing only metadata.
 
 The minimal profile is configured with MDBX and JSON disabled:
 
