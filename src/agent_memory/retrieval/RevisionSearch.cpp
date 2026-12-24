@@ -90,6 +90,7 @@ static Scores vectors(const std::map<RecordId, Hit>& admitted, const Query& q) {
         engine.upsert({ChunkId{ordinal}, Embedding{c.embedding}, {}});
     }
     for (const auto& hit : engine.search({Embedding{q.embedding}, binding.size(), {}})) {
+        if (q.min_cosine && hit.score < *q.min_cosine) continue;
         scores.emplace(binding.at(hit.chunk_id.value()), hit.score);
     }
     return scores;
@@ -119,6 +120,7 @@ Page View::select(const Query& q, std::size_t offset, std::size_t& next) try {
     const auto bounded = [](double x) { return x >= 0.0 && x <= 1000000.0; };
     if (!q.page_size || q.mode > Retrieval::Hybrid || (q.kind && *q.kind > Kind::Projection)
         || !bounded(f.constant) || !bounded(f.lexical) || !bounded(f.vector)
+        || (q.min_cosine && !(*q.min_cosine >= -1.0F && *q.min_cosine <= 1.0F))
         || (hybrid && !words && !dense) || (q.tokenizer && q.analysis_id.empty())
         || q.analysis_id.size() > 1024 || q.include_terms.size() > 64 || q.exclude_terms.size() > 64
         || (words && q.text.empty()) || (dense && (q.embedding.empty() || q.embedding_recipe.empty()
@@ -282,6 +284,7 @@ static bool same_query(const Query& a, const Query& b) {
         && a.include_terms == b.include_terms && a.exclude_terms == b.exclude_terms
         && a.fusion.constant == b.fusion.constant && a.fusion.lexical == b.fusion.lexical
         && a.fusion.vector == b.fusion.vector
+        && a.min_cosine == b.min_cosine
         && a.embedding_recipe == b.embedding_recipe && a.embedding == b.embedding
         && a.by.has_value() == b.by.has_value() && (!a.by || (a.by->party == b.by->party
             && a.by->role == b.by->role && a.by->property == b.by->property && a.by->context == b.by->context));

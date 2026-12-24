@@ -72,6 +72,9 @@ struct Query final {
     /// Per call across query, clauses and all admitted documents.
     std::size_t max_lexical_bytes = std::numeric_limits<std::size_t>::max();
     std::size_t max_tokens = std::numeric_limits<std::size_t>::max();
+    /// Optional inclusive cosine floor on the dense channel, before fusion.
+    /// Not a semantic truth threshold; no universal default.
+    std::optional<float> min_cosine;
 };
 
 struct Hit final {

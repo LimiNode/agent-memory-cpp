@@ -1442,6 +1442,27 @@ void configured_scoring() {
     q.embedding.clear();
     f.search(q, {first, second});
     REQUIRE(!f.has(secret));
+    auto floor = ranked(Retrieval::Vector);
+    floor.min_cosine = 0.0F;
+    f.search(floor, {second, first});
+    floor.min_cosine = 1.0F;
+    f.search(floor, {second});
+    floor.embedding = {-1, 0};
+    f.search(floor, {});
+    floor.min_cosine = -1.0F;
+    f.search(floor, {first, second});
+    floor.min_cosine = std::numeric_limits<float>::quiet_NaN();
+    REQUIRE(f.store->search(floor, now()).status == Status::Invalid);
+    floor.min_cosine = 1.01F;
+    REQUIRE(f.store->prepare(floor, now()).status() == Status::Invalid);
+    floor = ranked(Retrieval::Hybrid);
+    floor.min_cosine = 0.5F;
+    f.search(floor, {second, first}); // The weak vector still has lexical evidence.
+    floor.text = "absent";
+    f.search(floor, {second});
+    floor.embedding = {-1, 0};
+    f.search(floor, {});
+
     for (auto mode : {Retrieval::All, Retrieval::Lexical, Retrieval::Vector, Retrieval::Hybrid}) {
         auto filter = ranked(mode);
         filter.include_terms = {"COFFEE", "dark"};
@@ -1476,6 +1497,7 @@ void configured_scoring() {
     changed = q; changed.analysis_id = "new"; stale(changed);
     changed = q; changed.fusion.constant = 50; stale(changed);
     changed = q; changed.fusion.lexical = 0.1; stale(changed);
+    changed = q; changed.min_cosine = 0.0F; stale(changed);
     changed = q; changed.exclude_terms.clear(); stale(changed);
     changed = q; ++changed.max_tokens; stale(changed);
     changed = q; ++changed.max_candidates; stale(changed);
