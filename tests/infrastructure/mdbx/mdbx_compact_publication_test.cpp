@@ -396,6 +396,141 @@ std::uint64_t nanos(Clock::time_point start) {
         std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count());
 }
 
+// Both callers finish their reader before the same start signal. Only the
+// writer that still sees the predecessor may commit; the loser must re-prepare.
+void race_publishers(Id rounds) {
+    require(rounds && rounds <= 4096, "race size");
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore store(options(ctx));
+    auto ids = populate(store, 48);
+    build_originals(ctx, store, ids);
+    Kv units(ctx->connection(), primary);
+    auto inputs = inspect(ctx, units, ids);
+    Directory a(ctx, prefix, layout(inputs, 48)), b(ctx, prefix, layout(inputs, 48));
+    Work w;
+    auto seal = start(a, ids, w);
+    Id left = 0, right = 0, streak = 0, longest = 0;
+    bool last = false;
+    for(Id i = 0; i < rounds; ++i) {
+        const auto first = prepare(a, seal, inputs), second = prepare(b, seal, inputs);
+        std::promise<void> start_signal;
+        const auto signal = start_signal.get_future().share();
+        std::atomic<int> ready{0};
+        auto compete = [&](Directory& dir, const Renewal& renewal) -> std::optional<Seal> {
+            Work changes;
+            ++ready;
+            signal.wait();
+            try {
+                auto selected = dir.publish_refresh(renewal, inputs, changes);
+                require(changes.writes == 1, "publisher committed more than once");
+                return selected;
+            } catch(const std::runtime_error& error) {
+                if(std::string_view(error.what()) != "changed directory" || changes.writes) throw;
+                return {};
+            }
+        };
+        auto x = std::async(std::launch::async, [&]{ return compete(a, first); });
+        std::future<std::optional<Seal>> y;
+        try {
+            y = std::async(std::launch::async, [&]{ return compete(b, second); });
+        } catch(...) {
+            start_signal.set_value();
+            throw;
+        }
+        while(ready != 2) std::this_thread::yield();
+        start_signal.set_value();
+        const auto l = x.get(), r = y.get();
+        require(bool(l) != bool(r), "not exactly one publisher");
+        const auto won = l ? *l : *r;
+        require(won.publication > seal.publication && stamp(ctx, catalog) == won.publication,
+                "unexpected race publication");
+        seal = won;
+        if(l) ++left;
+        else ++right;
+        streak = i && last == bool(l) ? streak + 1 : 1;
+        last = bool(l);
+        longest = std::max(longest, streak);
+    }
+    (void)prepare(b, seal, inputs);
+    std::cout << "two publishers: " << rounds << " rounds left=" << left << " right=" << right
+              << " longest=" << longest << '\n';
+}
+
+// At fixed total corpus size, isolate repeated admission of shared manifests.
+// Use real KU, projection and manifest codecs, not a bypassing test decoder.
+void grouped(Id total, Id per, Id rounds) {
+    require(total && total <= 4096 && per && per <= 512 && !(total % per)
+            && rounds && rounds <= 32, "grouped census options");
+    Scratch disk;
+    auto ctx = MdbxStorageContext::open(disk.path());
+    MdbxKnowledgeUnitStore store(options(ctx));
+    MdbxProjectionStoreOptions po;
+    po.context = ctx;
+    po.table_prefix = prefix;
+    MdbxProjectionStore projections(po);
+    MdbxResourceManifestStorageOptions mo;
+    mo.context = ctx;
+    mo.table_prefix = prefix;
+    MdbxResourceManifestStorage manifests(mo);
+    Order ids;
+    for(Id base = 0; base < total; base += per) {
+        const auto uri = "https://example.test/shared/" + std::to_string(base);
+        const ResourceId resource{"group:" + std::to_string(base)};
+        std::string body;
+        std::vector<KnowledgeUnitCreateRequest> group;
+        for(Id j = 0; j < per; ++j) {
+            auto item = request(base + j);
+            auto& src = item.sources.front();
+            src.resource_id = resource;
+            src.uri = uri;
+            src.excerpt = TextRange{body.size(), item.primary_text.size()};
+            body += item.primary_text + "\n";
+            group.push_back(std::move(item));
+        }
+        ResourceBodyDigest digest;
+        digest.bytes = sha256(body);
+        ResourceManifest record;
+        record.revision = {resource, 1, 1, 1, digest, SourceTextOrigin::OriginalText, std::nullopt};
+        record.schema = {"agent_memory.m0_resource_importer.raw_chunks_original@" + prefix, 1};
+        for(auto& item : group) {
+            item.sources.front().resource_revision = ResourceRevisionRef{resource, 1, digest};
+            item.content_hash = compute_chunk_content_hash(
+                item.scope_id, item.primary_text, item.sources, item.content_hash_recipe_version);
+        }
+        for(std::size_t offset = 0; offset < group.size(); offset += kMdbxKnowledgeUnitMaxBatchSize) {
+            std::vector<KnowledgeUnitCreateRequest> batch(group.begin() + offset,
+                group.begin() + std::min(group.size(), offset + kMdbxKnowledgeUnitMaxBatchSize));
+            for(auto& row : store.create_or_get_units(std::move(batch))) {
+                ids.push_back(row.id);
+                auto unit = store.find(row.id).value();
+                projections.put(make_original_projection(unit, unit.revision));
+                const auto n = std::to_string(row.id.value());
+                record.records.push_back({DerivedRecordKind::Custom, {}, "knowledge_unit:" + n, 0});
+                record.records.push_back({DerivedRecordKind::Custom, {}, "original_projection:" + n, 0});
+            }
+        }
+        manifests.upsert_manifest(std::move(record));
+    }
+    std::reverse(ids.begin(), ids.end());
+    Kv units(ctx->connection(), primary);
+    Kv origins(ctx->connection(), prefix + "_unit_projections");
+    Kv resources(ctx->connection(), prefix + "_resource_manifests");
+    std::cout << "total,per,round,census_ns,records,bytes\n";
+    Digest first{};
+    for(Id i = 0; i < rounds; ++i) {
+        mdbxc::ReadBudget budget({});
+        const auto started = Clock::now();
+        auto inputs = ChunkInputs::inspect(ctx, prefix, units, origins, resources,
+                                           scope, ids, recipe, model, budget);
+        const auto elapsed = nanos(started);
+        if(i) require(inputs.index_id() == first, "unstable census");
+        else first = inputs.index_id();
+        std::cout << total << ',' << per << ',' << i << ',' << elapsed << ','
+                  << budget.usage().records << ',' << budget.usage().bytes << '\n';
+    }
+}
+
 void writers(Id n, Id rounds) {
     require(n >= 4 && n <= 32768 && rounds && rounds <= 2048, "writer screen limits");
     Scratch disk;
@@ -496,6 +631,18 @@ void writers(Id n, Id rounds) {
 } // namespace
 
 int main(int argc, char** argv) try {
+    if(argc == 3 && std::string_view(argv[1]) == "--race") {
+        const auto n = std::stoull(argv[2]);
+        require(n <= 4096, "race size");
+        race_publishers(static_cast<Id>(n));
+        return 0;
+    }
+    if(argc == 5 && std::string_view(argv[1]) == "--grouped") {
+        const auto n = std::stoull(argv[2]), width = std::stoull(argv[3]), rounds = std::stoull(argv[4]);
+        require(n <= 4096 && width <= 512 && rounds <= 32, "grouped census options");
+        grouped(static_cast<Id>(n), static_cast<Id>(width), static_cast<Id>(rounds));
+        return 0;
+    }
     if(argc == 3 && std::string_view(argv[1]) == "--import") {
         importer_control(argv[2]);
         return 0;
@@ -508,6 +655,7 @@ int main(int argc, char** argv) try {
     }
     require(argc == 1, "expected --writers rows rounds");
     controls();
+    race_publishers(8);
     std::cout << "compact publication controls: PASS\n";
     return 0;
 } catch(const std::exception& e) {
