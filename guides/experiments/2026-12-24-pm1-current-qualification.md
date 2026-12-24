@@ -148,12 +148,37 @@ different edit patterns and repeat counts. These numbers measure neither
 scaling at fixed workload nor selected-root latency. This correction
 supersedes the interpretation at `81f45a6d`, not the original samples.
 
+## Cross-check against the PM1 consumer
+
+[PM1 at 2df57e84](https://github.com/LimiNode/agent-memory-cpp/tree/2df57e843cc2c7b2775f8c83ec7389107cca0123/tools/personal-memory-lab)
+only corrects the native replay path compared with the earlier `296e4d8a`.
+The original boundary test intentionally reproduces the old refusal.
+For the fixed library only the expectations at publication and inspection
+change in `storage.cpp`: expect a valid ID and one current, searchable hit
+even when an ordinary 64-message page has a continuation. Same input
+messages, limits, and historical checks. The review package includes both
+the adapted consumer and this diff, not a replacement of the research PR.
+
+GCC 15.2 MinGW C++17 Release, installed #870 and separately a relocated
+combined package at `9383b94aef2bc5c0b153618948ac5008689e0c64`:
+4/4 external CTests per configuration. Native replay matched all 80 BM25
+orderings on supplied tokens (1,633 hydrations). Across ten conversations,
+all 324 witness rows agreed: 81 current initially, 80 after editing 32,
+79 after withdrawing 33, 79 on reopen. These are exact-reference results,
+not semantic validation of arbitrary claims.
+
+On both binaries the uncached **ordinary page walk** fit in 2,046 visits
+at 341 messages but exhausted the cumulative 2,048-visit allowance at 342.
+In contrast, **selected-root publication** still succeeded at 342, 384
+and 512, with and without cache. These are different operations.
+
 ## What remains open
 
 * Cold Current reconstruction is still linear in the visited history. The
   4096-event cold case remains intentionally bounded by the visit budget.
-* No fresh long-session latency/RSS campaign was performed here; #699 remains
-  the required comparison against cache and long-session behaviour.
+* The [separate lifecycle screen](2026-12-24-current-serving-matrix.md)
+  distinguishes this pinned fold from both unpublished point prototypes.
+  #699 remains open, including the cold edit8 miss and write-cost review.
 * Corrections, tombstones, restore and branching are covered by the focused
   correctness tests, but no production activation or migration is authorized.
 * ASan, TSan, DRD and related sanitizer campaigns were intentionally omitted.
