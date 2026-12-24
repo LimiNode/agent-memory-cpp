@@ -410,7 +410,7 @@ void race_publishers(Id rounds) {
     Directory a(ctx, prefix, layout(inputs, 48)), b(ctx, prefix, layout(inputs, 48));
     Work w;
     auto seal = start(a, ids, w);
-    Id left = 0, right = 0, streak = 0, longest = 0;
+    Id left = 0, right = 0, streak = 0, longest = 0, second_started = 0;
     bool last = false;
     for(Id i = 0; i < rounds; ++i) {
         const auto first = prepare(a, seal, inputs), second = prepare(b, seal, inputs);
@@ -430,10 +430,15 @@ void race_publishers(Id rounds) {
                 return {};
             }
         };
-        auto x = std::async(std::launch::async, [&]{ return compete(a, first); });
+        const auto flipped = i % 2 != 0;
+        auto x = std::async(std::launch::async, [&]{
+            return flipped ? compete(b, second) : compete(a, first);
+        });
         std::future<std::optional<Seal>> y;
         try {
-            y = std::async(std::launch::async, [&]{ return compete(b, second); });
+            y = std::async(std::launch::async, [&]{
+                return flipped ? compete(a, first) : compete(b, second);
+            });
         } catch(...) {
             start_signal.set_value();
             throw;
@@ -446,15 +451,17 @@ void race_publishers(Id rounds) {
         require(won.publication > seal.publication && stamp(ctx, catalog) == won.publication,
                 "unexpected race publication");
         seal = won;
-        if(l) ++left;
+        if(r) ++second_started;
+        const auto a_won = bool(l) != flipped;
+        if(a_won) ++left;
         else ++right;
-        streak = i && last == bool(l) ? streak + 1 : 1;
-        last = bool(l);
+        streak = i && last == a_won ? streak + 1 : 1;
+        last = a_won;
         longest = std::max(longest, streak);
     }
     (void)prepare(b, seal, inputs);
     std::cout << "two publishers: " << rounds << " rounds left=" << left << " right=" << right
-              << " longest=" << longest << '\n';
+              << " longest=" << longest << " second_started=" << second_started << '\n';
 }
 
 // At fixed total corpus size, isolate repeated admission of shared manifests.
@@ -528,6 +535,14 @@ void grouped(Id total, Id per, Id rounds) {
         else first = inputs.index_id();
         std::cout << total << ',' << per << ',' << i << ',' << elapsed << ','
                   << budget.usage().records << ',' << budget.usage().bytes << '\n';
+    }
+    if(per > 1) {
+        // Reverse traversal: the missing binding belongs to the last unit
+        // of a run. Reuse of decoded bytes cannot authorize sibling chunks.
+        auto broken = manifests.find_manifest(ResourceId{"group:0"}).value();
+        broken.records.erase(broken.records.begin());
+        manifests.upsert_manifest(std::move(broken));
+        refuse("unpublished or stale original", [&]{ (void)inspect(ctx, units, ids); });
     }
 }
 
@@ -656,6 +671,7 @@ int main(int argc, char** argv) try {
     require(argc == 1, "expected --writers rows rounds");
     controls();
     race_publishers(8);
+    grouped(8, 4, 2);
     std::cout << "compact publication controls: PASS\n";
     return 0;
 } catch(const std::exception& e) {

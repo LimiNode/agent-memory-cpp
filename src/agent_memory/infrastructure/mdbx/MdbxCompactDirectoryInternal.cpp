@@ -152,7 +152,8 @@ auto point(const KeyValues& table, const std::string& key, const mdbxc::Transact
 void original(const KeyValues& units, const KeyValues& projections, const KeyValues& manifests,
               const mdbxc::Transaction& read, const ScopeId& scope, KnowledgeUnitId id,
               const ProjectionAwareLexicalRetrieverOptions& policy,
-              mdbxc::ReadBudget& budget, Sha256Accumulator& hash) {
+              mdbxc::ReadBudget& budget, Sha256Accumulator& hash,
+              std::optional<ResourceManifest>& previous) {
     const auto unit = point(units, std::to_string(id.value()), read, budget, hash,
                             MdbxKnowledgeUnitStore::decode_envelope_payload);
     check(unit.id == id && unit.scope_id == scope && unit.sources.size() == 1 &&
@@ -165,7 +166,14 @@ void original(const KeyValues& units, const KeyValues& projections, const KeyVal
     };
     const auto manifest = [&](const ResourceId& resource) {
         return point(manifests, resource.value(), read, budget, hash,
-            [&](auto bytes) { return mdbx_detail::decode_manifest_row(resource, bytes); });
+            [&](auto bytes) {
+                // This one-entry reuse is private to one read transaction.
+                // Charge and hash every point just as before. The same DBI
+                // and key in this snapshot identify the same validated row.
+                if(!previous || previous->revision.resource_id != resource)
+                    previous = mdbx_detail::decode_manifest_row(resource, bytes);
+                return *previous;
+            });
     };
     check(has_current_original_projection_with_readers(unit, project, manifest, policy),
           "unpublished or stale original");
@@ -262,8 +270,9 @@ ChunkInputs ChunkInputs::inspect(const std::shared_ptr<MdbxStorageContext>& cont
     // rows in slot order after finishing the census, still on this snapshot.
     ProjectionAwareLexicalRetrieverOptions policy;
     policy.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
+    std::optional<ResourceManifest> previous;
     for(auto id : order)
-        original(units, projections, manifests, read, scope, id, policy, budget, hash);
+        original(units, projections, manifests, read, scope, id, policy, budget, hash, previous);
     evidence.index = hash.finish();
     read.commit();
     return evidence;

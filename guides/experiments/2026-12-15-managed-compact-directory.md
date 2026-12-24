@@ -580,3 +580,13 @@ renewal timing. The timer measures the writer acquisition call, then
 successful hold through commit return, not internal lock instrumentation.
 The other writer performs synchronous independent KV updates. The first
 200000 of its durations are retained; commit counts include all.
+
+Use `--race 512` for two publisher threads alternating launch order behind
+a barrier. Exactly one renewal may win per predecessor. Win counts measure
+the schedule, not queue fairness. `--grouped 512 256 7` keeps 512 Chunks
+and reuses 256 per resource. Compare widths 1, 8, 64 and 256. Within one
+reader, consecutive Chunks of one resource reuse a single decoded manifest.
+Each reference is still charged and hashed, and the per-Chunk publication
+binding and source checks run again. A different key evicts the entry.
+This only reduces adjacent duplicate validation; interleaved large
+manifests, copying, hashing and per-reference scans still cost work.
