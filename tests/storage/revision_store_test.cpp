@@ -362,6 +362,8 @@ void diamond_provenance() {
             REQUIRE(page.hits[0].via == via);
             auto ctx = f.store->context(f.store->prepare(q, read), read.access, 64);
             REQUIRE(ctx.status == Status::Ok && ctx.citations == citations);
+            REQUIRE(ctx.slices.size() == 1 && ctx.slices.front().grounds_count == 0 &&
+                    ctx.slices.front().via_count == via.size());
         }
         const auto cut = read.known_at.value_or(f.store->cut());
         auto why = f.store->explain(role(target), d, read, cut, cut, 1024);
@@ -1296,6 +1298,46 @@ void between_conversations() {
     REQUIRE(f.store->history(closed.id, permitted, 20).events.empty());
 }
 
+void context_slices() {
+    Fixture f;
+    const auto source = f.evidence("source");
+    const auto rule = f.evidence("rule");
+    const auto extra = f.evidence("alternative");
+    const auto planner = f.evidence("planning-only");
+    const std::string first_text = u8"line\n\u0434\u0432\u0430";
+    auto content = body(Kind::Claim, a, first_text);
+    content.alternatives = {{source, rule}};
+    const auto first = f.put(content);
+    content.target = b;
+    content.text.clear();
+    const auto blank = f.put(content);
+    content.target = c;
+    content.text = "line";
+    content.alternatives = {{source}, {extra}};
+    const auto second = f.put(content);
+    Query q;
+    q.kind = Kind::Claim;
+    q.planner_inputs = {planner};
+    const auto prepared = f.store->prepare(q, now());
+    const auto expected = first_text + "\nline\n";
+    const auto result = f.store->context(prepared, audience(), expected.size());
+    REQUIRE(result.status == Status::Ok && result.text == expected && result.slices.size() == 2);
+    REQUIRE(result.retrieved == Proof({first, blank, second}) && result.included == Proof({first, second}));
+    REQUIRE(result.citations == Proof({first, source, rule, second, source}) && result.planner_inputs == Proof{planner});
+    const auto& left = result.slices[0];
+    const auto& right = result.slices[1];
+    REQUIRE(left.retrieved_index == 0 && left.text_offset == 0 && left.text_bytes == first_text.size());
+    REQUIRE(left.citation_offset == 0 && left.grounds_count == 2 && left.via_count == 0);
+    REQUIRE(right.retrieved_index == 2 && right.text_offset == first_text.size() + 1 && right.text_bytes == 4);
+    REQUIRE(right.citation_offset == 3 && right.grounds_count == 1 && right.via_count == 0);
+    const auto small = f.store->context(prepared, audience(), expected.size() - 1);
+    REQUIRE(small.status == Status::Exhausted && small.slices.empty() && small.text.empty() &&
+            small.retrieved.empty() && small.included.empty() && small.citations.empty() && small.planner_inputs.empty());
+    f.change(planner, Action::Block);
+    const auto stale = f.store->context(prepared, audience(), expected.size());
+    REQUIRE(stale.status == Status::Stale && stale.slices.empty() && stale.text.empty());
+}
+
 void planning_dependencies() {
     Fixture f;
     const auto in = [](std::uint64_t id) {
@@ -2196,6 +2238,7 @@ void run() {
     historical_erasure();
     mandatory_retention();
     between_conversations();
+    context_slices();
     planning_dependencies();
     relevance_not_truth();
     invalid_inputs();

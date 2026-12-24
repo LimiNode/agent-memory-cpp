@@ -96,6 +96,19 @@ private:
     std::vector<Selection> m_matches;
 };
 
+/// Byte and citation ranges for one included record. The added newline is
+/// outside the byte range. Offsets refer to this returned Context, never
+/// to the original document or to the host's eventual prompt.
+struct ContextSlice final {
+    std::size_t retrieved_index;
+    std::size_t text_offset;
+    std::size_t text_bytes;
+    /// Record first, then its chosen direct grounds, then its role path.
+    std::size_t citation_offset;
+    std::size_t grounds_count;
+    std::size_t via_count;
+};
+
 struct Context final {
     Status status = Status::Unavailable;
     std::string text;
@@ -105,6 +118,8 @@ struct Context final {
     Proof retrieved;
     Proof included;
     Proof planner_inputs;
+    /// One per included entry, in order. Never includes planner-only inputs.
+    std::vector<ContextSlice> slices;
 };
 
 /// Trusted writer API. Use Read-bound methods for user-facing operations.
