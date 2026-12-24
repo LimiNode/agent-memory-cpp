@@ -331,6 +331,81 @@ void reported_statements() {
     REQUIRE(f.has(said, then(result.cut)));
 }
 
+void exact_assessments() {
+    Fixture f;
+    KnowledgeTerms terms;
+    const auto checked = terms.predicate("review:corroborates/v1", "Host accepted an exact proposition and basis");
+    const auto reviewer = actor(7);
+    auto statement = body(Kind::Observation, message("proposal"), "The train left at 09:10");
+    const auto proposition = f.put(statement);
+    const auto wrong = f.put(body(Kind::Observation, message("wrong"), "The train left at 11:10"));
+    const auto log = f.evidence("station-log");
+    const auto independent = f.evidence("conductor");
+    const auto rule = f.put(body(Kind::Rule, entity("clock"), "local timetable v1"));
+    Query query;
+    query.kind = Kind::Observation;
+    const auto quoted = f.store->context(f.store->prepare(query, now()), audience(), 512);
+    REQUIRE(quoted.status == Status::Ok && quoted.citations == Proof({proposition, wrong}));
+
+    // The host binds a known interpretation and its authorized principal.
+    // Equality of a record ID or the continued existence of a link is insufficient.
+    const auto assessed = [&](Version claim, Version evidence, Version recipe, const Read& read) {
+        const auto result = f.store->resolve(terms.relation(claim, checked, "local"), read);
+        if (result.status != Status::Ok || result.truth != Truth::Supported) return false;
+        return std::any_of(result.findings.begin(), result.findings.end(), [&](const Finding& finding) {
+            const auto& item = finding.record;
+            return (item.action == Action::Create || item.action == Action::Correct) &&
+                item.audit.actor == reviewer && item.content.object == Target{reviewer} &&
+                item.policy == f.store->policy() && finding.grounds == Proof({claim, evidence, recipe});
+        });
+    };
+    const auto assessment = [&](Version source) {
+        auto item = terms.relate(proposition, checked, reviewer, {{proposition, source, rule}}, "public", "local");
+        item.valid = Validity::between(10, 30);
+        return item;
+    };
+    REQUIRE(!assessed(proposition, log, rule, now()));
+    auto untrusted = f.edit(f.store->next(), Action::Create, assessment(log));
+    untrusted.audit.actor = actor(8);
+    const auto unsigned_claim = f.apply(untrusted).version;
+    REQUIRE(!assessed(proposition, log, rule, now()));
+    // A ranking change by the reviewer does not endorse another writer's assessment.
+    f.change(unsigned_claim, Action::Demote);
+    REQUIRE(!assessed(proposition, log, rule, now()));
+    const auto primary = f.put(assessment(log));
+    const auto secondary = f.put(assessment(independent));
+    REQUIRE(assessed(proposition, log, rule, now()) && assessed(proposition, independent, rule, now()));
+    REQUIRE(!assessed(wrong, log, rule, now()) && !assessed(proposition, log, rule, now(30)));
+    REQUIRE(!assessed(proposition, log, independent, now()));
+    auto denied = now();
+    denied.access.allows = [&](const Version& v, std::string_view) { return v.id != log.id; };
+    REQUIRE(!assessed(proposition, log, rule, denied) && assessed(proposition, independent, rule, denied));
+    auto before = f.store->cut();
+    const auto repaired = f.change(log, Action::Correct, body(Kind::Evidence, entity("station-log"), "revised"));
+    REQUIRE(!assessed(proposition, log, rule, now()) && !assessed(proposition, repaired, rule, now()));
+    REQUIRE(assessed(proposition, log, rule, then(before)) && assessed(proposition, independent, rule, now()));
+    const auto cleanup = f.apply(f.edit(repaired, Action::Erase)).cleanup;
+    REQUIRE(cleanup.use_blocked && cleanup.managed_rows_removed && cleanup.external_pending);
+    REQUIRE(!f.has(primary, then(before)) && !assessed(proposition, log, rule, then(before)));
+    REQUIRE(f.has(secondary) && assessed(proposition, independent, rule, now()));
+    const auto replacement = f.change(rule, Action::Correct, body(Kind::Rule, entity("clock"), "UTC v2"));
+    REQUIRE(!assessed(proposition, independent, rule, now()) && !assessed(proposition, independent, replacement, now()));
+    auto revised = assessment(independent);
+    revised.alternatives = {{proposition, independent, replacement}};
+    // An erased peer forbids readmission under a new ID at this selector.
+    // Reassess the existing independent decision under its expected version.
+    f.apply(f.edit(f.store->next(), Action::Create, revised), Status::Unavailable);
+    f.change(secondary, Action::Correct, revised);
+    REQUIRE(assessed(proposition, independent, replacement, now()));
+    const auto reviewed = f.store->cut();
+    statement.text = "The train left at 09:15";
+    const auto changed = f.change(proposition, Action::CorrectImport, statement);
+    REQUIRE(!assessed(proposition, independent, replacement, now()) && !assessed(changed, independent, replacement, now()));
+    REQUIRE(assessed(proposition, independent, replacement, then(reviewed)));
+    REQUIRE(f.store->advance_policy(f.store->policy()) == Status::Ok);
+    REQUIRE(!assessed(proposition, independent, replacement, then(reviewed)));
+}
+
 void many_uses_one_record() {
     Fixture f;
     KnowledgeTerms terms;
@@ -2257,6 +2332,7 @@ void run() {
     proofs();
     extensible_terms();
     reported_statements();
+    exact_assessments();
     many_uses_one_record();
     book();
     operator_interval();
