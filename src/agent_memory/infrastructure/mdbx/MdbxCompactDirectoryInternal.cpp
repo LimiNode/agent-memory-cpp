@@ -149,11 +149,40 @@ auto point(const KeyValues& table, const std::string& key, const mdbxc::Transact
     return std::move(*row);
 }
 
+// M0 splits a body into consecutive byte ranges. This source order is
+// independent of both compact slots and the storage order of manifest rows.
+struct Part {
+    std::string resource;
+    TextRange range;
+    Id ordinal;
+    std::size_t references;
+};
+
+void check_parts(std::vector<Part>& parts) {
+    std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) {
+        return a.resource == b.resource ? a.range.offset < b.range.offset : a.resource < b.resource;
+    });
+    for(std::size_t start = 0; start < parts.size();) {
+        std::uint64_t offset = 0;
+        auto end = start;
+        while(end < parts.size() && parts[end].resource == parts[start].resource) {
+            const auto& item = parts[end];
+            check(item.ordinal == end - start && item.range.offset == offset &&
+                  item.range.length <= (std::numeric_limits<std::uint64_t>::max)() - offset,
+                  "invalid resource ordinal");
+            offset += item.range.length;
+            ++end;
+        }
+        check(parts[start].references == 2 * (end - start), "unexpected resource references");
+        start = end;
+    }
+}
+
 void original(const KeyValues& units, const KeyValues& projections, const KeyValues& manifests,
               const mdbxc::Transaction& read, const ScopeId& scope, KnowledgeUnitId id,
               const ProjectionAwareLexicalRetrieverOptions& policy,
               mdbxc::ReadBudget& budget, Sha256Accumulator& hash,
-              std::optional<ResourceManifest>& previous) {
+              std::optional<ResourceManifest>& previous, std::vector<Part>& parts) {
     const auto unit = point(units, std::to_string(id.value()), read, budget, hash,
                             MdbxKnowledgeUnitStore::decode_envelope_payload);
     check(unit.id == id && unit.scope_id == scope && unit.sources.size() == 1 &&
@@ -177,6 +206,23 @@ void original(const KeyValues& units, const KeyValues& projections, const KeyVal
     };
     check(has_current_original_projection_with_readers(unit, project, manifest, policy),
           "unpublished or stale original");
+    const auto& source = unit.sources.front();
+    check(previous && previous->revision.resource_id == source.resource_id, "missing source manifest");
+    const auto& records = previous->records;
+    const auto key = "knowledge_unit:" + std::to_string(id.value());
+    std::size_t references = 0;
+    std::optional<Id> ordinal;
+    for(const auto& record : records) {
+        if(record.kind != DerivedRecordKind::Custom) continue;
+        ++references;
+        if(record.key == key) ordinal = record.ordinal;
+    }
+    check(ordinal && source.excerpt.length && source.excerpt.length == unit.primary_text.size(),
+          "invalid resource excerpt");
+    if(references == 2)
+        check(!*ordinal && !source.excerpt.offset, "invalid resource ordinal");
+    else
+        parts.push_back({source.resource_id.value(), source.excerpt, *ordinal, references});
 }
 
 std::uint64_t decimal(std::string_view text) {
@@ -271,8 +317,10 @@ ChunkInputs ChunkInputs::inspect(const std::shared_ptr<MdbxStorageContext>& cont
     ProjectionAwareLexicalRetrieverOptions policy;
     policy.expected_manifest_schema_id = "agent_memory.m0_resource_importer.raw_chunks_original@" + prefix;
     std::optional<ResourceManifest> previous;
+    std::vector<Part> parts;
     for(auto id : order)
-        original(units, projections, manifests, read, scope, id, policy, budget, hash, previous);
+        original(units, projections, manifests, read, scope, id, policy, budget, hash, previous, parts);
+    check_parts(parts);
     evidence.index = hash.finish();
     read.commit();
     return evidence;

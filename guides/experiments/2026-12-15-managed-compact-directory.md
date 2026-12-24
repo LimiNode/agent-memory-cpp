@@ -542,7 +542,13 @@ compares **all** active scope members against the exact distinct physical
 ordinal list, then re-reads in slot order with a shared raw budget on the
 same snapshot. The existing KU, projection and manifest codecs and Original
 admission check verify source revision, projection revision, manifest
-ownership and schema. The framed identity covers namespace, scope, immutable
+ownership and schema. Additionally the M0 profile checks local chunk
+ordinals against contiguous source byte ranges and the count of paired
+Custom references per resource. Pairwise agreement alone is insufficient:
+two pairs could both use ordinal zero or swap positions. Single-part
+resources need no temporary entry; multi-part chunks keep a resource ID,
+span, ordinal and count until the read-side sort. This does not read or
+attest the external CAS. The framed identity covers namespace, scope, immutable
 recipe and model IDs, the permutation and exact visited input payloads.
 Use this value for `Layout::index`. The external owner still approves the
 independently certified selector, incarnation, geometry and layer identities.
@@ -572,7 +578,8 @@ profile: its existing whole-catalog barrier sees the selector write.
 
 Run the additional private CTest `agent_memory_mdbx_compact_publication_test`,
 then the same executable with `--import ABSOLUTE_NEW_DIRECTORY` for the
-actual Raw Markdown importer, or `--writers 32768 64` for a disposable
+actual Raw Markdown importer (including a three-part resource), or
+`--writers 32768 64` for a disposable
 writer screen. Large publisher fixtures use real KU writes, projection and
 manifest APIs with synthetic vectors, not learned quality or full ingestion.
 One-time input admission and independent initial certification precede

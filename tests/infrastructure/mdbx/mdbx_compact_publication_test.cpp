@@ -367,7 +367,8 @@ void importer_control(const std::filesystem::path& dir) {
         const auto key = std::to_string(i);
         const auto outcome = ingest.import(ObservedResource{scope, ResourceId{"resource:" + key},
             "https://example.test/" + key + ".md",
-            "# Article " + key + "\n\nEdition " + std::to_string(time) + " is ready.\n",
+            "# Article " + key + "\n\nEdition " + std::to_string(time) + " is ready.\n" +
+                (i == 2 ? std::string(2200, 'x') : std::string{}),
             SourceTextOrigin::OriginalText, std::nullopt, time}, time);
         require(outcome.status == RawMarkdownProductImportStatus::Published,
                 "original not published");
@@ -375,11 +376,11 @@ void importer_control(const std::filesystem::path& dir) {
     for(Id i = 1; i <= 3; ++i) publish(i, 1);
     MdbxKnowledgeUnitStore store(options(ctx));
     auto ids = store.scan_by_scope(scope);
-    require(ids.size() == 3, "missing imported chunk");
+    require(ids.size() == 5, "missing imported chunk");
     std::sort(ids.rbegin(), ids.rend());
     Kv units(ctx->connection(), primary);
     const auto inputs = inspect(ctx, units, ids);
-    Directory directory(ctx, prefix, layout(inputs, 3));
+    Directory directory(ctx, prefix, layout(inputs, 5));
     Work w;
     auto seal = start(directory, ids, w);
     const auto checked = prepare(directory, seal, inputs);
@@ -492,7 +493,7 @@ void grouped(Id total, Id per, Id rounds) {
             src.resource_id = resource;
             src.uri = uri;
             src.excerpt = TextRange{body.size(), item.primary_text.size()};
-            body += item.primary_text + "\n";
+            body += item.primary_text;
             group.push_back(std::move(item));
         }
         ResourceBodyDigest digest;
@@ -505,6 +506,7 @@ void grouped(Id total, Id per, Id rounds) {
             item.content_hash = compute_chunk_content_hash(
                 item.scope_id, item.primary_text, item.sources, item.content_hash_recipe_version);
         }
+        Id ordinal = 0;
         for(std::size_t offset = 0; offset < group.size(); offset += kMdbxKnowledgeUnitMaxBatchSize) {
             std::vector<KnowledgeUnitCreateRequest> batch(group.begin() + offset,
                 group.begin() + std::min(group.size(), offset + kMdbxKnowledgeUnitMaxBatchSize));
@@ -513,8 +515,9 @@ void grouped(Id total, Id per, Id rounds) {
                 auto unit = store.find(row.id).value();
                 projections.put(make_original_projection(unit, unit.revision));
                 const auto n = std::to_string(row.id.value());
-                record.records.push_back({DerivedRecordKind::Custom, {}, "knowledge_unit:" + n, 0});
-                record.records.push_back({DerivedRecordKind::Custom, {}, "original_projection:" + n, 0});
+                record.records.push_back({DerivedRecordKind::Custom, {}, "knowledge_unit:" + n, ordinal});
+                record.records.push_back({DerivedRecordKind::Custom, {}, "original_projection:" + n, ordinal});
+                ++ordinal;
             }
         }
         manifests.upsert_manifest(std::move(record));
@@ -537,9 +540,22 @@ void grouped(Id total, Id per, Id rounds) {
                   << budget.usage().records << ',' << budget.usage().bytes << '\n';
     }
     if(per > 1) {
+        // A pair can agree internally while naming the wrong byte range.
+        const auto valid = manifests.find_manifest(ResourceId{"group:0"}).value();
+        auto broken = valid;
+        broken.records[2].ordinal = broken.records[3].ordinal = 0;
+        manifests.upsert_manifest(broken);
+        refuse("invalid resource ordinal", [&]{ (void)inspect(ctx, units, ids); });
+        broken.records[0].ordinal = broken.records[1].ordinal = 1;
+        manifests.upsert_manifest(broken);
+        refuse("invalid resource ordinal", [&]{ (void)inspect(ctx, units, ids); });
+        broken = valid;
+        broken.records.push_back({DerivedRecordKind::Custom, {}, "knowledge_unit:999999", per});
+        manifests.upsert_manifest(broken);
+        refuse("unexpected resource references", [&]{ (void)inspect(ctx, units, ids); });
         // Reverse traversal: the missing binding belongs to the last unit
         // of a run. Reuse of decoded bytes cannot authorize sibling chunks.
-        auto broken = manifests.find_manifest(ResourceId{"group:0"}).value();
+        broken = valid;
         broken.records.erase(broken.records.begin());
         manifests.upsert_manifest(std::move(broken));
         refuse("unpublished or stale original", [&]{ (void)inspect(ctx, units, ids); });
