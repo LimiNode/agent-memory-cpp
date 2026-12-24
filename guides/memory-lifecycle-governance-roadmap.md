@@ -490,6 +490,35 @@ permissions. The ADELIA-side same-speaker correction guard (#365,
 `1442ba89`) still applies in its own domain. This is a synthetic C++ control,
 not a new ADELIA integration or a repeat of the PM1 answer experiment.
 
+**Open stories are data, not instructions.** In the C++17 `open_stories`
+test a single observation is classified as intent and commitment. Keep a
+stable event identity for each story. A `possible` relation to an event
+states that a continuation is possible, not that it occurred. A proposal
+does not become an accepted outcome. A verified outcome binds the actual
+evidence. The independent journey remains open. Use the same retrieval API:
+
+```cpp
+revision::Query pending;
+pending.kind = revision::Kind::Claim;
+pending.mode = revision::Retrieval::Lexical;
+pending.text = "pending";
+auto page = store.prepare(pending, read);
+auto result = store.context(page, read.access, 1024);
+```
+
+In this controlled example the application supplied the English status
+text. For a state decision use resolve with the typed selector, not string
+matching. Revoking confirmation leaves an unknown outcome, not proof that
+the task reopened. Do not schedule work, infer motivation or send reminders
+from the library.
+
+`nonlinear_attribution` exercises split, later correction, earlier interval
+extension, dispute, unknown endpoint and atomic consolidation. The cut of
+registration orders revisions even when host clocks move backwards.
+ChangePeriod adjusts applicability only; Correct changes a mistaken
+statement. Moving back to a previously accepted view publishes a new
+version and does not erase the intervening disagreement.
+
 ## 1. Boundary
 
 `agent-memory-cpp` is the embedded memory/retrieval core. It owns durable
