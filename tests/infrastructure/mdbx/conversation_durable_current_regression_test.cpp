@@ -197,6 +197,62 @@ void historical_frontier_stops_at_first_later_original() {
         "qualification counters distinguish invisible suffix rows from frame decodes");
 }
 
+void historical_corrections_release_scratch_but_charge_reads() {
+    using Store = cd::MdbxConversationDurable;
+    using R = am::ConversationReadStatus;
+    Fixture fixture;
+    Store writer(fixture.options(true));
+    create(writer);
+    admit(writer, observation(1));
+    const auto root = admit(writer, observation(2));
+    auto options = fixture.options();
+    options.max_live_bytes = kReadLiveBytes;
+    cd::QualificationHooks hooks;
+    hooks.after_current_read = capture_read_work;
+    Store reader(options, hooks);
+    am::ConversationReadLimits page;
+    page.max_items = 1;
+    const auto head = reader.read_current(access(), conversation(), page);
+    expect(head.status == R::Partial && head.continuation, "pinned first page");
+    const auto expected = reader.read_current(access(), conversation(), page, head.continuation);
+    const auto baseline = last_read_work;
+    expect(expected.status == R::Complete && expected.messages.size() == 1, "initial second page");
+
+    auto next = am::copy_conversation_envelope(writer.read_exact(access(), root).records.front().envelope);
+    constexpr std::uint64_t corrections = 24;
+    for(std::uint64_t i = 0; i < corrections; ++i) {
+        const auto previous = next.metadata.ref.revision;
+        next.metadata.ref.revision = am::EventRevision{previous.value() + 1};
+        std::get<am::ConversationSnapshotObserved>(std::get<am::ConversationPayload>(next.payload)).content.text =
+            std::string(16 * kKiB, static_cast<char>('a' + i));
+        expect(writer.correct(access(), next, previous, "later").status ==
+            am::ConversationWriteStatus::Applied, "correction after page one");
+    }
+    const auto old = reader.read_current(access(), conversation(), page, head.continuation);
+    expect(old.status == R::Complete, "released future revisions must not exhaust live bytes");
+    same_current(old, expected);
+    const auto work = last_read_work;
+    expect(work.peak_live_bytes <= options.max_live_bytes && work.raw_bytes > baseline.raw_bytes &&
+        work.physical_rows == baseline.physical_rows + 2 * corrections,
+        "each skipped revision and its generation must still be charged");
+    const auto refused = [&](cd::DurableOptions limited) {
+        const auto result = Store(limited).read_current_at(access(), conversation(), page,
+            head.commit_generation, head.messages.front().origin.entry.value());
+        expect(result.status == R::BudgetExhausted && result.messages.empty(),
+            "a genuinely exhausted budget must refuse the historical fold");
+    };
+    auto limited = options;
+    limited.max_read_rows = work.physical_rows - 1;
+    refused(limited);
+    limited = options;
+    limited.max_read_raw_bytes = work.raw_bytes - 1;
+    refused(limited);
+    limited = options;
+    limited.max_live_bytes = work.peak_live_bytes - 1;
+    refused(limited);
+    same_current(reader.read_current(access(), conversation(), page, head.continuation), expected);
+}
+
 void large_restore_exact_live_byte_boundary() {
     Fixture fixture;
     cd::MdbxConversationDurable writer(fixture.options(true));
@@ -303,6 +359,7 @@ int main(int argc, char** argv) {
         run("long_edit", long_edit_history_charges_retained_state_not_released_frames);
         run("long_restore", long_restore_history_charges_only_concurrently_retained_content);
         run("historical_frontier", historical_frontier_stops_at_first_later_original);
+        run("historical_corrections", historical_corrections_release_scratch_but_charge_reads);
         run("large_restore", large_restore_exact_live_byte_boundary);
         run("corrupt_ancestry", stored_forward_ancestry_is_corruption);
         std::cout << "Current retained-memory/frontier/ancestry regressions passed\n";

@@ -1326,11 +1326,18 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 if(!selected) corrupt();
                 std::optional<RevisionRowView> row;
                 for(;;) {
+                    // Dropping a future row releases only its scratch. Physical
+                    // visits and bytes, including the generation check, accumulate.
+                    WorkPhase attempt(work);
                     row = revision<true>(txn.handle(), profile, *selected, access.scope, work,
                         std::exchange(fetched, std::nullopt), &digest_prefix);
                     if(!row) corrupt();
-                    if(row->generation <= frontier) break;
-                    if(selected->revision.value() == 1) { row.reset(); break; }
+                    if(row->generation <= frontier) {
+                        attempt.retained = work.live;
+                        break;
+                    }
+                    row.reset();
+                    if(selected->revision.value() == 1) break;
                     selected->revision = EventRevision{selected->revision.value() - 1};
                 }
                 // Only original admissions allocate EntryIds. Their generation
