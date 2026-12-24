@@ -83,6 +83,15 @@ void typed() {
     std::reverse(other.begin(), other.end());
     auto imported = schema(other);
     CHECK(imported->resolve<KindId::AccessLabel>("team")->ordinal() != label.ordinal());
+    const auto combined = canon->with_imported(*imported);
+    CHECK(combined->manifest().size() == manifest.size());
+    CHECK(combined->resolve<KindId::AccessLabel>("team")->ordinal() == label.ordinal());
+    auto collision = other;
+    collision.back().definition = "Same name, different meaning";
+    refuses([&] { (void)canon->with_imported(*schema(collision)); });
+    collision = other;
+    collision.back().version = 2;
+    refuses([&] { (void)canon->with_imported(*schema(collision)); });
     refuses([&] { (void)imported->describe(label); });
     refuses([&] { (void)schema()->describe(label); });
     RevisionSymbols ui(manifest, {{KindId::AccessLabel, "team", "Renamed team", {"staff"}}});
@@ -140,8 +149,8 @@ void create(ContextPtr ctx) {
     CHECK(done && raw.count(before) == 1);
     before.commit();
     auto after = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
-    CHECK(raw.count(after) == manifest.size() + 6);
-    CHECK(value(raw, 0, after).find("AMRK0003H") == 0);
+    CHECK(raw.count(after) == 7);
+    CHECK(value(raw, 0, after).find("AMRK0004H") == 0);
     CHECK(value(raw, 1, after).find("team") == std::string::npos);
     CHECK(value(raw, 1, after).find("vectors/v1") == std::string::npos);
     CHECK(value(raw, 2, after).find("host:event") == std::string::npos);
@@ -218,6 +227,7 @@ void rollback(ContextPtr ctx) {
     // next record key, keeping count and the predecessor unchanged.
     auto write = connection->transaction(mdbxc::TransactionMode::WRITABLE);
     const auto old = value(raw, 0, write);
+    const auto old_names = value(raw, base + 1, write);
     CHECK(raw.erase(4, write) && raw.insert(5, "collision", write));
     write.commit();
     auto request = row(store->next(), 89);
@@ -225,21 +235,27 @@ void rollback(ContextPtr ctx) {
     refuses([&] { (void)store->apply(request); });
     auto read = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
     std::string bytes;
-    CHECK(!raw.try_get(base + list.size(), bytes, read));
+    CHECK(!raw.try_get(base + 2, bytes, read) && value(raw, base + 1, read) == old_names);
     CHECK(value(raw, 0, read) == old && value(raw, 5, read) == "collision");
 }
 
 void extend(ContextPtr ctx) {
     auto initial = open(ctx, schema());
-    auto list = manifest;
-    list.push_back({KindId::AccessLabel, "guests", 1, "Visitors"});
-    auto store = open(ctx, schema(list));
+    List incoming{{KindId::AccessLabel, "guests", 1, "Visitors"}};
+    for (unsigned i = 0; i < 250; ++i)
+        incoming.push_back({KindId::Topic, "topic:" + std::to_string(i), 1, "Topical label"});
+    incoming.push_back(manifest.front());
+    const auto extended = schema()->with_imported(*schema(incoming));
+    auto store = open(ctx, extended);
     auto edit = row(store->next(), 202);
     edit.content->access = "guests";
     CHECK(store->apply(edit).status == Status::Ok);
     refuses([&] { (void)initial->cut(); });
     refuses([&] { (void)open(ctx, schema()); });
-    CHECK(open(ctx, schema(list))->get(first, allowed).findings.at(0).record.content.access == "team");
+    CHECK(open(ctx, extended)->get(first, allowed).findings.at(0).record.content.access == "team");
+    Table raw(ctx->connection(), table, {});
+    auto tx = ctx->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+    CHECK(value(raw, base + 3, tx).find("topic:249") != std::string::npos);
 }
 
 void restore(ContextPtr ctx) {
@@ -261,7 +277,11 @@ void restore(ContextPtr ctx) {
 void corrupt(ContextPtr ctx, const std::string& mode) {
     Table raw(ctx->connection(), table, {});
     auto write = ctx->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-    if (mode == "descriptor") raw.insert_or_assign(base + 1, value(raw, base + 2, write), write);
+    if (mode == "descriptor") {
+        auto bytes = value(raw, base + 1, write);
+        bytes.back() ^= 1;
+        raw.insert_or_assign(base + 1, bytes, write);
+    }
     else if (mode == "missing") CHECK(raw.erase(base + 1, write));
     else {
         CHECK(mode == "wrong-kind" || mode == "unpublished");

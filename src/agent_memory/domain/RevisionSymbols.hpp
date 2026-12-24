@@ -67,6 +67,10 @@ public:
     RevisionSymbols& operator=(const RevisionSymbols&) = delete;
 
     [[nodiscard]] const std::vector<SymbolDescriptor>& manifest() const noexcept;
+    /// Merge a foreign manifest by meaning, not ordinal. Preserve the local
+    /// prefix and UI. Identical definitions are idempotent; conflicts throw.
+    [[nodiscard]] std::shared_ptr<const RevisionSymbols> with_imported(
+        const RevisionSymbols& foreign) const;
     [[nodiscard]] std::string_view display(SymbolKind kind, std::string_view name) const;
 
     /// Explicit user-interface resolution may accept aliases. This is

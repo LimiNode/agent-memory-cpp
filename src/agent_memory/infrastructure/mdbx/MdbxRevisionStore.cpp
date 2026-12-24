@@ -28,9 +28,14 @@ using detail::validate_slot;
 // profile header. Dense local IDs grow up, immutable group receipts down.
 constexpr std::string_view legacy_magic = "AMRK0001H";
 constexpr std::string_view header_magic = "AMRK0002H";
-constexpr std::string_view symbol_magic = "AMRK0003H";
-constexpr std::string_view descriptor_magic = "AMRK0003D";
+constexpr std::string_view symbol_magic = "AMRK0004H";
+constexpr std::string_view descriptor_magic = "AMRK0004D";
 constexpr std::uint64_t symbol_base = std::uint64_t{1} << 63;
+constexpr std::uint32_t symbols_per_block = 128;
+
+std::uint32_t blocks(std::uint32_t count) {
+    return count / symbols_per_block + (count % symbols_per_block != 0);
+}
 constexpr std::string_view receipt_magic = "AMRK0002G";
 constexpr std::string_view row_magic = "AMRK0001R";
 using detail::encoding::Writer;
@@ -59,13 +64,20 @@ std::string encode(const Header& h, std::optional<std::uint32_t> symbols = {}) {
     return std::move(out.bytes);
 }
 
-std::string descriptor(std::uint32_t id, const SymbolDescriptor& entry) {
+std::string descriptors(std::uint32_t block, std::uint32_t count, const RevisionSymbols& vocabulary) {
+    const auto first = block * symbols_per_block;
+    require(first < count && count <= vocabulary.manifest().size());
+    const auto limit = std::min(first + symbols_per_block, count);
     Writer out{std::string(descriptor_magic)};
-    out.number(id, 4);
-    out.tag(entry.kind);
-    out.text(entry.name);
-    out.number(entry.version, 4);
-    out.text(entry.definition);
+    out.number(first + 1, 4);
+    out.number(limit - first, 4);
+    for (auto i = first; i < limit; ++i) {
+        const auto& entry = vocabulary.manifest()[i];
+        out.tag(entry.kind);
+        out.text(entry.name);
+        out.number(entry.version, 4);
+        out.text(entry.definition);
+    }
     return std::move(out.bytes);
 }
 
@@ -430,12 +442,20 @@ public:
         const auto current = header(expected.cut.space, txn, published);
         if (!(current.cut == expected.cut)) return false;
         require(same_header(current, expected) && published == m_published);
-        if (published && !delta.rows.empty()) {
-            const auto& entries = m_symbols->manifest();
-            while (*published < entries.size()) {
-                const auto n = ++*published;
-                require(m_table->insert(symbol_base + n, descriptor(n, entries[n - 1]), txn));
+        if (published && !delta.rows.empty() && *published < m_symbols->manifest().size()) {
+            const auto count = static_cast<std::uint32_t>(m_symbols->manifest().size());
+            for (auto block = *published / symbols_per_block; block < blocks(count); ++block) {
+                const auto key = symbol_base + block + 1;
+                auto bytes = descriptors(block, count, *m_symbols);
+                if (block < blocks(*published)) {
+                    // Extension may only complete the final partial block.
+                    std::string previous;
+                    require(m_table->try_get(key, previous, txn)
+                        && previous == descriptors(block, *published, *m_symbols));
+                    m_table->insert_or_assign(key, bytes, txn);
+                } else require(m_table->insert(key, bytes, txn));
             }
+            published = count;
         }
         // A restore validates the source-space cleanup before atomically
         // qualifying every relative row with the replacement instance.
@@ -472,15 +492,18 @@ private:
         std::string bytes;
         require(m_table->try_get(0, bytes, txn));
         auto h = decode_header(bytes, space, published);
-        require(m_table->count(txn) == h.high + 1 + h.receipt_count + published.value_or(0));
+        require(m_table->count(txn) == h.high + 1 + h.receipt_count + blocks(published.value_or(0)));
         if (published) {
             // Same append-only owner as revision slots. Validate the entire
             // committed prefix at open and only extensions on later cuts.
             const auto& entries = m_symbols->manifest();
             require(*published <= entries.size() && *published >= *m_published);
-            for (auto n = m_loaded ? *m_published : 0U; n < *published; ++n)
-                require(m_table->try_get(symbol_base + n + 1, bytes, txn)
-                    && bytes == descriptor(n + 1, entries[n]));
+            if (!m_loaded || *published != *m_published) {
+                const auto first = m_loaded ? *m_published / symbols_per_block : 0U;
+                for (auto block = first; block < blocks(*published); ++block)
+                    require(m_table->try_get(symbol_base + block + 1, bytes, txn)
+                        && bytes == descriptors(block, *published, *m_symbols));
+            }
         }
         return h;
     }

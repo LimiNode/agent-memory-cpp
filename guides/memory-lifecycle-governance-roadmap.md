@@ -449,7 +449,7 @@ Full history increases row rewrite cost. This reference path trades startup,
 space and multi-handle refresh for simple atomicity. It is not a large-store
 latency qualification.
 
-**Explicit revision symbols (experimental AMRK0003, not an upgrade).**
+**Explicit revision symbols (experimental AMRK0004, not an upgrade).**
 The compact profile is only for a small, shared, non-sensitive vocabulary
 whose names have a stable public meaning. Leave OpenOptions::symbols empty
 for AMRK0001/2. Opt in at creation. Use the same ordered manifest on
@@ -494,9 +494,10 @@ body.access = names->describe(label).name; // an already-resolved handle
   descriptors nor slots. Repeated compatible opens and duplicate edits
   publish nothing. Concurrent readers have immutable snapshots; no global
   interner or lock is introduced.
-- Header AMRK0003H adds a four-byte count after receipt_count. The
-  existing integer DBI stores an AMRK0003D record at 2^63 + ordinal,
-  including its ordinal and descriptor; normal IDs stay below 2^63 and
+- Header AMRK0004H adds a four-byte count after receipt_count. The
+  existing integer DBI stores blocks of up to 128 AMRK0004D descriptors
+  at 2^63 + one-based block index. Only the last partial block may be
+  extended after checking its exact prefix. Normal IDs stay below 2^63 and
   receipts descend without overlap. Row string lengths use the formerly
   impossible high bit to distinguish four-byte typed references from
   literal lengths. A wrong kind, zero, unpublished or foreign reference
@@ -512,7 +513,9 @@ body.access = names->describe(label).name; // an already-resolved handle
   read before the domain engine sees them. No claim of faster scoring,
   smaller in-memory rows or automatic interning. Import into another
   profile by compatible meanings and portable rows, never raw ordinals;
-  a host must check definition conflicts before combining manifests.
+  `names->with_imported(foreign)` preserves the local order, admits new
+  descriptors and refuses conflicting definitions before combining them.
+  This transfers a schema, not records, grants, templates or UI aliases.
 - The lexical dictionary's document frequencies and clear semantics and
   the document/block-only #658 mapping cannot represent these names.
   KnowledgeTerms still owns the original classification grammar. Its

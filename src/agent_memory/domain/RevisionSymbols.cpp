@@ -61,6 +61,22 @@ std::uint32_t RevisionSymbols::ordinal(SymbolKind kind, std::string_view name) c
     return lookup(kind, name, false);
 }
 
+std::shared_ptr<const RevisionSymbols> RevisionSymbols::with_imported(const RevisionSymbols& foreign) const {
+    auto extended = manifest();
+    for (const auto& descriptor : foreign.manifest()) {
+        const auto n = ordinal(descriptor.kind, descriptor.name);
+        if (!n) {
+            if (extended.size() == 65536) throw std::invalid_argument("Too many revision symbols");
+            extended.push_back(descriptor);
+            continue;
+        }
+        const auto& local = manifest()[n - 1];
+        if (local.version != descriptor.version || local.definition != descriptor.definition)
+            throw std::invalid_argument("Conflicting revision symbol definition");
+    }
+    return std::make_shared<const RevisionSymbols>(std::move(extended), m_impl->labels);
+}
+
 const SymbolDescriptor& RevisionSymbols::checked(SymbolKind kind, std::uint32_t n, bool local) const {
     if (!local || !n || n > manifest().size() || manifest()[n - 1].kind != kind)
         throw std::invalid_argument("Unknown or foreign revision symbol");
