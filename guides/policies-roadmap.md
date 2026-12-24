@@ -338,6 +338,34 @@ query.activation = snapshot;
 auto page = store.search(query, read);
 ```
 
+An association changes a preference, not the proof of a hit. For example,
+given an authorized cue from another conversation, use its exact version
+and the exact mapping rule as planner inputs even if neither is displayed.
+Build the adjustment outside the search, from already admitted data. Retain
+the same snapshot, rule and inputs through preparation and handoff.
+
+```cpp
+// query was built from the unexpanded text; cue and rule are Versions.
+query.planner_inputs = {cue, rule};
+auto scoped_profile = *snapshot;
+scoped_profile.adjust = [preferred](const Version& v, const RecallSignal&, double base) {
+    return v == preferred ? base + 0.125 : base; // host example, not a default weight
+};
+auto scoped = std::make_shared<const RecallProfile>(std::move(scoped_profile));
+query.activation = scoped;
+auto plan = store.prepare(query, read);
+auto result = store.context(plan, current_access, 2048);
+```
+
+In `recall_from_another_conversation` a denied cue stops delivery before
+scoring and an erased cue cannot be used with a new knowledge cut. If an
+independent fallback is allowed, restart from the original question,
+without the derived adjustment, terms, vector or continuation. Removing
+only the list of inputs does not remove their influence. An opaque host
+callback cannot reveal omitted dependencies to R1. External data still
+requires host admission. This is a bounded one-hop example, not discovery
+of unknown links or automatic permission to explore a graph.
+
 ### 2.1. DecayMode
 
 ```cpp

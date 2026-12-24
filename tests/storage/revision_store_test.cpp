@@ -1694,6 +1694,93 @@ void recall_is_not_evidence() {
     REQUIRE(visits == 0);
 }
 
+void recall_from_another_conversation() {
+    Fixture f;
+    const auto in = [](std::uint64_t id) {
+        return EntryRef{{"project", ConversationId{id}}, EntryId{std::uint64_t{1}},
+                        EventRevision{std::uint64_t{1}}};
+    };
+    const auto north = f.put(body(Kind::Observation, in(11), "platform north"));
+    const auto south = f.put(body(Kind::Observation, in(12), "platform south"));
+    const auto unrelated = f.put(body(Kind::Observation, in(13), "cars south"));
+    const auto denied = f.put(body(Kind::Observation, in(14), "platform west"));
+    const auto cue = f.put(body(Kind::Observation, in(15), "south"));
+    const auto rule = f.evidence("station associations v1");
+    auto read = now();
+    read.access.allows_conversation = [](const ConversationRef& ref) {
+        return ref.id.value() != 14;
+    };
+
+    Query raw;
+    raw.kind = Kind::Observation;
+    raw.mode = Retrieval::Lexical;
+    raw.text = "platform";
+    f.search(raw, {north, south}, read);
+    // The host chooses the cue from admitted data. The local adjustment
+    // sees only the frozen, bounded scores and never re-enters the store.
+    const auto signal = f.store->get(cue.id, read);
+    REQUIRE(signal.status == Status::Ok && signal.truth == Truth::Supported &&
+            signal.findings.at(0).record.version == cue);
+    REQUIRE(f.has(rule, read));
+    const auto preferred = signal.findings.front().record.content.text == "south" ? south : north;
+    auto q = raw;
+    q.planner_inputs = {cue, rule};
+    RecallProfile profile;
+    profile.frontier = f.store->cut();
+    profile.audience = read.access.audience;
+    profile.generation = read.access.generation;
+    profile.now_ms = 200;
+    std::size_t visits = 0;
+    profile.signal = [&](const Version& v) -> std::optional<RecallSignal> {
+        REQUIRE(!(v == denied || v == unrelated || v == cue));
+        ++visits;
+        return std::nullopt;
+    };
+    profile.adjust = [preferred, unrelated, denied](const Version& v, const RecallSignal&, double base) {
+        if (v == unrelated || v == denied) return base + 100.0;
+        return v == preferred ? base + 0.125 : base;
+    };
+    auto held = std::make_shared<const RecallProfile>(profile);
+    q.activation = held;
+    f.search(q, {south, north}, read);
+    q.page_size = 1;
+    auto first = f.store->search(q, read);
+    REQUIRE(first.next && first.hits.at(0).finding.record.version == south);
+    auto ticket = f.store->prepare(q, read);
+    auto answer = f.store->context(ticket, read.access, 64);
+    REQUIRE(answer.status == Status::Ok && answer.text == "platform south\n");
+    REQUIRE(answer.citations == Proof{south} && answer.planner_inputs == Proof({cue, rule}));
+
+    auto closed = read;
+    closed.access.allows_conversation = [](const ConversationRef& ref) {
+        return ref.id.value() != 14 && ref.id.value() != 15;
+    };
+    visits = 0;
+    REQUIRE(f.store->search(q, closed, first.next).status == Status::Unavailable);
+    REQUIRE(f.store->deliver(ticket, closed.access).status == Status::Unavailable);
+    auto refused = f.store->context(ticket, closed.access, 64);
+    REQUIRE(refused.status == Status::Unavailable && refused.text.empty() &&
+            refused.citations.empty() && refused.planner_inputs.empty());
+    REQUIRE(visits == 0);
+    // Keep the baseline independent. Never retry a derived query with
+    // planner inputs stripped while retaining its precomputed adjustments.
+    f.search(raw, {north, south}, closed);
+    auto changed = q;
+    changed.planner_inputs = {rule};
+    REQUIRE(f.store->search(changed, read, first.next).status == Status::Stale);
+
+    f.change(cue, Action::Erase);
+    REQUIRE(f.store->context(ticket, read.access, 64).status == Status::Stale);
+    held.reset();
+    REQUIRE(f.store->search(q, read).status == Status::Stale);
+    profile.frontier = f.store->cut();
+    held = std::make_shared<const RecallProfile>(profile);
+    q.activation = held;
+    REQUIRE(f.store->prepare(q, read).status() == Status::Unavailable);
+    REQUIRE(visits == 0);
+    f.search(raw, {north, south}, read);
+}
+
 void recall_across_revisions() {
     Fixture f;
     auto one = message("one"), two = message("two");
@@ -2554,6 +2641,7 @@ void run() {
     recall_arithmetic();
     recall_is_not_evidence();
     recall_across_revisions();
+    recall_from_another_conversation();
     relevance_not_truth();
     invalid_inputs();
     changed_membership();
