@@ -1,0 +1,303 @@
+{
+  "profile": "compact-directory-512KiB-v3",
+  "status": "EXECUTED_MECHANISM_ONLY",
+  "base": "4b95096cdcbcf6597f97ae69b68e66bbbfb124f8",
+  "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-directory-v3",
+  "source": "deterministic generator in main.cpp, mt19937 seed 714, two layers, 8192 and 1000000 live slots",
+  "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+  "commands": [
+    "compact_generation_probe controls",
+    "compact_generation_probe {smoke|1m} WORKSPACE/{smoke|1m}",
+    "python tools/compact-generation-probe/audit.py WORKSPACE/{smoke|1m}"
+  ],
+  "stage_caps": {
+    "bytes_including_keys": 524288,
+    "records": 4096,
+    "exception": "one indivisible root per layer in 1M flat control only"
+  },
+  "source_sha256": {
+    "tools/compact-generation-probe/main.cpp": "84137fa7cdbdaee4c4c2cd99245a68f8858e90e8e522663d53be257640198b72",
+    "tools/compact-generation-probe/audit.py": "04dc10485b3908d13341fb0fb2c992e1027ae014bd331c4823c67b6742c5c998",
+    "tools/compact-generation-probe/CMakeLists.txt": "ce9616f1f35e509be41250363133dfe041676c6615c4f3401341635af84080f5",
+    "src/agent_memory/domain/Sha256.cpp": "873a3a33be9dd0722ba110cea015d1a8b691bedbff4498f2db305d9d430826b8",
+    "src/agent_memory/domain/Sha256.hpp": "5af38eb22aa621b25420345772dbccbdcddbdf1e47824ed1de9d9ab6d678cd27",
+    "src/agent_memory/domain/ByteView.hpp": "d644ad0146bf8e8e31f2cf8caffccf094dc608a525e9831190c33cbe22f75036"
+  },
+  "executable_sha256": {
+    ".build/s-compact-directory/compact_generation_probe.exe": "f3044dd660dfa90f24e7e1697b6639c3b9863b992b59a8e60a6b8679f63bba3a"
+  },
+  "artifacts_sha256": {
+    "1m/ids-128-local": "5baabbd3c07eede0d0032e188aa0f2678a03e3f89bb8ff95196167dee0bfc922",
+    "1m/ids-128-spread": "310690bbe042081740bfa72f1349f86205739b1078f9f36a37c50a27fd2db386",
+    "1m/ids-5000-local": "5a4542acaaf8381d9afb5ea301d13c1c4642dc958739a298d58a0d8f02c1f38e",
+    "1m/ids-5000-spread": "6244b2ae1dcccefffe1f1811bfb937036abadbff0556b000c301ae6bac20941f",
+    "1m/measurements.csv": "0dd2bee2979ffc265e1e634bb1f83304d5fb048a39df5e0cec94de6814e1934d",
+    "smoke/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+    "smoke/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+    "smoke/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+    "smoke/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+    "smoke/measurements.csv": "467199810e42e1e88a9f2b52e1a5f8ad990c7fc5cabf2b2c8c305cd2a2bab847"
+  },
+  "source_sha256_note": "Observed MinGW measurement before target-local NOMINMAX and mixed-layout auditor guard; same C++ source. Final audit repeated on both protocols.",
+  "final_check_source_sha256": {
+    "tools/compact-generation-probe/main.cpp": "84137fa7cdbdaee4c4c2cd99245a68f8858e90e8e522663d53be257640198b72",
+    "tools/compact-generation-probe/audit.py": "97e0873dcd732ab8ef517fe8f3d1d438bb45f0efe916226f8faeee7e2205ddba",
+    "tools/compact-generation-probe/CMakeLists.txt": "8abfeb4fc41a5f7791430bdafc73129b9841c0568e9865c5e43ece580fdc3db3"
+  },
+  "checks_sha256": {
+    ".build/s-compact-directory/compact_generation_probe.exe": "2565c8801d286a5ca2b7c2e56a23318f4417a270d85194c527288971ff50a627",
+    ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "b3111ca95e167a8a60cf0e32e58d51b0e8ee0bb6782e39b35db0a1fabd7fc0d8",
+    ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "a59b7e111ca6270a6bbae7e95894f6466a94d72b4fafcca7327672f3563fcabf"
+  },
+  "streamed": {
+    "v4": {
+      "status": "SMOKE_PASS_1M_PARTIAL_MDBX_MAP_FULL_AT_128",
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-directory-v4",
+      "revision": "6dbcf913414f6abe76521f00621756e468ce1588",
+      "files": {
+        "tools/compact-generation-probe/main.cpp": "ea723be4908b80a53ecf01412fae0de195b1918a214c8d72ad4e2f5f46b56f6e",
+        "tools/compact-generation-probe/audit.py": "fe67c705670d2ba16c7e00708acd3daf1d646fe33cc0895c36a1eff6c3ef7885"
+      },
+      "binaries": {
+        ".build/s-compact-directory/compact_generation_probe.exe": "0520f8458baf772dab331d7f63d6dff2f0b5e575150f6e8417677530dc73e6c5",
+        ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "f572e458a7306218874fc821063efd6d9fa605abd46e5b9f5a7bfc80fb7a6eb0",
+        ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "f6e415ddb663e96c74b10bd327c444b518477e960f91bdd55c4c08c68ae8e7b7"
+      },
+      "artifacts_sha256": {
+        "1m/ids-128-local": "5baabbd3c07eede0d0032e188aa0f2678a03e3f89bb8ff95196167dee0bfc922",
+        "1m/ids-128-spread": "310690bbe042081740bfa72f1349f86205739b1078f9f36a37c50a27fd2db386",
+        "1m/ids-5000-local": "5a4542acaaf8381d9afb5ea301d13c1c4642dc958739a298d58a0d8f02c1f38e",
+        "1m/ids-5000-spread": "6244b2ae1dcccefffe1f1811bfb937036abadbff0556b000c301ae6bac20941f",
+        "1m/measurements.csv": "b15ed517b48c3f9d3baa24d496dbf3e75a1fdb42025aa688465c2b042fad4cfb",
+        "1m/selector-1000001": "a172994c2faf08820ad8e9b61973be1a7eed91ba43aabc6175669d8a14864eae",
+        "1m/selector-32": "268a53ebf44a51ab4ee4207722f4708796f8583323bb5fae808883f934c553a5",
+        "1m/selector-8": "31897dfef345716370cdb78e7d377a28d32e96cc64c8e451ec18f609a9fb3ef6",
+        "smoke/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+        "smoke/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+        "smoke/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+        "smoke/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+        "smoke/measurements.csv": "45d83d8e665569a9629c84909d4fb46673fe19b6743035f7079f3a8409f7d0b3",
+        "smoke/selector-128": "ee7d863c6cf2f50d6c8ba4a04f4c93c41a41100175b7b01c6e89893bc4860fa9",
+        "smoke/selector-32": "707224722c35d126b18561d865593329a0088824d0421f2e6e6aafab1ff8ab3d",
+        "smoke/selector-512": "24822d7e88e451c4a6da734ecb41070a15f01dfe0162a98223907da6631a2836",
+        "smoke/selector-8": "26c32c9db679efd9f9a1fb8137e1f31509b7b7a6849259d3aa920352666865f8",
+        "smoke/selector-8193": "b66b94259a583f46ab25d641a0a5f6d503beacb35f72fef89a218bd08f0cb80b"
+      }
+    },
+    "v5": {
+      "status": "EXECUTED_MECHANISM_ONLY",
+      "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-directory-v5",
+      "commands": [
+        "compact_generation_probe controls",
+        "compact_generation_probe {smoke|1m} WORKSPACE/{smoke|1m}",
+        "python tools/compact-generation-probe/audit.py WORKSPACE/{smoke|1m}",
+        "compact_generation_probe smoke WORKSPACE/level --level-keys",
+        "python -B tools/compact-generation-probe/audit.py WORKSPACE/level",
+        "python -B tools/compact-generation-probe/test_audit.py WORKSPACE/smoke"
+      ],
+      "map_mib": 1500,
+      "compiler": "MinGW Release for measurements; CTest also MSVC Debug and Release",
+      "checks": "Recomputed v2 and v3 counts and checksums; v4 smoke verified, v4 partial rejected; v5 smoke, level and 1m counts, checksums and selectors verified. 10/10 mutations rejected.",
+      "source_sha256": {
+        "tools/compact-generation-probe/main.cpp": "bb1e9be80094f1b342501f1f27d60d4d3c8d2b1d085787587a61340777f8e39b",
+        "tools/compact-generation-probe/audit.py": "ccc32ede1442fed532e52b160dececc87c326ef5377891e4cb647cda0c0de967",
+        "tools/compact-generation-probe/CMakeLists.txt": "8abfeb4fc41a5f7791430bdafc73129b9841c0568e9865c5e43ece580fdc3db3",
+        "tools/compact-generation-probe/test_audit.py": "8072b28dd475af0b7a7ce0bab93b1b030523a6f5a25bee793be63da1a1603c0a"
+      },
+      "executables_sha256": {
+        ".build/s-compact-directory/compact_generation_probe.exe": "01b5ddbe67f060b6ac655062c64c4aaa16e349cd9360c6f57a224587d0d08797",
+        ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "6649b7633e40adc2496293fc68f116c7528868df78d23a585baafde4175125e9",
+        ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "9f1a287b307e7c453fae373b01e5f6588ef496d702e7f1c98866a08e040c0679"
+      },
+      "artifacts_sha256": {
+        "1m/ids-128-local": "5baabbd3c07eede0d0032e188aa0f2678a03e3f89bb8ff95196167dee0bfc922",
+        "1m/ids-128-spread": "310690bbe042081740bfa72f1349f86205739b1078f9f36a37c50a27fd2db386",
+        "1m/ids-5000-local": "5a4542acaaf8381d9afb5ea301d13c1c4642dc958739a298d58a0d8f02c1f38e",
+        "1m/ids-5000-spread": "6244b2ae1dcccefffe1f1811bfb937036abadbff0556b000c301ae6bac20941f",
+        "1m/measurements.csv": "f1141c86f7dbd204b6552545ce7d46b5e9c2f0a543f72e99c3fa5b04f04a6d4a",
+        "1m/selector-1000001": "9d6f2cef53de4dc87f8c90334dbf4a90788a286734d36e92822823a91ed7eab2",
+        "1m/selector-128": "6a51f7617f9033835164cd4af45b66929876e3d791216c61ec400c4d825ee3f9",
+        "1m/selector-32": "56dd027b5b446251d8d5da462af2a6dc6675ef5b66bac0b24a280f78cab66fcb",
+        "1m/selector-512": "3b9c5205f5e42d107aa3a72964156b392aa0c048db4e2ead9555b78e950d8d2e",
+        "1m/selector-8": "7461b0d0be042a9ea150ea874f49d96283ee705bd26aaa88b392f917f78ab090",
+        "level/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+        "level/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+        "level/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+        "level/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+        "level/measurements.csv": "804cce61fb127eb6cb24d57f56aa831baa59f27645508c626a4a1d1749c29df8",
+        "level/selector-128": "ee7d863c6cf2f50d6c8ba4a04f4c93c41a41100175b7b01c6e89893bc4860fa9",
+        "level/selector-32": "707224722c35d126b18561d865593329a0088824d0421f2e6e6aafab1ff8ab3d",
+        "level/selector-512": "24822d7e88e451c4a6da734ecb41070a15f01dfe0162a98223907da6631a2836",
+        "level/selector-8": "26c32c9db679efd9f9a1fb8137e1f31509b7b7a6849259d3aa920352666865f8",
+        "level/selector-8193": "b66b94259a583f46ab25d641a0a5f6d503beacb35f72fef89a218bd08f0cb80b",
+        "smoke/ids-128-local": "cbb9a4be43e19dd01b041b15b28b77815392e57ebed818571c0e6eecb2c202f0",
+        "smoke/ids-128-spread": "2178cb6bfdbe10d71fca6ec332f3540046aea8952518699b22dcc6a1abc07219",
+        "smoke/ids-5000-local": "ba2e4b7228b770a21f411c222a05ad475db61f3f1fb30b65528e45dd03e04eb5",
+        "smoke/ids-5000-spread": "abd8f3dd94893a796bbdd91de223986e9afd7b161ae32e4d4af0a1359cd27cbf",
+        "smoke/measurements.csv": "b0feae8ff67330563ab9f0ce2ec2a6333c07c5954961daae640a1af05e75a2b1",
+        "smoke/selector-128": "497e0abf6a91107c92068a25b19f42135a0ff62af45546ad61426c383600a930",
+        "smoke/selector-32": "f0169c730cfc36554400d8c2d47113b75bb9be2b29de362b6db766b6854e66c2",
+        "smoke/selector-512": "630cf83ddcb199d8440c9836456ac968d91f5c6af3b227140357f29ca7b47563",
+        "smoke/selector-8": "8af8f06bca97da107be12b4e72f98a965695db2b4db1939916c4eaab6baf9800",
+        "smoke/selector-8193": "b12f8aefeebb2a9618029063a33c11c7d3355a1bcb00cf53dd27aae030bf3cea"
+      },
+      "recovery_recheck": {
+        "status": "MECHANISM_ONLY",
+        "directories": {
+          "recovery": "smoke",
+          "recovery-1m": "1m"
+        },
+        "control": "CTest compact_generation_controls and compact_generation_recovery, MinGW Release and MSVC Debug/Release, 2/2 per config. Five forced exits, each followed by a fresh read-only check and a wrong-state negative.",
+        "replay": "826 rows per size; same fields except ms, writer_ms and file_bytes; the four ordinal traces and five initial selectors match per size.",
+        "source_sha256": {
+          "tools/compact-generation-probe/main.cpp": "d7847ff5c971c1566e46daa238eae04f4c2e16862bb616ae96a97ec70a93328b",
+          "tools/compact-generation-probe/audit.py": "ccc32ede1442fed532e52b160dececc87c326ef5377891e4cb647cda0c0de967",
+          "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+          "tools/compact-generation-probe/test_audit.py": "8072b28dd475af0b7a7ce0bab93b1b030523a6f5a25bee793be63da1a1603c0a",
+          "tools/compact-generation-probe/test_recovery.py": "b0b0f40171bb1e1c25339bf87b65ddb975d332f90f0205623ff6f18bf715fe51"
+        },
+        "binaries_sha256": {
+          ".build/s-compact-directory/compact_generation_probe.exe": "57f0aeb55240b02f1ba00912051ee5dcee1478d35e9e100972a690cf24f37553",
+          ".build/s-compact-directory-msvc/Release/compact_generation_probe.exe": "24cb8896dd17900379801dc0ea4af0693fcdfd0a7ac560c547484d0fdcebfaf8",
+          ".build/s-compact-directory-msvc/Debug/compact_generation_probe.exe": "fee089b6f7b151a052071a2b42f51815a687f408660050aed4d75f28140c2b00"
+        },
+        "measurements_sha256": {
+          "recovery-1m/measurements.csv": "d12f538cda71611d787d0dc6737af4c16bc52a3ce9f98fbfb974dc60e2d00450",
+          "recovery/measurements.csv": "5404c851d59b8fdc697fe5bed4e701f4c71cde9305b65aea08aa9ea06de840f8"
+        }
+      }
+    }
+  },
+  "packing": {
+    "status": "PASS_MATCHED_FIXTURE_ONLY",
+    "protocol": "b4abd7fcc721cd430ac2c9e577e360dde7ed812e",
+    "workspace": ".artifacts/agent-memory-workspaces/2026-12-14-compact-packing-v1",
+    "build": "Same Windows, MinGW Release and libmdbx as v5. Source snapshots include LF-normalized probe files; binaries are local SHA-256.",
+    "commands": [
+      "compact_generation_probe SIZE WORKSPACE/SIZE-gG --group G",
+      "python -B tools/compact-generation-probe/audit.py WORKSPACE/SIZE-gG --group G",
+      "python -B tools/compact-generation-probe/test_audit.py WORKSPACE/smoke-gG --group G",
+      "ctest --test-dir BUILD -C CONFIG --output-on-failure --no-tests=error"
+    ],
+    "matrix": {
+      "SIZE": [
+        "smoke",
+        "1m"
+      ],
+      "G": [
+        1,
+        2,
+        4,
+        8,
+        64
+      ],
+      "fanout": [
+        4,
+        8
+      ],
+      "rows_per_directory": 380,
+      "private_selector": "group=1 unchanged; otherwise high bits = (group-1) << 8, logical digest prefix additionally commits capacity and fanout."
+    },
+    "measurement": {
+      "commit": "f79ec494bec8b0931bef55870f90571540f9f729",
+      "shas": {
+        "tools/compact-generation-probe/main.cpp": "4e80d65848dfc47961745cea9067ba61772b7f37c798ff5a16e8a216b044fd10",
+        "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+        "tools/compact-generation-probe/test_recovery.py": "b0b0f40171bb1e1c25339bf87b65ddb975d332f90f0205623ff6f18bf715fe51",
+        "tools/compact-generation-probe/test_audit.py": "db7dca867d5089b4e41773929276beb5474bacd8bce991f8cd15d5fd37e73ab4",
+        "tools/compact-generation-probe/audit.py": "e22d0332b6892fb1d98bc76b34dee0478b4d57709b6365f8e10e40b89171a8a6"
+      },
+      "exes": {
+        "s-compact-directory/compact_generation_probe.exe": "799f858551c70be43138f2c18e6dba828d9a29ca75977394f3c9b7b51178eb67",
+        "s-compact-directory-msvc/Release/compact_generation_probe.exe": "467f9591adc964de101aa1fc270df62ffb1b6f7c50ce00ab0bc7478ab9ff76d7",
+        "s-compact-directory-msvc/Debug/compact_generation_probe.exe": "561a4d9c89382cbb696148e4e33797146ed8d897febc1abe8b4cf206a277e04e"
+      }
+    },
+    "replay": {
+      "commit": "6d3ff41785a38c1304c4d89597fcedbf3e8b8125",
+      "shas": {
+        "tools/compact-generation-probe/main.cpp": "2e8bd1e60d96396afb41f97a28288122a71398b02346a6a394a911bb746f2c3a",
+        "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+        "tools/compact-generation-probe/test_recovery.py": "94059050f992e9d103c5e28e06913a4a38e972f422abece5cd0a18c24c76bfda",
+        "tools/compact-generation-probe/test_audit.py": "db7dca867d5089b4e41773929276beb5474bacd8bce991f8cd15d5fd37e73ab4",
+        "tools/compact-generation-probe/audit.py": "e22d0332b6892fb1d98bc76b34dee0478b4d57709b6365f8e10e40b89171a8a6"
+      },
+      "exes": {
+        "s-compact-directory/compact_generation_probe.exe": "3a77a08629acdae7e8265691598569b244959acc0e2848c9bf5cd2f7e237af57",
+        "s-compact-directory-msvc/Release/compact_generation_probe.exe": "6ccdf5cc6e7a55842840a9bb8f4dd61c6863cb294b2011600574dbe7a5679540",
+        "s-compact-directory-msvc/Debug/compact_generation_probe.exe": "25e778617154cb568823f89f836a7d24fb9f0bcd5d9f5f2be759749459562d84"
+      },
+      "dirs": "SIZE-check-gG: smoke all, 1m G=2 then G=1. Outside ms/writer_ms/file_bytes all 2660 rows match; original traces and initial selectors identical.",
+      "tests": "2/2 CTests in each of MinGW Release, MSVC Debug and Release. 10 forced cuts + 10 wrong recovery checks. 15 smoke auditor mutations for each G on the measured set."
+    },
+    "per_size": "ids-* on every run and ungrouped selector-8 equal streamed.v5.artifacts_sha256 for that size. The -check- directories reuse the exact same initial selectors as the corresponding measurement.",
+    "initial_selectors_sha256": {
+      "1m-g1/selector-4": "bc137ed55ce2736c13e9c0fd12f119f64aff1f5f0e5f96b00d2f5a411dfb392d",
+      "1m-g1/selector-8": "7461b0d0be042a9ea150ea874f49d96283ee705bd26aaa88b392f917f78ab090",
+      "1m-g2/selector-4": "c2801cfd87e079934f090f027367280187b59fa7b86aa38798f1a03a26e61d79",
+      "1m-g2/selector-8": "daf8ebc94b2a37a37be706ecdf1af4a56b4c76e1902a57305006e681c4d9fdc6",
+      "1m-g4/selector-4": "761342fbbe8475265ce110deb02709c098d151491adb6e48dfca64e76d0eea47",
+      "1m-g4/selector-8": "0a82d4049817d93402ca6d25cea605ec84278ace7292f33bf72f91479b81c0cc",
+      "1m-g64/selector-4": "d2229c0c5cab94fcc47a17da923994ecfe9845301b9810d35815e009f3e27c45",
+      "1m-g64/selector-8": "5cb4808a682d2ec37afb162def2abc02b30c827da95eff9c7de3bef44341b79f",
+      "1m-g8/selector-4": "bf4b59f65a5bea68977fd59952f34d89d51542f62e7d246fadcbc60652c08eb9",
+      "1m-g8/selector-8": "fdf26421ec24ea0c005036e807be797f113f1b14689c82fb9185891274e286c9",
+      "smoke-g1/selector-4": "dc975ae52e59da7467e4130311f6f79055d205c85a5ad8e0375c440ec8af9a20",
+      "smoke-g1/selector-8": "8af8f06bca97da107be12b4e72f98a965695db2b4db1939916c4eaab6baf9800",
+      "smoke-g2/selector-4": "2d0aa141f3969ce5948e1e015440488408a358c453a7ed969a1b767335efd978",
+      "smoke-g2/selector-8": "bd1e528da34f8747fc11c9fb4216391e480dbd570f3b1117c318e620eaba2ed8",
+      "smoke-g4/selector-4": "a6f8e6a9dc2df4903587b55879cd9462358dc2e0a01efa2e698a347d07734042",
+      "smoke-g4/selector-8": "d8ed1e1e24dba598460964b4de8bb5b978cb93bf2e7522eac3725cfb6b938fd1",
+      "smoke-g64/selector-4": "031aa5a4da81f7d2cc6d9bb03c3cc5bf64ee57cde85b025655d2d49ab22fee51",
+      "smoke-g64/selector-8": "954575fe58e37e56986c9753917ba809c6b6dd2daaf3c44cdc3010f4e3899fdb",
+      "smoke-g8/selector-4": "3c379d6f7cd3c204ccc426ae48e8a6ecfd93477c736191132bc5240f73badae0",
+      "smoke-g8/selector-8": "54f044a3740b30416b3a955dd7546bb015184bf1f034ee227356911187fdab70"
+    },
+    "reports_sha256": {
+      "1m-check-g1/measurements.csv": "4425a677b2a89bce01bcedd24a4b4db371aad88ed24a0d1ff9e6703e4f3e9c25",
+      "1m-check-g2/measurements.csv": "28318d01c89e216e9a13d6cccaeb7e3085a8fa470720e03232baeae1da4b1c9d",
+      "1m-g1/measurements.csv": "e158b943121977397312a677fd62b040ad1cd20b7f37e264cbe8c10210f2b4f0",
+      "1m-g2/measurements.csv": "b7dfc80f8bd2492dea93cd051df4a765acbe08cc997079fef5526cfaa4a0a78e",
+      "1m-g4/measurements.csv": "e8a592c0bdc59107130be0760bd79de379e2a3b349e66a63ad689f378cfaaa1a",
+      "1m-g64/measurements.csv": "9ffd63d201004a75ce7290fbb845800eea6d4d5508dea4b1464fb5b5184127dd",
+      "1m-g8/measurements.csv": "ed4f1d380ca815bc0766fdfef51c2170646302a9aeca8f819f3593cf0ffdc710",
+      "smoke-check-g1/measurements.csv": "a18849c729a79e2d8f5e7554ec2b56e7f5346c517c76a70db52491120783a0dc",
+      "smoke-check-g2/measurements.csv": "aabd75c846734b9822548ff8fbd9e68b2e72435fa749b0251b7130fdbc5d9a97",
+      "smoke-check-g4/measurements.csv": "c378f37b9cf9b34813c194ff2946a42e1be4d18b4d788c3f40a712b493f17f83",
+      "smoke-check-g64/measurements.csv": "942b31138cc668e01e53f997db173eb96c006e1e9a6111b1ebb49cd4f3203b68",
+      "smoke-check-g8/measurements.csv": "312d5e332850088b1c8f285d8e25ac413f89058c7778a7ea6bb3d7f7068f4eab",
+      "smoke-g1/measurements.csv": "5a5a200ad0f2705b99ec92ee51c0aaf3d4bbf388174b9f46c0685e4c1862ae0a",
+      "smoke-g2/measurements.csv": "2ec3b469e740d37a48f652b91b00c317f35fbc473d90275fb97b20d9e6c9ef04",
+      "smoke-g4/measurements.csv": "0fbdafa480efa18e7d766008aa016bac4265043c8f57b6fb9d9bad537a37d53c",
+      "smoke-g64/measurements.csv": "4189f9356703e732b787df49004eacf4d67df8b190bc0f737ca37ba75707d30d",
+      "smoke-g8/measurements.csv": "7424c87693e87f8e4ca88d67b20ad0aa428cffbf1d30cdce4e8689928c20933c"
+    }
+  },
+  "reopen": {
+    "commit": "cdd6071591fc8852391d2b783a6ba34c14fe599f",
+    "workspace": ".artifacts/agent-memory-workspaces/2026-12-15-compact-reopen-v1",
+    "status": "PASS_FIXTURE_ONLY",
+    "shas": {
+      "tools/compact-generation-probe/main.cpp": "cbfb64cdd92712b1e9843766994d5d0d2f727f313159e26bf00b45cef0ad595c",
+      "tools/compact-generation-probe/CMakeLists.txt": "59ee97fc628b6bf15fe37b5aedad65c5f27ae22155525721d3efd9a7199699c1",
+      "tools/compact-generation-probe/test_recovery.py": "94059050f992e9d103c5e28e06913a4a38e972f422abece5cd0a18c24c76bfda",
+      "tools/compact-generation-probe/test_audit.py": "db7dca867d5089b4e41773929276beb5474bacd8bce991f8cd15d5fd37e73ab4",
+      "tools/compact-generation-probe/audit.py": "e22d0332b6892fb1d98bc76b34dee0478b4d57709b6365f8e10e40b89171a8a6"
+    },
+    "exes": {
+      "s-compact-directory/compact_generation_probe.exe": "0d677d0d82c33dfdff91fa8b085e34d24022a758a422d120da635e641282f13b",
+      "s-compact-directory-msvc/Release/compact_generation_probe.exe": "b940fc36c9373029721668f92c5e916e8cbf0fd45121915410294a1b8a8484f6",
+      "s-compact-directory-msvc/Debug/compact_generation_probe.exe": "7a133f84711788ad1bf816eea91c3958d644019fb4cb26950c2f79ebe97637b2"
+    },
+    "tests": "MinGW Release, MSVC Debug and Release: 2/2 CTests each, including 10 process cuts and their wrong recovery controls. Reuse an owner address and DBI stamp across different stores and a reopen; stale certification and edit fences must fail before puts. Re-certification must succeed.",
+    "comparison": "Repeat packing.commands in this workspace: smoke with G=1,2,4,8,64; 1m with G=2. MinGW Release. All 2280 rows match packing.measurement excluding ms, writer_ms and file_bytes; all selectors and ordinal traces match byte-for-byte. 15 smoke auditor refusals per G. This does not update the original timings.",
+    "reports_sha256": {
+      "smoke-g1/measurements.csv": "4c1eac0279c5893aa227fceb0ba375d34d08dcf6f025d36a09c0d37f857cdcca",
+      "smoke-g2/measurements.csv": "457f04a95dab012132884689e7fef426b67a40b7bdad3cfdf74d8d5c1949686b",
+      "smoke-g4/measurements.csv": "9c3e339fb753bc07d72fa088aa99bd8cfb38450526d300d41f6cdf911d9b6479",
+      "smoke-g8/measurements.csv": "afce14d9d9ed89b764804dce6a91537c0191ad1c8e13174c485a23c5caca89c3",
+      "smoke-g64/measurements.csv": "818424f0a660181be05332332a07d88cb575a85a2d7b06aa38d327550e855a87",
+      "1m-g2/measurements.csv": "7c94cb9834bcd13a522c13697a8ecf6ce770a6872e79d204432bc2ffe64014a6"
+    }
+  }
+}
