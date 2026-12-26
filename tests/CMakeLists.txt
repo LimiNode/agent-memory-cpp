@@ -791,6 +791,17 @@ target_link_libraries(agent_memory_flat_lexical_index_test
 
 add_test(NAME agent_memory_flat_lexical_index_test COMMAND agent_memory_flat_lexical_index_test)
 
+if(AGENT_MEMORY_BUILD_RESEARCH_TESTS)
+    add_executable(agent_memory_flat_daat_control lexical/flat_daat_control.cpp)
+    target_link_libraries(agent_memory_flat_daat_control PRIVATE agent_memory::agent_memory)
+    if(MSVC)
+        target_compile_options(agent_memory_flat_daat_control PRIVATE /fp:strict)
+    else()
+        target_compile_options(agent_memory_flat_daat_control PRIVATE -fno-fast-math -ffp-contract=off)
+    endif()
+    add_test(NAME agent_memory_flat_daat_control COMMAND agent_memory_flat_daat_control)
+endif()
+
 add_executable(agent_memory_lexical_segment_encoding_test
     lexical/lexical_segment_encoding_test.cpp
 )
