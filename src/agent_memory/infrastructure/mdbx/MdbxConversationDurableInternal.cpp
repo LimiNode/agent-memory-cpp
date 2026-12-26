@@ -265,9 +265,12 @@ void put(const JournalTxn& txn, std::size_t table, const ByteBuffer& key, const 
 
 mdbxc::EnvironmentInfo validate_environment(const DurableOptions& options, const JournalTxn& txn,
     bool writing, bool require_writable_environment = false) {
-    const auto connection = options.context->connection();
-    if(!connection->owns_active_transaction(txn.guard)) unsupported();
-    const auto info = connection->inspect_environment(txn.guard);
+    mdbxc::EnvironmentInfo info{};
+    try {
+        info = options.context->connection()->inspect_environment(txn.guard);
+    } catch(const std::invalid_argument&) {
+        unsupported();
+    }
     if((require_writable_environment && info.read_only) || info.write_map || info.relaxed_sync ||
         (writing && (txn.guard.mode() != mdbxc::TransactionMode::WRITABLE || info.transaction_relaxed_sync)) ||
         info.max_key_bytes < 46 || info.upper != options.map_policy.upper_bytes ||

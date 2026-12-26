@@ -390,8 +390,6 @@ public:
         const mdbxc::Transaction& txn,
         mdbx_detail::DestinationReadBudget* shared = nullptr
     ) const {
-        if(!context->connection()->owns_active_transaction(txn))
-            throw std::invalid_argument("publication read requires a local active transaction");
         mdbx_detail::DestinationReadBudget local{3, SIZE_MAX, kMaxSerializedBytes};
         auto& remaining = shared ? *shared : local;
         const auto cap = shared ? 128U * 1024U : kMaxSerializedBytes;
@@ -659,6 +657,8 @@ DerivedPublicationReadResult MdbxDerivedPublicationStore::read_in_transaction(
     if(access_scope.empty() || publication_id.empty() || access_scope.value().size() > kMaxScopeBytes ||
        publication_id.size() > kMaxPublicationIdBytes)
         throw std::invalid_argument("invalid derived publication read identity or byte budget");
+    if(!m_impl->context->connection()->owns_active_transaction(transaction))
+        throw std::invalid_argument("publication read requires a local active transaction");
     return m_impl->read_in_transaction(access_scope, publication_id, transaction);
 }
 

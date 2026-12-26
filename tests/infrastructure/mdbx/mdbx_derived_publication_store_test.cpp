@@ -322,6 +322,24 @@ void check_bounded_read(const std::shared_ptr<agent_memory::MdbxStorageContext>&
         expect(refused.status == DerivedPublicationReadStatus::Unavailable && !refused.publication,
                "short aggregate budget returned a partial publication or false absence");
     }
+    txn.commit();
+    const auto rejects = [](auto operation) {
+        try { operation(); }
+        catch(const std::invalid_argument&) { return true; }
+        return false;
+    };
+    DestinationReadBudget untouched{3, bytes, output};
+    expect(rejects([&] { (void)store.read_in_transaction(request.scope_id, request.publication_id, txn); }) &&
+           rejects([&] { (void)read(untouched); }), "completed transaction reached a publication reader");
+    auto writer = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+    expect(store.read_in_transaction(request.scope_id, request.publication_id, writer).status ==
+               DerivedPublicationReadStatus::StoredMatch, "local writer lost read-your-writes access");
+    expect(rejects([&] {
+        (void)BoundedDestinationReadAccess::publication(store, request.scope_id, request.publication_id,
+                                                       writer, untouched);
+    }), "bounded publication read accepted a writer instead of a snapshot");
+    expect(untouched.records == 3 && untouched.bytes == bytes && untouched.output == output,
+           "rejected snapshot consumed publication budget");
 }
 #endif
 
