@@ -117,6 +117,44 @@ class DependencyAuditTest(unittest.TestCase):
     B2A_TREE = "40eb87a6726a55af9c2b4d312c6e9704f575cce5"
     B2A_CONTAINERS = "c890f934634f60ff7f05d0638b773cffa091d36d"
     B2A_ENTRIES = BACKUP_ENTRIES.replace(MERGED_CONTAINERS, B2A_CONTAINERS)
+    CHECKED_TREE = "2f874c384bfce4923386af8dbb3bfa6625c531cb"
+    CHECKED_CONTAINERS = "579c4c763ef9734a6ed554e7b90ee3b7c9052ca3"
+    CHECKED_ENTRIES = BACKUP_ENTRIES.replace(MERGED_CONTAINERS, CHECKED_CONTAINERS)
+
+    def test_checked_keys_exact_directions(self) -> None:
+        for check, origin, before, mode in (
+            (UPGRADE.audit_dependency_transition, self.OLD_TREE, self.OLD_ENTRIES, "historical"),
+            (UPGRADE.audit_main_pin, self.BACKUP_TREE, self.BACKUP_ENTRIES, "main-pin"),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(check(origin, self.CHECKED_TREE, before, self.CHECKED_ENTRIES),
+                                 f"mdbxc-368-{mode}-2026-12-26")
+
+    def test_checked_keys_reject_mixed_or_substituted_dependencies(self) -> None:
+        target, rows = self.CHECKED_TREE, self.CHECKED_ENTRIES
+        for check, origin, before, other, mixed in (
+            (UPGRADE.audit_dependency_transition, self.OLD_TREE, self.OLD_ENTRIES,
+             self.BACKUP_TREE, self.BACKUP_ENTRIES),
+            (UPGRADE.audit_main_pin, self.BACKUP_TREE, self.BACKUP_ENTRIES,
+             self.OLD_TREE, self.OLD_ENTRIES),
+        ):
+            for name, args in {
+                "reverse": (target, origin, rows, before),
+                "mixed": (other, target, mixed, rows),
+                "incremental": (self.B2A_TREE, target, self.B2A_ENTRIES, rows),
+                "wrong_tree": (origin, self.B2A_TREE, before, rows),
+                "previous": (origin, target, before, self.B2A_ENTRIES),
+                "pr_head": (origin, target, before, rows.replace(
+                    self.CHECKED_CONTAINERS, "d0bddb46cd37797991a9a52f4e7353e9995fc188")),
+                "nested_provider": (origin, target, before, rows.replace(
+                    self.PROVIDER, "5315e9905b525a0a183b76fc787317c51076f944")),
+                "other_gitlink": (origin, target, before, rows.replace("3f342966", "ffffffff")),
+                "same_substitution": (origin, target, before.replace("3f342966", "ffffffff"),
+                                      rows.replace("3f342966", "ffffffff")),
+                "missing": (origin, target, before, rows.split("\0", 1)[1]),
+            }.items():
+                with self.subTest(audit=check.__name__, case=name), self.assertRaises(RuntimeError):
+                    check(*args)
 
     def test_b2a_audits_use_distinct_exact_origins(self) -> None:
         target = self.B2A_TREE
