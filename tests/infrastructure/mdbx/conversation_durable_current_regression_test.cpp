@@ -250,6 +250,32 @@ void large_restore_exact_live_byte_boundary() {
     std::cout << "large_restore_min_live_bytes=" << low << '\n';
 }
 
+void missing_generation_precedes_decode_refusal() {
+    Fixture fixture;
+    cd::MdbxConversationDurable sink(fixture.options(true));
+    create(sink);
+    static_cast<void>(admit(sink, observation(0)));
+    am::ConversationReadLimits limits;
+    limits.max_decoded_bytes = 0;
+    expect(sink.read_current(access(), conversation(), limits).status == am::ConversationReadStatus::BudgetExhausted,
+        "an intact generation respects the zero decode budget");
+    {
+        auto txn = fixture.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+        MDBX_dbi events{};
+        checked(mdbx_dbi_open(txn.handle(), "agent_memory_conversation_events_v1", MDBX_DB_DEFAULTS, &events));
+        const auto generation_key = cd::encode_generation_key(2);
+        auto key = raw(view(generation_key));
+        checked(mdbx_del(txn.handle(), events, &key, nullptr));
+        txn.commit();
+    }
+    try { static_cast<void>(sink.read_current(access(), conversation(), limits)); }
+    catch(const cd::CodecError& error) {
+        expect(error.code() == cd::CodecCode::Corruption, "mandatory generation integrity");
+        return;
+    }
+    throw std::runtime_error("a decode limit must not hide a missing generation");
+}
+
 void stored_forward_ancestry_is_corruption() {
     Fixture fixture;
     cd::MdbxConversationDurable writer(fixture.options(true));
@@ -304,6 +330,7 @@ int main(int argc, char** argv) {
         run("long_restore", long_restore_history_charges_only_concurrently_retained_content);
         run("historical_frontier", historical_frontier_stops_at_first_later_original);
         run("large_restore", large_restore_exact_live_byte_boundary);
+        run("missing_generation", missing_generation_precedes_decode_refusal);
         run("corrupt_ancestry", stored_forward_ancestry_is_corruption);
         std::cout << "Current retained-memory/frontier/ancestry regressions passed\n";
         return 0;

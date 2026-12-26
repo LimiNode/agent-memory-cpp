@@ -892,7 +892,69 @@ void bounded_refusals(const std::filesystem::path& root) {
     }
 }
 
+void reconnect_profiles(const std::filesystem::path& root, bool verify_only) {
+    using Store = ex::MdbxDurableRecordStore;
+    auto alpha = options(root / "reconnect.mdbx", 32, 4096);
+    alpha.table_prefix = "alpha";
+    alpha.companion_peak_dbis = 3;
+    auto beta = alpha;
+    beta.table_prefix = "beta";
+    beta.identity = identity(2);
+    const am::RecordRef key{workflow, 1};
+    // Both profiles admit this exact proposal: a mismatch cannot hide a stale writer.
+    const am::RecordStreamHead empty{authority, 1, std::nullopt};
+    const am::RecordBatch proposal{{scope, "probe"}, {empty}, {make_record(empty, 99)}};
+    const auto verify = [&](const Store& store, std::uint8_t salt) {
+        const auto row = store.read_exact(key);
+        const auto expected = make_record({workflow, 1, std::nullopt}, salt);
+        const auto head = store.head(authority);
+        require(row.status == Read::Found && row.record &&
+            row.record->envelope.canonical_payload == expected.canonical_payload &&
+            head.head && head.head->next_sequence == 1 &&
+            store.lookup_commit(proposal.id).status == Read::NotFound,
+            "reconnected record profile changed or returned another profile's data");
+    };
+    if (verify_only) {
+        Store b(beta, Mode::ExistingOnly), a(alpha, Mode::ExistingOnly);
+        verify(a, 65);
+        verify(b, 66);
+        require(a.append_batch(proposal) == Write::Committed && b.append_batch(proposal) == Write::Committed,
+            "fresh writers did not admit the reconnect probe");
+        return;
+    }
+
+    Store a(alpha, Mode::CreateOnly), b(beta, Mode::CreateOnly);
+    require(a.append_batch(write_batch(a, "seed", 65)) == Write::Committed &&
+        b.append_batch(write_batch(b, "seed", 66)) == Write::Committed, "reconnect seed failed");
+    const auto connection = alpha.context->connection();
+    connection->connect();
+    verify(a, 65);
+    verify(b, 66);
+    connection->disconnect();
+    connection->connect();
+    Store fresh_b(beta, Mode::ExistingOnly), fresh_a(alpha, Mode::ExistingOnly);
+    verify(fresh_a, 65);
+    verify(fresh_b, 66);
+    const auto before_a = profile_snapshot(alpha), before_b = profile_snapshot(beta);
+    for (auto* stale : {&a, &b}) {
+        const auto row = stale->read_exact(key);
+        require(!row.record && (row.status == Read::Unavailable || row.status == Read::IncompatibleProfile),
+            "stale record reader did not refuse access");
+        const auto status = stale->append_batch(proposal);
+        require(status == Write::Unavailable || status == Write::IncompatibleProfile,
+            "stale record writer did not refuse access before commit");
+    }
+    verify(fresh_a, 65);
+    verify(fresh_b, 66);
+    require(profile_snapshot(alpha) == before_a && profile_snapshot(beta) == before_b,
+        "stale operation modified a record profile");
+}
+
 int child(const std::filesystem::path& root, std::string_view mode) {
+    if (mode == "reconnect" || mode == "verify-reconnect") {
+        reconnect_profiles(root, mode == "verify-reconnect");
+        return 0;
+    }
     auto opt = options(root / "child.mdbx");
     if (mode == "snapshot") {
         std::cout << profile_snapshot(opt) << '\n';
@@ -1002,8 +1064,14 @@ int main(int argc, char** argv) try {
     bounded_refusals(root);
     concurrent_snapshot(root);
     reader_exhaustion(root);
-    profile_refusal(options(root / "capacity.mdbx", 18), Mode::CreateOnly, ex::RecordProfileRefusal::Capacity);
-    profile_refusal(options(root / "geometry.mdbx", 32, 256), Mode::CreateOnly, ex::RecordProfileRefusal::Incompatible);
+    const auto check_empty = [](const auto& opt, ex::RecordProfileRefusal reason) {
+        const auto empty = profile_snapshot(opt);
+        profile_refusal(opt, Mode::CreateOnly, reason);
+        require(profile_snapshot(opt) == empty, "refused initialization created profile tables");
+    };
+    check_empty(options(root / "capacity.mdbx", 18), ex::RecordProfileRefusal::Capacity);
+    check_empty(options(root / "geometry.mdbx", 32, 256), ex::RecordProfileRefusal::Incompatible);
+    ex::MdbxDurableRecordStore exact(options(root / "minimum.mdbx", 19), Mode::CreateOnly);
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "MDBX durable record test: " << error.what() << '\n';

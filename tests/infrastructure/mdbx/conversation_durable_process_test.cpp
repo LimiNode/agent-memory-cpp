@@ -447,7 +447,7 @@ bool strict_public_create(const std::shared_ptr<am::MdbxStorageContext>& context
 int public_factory_main(int argc, char** argv) {
     expect(argc == 4, "Invalid public factory arguments");
     const std::string mode = argv[3];
-    const auto context = open_context(std::filesystem::u8path(argv[2]));
+    auto context = open_context(std::filesystem::u8path(argv[2]));
     const auto profile = public_options(context);
     if(mode == "race") {
         barrier();
@@ -468,6 +468,9 @@ int public_factory_main(int argc, char** argv) {
         const auto persisted = cd::decode_profile_value(view(find_row(before, 0, cd::encode_profile_key()).value));
         expect(persisted.generation == 0 && persisted.conversation_count == 0 &&
             persisted.entry_count == 0 && persisted.mapping_count == 0, "Bootstrap produced unrelated records");
+        // The raw oracle owns no comparator qualification on this Connection.
+        context.reset();
+        context = open_context(std::filesystem::u8path(argv[2]));
         auto reopened = am::open_mdbx_conversation_import_sink(context, profile);
         expect(static_cast<bool>(reopened), "Public open did not reconcile the committed profile");
         expect(!strict_public_create(context, profile), "Public create retry silently opened the existing profile");
@@ -684,6 +687,46 @@ void verify_fresh(const std::string& executable, const Environment& environment,
     verifier.wait_success();
 }
 
+void reconnect_public_sink(const std::string& executable) {
+    Environment environment("reconnect");
+    {
+        const auto context = open_context(environment.path);
+        auto profile = public_options(context);
+        profile.max_current_cache_bytes = 1024U * 1024U;
+        auto original = am::create_mdbx_conversation_import_sink(context, profile);
+        expect(original->create_conversation(access(), conversation(1)).status == am::ConversationWriteStatus::Applied &&
+            original->import_observation(access(), observation(import(1))).status == am::ConversationWriteStatus::Applied,
+            "Public reconnect seed failed");
+        const auto read = [&](const auto& sink) { return sink->history().read_current(access(), conversation(1)); };
+        const auto expected = read(original);
+        expect(expected.status == am::ConversationReadStatus::Complete && expected.messages.size() == 1,
+            "Initial Current read failed");
+        const auto connection = context->connection();
+        connection->connect();
+        expect(read(original).messages.size() == 1, "Idempotent connect invalidated the public sink");
+        connection->disconnect();
+        connection->connect();
+        auto fresh = am::open_mdbx_conversation_import_sink(context, profile);
+        same_current(read(fresh), expected);
+        const auto before = snapshot(context);
+        // A warmed cache must not make a detached sink usable. Operational
+        // failures are exceptions, not a new conversation status.
+        const auto refused = [](auto operation) {
+            try { operation(); }
+            catch(const std::runtime_error&) { return true; }
+            catch(const std::invalid_argument&) { return true; }
+            return false;
+        };
+        expect(refused([&] { (void)read(original); }), "Stale sink served Current");
+        const auto next = observation(import(2));
+        expect(refused([&] { (void)original->import_observation(access(), next); }), "Stale sink accepted a write");
+        expect(snapshot(context) == before && read(fresh).messages.size() == 1, "Stale sink changed committed state");
+        expect(fresh->import_observation(access(), next).status == am::ConversationWriteStatus::Applied,
+            "Fresh sink rejected the reconnect probe");
+    }
+    verify_fresh(executable, environment, "plain", {create(1), import(1), import(2)});
+}
+
 void crash_matrix(const std::string& executable) {
     std::size_t cases = 0;
     for(const auto* boundary : {"before_schema_commit", "before_commit", "after_wrapper_commit",
@@ -851,6 +894,7 @@ int main(int argc, char** argv) {
         initialization_race(executable);
         reader_race(executable);
         public_factory_process_cases(executable);
+        reconnect_public_sink(executable);
         std::cout << "Process termination tests do not qualify storage-device power loss.\n";
         return 0;
     } catch(const std::exception& error) {

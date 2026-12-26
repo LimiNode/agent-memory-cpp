@@ -16,6 +16,15 @@ reference. An old instance pin must not be used after reopen. A retained,
 qualified batch receipt with the exact publication ordinal can resolve to a new
 pin. An ordinal is local publication order, not a causal clock.
 
+The host must quiesce calls and transactions before disconnecting a shared
+connection. After reconnect, recreate the record store and any conversation
+sink with their original profiles. The containers invalidate previous table
+handles; Agent Memory still verifies the persisted identity, schema and
+quotas. Stale objects must not expose rows or publish writes. A particular
+refusal code (such as `Unavailable`) is not a reconnect protocol. If a
+commit outcome was unknown, reconcile its receipt before deciding how to
+proceed. Calling `connect()` on a live connection is not a reopen.
+
 One selected profile binds exactly one scope. Scope bytes are stored in the
 descriptor and checked on every API input; they are not repeated in each key.
 Stream, batch, and payload-profile names are exact opaque byte strings of
