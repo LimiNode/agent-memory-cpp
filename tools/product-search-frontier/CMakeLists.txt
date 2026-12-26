@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.17)
+project(product_search_frontier LANGUAGES C CXX)
+
+# This research target is deliberately outside the production build.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(AGENT_MEMORY_MDBX_DEPS_MODE BUNDLED)
+get_filename_component(frontier_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(AGENT_MEMORY_MDBX_CONTAINERS_SOURCE_DIR "${frontier_repo}/external/mdbx-containers")
+set(frontier_native "${frontier_repo}/external/libmdbx/mdbx.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS frontier.cpp "${frontier_native}")
+file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/frontier.cpp" frontier_runner_sha)
+file(SHA256 "${frontier_native}" frontier_native_sha)
+include(../../cmake/AgentMemoryDependencies.cmake)
+agent_memory_provide_mdbx_containers(frontier_mdbxc)
+find_package(Threads REQUIRED)
+
+add_executable(product-search-frontier frontier.cpp)
+target_compile_definitions(product-search-frontier PRIVATE
+    FRONTIER_RUNNER_SHA256="${frontier_runner_sha}"
+    FRONTIER_NATIVE_SHA256="${frontier_native_sha}")
+target_link_libraries(product-search-frontier PRIVATE "${frontier_mdbxc}" Threads::Threads)
+if(MSVC)
+    target_compile_options(product-search-frontier PRIVATE /W4 /Zc:__cplusplus)
+else()
+    target_compile_options(product-search-frontier PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if(WIN32)
+    target_compile_definitions(product-search-frontier PRIVATE NOMINMAX)
+    target_link_libraries(product-search-frontier PRIVATE psapi)
+endif()
