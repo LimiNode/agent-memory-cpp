@@ -165,6 +165,39 @@ The original audit remains reproducible and all evidence-class restrictions
 above apply unchanged. See the [downstream corrective qualification
 receipt](experiments/2026-11-27-mdbx-335-336-downstream-qualification.md).
 
+Two **separate** audits cover the accepted [mdbx-containers #361](https://github.com/LimiNode/mdbx-containers/pull/361)
+merge `c890f934634f60ff7f05d0638b773cffa091d36d` (not the PR head).
+The destination external tree is `40eb87a6726a55af9c2b4d312c6e9704f575cce5`;
+libmdbx is `a032e40c1c06eaf695a163cfc32d4a01ffb8b26c` (v0.14.4).
+
+- `mdbxc-361-historical-2026-12-24` permits the pinned pre-numeric OLD
+  external tree above to change exactly those two dependencies. Packaging
+  continues to run `--allow-pre-numeric-baseline` as `HISTORICAL_ONLY`.
+- `mdbxc-361-main-pin-2026-12-24` is a separate opt-in control. Run
+  `--verify-main-pin --old-commit 1682c0be6d183244401bb4eb4c32e19796cb8b0d`
+  with clean checkouts and fresh build and artifact paths. It requires the
+  same `src` tree and only the containers gitlink to change from
+  `b28ce3a969ccde427e699cbb3ece74d35acc08c5` in external tree
+  `825d3249fd5574ffac5138ef2c5515ef76f098d0`. It runs the seven processes
+  above with each side's own installed packages as `MAIN_PIN_ONLY`.
+
+Neither control qualifies a managed adapter port, mixed-header ABI, Sync
+or numeric migration. A changed origin, destination or dependency needs a
+new audit. The main pin control does not broaden the historical CLI.
+
+The [#368 merge](https://github.com/LimiNode/mdbx-containers/commit/579c4c763ef9734a6ed554e7b90ee3b7c9052ca3)
+adds one destination, external tree `2f874c384bfce4923386af8dbb3bfa6625c531cb`,
+with two independent audits. The mainline control above uses
+`mdbxc-368-main-pin-2026-12-26`: only the containers gitlink changes,
+and `src` must match. The historical control uses
+`mdbxc-368-historical-2026-12-26`: only containers and libmdbx change.
+Both require the full ordered gitlink list, including the flat v0.14.4
+provider above, not the containers repository's nested provider. Check
+the selected packages and installed headers on each side; the containers
+CMake version alone cannot distinguish these commits. Rebuild consumers
+against the matching SDK; cross the version boundary only on disk.
+The #361 audits remain available, not as intermediate upgrade steps.
+
 The migration-backed numeric OLD/NEW gate is **NOT_EXECUTED**. Selecting
 `--post-numeric-upgrade` currently writes a `NOT_EXECUTED` receipt and exits with
 code 3; it never runs the historical consumer as numeric proof. A CLI flag,

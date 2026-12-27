@@ -114,6 +114,99 @@ class DependencyAuditTest(unittest.TestCase):
     NEW_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, NEW_CONTAINERS)
     MERGED_ENTRIES = OLD_ENTRIES.replace(OLD_CONTAINERS, MERGED_CONTAINERS)
     BACKUP_ENTRIES = MERGED_ENTRIES.replace("fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f", PROVIDER)
+    B2A_TREE = "40eb87a6726a55af9c2b4d312c6e9704f575cce5"
+    B2A_CONTAINERS = "c890f934634f60ff7f05d0638b773cffa091d36d"
+    B2A_ENTRIES = BACKUP_ENTRIES.replace(MERGED_CONTAINERS, B2A_CONTAINERS)
+    CHECKED_TREE = "2f874c384bfce4923386af8dbb3bfa6625c531cb"
+    CHECKED_CONTAINERS = "579c4c763ef9734a6ed554e7b90ee3b7c9052ca3"
+    CHECKED_ENTRIES = BACKUP_ENTRIES.replace(MERGED_CONTAINERS, CHECKED_CONTAINERS)
+
+    def test_checked_keys_exact_directions(self) -> None:
+        for check, origin, before, mode in (
+            (UPGRADE.audit_dependency_transition, self.OLD_TREE, self.OLD_ENTRIES, "historical"),
+            (UPGRADE.audit_main_pin, self.BACKUP_TREE, self.BACKUP_ENTRIES, "main-pin"),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(check(origin, self.CHECKED_TREE, before, self.CHECKED_ENTRIES),
+                                 f"mdbxc-368-{mode}-2026-12-26")
+
+    def test_checked_keys_reject_mixed_or_substituted_dependencies(self) -> None:
+        target, rows = self.CHECKED_TREE, self.CHECKED_ENTRIES
+        for check, origin, before, other, mixed in (
+            (UPGRADE.audit_dependency_transition, self.OLD_TREE, self.OLD_ENTRIES,
+             self.BACKUP_TREE, self.BACKUP_ENTRIES),
+            (UPGRADE.audit_main_pin, self.BACKUP_TREE, self.BACKUP_ENTRIES,
+             self.OLD_TREE, self.OLD_ENTRIES),
+        ):
+            for name, args in {
+                "reverse": (target, origin, rows, before),
+                "mixed": (other, target, mixed, rows),
+                "incremental": (self.B2A_TREE, target, self.B2A_ENTRIES, rows),
+                "wrong_tree": (origin, self.B2A_TREE, before, rows),
+                "previous": (origin, target, before, self.B2A_ENTRIES),
+                "pr_head": (origin, target, before, rows.replace(
+                    self.CHECKED_CONTAINERS, "d0bddb46cd37797991a9a52f4e7353e9995fc188")),
+                "nested_provider": (origin, target, before, rows.replace(
+                    self.PROVIDER, "5315e9905b525a0a183b76fc787317c51076f944")),
+                "other_gitlink": (origin, target, before, rows.replace("3f342966", "ffffffff")),
+                "same_substitution": (origin, target, before.replace("3f342966", "ffffffff"),
+                                      rows.replace("3f342966", "ffffffff")),
+                "missing": (origin, target, before, rows.split("\0", 1)[1]),
+            }.items():
+                with self.subTest(audit=check.__name__, case=name), self.assertRaises(RuntimeError):
+                    check(*args)
+
+    def test_b2a_audits_use_distinct_exact_origins(self) -> None:
+        target = self.B2A_TREE
+        rows = self.B2A_ENTRIES
+        self.assertEqual(UPGRADE.audit_dependency_transition(
+            self.OLD_TREE, target, self.OLD_ENTRIES, rows
+        ), "mdbxc-361-historical-2026-12-24")
+        self.assertEqual(UPGRADE.audit_main_pin(
+            self.BACKUP_TREE, target, self.BACKUP_ENTRIES, rows
+        ), "mdbxc-361-main-pin-2026-12-24")
+        with self.assertRaises(RuntimeError):
+            UPGRADE.audit_dependency_transition(self.BACKUP_TREE, target, self.BACKUP_ENTRIES, rows)
+        with self.assertRaises(RuntimeError):
+            UPGRADE.audit_main_pin(self.OLD_TREE, target, self.OLD_ENTRIES, rows)
+
+    def test_b2a_rejects_substitutions_in_both_modes(self) -> None:
+        target = self.B2A_TREE
+        rows = self.B2A_ENTRIES
+        fields = rows.split("\0")
+        wrong_headers = rows.replace(self.B2A_CONTAINERS, "13446204a8ee0aed5175a1a6835b9783b906c44d")
+        for check, origin, before in (
+            (UPGRADE.audit_dependency_transition, self.OLD_TREE, self.OLD_ENTRIES),
+            (UPGRADE.audit_main_pin, self.BACKUP_TREE, self.BACKUP_ENTRIES),
+        ):
+            controls = {
+                "reverse": (target, origin, rows, before),
+                "wrong_origin": (self.MERGED_TREE, target, before, rows),
+                "wrong_target": (origin, "f" * 40, before, rows),
+                "not_merge": (origin, target, before, wrong_headers),
+                "wrong_provider": (origin, target, before, rows.replace(self.PROVIDER, "e" * 40)),
+                "old_draft": (origin, target, before, rows.replace(
+                    self.B2A_CONTAINERS, "0ce676430043b8a41845fb2ea2495a1463faf8d8")),
+                "extra": (origin, target, before, rows + "160000 commit " + "1" * 40 + "\textra\0"),
+                "order": (origin, target, before, "\0".join([fields[1], fields[0], *fields[2:]])),
+                "mode": (origin, target, before, rows.replace("160000", "100644", 1)),
+                "missing": (origin, target, before, rows.replace(fields[2] + "\0", "")),
+                "unrelated": (origin, target, before, rows.replace("hnswlib", "other")),
+                "old_pin_missing": (origin, target, before.replace("libmdbx", "other"), rows),
+            }
+            for name, args in controls.items():
+                with self.subTest(audit=check.__name__, case=name), self.assertRaises(RuntimeError):
+                    check(*args)
+
+    def test_pin_only_rejects_unchanged_or_substituted_provider(self) -> None:
+        before = self.BACKUP_ENTRIES
+        with self.assertRaises(RuntimeError):
+            UPGRADE.audit_main_pin(self.BACKUP_TREE, self.BACKUP_TREE, before, before)
+        with self.assertRaises(RuntimeError):
+            UPGRADE.audit_main_pin(
+                self.BACKUP_TREE, self.B2A_TREE, before.replace(self.PROVIDER, "1" * 40),
+                self.B2A_ENTRIES.replace(self.PROVIDER, "1" * 40),
+            )
 
     def test_exact_backup_provider_audit(self) -> None:
         self.assertEqual(UPGRADE.audit_dependency_transition(
@@ -212,6 +305,27 @@ class DependencyAuditTest(unittest.TestCase):
 
 
 class UpgradeEvidenceTest(unittest.TestCase):
+    def test_main_pin_is_separate_from_history_and_numeric_upgrade(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for modes, reason in (
+                (["--verify-main-pin"], "main pin replay must use"),
+                (["--verify-main-pin", "--post-numeric-upgrade"], "select exactly one"),
+                (["--verify-main-pin", "--allow-pre-numeric-baseline"], "select exactly one"),
+                (["--allow-pre-numeric-baseline", "--old-commit", "1682c0be6d183244401bb4eb4c32e19796cb8b0d"],
+                 "historical replay must use"),
+            ):
+                with self.subTest(modes=modes):
+                    result = subprocess.run([
+                        sys.executable, str(SCRIPT), *modes, "--old-source", tmp, "--new-source", tmp,
+                        "--new-commit", "1" * 40, "--build-root", str(root / "build"),
+                        "--artifacts", str(root / "output"),
+                    ], capture_output=True, text=True, timeout=15)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(reason, result.stderr)
+                    self.assertFalse((root / "output").exists())
+                    self.assertFalse((root / "build").exists())
+
     def test_numeric_gate_never_promotes_unexecuted_evidence(self) -> None:
         build_root = SCRIPT.resolve().parents[1] / ".build"
         build_root.mkdir(exist_ok=True)

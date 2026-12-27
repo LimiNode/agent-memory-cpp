@@ -2,7 +2,9 @@
 """Build two exact revisions and qualify an installed OLD -> NEW MDBX replay.
 
 The retained pre-numeric replay is historical evidence only and must be selected
-explicitly with ``--allow-pre-numeric-baseline``. ``--post-numeric-upgrade``
+explicitly with ``--allow-pre-numeric-baseline``. ``--verify-main-pin`` runs the
+same fixture with unchanged library sources on the two audited mainline
+dependency sets. Neither is migration proof. ``--post-numeric-upgrade``
 currently exits unsuccessfully with a NOT_EXECUTED receipt: the historical
 consumer does not exercise the numeric storage adapters. A CLI flag or a DBI
 manifest is not runtime migration evidence. No existing database/output is
@@ -34,6 +36,15 @@ AUDITED_BACKUP_EXTERNAL_TREE = "825d3249fd5574ffac5138ef2c5515ef76f098d0"
 AUDITED_OLD_PROVIDER = "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f"
 AUDITED_BACKUP_PROVIDER = "a032e40c1c06eaf695a163cfc32d4a01ffb8b26c"
 BACKUP_DEPENDENCY_AUDIT_ID = "libmdbx-0.14.4-copy-2026-12-15"
+MAIN_PIN_BASE = "1682c0be6d183244401bb4eb4c32e19796cb8b0d"
+AUDITED_B2A_EXTERNAL_TREE = "40eb87a6726a55af9c2b4d312c6e9704f575cce5"
+AUDITED_B2A_CONTAINERS = "c890f934634f60ff7f05d0638b773cffa091d36d"
+B2A_HISTORICAL_AUDIT_ID = "mdbxc-361-historical-2026-12-24"
+B2A_MAIN_PIN_AUDIT_ID = "mdbxc-361-main-pin-2026-12-24"
+AUDITED_CHECKED_EXTERNAL_TREE = "2f874c384bfce4923386af8dbb3bfa6625c531cb"
+AUDITED_CHECKED_CONTAINERS = "579c4c763ef9734a6ed554e7b90ee3b7c9052ca3"
+CHECKED_HISTORICAL_AUDIT_ID = "mdbxc-368-historical-2026-12-26"
+CHECKED_MAIN_PIN_AUDIT_ID = "mdbxc-368-main-pin-2026-12-26"
 
 
 def git(source: Path, *args: str) -> str:
@@ -93,6 +104,17 @@ def check_package_selection(build: Path, name: str, prefix: Path) -> None:
         raise RuntimeError(error)
 
 
+def audited_gitlinks(containers: str, provider: str) -> str:
+    """Exact git ls-tree -z output, including links common to both endpoints."""
+    return (
+        "160000 commit 3f3429661187e4c24a490a0f148fc6bc89042b3d\thnswlib\0"
+        f"160000 commit {provider}\tlibmdbx\0"
+        f"160000 commit {containers}\tmdbx-containers\0"
+        "160000 commit 009c67807670d16f8984c0534aef0e630e5465a4\tsimdcomp\0"
+        "160000 commit f8745da6ff1ad1e7bab384bd1f9d742439278e99\tzstd\0"
+    )
+
+
 def audit_dependency_transition(
     old_tree: str, new_tree: str, old_entries: str, new_entries: str
 ) -> str:
@@ -109,26 +131,35 @@ def audit_dependency_transition(
         AUDITED_BACKUP_EXTERNAL_TREE: (
             AUDITED_MERGED_CONTAINERS, AUDITED_BACKUP_PROVIDER, BACKUP_DEPENDENCY_AUDIT_ID
         ),
+        AUDITED_B2A_EXTERNAL_TREE: (
+            AUDITED_B2A_CONTAINERS, AUDITED_BACKUP_PROVIDER, B2A_HISTORICAL_AUDIT_ID
+        ),
+        AUDITED_CHECKED_EXTERNAL_TREE: (
+            AUDITED_CHECKED_CONTAINERS, AUDITED_BACKUP_PROVIDER, CHECKED_HISTORICAL_AUDIT_ID
+        ),
     }
     if old_tree == AUDITED_OLD_EXTERNAL_TREE and new_tree in audited_destinations:
         containers, provider, audit_id = audited_destinations[new_tree]
-        # Replace exactly the audited gitlinks. Keep all other entries, order,
-        # file modes and paths byte-for-byte identical.
-        expected = old_entries
-        for path, before, after in (
-            ("mdbx-containers", AUDITED_OLD_CONTAINERS, containers),
-            ("libmdbx", AUDITED_OLD_PROVIDER, provider),
-        ):
-            original = f"160000 commit {before}\t{path}\0"
-            if old_entries.count(original) != 1:
-                break
-            expected = expected.replace(original, f"160000 commit {after}\t{path}\0", 1)
-        else:
-            if expected == new_entries:
-                return audit_id
+        if (old_entries == audited_gitlinks(AUDITED_OLD_CONTAINERS, AUDITED_OLD_PROVIDER)
+                and new_entries == audited_gitlinks(containers, provider)):
+            return audit_id
     raise RuntimeError(
         "dependency pins differ; no explicit audit admits this exact external-tree transition"
     )
+
+
+def audit_main_pin(old_tree: str, new_tree: str, old_entries: str, new_entries: str) -> str:
+    """Only the mainline containers update, never a historical exception."""
+    audited_destinations = {
+        AUDITED_B2A_EXTERNAL_TREE: (AUDITED_B2A_CONTAINERS, B2A_MAIN_PIN_AUDIT_ID),
+        AUDITED_CHECKED_EXTERNAL_TREE: (AUDITED_CHECKED_CONTAINERS, CHECKED_MAIN_PIN_AUDIT_ID),
+    }
+    if old_tree == AUDITED_BACKUP_EXTERNAL_TREE and new_tree in audited_destinations:
+        containers, audit_id = audited_destinations[new_tree]
+        if (old_entries == audited_gitlinks(AUDITED_MERGED_CONTAINERS, AUDITED_BACKUP_PROVIDER)
+                and new_entries == audited_gitlinks(containers, AUDITED_BACKUP_PROVIDER)):
+            return audit_id
+    raise RuntimeError("no main pin audit admits this exact external-tree transition")
 
 
 def main() -> None:
@@ -151,11 +182,15 @@ def main() -> None:
         "--post-numeric-upgrade", action="store_true",
         help="Report NOT_EXECUTED until a real numeric OLD/NEW consumer is implemented"
     )
+    parser.add_argument(
+        "--verify-main-pin", action="store_true",
+        help="Replay the exact-generation fixture across the audited mainline containers pin"
+    )
     args = parser.parse_args()
-    if args.allow_pre_numeric_baseline == args.post_numeric_upgrade:
+    if sum((args.allow_pre_numeric_baseline, args.post_numeric_upgrade, args.verify_main_pin)) != 1:
         raise RuntimeError(
-            "select exactly one evidence mode: --allow-pre-numeric-baseline or "
-            "--post-numeric-upgrade"
+            "select exactly one evidence mode: --allow-pre-numeric-baseline, "
+            "--verify-main-pin or --post-numeric-upgrade"
         )
     if args.post_numeric_upgrade:
         # Neither requested revisions, manifest text nor supplied files prove
@@ -184,6 +219,8 @@ def main() -> None:
         raise RuntimeError(
             "historical replay must use the pinned pre-numeric OLD revision"
         )
+    if args.verify_main_pin and args.old_commit != MAIN_PIN_BASE:
+        raise RuntimeError("main pin replay must use the audited main revision")
     old, new = args.old_source.resolve(), args.new_source.resolve()
     for source, expected in ((old, args.old_commit), (new, args.new_commit)):
         if git(source, "rev-parse", "HEAD") != expected:
@@ -192,7 +229,10 @@ def main() -> None:
             raise RuntimeError(f"source must be clean for exact-revision proof: {source}")
     old_external_tree = git(old, "rev-parse", "HEAD:external")
     new_external_tree = git(new, "rev-parse", "HEAD:external")
-    dependency_audit_id = audit_dependency_transition(
+    if args.verify_main_pin and git(old, "rev-parse", "HEAD:src") != git(new, "rev-parse", "HEAD:src"):
+        raise RuntimeError("main pin replay requires unchanged library sources")
+    audit = audit_main_pin if args.verify_main_pin else audit_dependency_transition
+    dependency_audit_id = audit(
         old_external_tree, new_external_tree,
         git(old, "ls-tree", "-z", "HEAD:external"),
         git(new, "ls-tree", "-z", "HEAD:external"),
@@ -225,7 +265,7 @@ def main() -> None:
         "derived_format": "exact_generation schema=1, completion=1, fp32-le-v1",
         "recipe": "SHA256(exact canonical primary_text UTF-8), first two unsigned bytes -> FP32",
         "purpose": "deterministic identity/lifecycle fixture, NOT semantic embeddings or ANN performance",
-        "evidence_class": "HISTORICAL_ONLY",
+        "evidence_class": "MAIN_PIN_ONLY" if args.verify_main_pin else "HISTORICAL_ONLY",
         "migration_proof": False,
         "post_migration_upgrade_proof": False,
         "fresh_process_reopen": False,
