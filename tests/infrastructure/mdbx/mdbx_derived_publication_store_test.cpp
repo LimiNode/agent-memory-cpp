@@ -331,6 +331,33 @@ void check_bounded_read(const std::shared_ptr<agent_memory::MdbxStorageContext>&
     DestinationReadBudget untouched{3, bytes, output};
     expect(rejects([&] { (void)store.read_in_transaction(request.scope_id, request.publication_id, txn); }) &&
            rejects([&] { (void)read(untouched); }), "completed transaction reached a publication reader");
+    {
+        // Keep both stores and rows valid so only transaction ownership differs.
+        auto other_database = TestDatabase::create("agent_memory_derived_publication_foreign");
+        auto other_context = MdbxStorageContext::open(other_database.path().string());
+        MdbxDerivedPublicationStore other({"", "agent_memory", false, kDefaultMdbxMaxDbs, other_context});
+        other.publish(request);
+        auto foreign = other_context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        expect(rejects([&] {
+            (void)store.read_in_transaction(request.scope_id, request.publication_id, foreign);
+        }), "public publication read accepted an active transaction from another connection");
+        DestinationReadBudget allowance{3, bytes, output};
+        expect(rejects([&] {
+            (void)BoundedDestinationReadAccess::publication(store, request.scope_id, request.publication_id,
+                                                            foreign, allowance);
+        }), "bounded publication read accepted an active transaction from another connection");
+        expect(allowance.records == 3 && allowance.bytes == bytes && allowance.output == output,
+               "foreign transaction consumed publication budget");
+        expect(other.read_in_transaction(request.scope_id, request.publication_id, foreign).status ==
+                   DerivedPublicationReadStatus::StoredMatch, "foreign snapshot lost its local read access");
+        const auto local = BoundedDestinationReadAccess::publication(
+            other, request.scope_id, request.publication_id, foreign, allowance);
+        expect(local.status == DerivedPublicationReadStatus::StoredMatch && local.publication &&
+                   local.publication->request.body == request.body &&
+                   allowance.records == 0 && allowance.bytes == 0 && allowance.output == 0,
+               "owning connection could not use the same snapshot with its exact budget");
+        foreign.commit();
+    }
     auto writer = context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
     expect(store.read_in_transaction(request.scope_id, request.publication_id, writer).status ==
                DerivedPublicationReadStatus::StoredMatch, "local writer lost read-your-writes access");
