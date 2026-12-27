@@ -730,7 +730,8 @@ struct MdbxConversationDurable::Impl final {
         std::optional<std::uint64_t> explicit_frontier, std::uint64_t entry, std::uint64_t revision) const;
     ConversationReadResult current(const ConversationStoreAccess&, const ConversationRef&,
         const ConversationReadLimits&, const std::optional<ConversationContinuation>&,
-        std::optional<std::uint64_t> explicit_frontier, std::uint64_t seek_root) const;
+        std::optional<std::uint64_t> explicit_frontier, std::uint64_t seek_root,
+        const std::vector<EntryId>* roots = nullptr) const;
 };
 
 MdbxConversationDurable::MdbxConversationDurable(DurableOptions options, QualificationHooks hooks)
@@ -1190,7 +1191,7 @@ ConversationReadResult MdbxConversationDurable::read_history_at(const Conversati
 ConversationReadResult MdbxConversationDurable::Impl::current(const ConversationStoreAccess& access,
     const ConversationRef& ref, const ConversationReadLimits& limits,
     const std::optional<ConversationContinuation>& token, std::optional<std::uint64_t> explicit_frontier,
-    std::uint64_t seek_root) const {
+    std::uint64_t seek_root, const std::vector<EntryId>* roots) const {
     if(!valid_access(access)) return refused(ConversationReadStatus::Denied);
     if(!is_valid_conversation_ref(ref) || ref.allocation_namespace != options.allocation_namespace ||
         !valid_limits(limits) || (explicit_frontier && !*explicit_frontier))
@@ -1238,13 +1239,19 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
         result.commit_generation = frontier;
         const auto stop = [&](ConversationReadStatus status) {
             result.status = status;
-            result.continuation = continuation(access, ref, frontier, seek_root, 0, true);
+            if(!roots) result.continuation = continuation(access, ref, frontier, seek_root, 0, true);
             return std::move(result);
         };
         const auto cached_output = [&](bool hit) {
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::Output);
             report.cache_hit = hit;
-            for(auto item = current_cache->folds.upper_bound(seek_root); item != current_cache->folds.end(); ++item) {
+            const auto& cached = current_cache->folds;
+            auto item = cached.upper_bound(seek_root);
+            for(std::size_t i = 0; roots ? i < roots->size() : item != cached.end(); ++i) {
+                if(roots) {
+                    item = cached.find((*roots)[i].value());
+                    if(item == cached.end()) return stop(ConversationReadStatus::NotFound);
+                }
                 const auto& fold = item->second;
                 const auto charge = sum(fold.root_bytes, sum(fold.state_bytes, fold.content_bytes));
                 if(result.messages.size() >= limits.max_items ||
@@ -1265,6 +1272,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 result.messages.push_back(copy_message_view(fold.view));
                 result.output_bytes += static_cast<std::size_t>(charge);
                 seek_root = item->first;
+                ++item;
             }
             return std::move(result);
         };
@@ -1360,6 +1368,13 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                 }
                 if(type == 0 || type == 1) {
                     if(!content) corrupt();
+                    state.root = entry;
+                    state.content_ref = *selected;
+                    // Keep the chain identity for later targets, not unrelated message bodies.
+                    if(roots && !std::binary_search(roots->begin(), roots->end(), EntryId{entry})) {
+                        states.emplace(entry, std::move(state));
+                        continue;
+                    }
                     const auto metadata_bytes = inspect_conversation_frame(view(row->frame),
                         profile.descriptor.codec).metadata_bytes;
                     const auto node_charge = sum(sizeof(CurrentFold) + 128, 4U * ref.allocation_namespace.size());
@@ -1371,8 +1386,6 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                         sum(2U * metadata_bytes, metadata_objects(envelope.metadata)));
                     const auto content_charge = content_live_bytes(*content);
                     retain(sum(origin_charge, content_charge));
-                    state.root = entry;
-                    state.content_ref = *selected;
                     CurrentFold fold;
                     fold.view.origin = *selected;
                     fold.view.state = *selected;
@@ -1399,6 +1412,10 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
                             state.content_ref = restore.retained_state;
                         else state.content_ref = retained->second.content_ref;
                         if(!state.content_ref) corrupt();
+                    }
+                    if(roots && folds.find(state.root) == folds.end()) {
+                        states.emplace(entry, std::move(state));
+                        continue;
                     }
                     auto& fold = folds.at(state.root);
                     if(fold.view.status != ConversationMessageState::Ambiguous) {
@@ -1456,7 +1473,7 @@ ConversationReadResult MdbxConversationDurable::Impl::current(const Conversation
             // An incomplete input fold never exposes an unqualified Current prefix.
             return stop(ConversationReadStatus::BudgetExhausted);
         }
-        if(use_cache) {
+        if(use_cache && !roots) {
             const CurrentPhaseScope phase(work.phase_profile, CurrentReadPhase::CachePromotion);
             // Move the completed fold, never copy a second full snapshot.
             // A too-small optional cache is a plain conformant baseline miss.
@@ -1533,6 +1550,11 @@ ConversationReadResult MdbxConversationDurable::read_current(const ConversationS
     const ConversationRef& ref, const ConversationReadLimits& limits,
     const std::optional<ConversationContinuation>& token) const {
     return m_impl->current(access, ref, limits, token, std::nullopt, 0);
+}
+
+ConversationReadResult MdbxConversationDurable::select_current_roots(const ConversationStoreAccess& access,
+    const ConversationRef& ref, const std::vector<EntryId>& roots, const ConversationReadLimits& limits) const {
+    return m_impl->current(access, ref, limits, std::nullopt, std::nullopt, 0, &roots);
 }
 
 ConversationReadResult MdbxConversationDurable::read_current_at(const ConversationStoreAccess& access,

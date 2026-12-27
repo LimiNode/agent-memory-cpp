@@ -634,6 +634,17 @@ functional candidate. See the experiment for exact SHAs, measured
 memory/latency and unexecuted regimes. No persisted projection or checkpoint
 schema is approved by this update.
 
+The [selected-root operation](conversation-reference-store.md#selected-current-roots)
+uses that same Current snapshot and transition logic. On a cold read it still
+checks the selected revision of every occurrence (a late sibling can change
+the very first root), but retains full message views and resolves restored
+content only for requested chains. The occurrence map and input work remain
+linear and bounded. A matching completed cache can supply point lookups;
+a selective fold is never promoted as a complete cache. This introduces no
+new DBI or write path. Exhaustion is not evidence that a root is stale.
+Acceptance includes first and last roots at 64/65 and 341/342, a pinned page
+across correction, delete/restore/branch, reopen and cumulative budgets.
+
 ## 7. Deterministic failure, crash and concurrency qualification
 
 P4-2 uses explicit private qualification hooks, absent from installed headers.

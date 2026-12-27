@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace agent_memory {
 
@@ -130,7 +131,17 @@ public:
     [[nodiscard]] virtual ConversationReadResult read_current(
         const ConversationStoreAccess&, const ConversationRef&, const ConversationReadLimits& = {},
         const std::optional<ConversationContinuation>& continuation = std::nullopt) const = 0;
+    /// \brief Select 1–64 distinct roots at one fresh frontier, in EntryId order.
+    /// Complete includes Deleted and Ambiguous. No partial views or continuation.
+    /// A retry reads a new frontier. Input work can still span the conversation.
+    [[nodiscard]] ConversationReadResult read_current_roots(
+        const ConversationStoreAccess&, const ConversationRef&, const std::vector<EntryId>& roots,
+        const ConversationReadLimits& = {}) const;
 protected:
+    /// Sorted, distinct roots. The default filters one complete bounded page only.
+    [[nodiscard]] virtual ConversationReadResult select_current_roots(
+        const ConversationStoreAccess&, const ConversationRef&, const std::vector<EntryId>&,
+        const ConversationReadLimits&) const;
     /// \brief Backend extension seam; neither state nor a continuation grants access.
     [[nodiscard]] static ConversationContinuation make_continuation(
         std::shared_ptr<const ConversationContinuation::BackendState> state);
@@ -181,6 +192,12 @@ public:
         const ConversationStoreAccess&, const ConversationRef&, const ConversationReadLimits& = {},
         const std::optional<ConversationContinuation>& = std::nullopt) const override;
 private:
+    [[nodiscard]] ConversationReadResult select_current_roots(
+        const ConversationStoreAccess&, const ConversationRef&, const std::vector<EntryId>&,
+        const ConversationReadLimits&) const override;
+    [[nodiscard]] ConversationReadResult current(const ConversationStoreAccess&, const ConversationRef&,
+        const ConversationReadLimits&, const std::optional<ConversationContinuation>&,
+        const std::vector<EntryId>* roots) const;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

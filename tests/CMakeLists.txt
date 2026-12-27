@@ -1407,6 +1407,12 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     add_test(NAME agent_memory_mdbx_conversation_episode_memory_test
         COMMAND agent_memory_mdbx_conversation_episode_memory_test)
     set_tests_properties(agent_memory_mdbx_conversation_episode_memory_test PROPERTIES TIMEOUT 30)
+    add_test(NAME agent_memory_conversation_selected_roots_test
+        COMMAND agent_memory_mdbx_conversation_episode_memory_test roots-off)
+    add_test(NAME agent_memory_conversation_selected_roots_cached_test
+        COMMAND agent_memory_mdbx_conversation_episode_memory_test roots-on)
+    set_tests_properties(agent_memory_conversation_selected_roots_test
+        agent_memory_conversation_selected_roots_cached_test PROPERTIES TIMEOUT 180)
 
     add_executable(agent_memory_mdbx_runtime_episode_memory_test
         infrastructure/mdbx/mdbx_runtime_episode_memory_test.cpp)
