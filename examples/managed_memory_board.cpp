@@ -31,7 +31,7 @@ using Read = am::RecordReadStatus;
 using Write = am::RecordMutationStatus;
 const am::ScopeId scope{"example-project"};
 const am::DocumentId document{"board"};
-const am::RecordPayloadProfile profile{"example-board", 1};
+const am::RecordPayloadProfile profile{"example-board", 2};
 // Two tasks, five growing streams apiece, two owners and two withdrawals.
 constexpr Number stream_slots = 100;
 constexpr Number max_board_records = 2 * (5 * stream_slots + 1) + 2;
@@ -251,12 +251,16 @@ private:
     std::string edit(const std::string& task, const std::string& id, Number expected,
                      const std::string& replacement, bool adopt);
     std::string view(const std::string& task);
+    std::string overview(const Fields& args) const;
+    bool completed(const Source& source) const;
+    std::string approval_id(const Source& source, const Head& owner, const Head& review,
+                            const std::string& actor) const;
     am::RecordBatch proposal(const Claim& claim, const Source& source) const;
     std::optional<std::string> resolve(const std::string& id, const Claim* request = nullptr) const;
     std::string assign(const Claim& request);
     std::string decide(const std::string& action, const std::string& task, const std::string& id,
                        Number expected, Number previous);
-    std::string proceed(const std::string& task, const std::string& id, Number expected);
+    std::string proceed(const std::string& task, const std::string& id, Number expected, bool finish);
     void barrier() const;
     Journal& m_journal;
     am::MdbxCanonicalContentStore& m_content;
@@ -494,16 +498,106 @@ std::string Board::decide(const std::string& action, const std::string& task,
     return action == "approve" ? "Approved" : "Revoked";
 }
 
-std::string Board::proceed(const std::string& task, const std::string& id, Number expected) {
-    const auto source = current_source(task);
-    const auto owner = head("owner", task);
-    require(owner.next_sequence == 2, "Unassigned");
+// The last step cannot be superseded on the same source after completion.
+// Its original CAS, not the current document head or approval, identifies that source.
+bool Board::completed(const Source& source) const {
+    const auto progress = head("progress", source.task);
+    if(progress.next_sequence == 1) {
+        return false;
+    }
+    const auto row = exact({progress.stream, progress.next_sequence - 1}, &m_cut.frontier);
+    const auto data = fields(row);
+    require(data.size() == 4 && data[2] == source.task && row.envelope.content_digest == progress.last_digest);
+    if(data[0] == "progress") {
+        return false;
+    }
+    const auto lookup = m_journal.lookup_commit(row.membership.batch, m_limits, &m_cut.frontier);
+    check_read(lookup.status);
+    require(data[0] == "complete" && lookup.commit && lookup.commit->ordered_records.size() == 1 &&
+            lookup.commit->ordered_records.front() == row.envelope.ref);
+    const auto& guards = lookup.commit->expected_heads;
+    require(guards.size() == 5 && same(guards[0], {progress.stream, row.envelope.ref.sequence,
+                                                row.envelope.predecessor}) &&
+            guards[1].stream == source.head.stream &&
+            guards[1].next_sequence <= source.head.next_sequence &&
+            same(guards[2], head("owner", source.task)) &&
+            guards[3].stream == stream("review", source.task) && guards[3].next_sequence > 1 &&
+            same(guards[4], {stream("withdraw", data[1]), 1, std::nullopt}));
+    if(guards[1].next_sequence < source.head.next_sequence) {
+        return false;
+    }
+    require(same(guards[1], source.head));
+    require(data[3] == approval_id(source, guards[2], guards[3], data[1]));
+    return true;
+}
+
+std::string marked(const Fields& tasks) {
+    std::string result;
+    for(const auto& task : tasks) {
+        if(!result.empty()) {
+            result += ',';
+        }
+        result += task;
+    }
+    return result.empty() ? "-" : result;
+}
+
+std::string Board::overview(const Fields& args) const {
+    // The host persists this bookmark per authenticated reader. It is not a grant.
+    std::string incarnation;
+    for(const auto byte : m_identity.incarnation) {
+        constexpr char hex[] = "0123456789abcdef";
+        incarnation += hex[byte >> 4];
+        incarnation += hex[byte & 15];
+    }
+    Fields cursor{incarnation, m_actor};
+    Fields prior;
+    if(!args.empty()) {
+        require(args.front().size() <= 64, "InvalidBookmark");
+        try {
+            prior = decode(args.front());
+            require(prior.size() == 4 && number(prior[2]) > 0 && number(prior[3]) > 0);
+        } catch(const Refusal&) {
+            throw Refusal{"InvalidBookmark"};
+        }
+        require(prior[0] == incarnation && prior[1] == m_actor, "InvalidBookmark");
+    }
+    barrier();
+    Fields open, available, mine, changed;
+    for(const std::string task : {"1", "2"}) {
+        const auto source = current_source(task);
+        // Append-only public positions. Every owner commit includes an audit item.
+        Number position = source.head.next_sequence - 1;
+        for(const auto* name : {"audit", "review", "progress"}) {
+            position += head(name, task).next_sequence - 1;
+        }
+        const auto previous = prior.empty() ? 0 : number(prior[cursor.size()]);
+        require(previous <= position, "InvalidBookmark");
+        cursor.push_back(std::to_string(position));
+        if(position != previous) {
+            changed.push_back(task);
+        }
+        if(!completed(source)) {
+            open.push_back(task);
+            const auto owner = head("owner", task);
+            if(owner.next_sequence == 1) {
+                available.push_back(task);
+            } else if(latest(owner).at(1) == m_actor) {
+                mine.push_back(task);
+            }
+        }
+    }
+    return "open=" + marked(open) + " available=" + marked(available) + " mine=" + marked(mine) +
+        " changed=" + marked(changed) + " bookmark=" + encode(cursor);
+}
+
+std::string Board::approval_id(const Source& source, const Head& owner, const Head& review,
+                               const std::string& actor) const {
     const auto approval = decision("approve", source, latest(owner));
-    require(approval[8] == m_actor, "Denied");
-    const auto review = head("review", task);
-    require(review.next_sequence > 1 && review.next_sequence - 1 == expected, "ReviewRequired");
+    const auto expected = review.next_sequence - 1;
     const auto row = exact({review.stream, expected}, &m_cut.frontier);
-    require(fields(row) == approval, "ReviewRequired");
+    require(approval[8] == actor && row.envelope.content_digest == review.last_digest &&
+            fields(row) == approval, "ReviewRequired");
 
     const auto proof = m_journal.lookup_commit(row.membership.batch, m_limits, &m_cut.frontier);
     check_read(proof.status);
@@ -513,13 +607,28 @@ std::string Board::proceed(const std::string& task, const std::string& id, Numbe
     const auto& guards = proof.commit->expected_heads;
     require(same(guards[0], {review.stream, expected, row.envelope.predecessor}) &&
             same(guards[1], source.head) && same(guards[2], owner), "ReviewRequired");
+    return row.membership.batch.name;
+}
 
+std::string Board::proceed(const std::string& task, const std::string& id, Number expected, bool finish) {
+    const auto source = current_source(task);
+    const auto owner = head("owner", task);
+    require(owner.next_sequence == 2, "Unassigned");
+    require(latest(owner).at(1) == m_actor, "Denied");
+    require(!completed(source), "Closed");
+    const auto review = head("review", task);
+    require(review.next_sequence > 1 && review.next_sequence - 1 == expected, "ReviewRequired");
     const auto progress = head("progress", task);
+    const Fields step{finish ? "complete" : "progress", m_actor, task,
+                      approval_id(source, owner, review, m_actor)};
     barrier();
     check_write(m_journal.append_batch({{scope, "progress/" + id},
         {progress, source.head, owner, review, head("withdraw", m_actor)},
-        {event(progress, {"progress", m_actor, task, row.membership.batch.name})}}));
-    return "Recorded";
+        {event(progress, step)}}));
+    if(m_fault == "lost") {
+        exit_without_unwind(43);
+    }
+    return finish ? "Completed" : "Recorded";
 }
 
 std::string Board::run(const std::string& action, const Fields& args) {
@@ -529,6 +638,9 @@ std::string Board::run(const std::string& action, const Fields& args) {
     }
     if(action == "view" && args.size() == 1) {
         return view(args[0]);
+    }
+    if(action == "overview" && args.size() <= 1) {
+        return overview(args);
     }
     require(!args.empty() && !args[0].empty() && args[0].size() <= 100, "InvalidRequest");
     const auto& id = args[0];
@@ -572,8 +684,8 @@ std::string Board::run(const std::string& action, const Fields& args) {
     if((action == "approve" || action == "revoke") && args.size() == 4) {
         return decide(action, args[1], id, number(args[2]), number(args[3]));
     }
-    if(action == "progress" && args.size() == 3) {
-        return proceed(args[1], id, number(args[2]));
+    if((action == "progress" || action == "complete") && args.size() == 3) {
+        return proceed(args[1], id, number(args[2]), action == "complete");
     }
     if(action == "note" && args.size() == 2) {
         const auto audit = head("audit", args[1]);
@@ -609,7 +721,8 @@ int main(int argc, char** args) try {
     require(incarnation.size() == 32, "InvalidRequest");
     ex::MdbxDurableRecordOptions options;
     options.table_prefix = "tasks";
-    options.identity.logical_store = {"board", "local", "project", "assignments", std::nullopt, {Number{1}}};
+    // Older writers do not understand completion. Refuse cross-profile opens in both directions.
+    options.identity.logical_store = {"board", "local", "project", "assignments-v2", std::nullopt, {Number{1}}};
     for(std::size_t i = 0; i < options.identity.incarnation.size(); ++i) {
         options.identity.incarnation[i] = static_cast<std::uint8_t>(number(incarnation.substr(i * 2, 2), 16));
     }
