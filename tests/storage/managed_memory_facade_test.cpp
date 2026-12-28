@@ -1,6 +1,7 @@
 #include <agent_memory/storage/ManagedMemoryFacade.hpp>
 
 #include <iostream>
+#include <utility>
 
 namespace {
 
@@ -49,7 +50,161 @@ CanonicalDocumentRevision initial_document() {
     };
 }
 
-} // namespace
+class CountingEditor final : public ICanonicalContentEditor {
+public:
+    InMemoryCanonicalContentStore content;
+    std::size_t commits = 0;
+
+    bool create_document(CanonicalDocumentRevision initial) override {
+        return content.create_document(std::move(initial));
+    }
+
+    CanonicalEditResult commit(const CanonicalEditRequest& request) override {
+        ++commits;
+        return content.commit(request);
+    }
+};
+
+bool check_new_edit_and_replay() {
+    CountingEditor editor;
+    if(!require(editor.create_document(initial_document()), "two-agent setup failed")) return false;
+    TestAccessPolicy policy;
+    policy.allow_edit = true;
+    ManagedMemoryFacade a(editor.content, editor, policy, "agent-a");
+    ManagedMemoryFacade b(editor.content, editor, policy, "agent-b");
+    const ManagedMemoryKey key{"project", "retry"};
+    const DocumentId doc{"managed-memory"};
+    const ContentBlockId block{"preferences"};
+    const auto initial = a.bind(key, doc, block);
+    if(!require(initial.reference && b.bind(key, doc, block).succeeded(), "bind failed")) return false;
+    const auto old = *initial.reference;
+    const ManagedMemoryEditRequest noop{key, 0U, 1U, ManagedMemoryEditMode::Replace,
+        "Uses C++17.", "noop", old};
+    if(!require(b.edit(noop).status == ManagedMemoryStatus::NoChange,
+                "current identical edit was not a no-op")) return false;
+    const auto update = a.append(key, 0U, " Edited.", "edit-a");
+    if(!require(update.reference && update.reference->document_revision == 1U &&
+                update.status == ManagedMemoryStatus::Applied, "writer failed")) return false;
+    const auto replay = b.edit(noop);
+    if(!require(replay.status == ManagedMemoryStatus::NoChange && replay.reference &&
+                replay.reference->document_revision == 0U && replay.block &&
+                replay.block->text == noop.text, "lost historical no-op")) return false;
+    auto fresh = noop;
+    fresh.operation_id = "fresh-noop";
+    const auto conflict = b.edit(fresh);
+    if(!require(!conflict.succeeded() && conflict.status == ManagedMemoryStatus::Conflict &&
+                b.edit(fresh).status == ManagedMemoryStatus::Conflict &&
+                b.append(key, 0U, "").status == ManagedMemoryStatus::Conflict &&
+                editor.commits == 4U, "stale no-op accepted or receipt re-executed")) return false;
+
+    // Both the editor rejection and the facade rejection consume the ID.
+    const ManagedMemoryKey other{"project", "other"};
+    if(!require(b.bind(other, doc, block).succeeded() &&
+                b.append(other, 1U, "wrong", fresh.operation_id).status == ManagedMemoryStatus::Conflict,
+                "canonical conflict did not reserve the ID")) return false;
+    const auto stale = a.edit(fresh);
+    ManagedMemoryEditRequest rebased{key, 1U, 1U, ManagedMemoryEditMode::Replace,
+        "Rebased", fresh.operation_id, update.reference};
+    if(!require(stale.status == ManagedMemoryStatus::Conflict &&
+                a.edit(rebased).status == ManagedMemoryStatus::Conflict &&
+                editor.commits == 4U, "early conflict did not reserve the ID")) return false;
+    auto saved = a.snapshot_bindings();
+    auto candidate = saved.front();
+    candidate.key = other;
+    auto invalid = saved.front();
+    invalid.history.back().document_revision = 99U;
+    if(!require(!a.restore_bindings({candidate, invalid}) &&
+                a.read(other).status == ManagedMemoryStatus::NotFound &&
+                a.read(key).succeeded() &&
+                a.edit(rebased).status == ManagedMemoryStatus::Conflict,
+                "failed restore changed bindings or discarded a conflict")) return false;
+    rebased.operation_id = "after-rebase";
+    const auto applied = a.edit(rebased);
+    const auto late = a.edit(fresh);
+    if(!require(applied.status == ManagedMemoryStatus::Applied && applied.reference &&
+                applied.reference->document_revision == 2U && editor.commits == 5U &&
+                late.status == ManagedMemoryStatus::Conflict && late.reference &&
+                late.reference->document_revision == 1U,
+                "rebase or historical conflict replay failed")) return false;
+    saved = a.snapshot_bindings();
+    return require(a.restore_bindings(saved) &&
+                   a.edit(rebased).status == ManagedMemoryStatus::Conflict &&
+                   a.append(key, 2U, " after restore", fresh.operation_id).succeeded() &&
+                   b.restore_bindings(b.snapshot_bindings()) &&
+                   b.edit(noop).status == ManagedMemoryStatus::Conflict,
+                   "successful restore retained local receipts");
+}
+
+bool check_exact_targets() {
+    CountingEditor editor;
+    auto second = initial_document();
+    second.document_id = DocumentId{"second"};
+    if(!require(editor.create_document(initial_document()) &&
+                editor.create_document(std::move(second)), "target setup failed")) return false;
+    TestAccessPolicy policy;
+    policy.allow_edit = true;
+    const ManagedMemoryKey key{"project", "target"};
+    ManagedMemoryFacade origin(editor.content, editor, policy, "author");
+    const auto bound = origin.bind(key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"});
+    if(!require(bound.reference.has_value(), "original target missing")) return false;
+    for(const bool other_document : {false, true}) {
+        ManagedMemoryFacade delayed(editor.content, editor, policy, "author");
+        const auto actual = delayed.bind(key,
+            other_document ? DocumentId{"second"} : bound.reference->document_id,
+            other_document ? bound.reference->block_id : ContentBlockId{"human"});
+        if(!require(actual.reference && actual.reference->document_revision == 0U &&
+                    actual.reference->binding_revision == 1U, "target revisions differ")) return false;
+        ManagedMemoryEditRequest request{key, 0U, 1U, ManagedMemoryEditMode::Replace,
+            "wrong target", "id", bound.reference};
+        if(!require(delayed.edit(request).status == ManagedMemoryStatus::Conflict &&
+                    delayed.erase_exact(key, *bound.reference).status == ManagedMemoryStatus::Conflict,
+                    "equal revisions redirected a delayed operation")) return false;
+        request.expected_target = actual.reference;
+        if(!require(delayed.edit(request).status == ManagedMemoryStatus::Conflict,
+                    "changed target reused a rejected ID")) return false;
+        request.operation_id = "document-mismatch";
+        ++request.expected_target->document_revision;
+        if(!require(delayed.edit(request).status == ManagedMemoryStatus::Conflict,
+                    "contradictory document revision accepted")) return false;
+        request.operation_id = "generation-mismatch";
+        request.expected_target = actual.reference;
+        ++request.expected_target->binding_revision;
+        if(!require(delayed.edit(request).status == ManagedMemoryStatus::Conflict &&
+                    editor.commits == 0U, "contradictory binding revision accepted")) return false;
+    }
+    policy.allow_edit = false;
+    const auto denied = origin.append(key, 0U, " denied", "not-admitted");
+    policy.allow_edit = true;
+    return require(denied.status == ManagedMemoryStatus::Denied && !denied.block &&
+                   origin.append(key, 0U, " allowed", "not-admitted").succeeded() &&
+                   editor.commits == 1U, "denial reserved an ID");
+}
+
+bool check_read_permissions() {
+    InMemoryCanonicalContentStore content;
+    if(!require(content.create_document(initial_document()), "permission setup failed")) return false;
+    TestAccessPolicy policy;
+    policy.allow_edit = true;
+    policy.denied_read = 0U;
+    ManagedMemoryFacade facade(content, content, policy, "writer");
+    const ManagedMemoryKey key{"project", "write-only"};
+    const DocumentId doc{"managed-memory"};
+    const ContentBlockId block{"preferences"};
+    const auto bound = facade.bind(key, doc, block);
+    const auto noop = facade.append(key, 0U, "", "empty");
+    if(!require(bound.succeeded() && !bound.block && !facade.bind(key, doc, block, 0U, 1U).block &&
+                noop.status == ManagedMemoryStatus::NoChange && !noop.block,
+                "write-only binding or no-op returned text")) return false;
+    policy.denied_read = 1U;
+    const auto write = facade.append(key, 0U, " new", "write");
+    policy.denied_read = 0U;
+    const auto history = facade.history(key);
+    const auto replay = facade.append(key, 0U, " new", "write");
+    return require(write.status == ManagedMemoryStatus::Applied && !write.block &&
+                   replay.status == ManagedMemoryStatus::Applied && !replay.block &&
+                   facade.read(key).block && history.status == ManagedMemoryHistoryStatus::Denied &&
+                   history.entries.empty(), "write result or history leaked unreadable text");
+}
 
 bool check_exact_retries() {
     using namespace agent_memory;
@@ -88,9 +243,28 @@ bool check_exact_retries() {
     policy.denied_read.reset();
     policy.allow_edit = false;
     const auto denied_edit = facade.edit(request);
-    return require(denied_read.status == ManagedMemoryStatus::Denied && !denied_read.block &&
-                   denied_edit.status == ManagedMemoryStatus::Denied && !denied_edit.block,
-                   "replay policy was not enforced");
+    policy.allow_edit = true;
+    const auto late = facade.edit(request);
+    if(!require(denied_read.status == ManagedMemoryStatus::Denied && !denied_read.block &&
+                denied_edit.status == ManagedMemoryStatus::Denied && !denied_edit.block &&
+                late.status == ManagedMemoryStatus::Applied && late.block && late.reference &&
+                late.reference->document_revision == 1U && late.block->text == first.block->text,
+                "replay policy or retention failed")) return false;
+    const auto away = facade.bind(key, head.document_id, ContentBlockId{"human"},
+                                  std::nullopt, head.binding_revision);
+    if(!require(away.succeeded() && away.reference &&
+                facade.edit(request).status == ManagedMemoryStatus::Conflict,
+                "receipt followed a rebind")) return false;
+    const auto back = facade.bind(key, head.document_id, head.block_id, std::nullopt,
+                                  away.reference->binding_revision);
+    if(!require(back.succeeded() && back.reference &&
+                facade.edit(request).status == ManagedMemoryStatus::Conflict &&
+                facade.erase_exact(key, *next.reference).status == ManagedMemoryStatus::Conflict &&
+                facade.erase_exact(key, *back.reference).status == ManagedMemoryStatus::Applied,
+                "ABA rebind or exact delete failed")) return false;
+    return require(facade.restore_bindings(facade.snapshot_bindings()) &&
+                   facade.read(key).status == ManagedMemoryStatus::NotFound,
+                   "deleted binding was not retired");
 }
 
 bool check_restore_lineage() {
@@ -108,8 +282,16 @@ bool check_restore_lineage() {
     auto backwards = facade.snapshot_bindings();
     std::swap(backwards.front().history.front(), backwards.front().history.back());
     if(!require(!facade.restore_bindings(backwards), "same-generation backwards history accepted")) return false;
-    return require(facade.append(key, 0U, " X", "op").succeeded(), "invalid restore lost receipt");
+    if(!require(facade.append(key, 0U, " X", "op").succeeded(), "invalid restore lost receipt")) return false;
+    if(!require(facade.bind(key, DocumentId{"managed-memory"}, ContentBlockId{"human"},
+                           0U, 1U).succeeded() && facade.restore_bindings(facade.snapshot_bindings()),
+                "explicit historical rebind rejected")) return false;
+    const auto pinned = facade.read(key);
+    return require(pinned.reference && pinned.reference->document_revision == 0U &&
+                   pinned.block && pinned.block->text == "Human", "historical binding advanced");
 }
+
+} // namespace
 
 int main() {
     using namespace agent_memory;
@@ -273,8 +455,8 @@ int main() {
                 "delayed erase was redirected after rebinding")) {
         return 1;
     }
-    if(!require(delayed.read(delayed_key).block &&
-                delayed.read(delayed_key).block->text == "Human",
+    const auto unchanged = delayed.read(delayed_key);
+    if(!require(unchanged.block && unchanged.block->text == "Human",
                 "rebinding target was unexpectedly modified")) {
         return 1;
     }
@@ -282,20 +464,7 @@ int main() {
     // A failed restore must not replace the live alias map or discard retry
     // receipts. The active last reference is deliberately unavailable in the
     // lagging canonical store.
-    ManagedMemoryFacade restore_guard(content, content, policy, "agent-a-guard");
     const ManagedMemoryKey guard_key{"project", "guard"};
-    const auto guard_bound = restore_guard.bind(
-        guard_key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"});
-    if(!require(guard_bound.succeeded() && guard_bound.reference,
-                "restore guard binding failed")) {
-        return 1;
-    }
-    const auto guard_append = restore_guard.append(
-        guard_key, guard_bound.reference->document_revision, " guard", "guard-op");
-    if(!require(guard_append.succeeded() && guard_append.reference,
-                "restore guard append failed")) {
-        return 1;
-    }
     InMemoryCanonicalContentStore lagging_content;
     if(!require(lagging_content.create_document(initial_document()),
                 "lagging store setup failed")) {
@@ -334,10 +503,10 @@ int main() {
         return 1;
     }
 
-    if(!check_exact_retries()) {
+    if(!check_new_edit_and_replay() || !check_exact_targets() || !check_exact_retries()) {
         return 1;
     }
-    if(!check_restore_lineage()) {
+    if(!check_restore_lineage() || !check_read_permissions()) {
         return 1;
     }
 

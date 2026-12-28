@@ -150,28 +150,29 @@ ManagedMemoryResult ManagedMemoryFacade::bind(
         return result;
     }
 
+    const auto bound = [&](ManagedMemoryStatus status, const ManagedMemoryRef& reference) {
+        ManagedMemoryResult result;
+        result.status = status;
+        result.reference = reference;
+        if(m_policy->can_read(m_principal, key, reference)) {
+            result.block = *block;
+        }
+        return result;
+    };
     if(found == m_bindings.end()) {
         ManagedMemoryRef reference{document_id, block_id, document->revision, 1U};
         BindingEntry entry;
         entry.reference = reference;
         entry.history.push_back(BindingSnapshot{reference});
         m_bindings.emplace(key, std::move(entry));
-        ManagedMemoryResult result;
-        result.status = ManagedMemoryStatus::Applied;
-        result.reference = reference;
-        result.block = *block;
-        return result;
+        return bound(ManagedMemoryStatus::Applied, reference);
     }
 
     auto& entry = found->second;
     if(entry.active && entry.reference.document_id == document_id &&
        entry.reference.block_id == block_id &&
        entry.reference.document_revision == document->revision) {
-        ManagedMemoryResult result;
-        result.status = ManagedMemoryStatus::NoChange;
-        result.reference = entry.reference;
-        result.block = *block;
-        return result;
+        return bound(ManagedMemoryStatus::NoChange, entry.reference);
     }
 
     entry.active = true;
@@ -182,11 +183,7 @@ ManagedMemoryResult ManagedMemoryFacade::bind(
         entry.reference.binding_revision + 1U
     };
     entry.history.push_back(BindingSnapshot{entry.reference});
-    ManagedMemoryResult result;
-    result.status = ManagedMemoryStatus::Applied;
-    result.reference = entry.reference;
-    result.block = *block;
-    return result;
+    return bound(ManagedMemoryStatus::Applied, entry.reference);
 }
 
 ManagedMemoryResult ManagedMemoryFacade::read(const ManagedMemoryKey& key) const {
@@ -226,8 +223,10 @@ ManagedMemoryResult ManagedMemoryFacade::read(const ManagedMemoryKey& key) const
 
 ManagedMemoryResult ManagedMemoryFacade::edit_locked(
     const ManagedMemoryEditRequest& request) {
-    if(request.key.empty() || request.expected_binding_revision == 0U) {
-        return invalid("edit requires a key and both expected revisions");
+    if(request.key.empty() || request.expected_binding_revision == 0U ||
+       (request.mode != ManagedMemoryEditMode::Replace &&
+        request.mode != ManagedMemoryEditMode::Append)) {
+        return invalid("edit requires a key, expected revisions and a valid mode");
     }
     const auto found = m_bindings.find(request.key);
     if(found == m_bindings.end() || !found->second.active) {
@@ -237,31 +236,25 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
         return result;
     }
     auto& entry = found->second;
-    // A successful write advances the document within the same binding.
-    // Validate the captured identity before replay. Check the live document
-    // revision below only when no matching operation has already completed.
-    if(request.expected_target &&
-       (entry.reference.document_id != request.expected_target->document_id ||
-        entry.reference.block_id != request.expected_target->block_id ||
-        request.expected_document_revision != request.expected_target->document_revision ||
-        entry.reference.binding_revision != request.expected_target->binding_revision)) {
+    if(!m_policy->can_edit(m_principal, request.key, entry.reference)) {
         ManagedMemoryResult result;
-        result.status = ManagedMemoryStatus::Conflict;
-        result.reference = entry.reference;
-        result.message = "exact edit target does not match the current binding";
+        result.status = ManagedMemoryStatus::Denied;
+        result.message = "edit is denied by host policy";
         return result;
     }
     const auto operation = operation_key(request.operation_id);
-    const auto fingerprint = operation_fingerprint(request);
+    const auto fingerprint = operation.empty() ? std::string{} : operation_fingerprint(request);
     if(!operation.empty()) {
         const auto receipt = m_operations.find(operation);
         if(receipt != m_operations.end()) {
-            if(receipt->second.fingerprint == fingerprint &&
-               entry.reference.binding_revision == request.expected_binding_revision) {
-                const auto& prior = receipt->second.result;
-                if(!m_policy->can_edit(m_principal, request.key, entry.reference) ||
-                   (prior.block && (!prior.reference ||
-                    !m_policy->can_read(m_principal, request.key, *prior.reference)))) {
+            // A conflict may itself have been caused by a stale target. Match
+            // the actual binding at admission, not the rejected precondition.
+            const auto& prior = receipt->second.result;
+            if(receipt->second.fingerprint == fingerprint && prior.reference &&
+               prior.reference->binding_revision == entry.reference.binding_revision &&
+               prior.reference->document_id == entry.reference.document_id &&
+               prior.reference->block_id == entry.reference.block_id) {
+                if(prior.block && !m_policy->can_read(m_principal, request.key, *prior.reference)) {
                     ManagedMemoryResult denied;
                     denied.status = ManagedMemoryStatus::Denied;
                     denied.message = "operation replay is denied by host policy";
@@ -276,19 +269,24 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
             return result;
         }
     }
-    if(entry.reference.binding_revision != request.expected_binding_revision ||
+    const auto record = [&](const ManagedMemoryResult& result) {
+        if(!operation.empty() && (result.succeeded() || result.status == ManagedMemoryStatus::Conflict)) {
+            m_operations.emplace(operation, OperationReceipt{fingerprint, result});
+        }
+    };
+    const bool target_mismatch = request.expected_target &&
+        (entry.reference.document_id != request.expected_target->document_id ||
+         entry.reference.block_id != request.expected_target->block_id ||
+         request.expected_document_revision != request.expected_target->document_revision ||
+         request.expected_binding_revision != request.expected_target->binding_revision);
+    if(target_mismatch || entry.reference.binding_revision != request.expected_binding_revision ||
        entry.reference.document_revision != request.expected_document_revision) {
         ManagedMemoryResult result;
         result.status = ManagedMemoryStatus::Conflict;
         result.reference = entry.reference;
-        result.message = "edit precondition does not match the current binding";
-        return result;
-    }
-    if(!m_policy->can_edit(m_principal, request.key, entry.reference)) {
-        ManagedMemoryResult result;
-        result.status = ManagedMemoryStatus::Denied;
-        result.reference = entry.reference;
-        result.message = "edit is denied by host policy";
+        result.message = target_mismatch ? "exact edit target does not match the current binding"
+                                         : "edit precondition does not match the current binding";
+        record(result);
         return result;
     }
 
@@ -309,17 +307,7 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
     if(request.mode == ManagedMemoryEditMode::Append) {
         next_text = current->text + request.text;
     }
-    if(next_text == current->text) {
-        ManagedMemoryResult result;
-        result.status = ManagedMemoryStatus::NoChange;
-        result.reference = entry.reference;
-        result.block = *current;
-        if(!operation.empty()) {
-            m_operations.emplace(operation, OperationReceipt{fingerprint, result});
-        }
-        return result;
-    }
-
+    // Only the editor can check the live head and decide NoChange atomically.
     CanonicalEditRequest canonical_request;
     canonical_request.document_id = entry.reference.document_id;
     canonical_request.expected_revision = entry.reference.document_revision;
@@ -330,9 +318,10 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
     ManagedMemoryResult result = finish_edit(
         request.key, entry, request, *current, edit
     );
-    if(!operation.empty() && (result.succeeded() || result.status == ManagedMemoryStatus::Conflict)) {
-        m_operations.emplace(operation, OperationReceipt{fingerprint, result});
+    if(result.block && !m_policy->can_read(m_principal, request.key, *result.reference)) {
+        result.block.reset();
     }
+    record(result);
     return result;
 }
 
@@ -364,7 +353,7 @@ ManagedMemoryResult ManagedMemoryFacade::finish_edit(
         result.message = edit.message;
         return result;
     }
-    if(edit.status == CanonicalEditStatus::NoChange || !edit.revision) {
+    if(edit.status == CanonicalEditStatus::NoChange) {
         ManagedMemoryResult result;
         result.status = ManagedMemoryStatus::NoChange;
         result.reference = entry.reference;
@@ -372,11 +361,11 @@ ManagedMemoryResult ManagedMemoryFacade::finish_edit(
         return result;
     }
 
+    if(!edit.revision) {
+        throw std::logic_error("canonical editor did not return the published revision");
+    }
     const auto block = m_content->read_block(
-        entry.reference.document_id,
-        entry.reference.block_id,
-        edit.revision->revision
-    );
+        entry.reference.document_id, entry.reference.block_id, edit.revision->revision);
     if(!block) {
         ManagedMemoryResult result;
         result.status = ManagedMemoryStatus::NotFound;
@@ -596,6 +585,11 @@ ManagedMemoryHistoryResult ManagedMemoryFacade::history(
             continue;
         }
         seen.push_back(it->reference);
+        if(!m_policy->can_read(m_principal, key, it->reference)) {
+            result.entries.clear();
+            result.status = ManagedMemoryHistoryStatus::Denied;
+            return result;
+        }
         const auto block = m_content->read_block(
             it->reference.document_id, it->reference.block_id,
             it->reference.document_revision
