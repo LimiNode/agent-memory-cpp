@@ -556,4 +556,63 @@ ManagedMemoryHistoryResult ManagedMemoryFacade::history(
     return result;
 }
 
+std::vector<ManagedMemoryBindingSnapshot>
+ManagedMemoryFacade::snapshot_bindings() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<ManagedMemoryBindingSnapshot> result;
+    result.reserve(m_bindings.size());
+    for(const auto& item : m_bindings) {
+        ManagedMemoryBindingSnapshot snapshot;
+        snapshot.key = item.first;
+        snapshot.active = item.second.active;
+        snapshot.history.reserve(item.second.history.size());
+        for(const auto& entry : item.second.history) {
+            snapshot.history.push_back(entry.reference);
+        }
+        result.push_back(std::move(snapshot));
+    }
+    return result;
+}
+
+bool ManagedMemoryFacade::restore_bindings(
+    const std::vector<ManagedMemoryBindingSnapshot>& snapshots) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::map<ManagedMemoryKey, BindingEntry> candidate;
+    for(const auto& snapshot : snapshots) {
+        if(snapshot.key.empty() || snapshot.history.empty() ||
+           candidate.find(snapshot.key) != candidate.end()) {
+            return false;
+        }
+        BindingEntry entry;
+        entry.active = snapshot.active;
+        std::uint64_t previous_binding_revision = 0U;
+        bool found_canonical_history = false;
+        for(const auto& reference : snapshot.history) {
+            if(reference.document_id.empty() || reference.block_id.empty() ||
+               reference.binding_revision == 0U ||
+               reference.binding_revision < previous_binding_revision) {
+                return false;
+            }
+            previous_binding_revision = reference.binding_revision;
+            if(m_content->read_block(
+                   reference.document_id,
+                   reference.block_id,
+                   reference.document_revision)) {
+                found_canonical_history = true;
+            }
+            entry.history.push_back(BindingSnapshot{reference});
+        }
+        if(!found_canonical_history) {
+            return false;
+        }
+        entry.reference = entry.history.back().reference;
+        candidate.emplace(snapshot.key, std::move(entry));
+    }
+    m_bindings = std::move(candidate);
+    // Receipts are intentionally not part of the alias snapshot. A host that
+    // needs cross-process retry idempotency persists them separately.
+    m_operations.clear();
+    return true;
+}
+
 } // namespace agent_memory
