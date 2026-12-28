@@ -1106,6 +1106,17 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_mdbx_resource_manifest_storage_test
     )
 
+    if(NOT TARGET agent_memory_managed_instructions)
+        add_executable(agent_memory_managed_instructions ../examples/managed_instructions.cpp)
+        target_link_libraries(agent_memory_managed_instructions PRIVATE
+            agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    endif()
+    add_test(NAME agent_memory_managed_instructions_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_managed_instructions.py
+            $<TARGET_FILE:agent_memory_managed_instructions>)
+    set_tests_properties(agent_memory_managed_instructions_test PROPERTIES TIMEOUT 90)
+
     add_executable(agent_memory_mdbx_prompt_assembly_profile_storage_test
         infrastructure/mdbx/mdbx_prompt_assembly_profile_storage_test.cpp
     )
