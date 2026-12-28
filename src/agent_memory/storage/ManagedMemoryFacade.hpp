@@ -98,6 +98,7 @@ enum class ManagedMemoryStatus {
 struct ManagedMemoryResult final {
     ManagedMemoryStatus status = ManagedMemoryStatus::InvalidRequest;
     std::optional<ManagedMemoryRef> reference;
+    /// Binding and editing may succeed without read access to the result.
     std::optional<ContentBlock> block;
     std::string message;
 
@@ -119,9 +120,17 @@ struct ManagedMemoryEditRequest final {
     std::uint64_t expected_binding_revision = 0;
     ManagedMemoryEditMode mode = ManagedMemoryEditMode::Replace;
     std::string text;
-    /// Optional host-issued idempotency key. Equal retries return the same
-    /// result; reusing it for different input is a conflict.
+    /// Optional per-facade key across all aliases. Authorized Applied, NoChange
+    /// and Conflict outcomes (including rejected preconditions) reserve the ID
+    /// until successful restore or destruction. Use a new ID after rebase.
+    /// In the same active generation, authorized exact retries return the
+    /// original outcome even after later edits, subject to historical read
+    /// permission for text. Different input or a rebind is a conflict.
     std::string operation_id;
+    /// Optional exact target captured by a delayed command. When supplied,
+    /// document and block identity must still match the current binding in
+    /// addition to the optimistic revisions above.
+    std::optional<ManagedMemoryRef> expected_target = std::nullopt;
 };
 
 enum class ManagedMemoryHistoryStatus {
@@ -186,6 +195,8 @@ public:
     [[nodiscard]] ManagedMemoryResult read(const ManagedMemoryKey& key) const;
 
     /// \brief Applies an explicit optimistic edit with both preconditions.
+    /// A new edit checks the canonical head even for identical text.
+    /// See guides/managed-memory-facade.md, "New edits and recorded outcomes".
     [[nodiscard]] ManagedMemoryResult edit(const ManagedMemoryEditRequest& request);
 
     /// \brief Convenience replacement using the current binding revision.
@@ -211,6 +222,14 @@ public:
         const ManagedMemoryKey& key,
         std::uint64_t expected_document_revision);
 
+    /// \brief Strict deletion for a delayed command.
+    ///
+    /// The target identity and both revisions must match the current binding;
+    /// a rebinding of the same name cannot redirect this operation.
+    [[nodiscard]] ManagedMemoryResult erase_exact(
+        const ManagedMemoryKey& key,
+        const ManagedMemoryRef& expected_target);
+
     /// \brief Reads bounded exact historical snapshots of a binding.
     [[nodiscard]] ManagedMemoryHistoryResult history(
         const ManagedMemoryKey& key,
@@ -221,10 +240,10 @@ public:
 
     /// \brief Restores alias metadata after validating canonical references.
     ///
-    /// The operation is all-or-nothing. Operation receipts are intentionally
-    /// not restored because they are host-owned retry metadata; a durable
-    /// adapter must persist them separately when cross-process idempotency is
-    /// required.
+    /// Failure preserves all bindings and receipts. Success clears all
+    /// receipts, even for an identical snapshot. They are host-owned retry
+    /// metadata, not part of a binding snapshot. Cross-process idempotency
+    /// requires a durable host protocol.
     [[nodiscard]] bool restore_bindings(
         const std::vector<ManagedMemoryBindingSnapshot>& snapshots);
 
@@ -246,6 +265,10 @@ private:
     [[nodiscard]] std::string operation_key(std::string_view operation_id) const;
     [[nodiscard]] std::string operation_fingerprint(const ManagedMemoryEditRequest&) const;
     [[nodiscard]] ManagedMemoryResult edit_locked(const ManagedMemoryEditRequest& request);
+    [[nodiscard]] ManagedMemoryResult erase_locked(
+        const ManagedMemoryKey&,
+        std::uint64_t,
+        const std::optional<ManagedMemoryRef>&);
     [[nodiscard]] ManagedMemoryResult finish_edit(
         const ManagedMemoryKey&, BindingEntry&, const ManagedMemoryEditRequest&,
         const ContentBlock&, const CanonicalEditResult&);
