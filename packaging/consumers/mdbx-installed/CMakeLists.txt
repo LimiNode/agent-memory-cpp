@@ -62,3 +62,13 @@ target_link_libraries(agent_memory_mdbx_durable_record_installed_consumer
     PRIVATE agent_memory::agent_memory mdbx_containers::mdbx_containers)
 set_target_properties(agent_memory_mdbx_durable_record_installed_consumer PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+
+add_executable(agent_memory_board_installed_consumer
+    "${CMAKE_CURRENT_LIST_DIR}/../../../examples/managed_memory_board.cpp")
+target_link_libraries(agent_memory_board_installed_consumer PRIVATE
+    agent_memory::agent_memory mdbx_containers::mdbx_containers)
+set_target_properties(agent_memory_board_installed_consumer PROPERTIES
+    CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+if(MINGW)
+    target_link_options(agent_memory_board_installed_consumer PRIVATE -municode)
+endif()
