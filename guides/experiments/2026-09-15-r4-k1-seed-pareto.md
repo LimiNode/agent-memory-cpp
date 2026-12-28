@@ -3,11 +3,14 @@ Wall time: 0.6 seconds
 Output:
 # K1→K16 seed-count/A quality frontier (2026-09-15)
 
-This diagnostic reuses the frozen AoSoA-32 K1→K16 address orders from #407.
+This diagnostic reuses the frozen AoSoA-32 address orders from #407. The
+historical title refers to the K16 mean used for the K1 coarse input, not a
+fine-score cap: the [recovery audit](r4-routing-evidence-ledger.md#historical-artifact-recovery-at-ef99257a)
+confirmed up-to-32 FF32 representatives in all measured fine-score windows.
 It evaluates every non-empty subset of the three seeds at `A=8192` and
 `A=16384`, with a common 5k unique-document budget over all 152 queries. It
 does not materialize new vectors or use teacher IDs for routing. For each
-teacher it records whether its address entered the A-prefix, its K16 rank, and
+teacher it records whether its address entered the A-prefix, its refined rank, and
 the first candidate-entry rank (or miss).
 
 | Seed streams | A | Mean recall | p05 | Min |
@@ -15,15 +18,16 @@ the first candidate-entry rank (or miss).
 | 1 (best single) | 8192 | .916 | .70 | .50 |
 | 2 (best pair) | 8192 | .983 | .90 | .80 |
 | 3 | 8192 | .993 | .90 | .90 |
-| 1 (best single) | 16384 | .950 | .80 | .60 |
+| 1 (best single) | 16384 | .950 | .80 | .70 |
 | 2 (best pair) | 16384 | .991 | .90 | .90 |
 | 3 | 16384 | .997 | 1.00 | .90 |
 
-The exact best pair is seed `2026082701 + 2026082702` at A=16384 (`.9901`
-mean); the third stream raises this to `.9974`. At A=8192 the full three-seed
-arm remains `.9928`, while the best pair is `.9829`. This confirms that seed
-diversity, rather than simply increasing A, is the dominant low-budget quality
-lever. Single-seed operation is not a viable default.
+The best pair at A=16384 is `2026082701 + 2026082703` (`.991447` mean);
+the `2026082701 + 2026082702` pair reaches `.990132`. All three reach
+`.997368`. At A=8192 the best pair (`2026082701 + 2026082702`) reaches
+`.982895`, versus `.992763` for all three. These values come from the pinned
+raw receipt below; the data and receipt were not rewritten. In this experiment,
+seed diversity was a stronger low-budget quality lever than simply increasing A.
 
 This is a quality frontier over `(seed_count, A)`, not a runtime Pareto curve:
 native representative/address work and latency are not measured here.

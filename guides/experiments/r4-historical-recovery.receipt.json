@@ -1,0 +1,35 @@
+{
+  "all_seed_teacher_survival": {
+    "16384": 0.9973684210526317,
+    "8192": 0.992763157894737
+  },
+  "canonical_query_rows_matched": 152,
+  "cascade_raw_rows": 1216,
+  "ff32_int8_tables_reconstructed_exactly": 3,
+  "ff32_tables_reconstructed_exactly": 3,
+  "fused_a8192_candidate_occurrences": 760000,
+  "fused_a8192_omitted_overshoot_occurrences": 2082,
+  "fused_a8192_omitted_teacher_occurrences": 0,
+  "fused_a8192_queries": 152,
+  "k16_auxiliary_rows_by_seed": {
+    "2026082701": 705898,
+    "2026082702": 688370,
+    "2026082703": 710544
+  },
+  "k16_rows_verified_against_fp32": 2104812,
+  "k1_mean_tables_reconstructed_exactly": 3,
+  "live_historical_route_replayed": false,
+  "native_order_files": 3,
+  "native_refine_cap": 32,
+  "native_refine_work_example": {
+    "A": 8192,
+    "cap16": 83250,
+    "query": 0,
+    "reported": 100743,
+    "seed": 2026082701
+  },
+  "native_refine_work_rows_matching_ff32_not_k16": 912,
+  "pareto_raw_rows": 2128,
+  "production_activation": false,
+  "status": "PASS_RECOVERED_FROZEN_EVIDENCE"
+}
