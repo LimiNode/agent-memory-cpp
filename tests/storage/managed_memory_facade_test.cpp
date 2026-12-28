@@ -6,15 +6,17 @@ namespace {
 
 using namespace agent_memory;
 
-class DenyEditPolicy final : public IManagedMemoryAccessPolicy {
+class TestAccessPolicy final : public IManagedMemoryAccessPolicy {
 public:
+    bool allow_edit = false;
+    std::optional<std::uint64_t> denied_read;
     [[nodiscard]] bool can_read(
-        std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef&) const override {
-        return true;
+        std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef& ref) const override {
+        return !denied_read || ref.document_revision != *denied_read;
     }
     [[nodiscard]] bool can_edit(
         std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef&) const override {
-        return false;
+        return allow_edit;
     }
     [[nodiscard]] bool can_rebind(
         std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef&) const override {
@@ -48,6 +50,66 @@ CanonicalDocumentRevision initial_document() {
 }
 
 } // namespace
+
+bool check_exact_retries() {
+    using namespace agent_memory;
+    InMemoryCanonicalContentStore content;
+    if(!require(content.create_document(initial_document()), "retry setup failed")) return false;
+    TestAccessPolicy policy;
+    policy.allow_edit = true;
+    ManagedMemoryFacade facade(content, content, policy, "retry-agent");
+    const ManagedMemoryKey key{"project", "retry"};
+    const auto bound = facade.bind(key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"});
+    if(!require(bound.succeeded() && bound.reference, "retry binding failed")) return false;
+    const auto head = *bound.reference;
+    const ManagedMemoryEditRequest request{
+        key, head.document_revision, head.binding_revision, ManagedMemoryEditMode::Append,
+        " X", "retry-1", head};
+    const auto first = facade.edit(request);
+    if(!require(first.status == ManagedMemoryStatus::Applied && first.reference &&
+                first.reference->document_revision == 1U && first.block &&
+                first.block->text == "Uses C++17. X", "first exact edit failed")) return false;
+    const auto retry = facade.edit(request);
+    if(!require(retry.status == ManagedMemoryStatus::Applied && retry.reference &&
+                retry.reference->document_revision == 1U && retry.block &&
+                retry.block->text == "Uses C++17. X", "lost response on exact retry")) return false;
+    auto changed = request;
+    changed.text = " changed";
+    auto stale = request;
+    stale.operation_id = "fresh";
+    if(!require(facade.edit(changed).status == ManagedMemoryStatus::Conflict &&
+                facade.edit(stale).status == ManagedMemoryStatus::Conflict,
+                "changed or stale request accepted")) return false;
+    const auto next = facade.append(key, 1U, " Y", "retry-2");
+    if(!require(next.succeeded() && next.reference && next.reference->document_revision == 2U,
+                "follow-up edit failed")) return false;
+    policy.denied_read = 1U;
+    const auto denied_read = facade.edit(request);
+    policy.denied_read.reset();
+    policy.allow_edit = false;
+    const auto denied_edit = facade.edit(request);
+    return require(denied_read.status == ManagedMemoryStatus::Denied && !denied_read.block &&
+                   denied_edit.status == ManagedMemoryStatus::Denied && !denied_edit.block,
+                   "replay policy was not enforced");
+}
+
+bool check_restore_lineage() {
+    using namespace agent_memory;
+    InMemoryCanonicalContentStore content;
+    if(!require(content.create_document(initial_document()), "history setup failed")) return false;
+    AllowAllManagedMemoryAccessPolicy policy;
+    ManagedMemoryFacade facade(content, content, policy, "history-agent");
+    const ManagedMemoryKey key{"project", "lineage"};
+    if(!require(facade.bind(key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"}).succeeded() &&
+                facade.append(key, 0U, " X", "op").succeeded(), "history preparation failed")) return false;
+    auto invalid = facade.snapshot_bindings();
+    invalid.front().history.back().block_id = ContentBlockId{"human"};
+    if(!require(!facade.restore_bindings(invalid), "same-generation target change accepted")) return false;
+    auto backwards = facade.snapshot_bindings();
+    std::swap(backwards.front().history.front(), backwards.front().history.back());
+    if(!require(!facade.restore_bindings(backwards), "same-generation backwards history accepted")) return false;
+    return require(facade.append(key, 0U, " X", "op").succeeded(), "invalid restore lost receipt");
+}
 
 int main() {
     using namespace agent_memory;
@@ -128,7 +190,7 @@ int main() {
         return 1;
     }
 
-    DenyEditPolicy deny_edit;
+    TestAccessPolicy deny_edit;
     ManagedMemoryFacade read_only(content, content, deny_edit, "reviewer");
     const auto review_binding = read_only.bind(
         ManagedMemoryKey{"review", "preferences"},
@@ -269,6 +331,13 @@ int main() {
     if(!require(lagging_retry.succeeded() && lagging_retry.reference &&
                 lagging_retry.reference->document_revision == lagging_append.reference->document_revision,
                 "failed restore discarded operation receipt")) {
+        return 1;
+    }
+
+    if(!check_exact_retries()) {
+        return 1;
+    }
+    if(!check_restore_lineage()) {
         return 1;
     }
 

@@ -237,10 +237,13 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
         return result;
     }
     auto& entry = found->second;
+    // A successful write advances the document within the same binding.
+    // Validate the captured identity before replay. Check the live document
+    // revision below only when no matching operation has already completed.
     if(request.expected_target &&
        (entry.reference.document_id != request.expected_target->document_id ||
         entry.reference.block_id != request.expected_target->block_id ||
-        entry.reference.document_revision != request.expected_target->document_revision ||
+        request.expected_document_revision != request.expected_target->document_revision ||
         entry.reference.binding_revision != request.expected_target->binding_revision)) {
         ManagedMemoryResult result;
         result.status = ManagedMemoryStatus::Conflict;
@@ -253,13 +256,23 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
     if(!operation.empty()) {
         const auto receipt = m_operations.find(operation);
         if(receipt != m_operations.end()) {
-            if(receipt->second.fingerprint == fingerprint) {
-                return receipt->second.result;
+            if(receipt->second.fingerprint == fingerprint &&
+               entry.reference.binding_revision == request.expected_binding_revision) {
+                const auto& prior = receipt->second.result;
+                if(!m_policy->can_edit(m_principal, request.key, entry.reference) ||
+                   (prior.block && (!prior.reference ||
+                    !m_policy->can_read(m_principal, request.key, *prior.reference)))) {
+                    ManagedMemoryResult denied;
+                    denied.status = ManagedMemoryStatus::Denied;
+                    denied.message = "operation replay is denied by host policy";
+                    return denied;
+                }
+                return prior;
             }
             ManagedMemoryResult result;
             result.status = ManagedMemoryStatus::Conflict;
             result.reference = entry.reference;
-            result.message = "operation id was reused for different input";
+            result.message = "operation id does not match the input or binding";
             return result;
         }
     }
@@ -640,6 +653,16 @@ bool ManagedMemoryFacade::restore_bindings(
                reference.binding_revision == 0U ||
                reference.binding_revision < previous_binding_revision) {
                 return false;
+            }
+            // Edits can advance the document within a single binding, but
+            // changing targets or selecting an older revision requires rebind.
+            if(!entry.history.empty() && reference.binding_revision == previous_binding_revision) {
+                const auto& prior = entry.history.back().reference;
+                if(reference.document_id != prior.document_id ||
+                   reference.block_id != prior.block_id ||
+                   reference.document_revision < prior.document_revision) {
+                    return false;
+                }
             }
             previous_binding_revision = reference.binding_revision;
             const bool available = static_cast<bool>(m_content->read_block(

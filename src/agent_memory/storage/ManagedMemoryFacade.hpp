@@ -119,13 +119,14 @@ struct ManagedMemoryEditRequest final {
     std::uint64_t expected_binding_revision = 0;
     ManagedMemoryEditMode mode = ManagedMemoryEditMode::Replace;
     std::string text;
-    /// Optional host-issued idempotency key. Equal retries return the same
-    /// result; reusing it for different input is a conflict.
+    /// Optional host-issued idempotency key. In the same active binding,
+    /// authorized equal retries return the saved result, even if the document
+    /// advanced. A different input or binding generation is a conflict.
     std::string operation_id;
     /// Optional exact target captured by a delayed command. When supplied,
     /// document and block identity must still match the current binding in
     /// addition to the optimistic revisions above.
-    std::optional<ManagedMemoryRef> expected_target;
+    std::optional<ManagedMemoryRef> expected_target = std::nullopt;
 };
 
 enum class ManagedMemoryHistoryStatus {
