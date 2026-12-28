@@ -70,6 +70,10 @@ if(AGENT_MEMORY_ENABLE_MDBX)
     target_link_libraries(agent_memory_conversation_durable PRIVATE
         agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
 
+    add_executable(agent_memory_managed_instructions managed_instructions.cpp)
+    target_link_libraries(agent_memory_managed_instructions PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+
     add_executable(agent_memory_durable_lexical_document_memory
         durable_lexical_document_memory.cpp
     )
