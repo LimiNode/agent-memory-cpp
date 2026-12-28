@@ -1,0 +1,73 @@
+compiler,layout,operation,generation,publication,blocks,value_bytes,writes,elapsed_ms
+MinGW,paired,post_open,1,454,1142864,173143032,1,3987.12
+MinGW,paired,edit,2,455,16,2496,17,21.5404
+MinGW,paired,intervening commit,2,455,0,0,0,0.1588
+MinGW,paired,post_gap,2,458,1142864,173143032,1,4768.54
+MinGW,paired,restore,3,459,16,2496,17,4.0885
+MinGW,paired,invalid mutation or retention limit,3,459,0,0,0,0.0214
+MinGW,split,post_open,1,382,714292,157714440,1,3168.72
+MinGW,split,edit,2,383,15,2568,16,16.3301
+MinGW,split,intervening commit,2,383,0,0,0,0.1381
+MinGW,split,post_gap,2,386,714292,157714440,1,2296.06
+MinGW,split,restore,3,387,15,2568,16,35.6774
+MinGW,split,invalid mutation or retention limit,3,387,0,0,0,0.0218
+MinGW,packed,post_open,1,382,714292,157714440,1,2339.23
+MinGW,packed,edit,2,383,15,2568,16,5.3077
+MinGW,packed,intervening commit,2,383,0,0,0,0.1166
+MinGW,packed,post_gap,2,386,714292,157714440,1,2210.42
+MinGW,packed,restore,3,387,15,2568,16,44.0736
+MinGW,packed,invalid mutation or retention limit,3,387,0,0,0,0.0199
+MinGW,tq1-paired,post_open,1,508,1142864,201143032,1,4248.77
+MinGW,tq1-paired,edit,2,509,16,2552,17,46.9435
+MinGW,tq1-paired,intervening commit,2,509,0,0,0,0.1275
+MinGW,tq1-paired,post_gap,2,512,1142864,201143032,1,3801.6
+MinGW,tq1-paired,restore,3,513,16,2552,17,73.8381
+MinGW,tq1-paired,invalid mutation or retention limit,3,513,0,0,0,0.0216
+MinGW,tq1-split,post_open,1,436,714292,185714440,1,3542.59
+MinGW,tq1-split,edit,2,437,15,2792,16,41.6094
+MinGW,tq1-split,intervening commit,2,437,0,0,0,0.1152
+MinGW,tq1-split,post_gap,2,440,714292,185714440,1,2207.51
+MinGW,tq1-split,restore,3,441,15,2792,16,61.7147
+MinGW,tq1-split,invalid mutation or retention limit,3,441,0,0,0,0.0405
+MinGW,tq1-packed,post_open,1,436,714292,185714440,1,2819.26
+MinGW,tq1-packed,edit,2,437,15,2792,16,32.0248
+MinGW,tq1-packed,intervening commit,2,437,0,0,0,0.1331
+MinGW,tq1-packed,post_gap,2,440,714292,185714440,1,2178.91
+MinGW,tq1-packed,restore,3,441,15,2792,16,5.2613
+MinGW,tq1-packed,invalid mutation or retention limit,3,441,0,0,0,0.0205
+MSVC,paired,post_open,1,454,1142864,173143032,1,3464
+MSVC,paired,edit,2,455,16,2496,17,51.6344
+MSVC,paired,intervening commit,2,455,0,0,0,0.1193
+MSVC,paired,post_gap,2,458,1142864,173143032,1,4518.16
+MSVC,paired,restore,3,459,16,2496,17,13.7781
+MSVC,paired,invalid mutation or retention limit,3,459,0,0,0,0.0265
+MSVC,split,post_open,1,382,714292,157714440,1,3393.88
+MSVC,split,edit,2,383,15,2568,16,3.5887
+MSVC,split,intervening commit,2,383,0,0,0,0.0878
+MSVC,split,post_gap,2,386,714292,157714440,1,2546.81
+MSVC,split,restore,3,387,15,2568,16,3.0678
+MSVC,split,invalid mutation or retention limit,3,387,0,0,0,0.0262
+MSVC,packed,post_open,1,382,714292,157714440,1,2256.05
+MSVC,packed,edit,2,383,15,2568,16,38.7296
+MSVC,packed,intervening commit,2,383,0,0,0,0.1078
+MSVC,packed,post_gap,2,386,714292,157714440,1,2958.98
+MSVC,packed,restore,3,387,15,2568,16,17.75
+MSVC,packed,invalid mutation or retention limit,3,387,0,0,0,0.0258
+MSVC,tq1-paired,post_open,1,508,1142864,201143032,1,4068.58
+MSVC,tq1-paired,edit,2,509,16,2552,17,47.1439
+MSVC,tq1-paired,intervening commit,2,509,0,0,0,0.1054
+MSVC,tq1-paired,post_gap,2,512,1142864,201143032,1,4483.78
+MSVC,tq1-paired,restore,3,513,16,2552,17,44.3374
+MSVC,tq1-paired,invalid mutation or retention limit,3,513,0,0,0,0.0265
+MSVC,tq1-split,post_open,1,436,714292,185714440,1,4082.82
+MSVC,tq1-split,edit,2,437,15,2792,16,24.8149
+MSVC,tq1-split,intervening commit,2,437,0,0,0,0.1146
+MSVC,tq1-split,post_gap,2,440,714292,185714440,1,2356.78
+MSVC,tq1-split,restore,3,441,15,2792,16,7.4655
+MSVC,tq1-split,invalid mutation or retention limit,3,441,0,0,0,0.0255
+MSVC,tq1-packed,post_open,1,436,714292,185714440,1,4170.06
+MSVC,tq1-packed,edit,2,437,15,2792,16,4.3418
+MSVC,tq1-packed,intervening commit,2,437,0,0,0,0.1537
+MSVC,tq1-packed,post_gap,2,440,714292,185714440,1,4253.06
+MSVC,tq1-packed,restore,3,441,15,2792,16,42.0195
+MSVC,tq1-packed,invalid mutation or retention limit,3,441,0,0,0,0.0266

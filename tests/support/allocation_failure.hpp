@@ -15,22 +15,26 @@
 namespace {
 // Isolated single-threaded standard replacement functions, not runtime detours.
 // Fixtures/assertions allocate outside the one-shot operation gate.
-struct AllocationGate final { bool is_enabled = false; bool has_failed = false; std::size_t calls = 0, fail_at = 0; };
+struct AllocationGate final {
+    bool is_enabled = false, has_failed = false;
+    std::size_t calls = 0, fail_at = 0, largest = 0;
+};
 thread_local AllocationGate g_gate;
-void check_allocation() {
+void check_allocation(std::size_t size) {
     if(!g_gate.is_enabled) return;
+    if(size > g_gate.largest) g_gate.largest = size;
     if(++g_gate.calls == g_gate.fail_at) {
         g_gate.has_failed = true; g_gate.is_enabled = false;
         throw std::bad_alloc{};
     }
 }
 void* allocate(std::size_t size) {
-    check_allocation();
+    check_allocation(size);
     if(auto* result = std::malloc(size ? size : 1)) return result;
     throw std::bad_alloc{};
 }
 void* allocate_aligned(std::size_t size, std::size_t alignment) {
-    check_allocation();
+    check_allocation(size);
     if(size > std::numeric_limits<std::size_t>::max() - (alignment - 1)) throw std::bad_alloc{};
     const auto rounded = size ? ((size + alignment - 1) / alignment) * alignment : alignment;
 #if defined(_WIN32)

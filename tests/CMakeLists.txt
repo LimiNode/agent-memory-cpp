@@ -31,6 +31,7 @@ list(REMOVE_ITEM agent_memory_public_headers
     "agent_memory/ingestion/ConversationSourceImporterInternal.hpp"
     "agent_memory/storage/ConversationStoreInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationDurableCodecInternal.hpp"
+    "agent_memory/infrastructure/mdbx/MdbxCompactDirectoryInternal.hpp"
     "agent_memory/infrastructure/mdbx/ConversationReadDiagnosticsInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxConversationDurableInternal.hpp"
     "agent_memory/infrastructure/mdbx/MdbxBoundedDestinationReadInternal.hpp"
@@ -960,6 +961,23 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_mdbx_durable_record_store.py
             $<TARGET_FILE:agent_memory_mdbx_durable_record_store_test>)
     set_tests_properties(agent_memory_mdbx_durable_record_store_test PROPERTIES TIMEOUT 120)
+
+    if(AGENT_MEMORY_EXPERIMENTAL_MDBX_DIRECTORY)
+        add_executable(agent_memory_mdbx_compact_directory_test
+            infrastructure/mdbx/mdbx_compact_directory_test.cpp)
+        target_link_libraries(agent_memory_mdbx_compact_directory_test
+            PRIVATE agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        if(MINGW)
+            # Include std::string growth in the executable's allocation probe.
+            target_link_options(agent_memory_mdbx_compact_directory_test PRIVATE -static-libstdc++ -static-libgcc)
+        endif()
+        add_test(NAME agent_memory_mdbx_compact_directory_test
+            COMMAND agent_memory_mdbx_compact_directory_test)
+        add_test(NAME agent_memory_mdbx_compact_directory_reopen
+            COMMAND ${Python3_EXECUTABLE} -B
+                ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_compact_directory_reopen.py
+                $<TARGET_FILE:agent_memory_mdbx_compact_directory_test>)
+    endif()
 
     add_executable(agent_memory_conversation_current_cache_test
         infrastructure/mdbx/current_cache_test.cpp)
