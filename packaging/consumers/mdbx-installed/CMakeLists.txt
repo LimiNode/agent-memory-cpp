@@ -69,3 +69,6 @@ target_link_libraries(agent_memory_board_installed_consumer PRIVATE
     agent_memory::agent_memory mdbx_containers::mdbx_containers)
 set_target_properties(agent_memory_board_installed_consumer PROPERTIES
     CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+if(MINGW)
+    target_link_options(agent_memory_board_installed_consumer PRIVATE -municode)
+endif()

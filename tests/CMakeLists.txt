@@ -978,6 +978,9 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         add_executable(agent_memory_managed_memory_board ../examples/managed_memory_board.cpp)
         target_link_libraries(agent_memory_managed_memory_board PRIVATE
             agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        if(MINGW)
+            target_link_options(agent_memory_managed_memory_board PRIVATE -municode)
+        endif()
     endif()
     add_test(NAME agent_memory_managed_memory_board_test
         COMMAND ${Python3_EXECUTABLE}

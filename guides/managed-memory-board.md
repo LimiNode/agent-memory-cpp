@@ -92,7 +92,10 @@ Build `agent_memory_board_installed_consumer` and pass its path instead:
 python3 tests/infrastructure/mdbx/check_managed_memory_board.py /path/to/client --rounds 16
 ```
 
-Each invocation is a new process. The fixture uses disposable profiles,
+Each invocation is a new process. Windows uses a wide entry point and
+converts arguments to UTF-8 before comparing command bytes or opening
+the database (use `-municode` when linking directly with MinGW). On
+other systems the host supplies UTF-8 arguments. The fixture uses disposable profiles,
 fresh UUIDs, pipe barriers, timeouts and `AM_BOARD_TEST_CHECKPOINT` to
 exercise interruptions and refusals. It does not simulate power failure.
 Normal CLI usage (substitute a **new** 32-hex-digit incarnation at setup

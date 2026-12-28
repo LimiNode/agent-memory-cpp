@@ -587,7 +587,16 @@ std::string Board::run(const std::string& action, const Fields& args) {
 
 } // namespace
 
-int main(int argc, char** argv) try {
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wide) try {
+    std::vector<std::string> argv;
+    for(int i = 0; i < argc; ++i) {
+        argv.push_back(mdbxc::wide_to_utf8(wide[i]));
+    }
+#else
+int main(int argc, char** args) try {
+    const std::vector<std::string> argv(args, args + argc);
+#endif
     if(argc < 5) {
         throw std::invalid_argument("usage: board FILE INCARNATION ACTOR COMMAND [ARGUMENTS...]");
     }
@@ -595,7 +604,8 @@ int main(int argc, char** argv) try {
     const std::string_view incarnation = argv[2];
     const bool create = action == "init";
     require(!create || std::string_view{argv[3]} == "A", "Denied");
-    require(create ? !std::filesystem::exists(path) : std::filesystem::is_regular_file(path), "Unavailable");
+    const auto file = std::filesystem::u8path(path);
+    require(create ? !std::filesystem::exists(file) : std::filesystem::is_regular_file(file), "Unavailable");
     require(incarnation.size() == 32, "InvalidRequest");
     ex::MdbxDurableRecordOptions options;
     options.table_prefix = "tasks";
@@ -620,7 +630,7 @@ int main(int argc, char** argv) try {
     am::MdbxCanonicalContentStore content(canonical);
     const auto* fault = std::getenv("AM_BOARD_TEST_CHECKPOINT");
     Board board(journal, content, options.identity, argv[3], fault ? fault : "");
-    std::cout << board.run(action, Fields(argv + 5, argv + argc)) << '\n';
+    std::cout << board.run(action, Fields(argv.begin() + 5, argv.end())) << '\n';
     return 0;
 } catch(const Refusal& failure) {
     std::cout << failure.status << '\n';

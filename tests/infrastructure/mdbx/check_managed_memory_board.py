@@ -23,7 +23,7 @@ class Processes:
     @contextmanager
     def board(self):
         with tempfile.TemporaryDirectory(prefix="board ") as directory:
-            self.path = str(Path(directory) / "board.mdbx")
+            self.path = str(Path(directory) / "доска 🗃.mdbx")
             self.incarnation = uuid.uuid4().hex
             self.expect("Published", "A", "init")
             yield
@@ -214,6 +214,21 @@ def withdraw(p):
     print("PASS durable access withdrawal during claim and progress, no text on later replay")
 
 
+def unicode_task(p):
+    with p.board():
+        title = "Проверить восстановление копии 🗃"
+        p.expect("Published", "A", "edit", "правка", 1, 0, title)
+        p.expect(task_view(owner="-", source=3, document=1, block=2, audit=0, text=title),
+                 "B", "view", 1)
+        claim = ("B", "claim", "заявка", 1, 3, "проверка 🗃")
+        result = "Assigned 1 owner=B document=1 block=2 ordinal=4"
+        p.expect(result, *claim)
+        p.expect(result, "B", "resolve", "заявка")
+        p.expect("Conflict", *claim[:-1], "проверка ??")
+        p.expect(task_view(source=3, document=1, block=2, text=title), "A", "view", 1)
+    print("PASS UTF-8 task, operation ID and claim bytes after reopen")
+
+
 def capacity(p):
     with p.board():
         original = ("B", "claim", "own", 1, 1, "sdk")
@@ -281,6 +296,7 @@ if __name__ == "__main__":
     split(processes)
     overlap(processes)
     withdraw(processes)
+    unicode_task(processes)
     capacity(processes)
     races(processes, args.rounds)
     print(f"PASS {processes.count} child processes")
