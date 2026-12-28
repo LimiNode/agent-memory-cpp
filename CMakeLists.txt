@@ -108,6 +108,7 @@ add_library(agent_memory STATIC
     src/agent_memory/retrieval/IRetriever.cpp
     src/agent_memory/retrieval/Retrieval.cpp
     src/agent_memory/storage/IDocumentStorage.cpp
+    src/agent_memory/storage/ManagedMemoryFacade.cpp
     src/agent_memory/storage/CanonicalContentStore.cpp
     src/agent_memory/storage/ConversationStore.cpp
     src/agent_memory/storage/DurableRecordStore.cpp
