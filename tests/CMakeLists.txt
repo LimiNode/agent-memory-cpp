@@ -1130,6 +1130,17 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_mdbx_canonical_content_store_test
     )
 
+    if(NOT TARGET agent_memory_managed_documents)
+        add_executable(agent_memory_managed_documents ../examples/managed_documents.cpp)
+        target_link_libraries(agent_memory_managed_documents PRIVATE
+            agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    endif()
+    add_test(NAME agent_memory_managed_documents_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_managed_documents.py
+            $<TARGET_FILE:agent_memory_managed_documents>)
+    set_tests_properties(agent_memory_managed_documents_test PROPERTIES TIMEOUT 90)
+
     add_executable(agent_memory_mdbx_canonical_navigation_test
         infrastructure/mdbx/mdbx_canonical_navigation_test.cpp
     )
