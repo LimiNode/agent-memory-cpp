@@ -12,6 +12,10 @@
 #include <utility>
 #include <variant>
 
+#ifdef _WIN32
+#include <process.h>
+#endif
+
 namespace {
 namespace am = agent_memory;
 namespace ex = am::experimental;
@@ -34,6 +38,15 @@ const am::EntryRef call{group, am::EntryId{U64{2}}, am::EventRevision{U64{1}}};
 const am::EntryRef answer{group, am::EntryId{U64{3}}, am::EventRevision{U64{1}}};
 
 struct Refusal { const char* status; };
+
+// MinGW targeting MSVCRT cannot always link the UCRT std::_Exit wrapper.
+[[noreturn]] void exit_without_unwind(int code) {
+#ifdef _WIN32
+    ::_exit(code);
+#else
+    std::_Exit(code);
+#endif
+}
 
 void require(bool ok, const char* reason = "Unavailable") {
     if(!ok) {
@@ -209,7 +222,7 @@ std::string transition(Sink& sink, Journal& journal, const am::RecordStoreIdenti
         require(replay.status == am::ConversationWriteStatus::NoChange && replay.ref == call);
         checkpoint(journal, at, 2, incarnation);
         if(command == "attempt-exit") {
-            std::_Exit(41);
+            exit_without_unwind(41);
         }
         return "Attempted";
     }
@@ -222,7 +235,7 @@ std::string transition(Sink& sink, Journal& journal, const am::RecordStoreIdenti
         const bool replay = imported.status == am::ConversationWriteStatus::NoChange;
         require(imported.ref == answer && (replay || imported.status == am::ConversationWriteStatus::Applied));
         if(command == "report-exit") {
-            std::_Exit(42);
+            exit_without_unwind(42);
         }
         validate(sink, 3);
         checkpoint(journal, at, 3, incarnation);
