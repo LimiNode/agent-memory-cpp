@@ -87,4 +87,11 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         PRIVATE
             agent_memory::agent_memory
     )
+
+    add_executable(agent_memory_managed_documents managed_documents.cpp)
+    target_link_libraries(agent_memory_managed_documents PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    if(MINGW)
+        target_link_options(agent_memory_managed_documents PRIVATE -municode)
+    endif()
 endif()
