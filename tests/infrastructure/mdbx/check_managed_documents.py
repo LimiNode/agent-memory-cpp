@@ -37,8 +37,8 @@ def check(value, detail):
 
 
 def scenario(client, root):
-    db = root / "project.mdbx"
-    source = root / "input.md"
+    db = root / "проект 🗃.mdbx"
+    source = root / "решение 🗃.md"
 
     def run(role, action, *args):
         # Windows MDBX diagnostics can use the system code page. Only the protocol
@@ -152,6 +152,13 @@ def scenario(client, root):
     check("recheck@2 parent=done" in closed and "inspect@1 parent=recheck" in closed and
           "restore@2 parent=done" in closed and "verify@1 parent=restore" in closed, closed)
     print("PASS added a task and closed its subtree without replacing earlier work")
+    title = "Проверить восстановление копии 🗃"
+    expect("Applied workspace@15/reason@3 pinned=workspace@14/reason@2",
+           "editor", "set", 14, "reason", title)
+    expect("workspace@15/reason@3 parent=adr " + title, "reader", "search", "current", title)
+    expect("NoMatches", "reader", "search", 14, title)
+    check(title in card() and title not in card(14), "UTF-8 revision lost on reopen")
+    print("PASS UTF-8 CLI text, exact search and historical isolation")
 
 
 if __name__ == "__main__":

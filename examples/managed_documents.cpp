@@ -1,6 +1,9 @@
 // Public C++17 client for a small shared document. See guides/managed-documents.md.
 #include <agent_memory/infrastructure/mdbx/MdbxCanonicalContentStore.hpp>
 #include <agent_memory/storage/ManagedMemoryFacade.hpp>
+#ifdef _WIN32
+#include <mdbx_containers/common.hpp>
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -85,7 +88,7 @@ std::string checked(std::string text) {
 
 Document parse(const std::string& path) {
     constexpr std::size_t limit = 32 * 1024;
-    std::ifstream input(path, std::ios::binary);
+    std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
     require(input.is_open());
     std::string bytes(limit + 1, '\0');
     input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -267,7 +270,8 @@ std::string change(Store& store, const Document& doc, const std::string& command
     return status + std::to_string(result.revision->revision) + "\n";
 }
 
-std::string run(int argc, char** argv) {
+std::string run(const std::vector<std::string>& argv) {
+    const auto argc = argv.size();
     require(argc >= 4);
     const std::string path = argv[1], actor = argv[2], command = argv[3];
     const bool reading = command == "card" || command == "limited" || command == "list" ||
@@ -283,13 +287,13 @@ std::string run(int argc, char** argv) {
     if(command == "import") {
         require(argc == 5);
         auto initial = parse(argv[4]);
-        require(!std::filesystem::exists(path), "Conflict");
+        require(!std::filesystem::exists(std::filesystem::u8path(path)), "Conflict");
         Store store(options);
         require(store.create_document(std::move(initial)), "Conflict");
         return "Created@0\n";
     }
     require(argc >= 5);
-    require(std::filesystem::is_regular_file(path), "Unavailable");
+    require(std::filesystem::is_regular_file(std::filesystem::u8path(path)), "Unavailable");
     Store store(options);
     if(reading) {
         const bool argument = command == "list" || command == "search";
@@ -301,12 +305,21 @@ std::string run(int argc, char** argv) {
     }
     const auto doc = store.read_revision(document, number(argv[4]));
     require(doc.has_value(), "NotFound");
-    return change(store, *doc, command, {argv + 5, argv + argc});
+    return change(store, *doc, command, {argv.begin() + 5, argv.end()});
 }
 } // namespace
 
-int main(int argc, char** argv) try {
-    std::cout << run(argc, argv);
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wide) try {
+    std::vector<std::string> argv;
+    for(int i = 0; i < argc; ++i) {
+        argv.push_back(mdbxc::wide_to_utf8(wide[i]));
+    }
+#else
+int main(int argc, char** args) try {
+    const std::vector<std::string> argv(args, args + argc);
+#endif
+    std::cout << run(argv);
     return 0;
 } catch(const Refusal& failure) {
     std::cout << failure.status << '\n';

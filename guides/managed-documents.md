@@ -60,5 +60,8 @@ For a separately installed SDK and providers, configure
 `agent_memory_documents_installed_consumer` and pass the binary to
 `python3 tests/infrastructure/mdbx/check_managed_documents.py`.
 The test is also an executable import fixture and command transcript.
+Use UTF-8 arguments on POSIX. On Windows the client converts the wide
+command line to UTF-8, including edit and search text and file names;
+direct MinGW builds need `-municode` at link time.
 It opens a new process for each step. Independent stores would require
 an additional store identity for exchanging references.

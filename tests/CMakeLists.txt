@@ -1134,6 +1134,9 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         add_executable(agent_memory_managed_documents ../examples/managed_documents.cpp)
         target_link_libraries(agent_memory_managed_documents PRIVATE
             agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+        if(MINGW)
+            target_link_options(agent_memory_managed_documents PRIVATE -municode)
+        endif()
     endif()
     add_test(NAME agent_memory_managed_documents_test
         COMMAND ${Python3_EXECUTABLE}
