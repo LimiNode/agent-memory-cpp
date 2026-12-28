@@ -79,6 +79,10 @@ if(AGENT_MEMORY_ENABLE_MDBX)
             agent_memory::agent_memory
     )
 
+    add_executable(agent_memory_managed_session managed_session.cpp)
+    target_link_libraries(agent_memory_managed_session PRIVATE
+        agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+
     add_executable(agent_memory_resource_importer
         resource_importer.cpp
     )

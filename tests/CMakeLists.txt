@@ -982,6 +982,17 @@ if(AGENT_MEMORY_ENABLE_MDBX)
         COMMAND agent_memory_conversation_current_cache_test)
     set_tests_properties(agent_memory_conversation_current_cache_test PROPERTIES TIMEOUT 180)
 
+    if(NOT TARGET agent_memory_managed_session)
+        add_executable(agent_memory_managed_session ../examples/managed_session.cpp)
+        target_link_libraries(agent_memory_managed_session PRIVATE
+            agent_memory::agent_memory ${AGENT_MEMORY_MDBX_CONTAINERS_TARGET})
+    endif()
+    add_test(NAME agent_memory_managed_session_test
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/infrastructure/mdbx/check_managed_session.py
+            $<TARGET_FILE:agent_memory_managed_session>)
+    set_tests_properties(agent_memory_managed_session_test PROPERTIES TIMEOUT 90)
+
     add_executable(agent_memory_conversation_durable_state_qualification_test
         infrastructure/mdbx/conversation_durable_state_qualification_test.cpp)
     target_link_libraries(agent_memory_conversation_durable_state_qualification_test
