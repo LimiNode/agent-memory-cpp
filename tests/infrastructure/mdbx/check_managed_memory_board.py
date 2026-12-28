@@ -214,6 +214,32 @@ def withdraw(p):
     print("PASS durable access withdrawal during claim and progress, no text on later replay")
 
 
+def capacity(p):
+    with p.board():
+        original = ("B", "claim", "own", 1, 1, "sdk")
+        p.expect("ResourceLimit", "B", "claim", "big", 1, 1, "x" * 4097)
+        p.expect("NoReceipt", "B", "resolve", "big")
+        p.expect(assigned(), *original)
+        for i in range(99):
+            p.expect("Recorded", "A", "note", f"note-{i}", 1)
+        p.expect("ResourceLimit", "A", "note", "overflow", 1)
+        p.expect(assigned(), *original)
+        p.expect(assigned("D", 2, 102), "D", "claim", "other", 2, 1, "check")
+        p.expect(assigned("D", 2, 102), "D", "resolve", "other")
+        p.expect(assigned(), "B", "resolve", "own")
+        p.expect("Withdrawn", "A", "withdraw", "block", "B")
+        p.expect("Denied", "B", "resolve", "own")
+        p.expect(task_view(audit=100), "A", "view", 1)
+    with p.board():
+        for revision in range(49):
+            p.expect("Published", "A", "edit", f"update-{revision}", 1, revision, f"text-{revision}")
+        p.expect("ResourceLimit", "A", "edit", "overflow", 1, 49, "must not create an intent")
+        p.expect(task_view(owner="-", source=99, document=49, block=50, audit=0, text="text-48"),
+                 "A", "view", 1)
+        p.expect("NoChange", "A", "edit", "same", 1, 49, "text-48")
+    print("PASS bounded admission, exact replay, other task, withdrawal and no stranded intent")
+
+
 def races(p, rounds):
     first = ("B", "claim", "first", 1, 1, "sdk")
     for kind, other in [("same", ("D", "claim", "second", 1, 1, "test")),
@@ -255,5 +281,6 @@ if __name__ == "__main__":
     split(processes)
     overlap(processes)
     withdraw(processes)
+    capacity(processes)
     races(processes, args.rounds)
     print(f"PASS {processes.count} child processes")

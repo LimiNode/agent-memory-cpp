@@ -28,6 +28,9 @@ using Write = am::RecordMutationStatus;
 const am::ScopeId scope{"example-project"};
 const am::DocumentId document{"board"};
 const am::RecordPayloadProfile profile{"example-board", 1};
+// Two tasks, five growing streams apiece, two owners and two withdrawals.
+constexpr Number stream_slots = 100;
+constexpr Number max_board_records = 2 * (5 * stream_slots + 1) + 2;
 
 struct Refusal { const char* status; };
 
@@ -82,6 +85,8 @@ bool same(const Head& a, const Head& b) {
 }
 
 am::RecordEnvelope event(const Head& before, const Fields& fields) {
+    // The journal checks this exact predecessor and position in the write CAS.
+    require(before.next_sequence <= stream_slots, "ResourceLimit");
     const auto bytes = encode(fields);
     am::ByteBuffer payload(bytes.begin(), bytes.end());
     const auto digest = am::digest_record_payload(profile, {payload.data(), payload.size()});
@@ -144,6 +149,8 @@ public:
           m_aliases(m_content, m_content, m_access, m_actor) {
         require(m_fault != "deny" && m_access.can_read(m_actor, {}, {}), "Denied");
         am::RecordRecoveryRequest request;
+        require(request.max_records >= max_board_records && request.max_batches >= max_board_records,
+                "BudgetExhausted");
         request.store = m_identity;
         request.allowed_streams = {stream("withdraw", "B"), stream("withdraw", "D")};
         for(const auto* name : {"source", "owner", "audit", "refused", "review", "progress"}) {
@@ -287,6 +294,8 @@ std::string Board::edit(const std::string& task, const std::string& id, Number e
         require(result.status == am::ManagedMemoryStatus::NoChange, "Conflict");
         return "NoChange";
     }
+    // A pending intent must still leave room for publication or adoption.
+    require(before.next_sequence < stream_slots, "ResourceLimit");
     const auto pending = event(before, {"editing", task, id});
     const Head fenced{before.stream, before.next_sequence + 1, pending.content_digest};
     check_write(m_journal.append_batch({{scope, "intent/" + id}, {source.head}, {pending}}));
@@ -402,6 +411,7 @@ std::string Board::assign(const Claim& request) {
     if(const auto prior = resolve(request.id, &request)) {
         return *prior;
     }
+    require(request.note.size() <= 4096, "ResourceLimit");
     const auto observed_source = head("source", request.task);
     require(request.source_sequence > 0 && request.source_sequence < observed_source.next_sequence, "Unknown");
     const auto source = source_at(request.task, request.source_sequence);

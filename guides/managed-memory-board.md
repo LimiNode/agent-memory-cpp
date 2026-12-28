@@ -116,3 +116,25 @@ ID. The host supplies unique action-specific IDs for other writes. The
 fixture bounds complete recovery to 1,024 records and 1,024 batches and
 uses the store's independent per-read limits; it has no archival policy,
 large-journal latency claim or automatic takeover after a failed writer.
+
+### Keeping a fresh board recoverable
+
+The generic journal can accept more than that recovery budget. A board
+must not silently publish an assignment that prevents the next process
+from resolving even earlier receipts. For this two-task example we
+partition the budget **before writing**, without a global writer lock:
+
+- Per task, source, audit, rejected claims, reviews and progress each
+  have 100 positions. Ownership and the two workers' access withdrawals
+  are single-assignment. At most `2 * (5 * 100 + 1) + 2 = 1004`
+  records, and no more batches than records, can be published.
+- A record position comes from the same expected head checked by the
+  journal at commit, not a racy check of a total read earlier. A pending
+  edit also reserves space for its publication or explicit adoption.
+  A full audit stream cannot consume the other task's assignment or
+  the last withdrawal. A claim note is limited to 4 KiB.
+- Exhausted admission returns `ResourceLimit` without appending a new
+  receipt. It is not a recorded conflict. Reads and exact redelivery
+  do not need a free slot. Separate recovery/read budget failures still
+  refuse. These host quotas assume a fresh board and only compliant
+  writers; they are not a migration or a general retention policy.
