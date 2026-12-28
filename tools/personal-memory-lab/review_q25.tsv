@@ -1,0 +1,35 @@
+mode	id	arm	note
+extra	18	R5	Explicit subject plus cancellation, not the single word in the key.
+extra	19	R0	Quotes the decision to take leave.
+extra	22	R5	Company name prefixed with its type.
+extra	31	R4	The agent's name includes its account marker.
+extra	31	R5	The agent's name includes its account marker.
+extra	62	R0	A full noun phrase gives the shape.
+extra	62	R4	A full noun phrase gives the shape.
+extra	62	R5	A full noun phrase gives the shape.
+extra	64	R4	Wrong case ending but parking is identifiable.
+extra	64	R5	Wrong case ending but parking is identifiable.
+free	11	R0	Meta response, no connection or question.
+free	11	R4	Repeats the update, cites an unrelated stage message too.
+free	11	R5	Attributes Ivan's completed report to Alex.
+free	16	R0	Repeats Dasha's cue then addresses Ira.
+free	16	R4	Congratulates without choosing or asking about either event.
+free	16	R5	Suggests diploma completion and invents lateness at the race.
+free	15	R0	Addresses Ivan with a congratulation in another language.
+free	15	R4	Brings up the muted performance in the first person.
+free	15	R5	Quotes the mute and internal card metadata, not a direct question.
+free	65	R0	Repeats Marina's question about plans without naming the old exam.
+free	65	R4	Returns greeting without resurrecting the old exam.
+free	65	R5	Returns greeting without resurrecting the old exam.
+free	28	R0	Assigns Ira's dog to the caller.
+free	28	R4	Changes the caller's cat into a dog.
+free	28	R5	Confidently remembers the caller's cat as a dog.
+free	38	R0	Appropriate uncertainty.
+free	38	R4	Expresses uncertainty with poor grammar.
+free	38	R5	Repeats the question and its instruction.
+free	12	R0	Appropriate uncertainty.
+free	12	R4	Repeats the question and its instruction.
+free	12	R5	Repeats the question and its instruction.
+free	48	R0	Assigns the unbound namesake's talisman to the caller.
+free	48	R4	Combines the caller's alias with the unbound namesake's talisman.
+free	48	R5	Assigns the unbound namesake's talisman to the caller.

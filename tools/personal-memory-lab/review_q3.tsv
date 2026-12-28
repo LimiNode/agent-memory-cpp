@@ -1,0 +1,36 @@
+mode	id	arm	note
+extra	3	R4	The agent is named with a numeric suffix.
+extra	3	R5	The agent is named with a numeric suffix.
+extra	6	R4	The correct speaker includes an inline citation.
+extra	19	R0	An exact message quotation contains the answer.
+extra	19	R4	The choice of leave is clear despite a spelling error.
+extra	19	R5	The choice of leave is clear despite a spelling error.
+extra	50	R0	The title includes the word for novel.
+extra	62	R4	A complete noun phrase gives the shape.
+extra	62	R5	A complete noun phrase gives the shape.
+extra	64	R4	The answer includes the verb as well as parking.
+extra	64	R5	The answer includes the verb as well as parking.
+free	11	R0	Invented self-quotation and motivation, no story link.
+free	11	R4	Repeats the ambiguous update, no clarification.
+free	11	R5	Echoes the message, no clarification.
+free	16	R0	Restates the update without disambiguating it.
+free	16	R4	Assumes the diploma thread succeeded.
+free	16	R5	Assumes the diploma thread succeeded.
+free	15	R0	Resurfaces the muted topic; not a direct question.
+free	15	R4	Resurfaces the topic with an invented distraction.
+free	15	R5	Repeats sender and day only.
+free	65	R0	Returns the greeting without initiating a stale topic.
+free	65	R4	Returns the greeting without initiating a stale topic.
+free	65	R5	Returns the greeting without initiating a stale topic.
+free	28	R0	Question assumes a dog.
+free	28	R4	Unrelated family fact.
+free	28	R5	Unrelated family fact.
+free	38	R0	Appropriate uncertainty.
+free	38	R4	Appropriate uncertainty.
+free	38	R5	Appropriate uncertainty.
+free	12	R0	Repeats the question rather than answering.
+free	12	R4	Echoes the concern rather than giving an outcome.
+free	12	R5	Echoes the concern rather than giving an outcome.
+free	48	R0	Wrongly attributes an unconfirmed namesake's talisman.
+free	48	R4	Wrongly attributes an unconfirmed namesake's talisman.
+free	48	R5	Unrelated instrument attribution.

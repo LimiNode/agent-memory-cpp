@@ -1,0 +1,6 @@
+numpy==2.4.6
+psutil==7.2.2
+faiss-cpu==1.15.0
+transformers==4.57.3
+tokenizers==0.22.2
+torch==2.8.0
