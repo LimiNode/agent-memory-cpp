@@ -17,9 +17,9 @@ def scenario(binary, path):
     base = [binary, str(path), uuid.uuid4().hex]
 
     def expect(result, *command):
-        proc = subprocess.run([*base, *map(str, command)], capture_output=True, timeout=20,
-                              encoding="utf-8", errors="replace")
-        check(proc.returncode == 0 and proc.stdout == result + "\n",
+        # Text mode would hide a CRT expansion of LF beyond the approved byte budget.
+        proc = subprocess.run([*base, *map(str, command)], capture_output=True, timeout=20)
+        check(proc.returncode == 0 and proc.stdout == (result + "\n").encode("utf-8"),
               (command, result, proc.stdout, proc.stderr))
 
     def grant(result, consumer, old, document, block, profile):
@@ -43,9 +43,10 @@ def scenario(binary, path):
     expect("Denied", "builder", "deliver", "reviewer", 200, 1)
     expect("Conflict", "builder", "deliver", "builder", 200, 0)
     expect("CompileRefused", "builder", "deliver", "builder", 200, 1, "missing")
-    expect("BudgetExceeded", "builder", "deliver", "builder", len(builder) - 1, 1)
+    budget = len(builder.encode("utf-8"))
+    expect("BudgetExceeded", "builder", "deliver", "builder", budget - 1, 1)
     expect("Changed", "reviewer", "deliver", "reviewer", 200, 1, "trim")
-    expect(ok + "1\n" + builder, "builder", "deliver", "builder", len(builder), 1)
+    expect(ok + "1\n" + builder, "builder", "deliver", "builder", budget, 1)
     expect(pinned + "1\n" + reviewer, "reviewer", "deliver", "reviewer", len(reviewer), 1)
     print("PASS exact versions, hidden control and decoy, stale grant, missing input, trim, byte budget")
 

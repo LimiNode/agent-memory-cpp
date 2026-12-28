@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -15,6 +16,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace {
 namespace am = agent_memory;
@@ -252,8 +258,12 @@ std::string run(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) try {
+#ifdef _WIN32
+    // Preserve the approved bytes on a pipe. CRT text mode expands LF to CRLF.
+    require(_setmode(_fileno(stdout), _O_BINARY) != -1);
+#endif
     std::cout << run(argc, argv) << '\n';
-    return 0;
+    return std::cout.flush() ? 0 : 2;
 } catch(const Refusal& failure) {
     std::cout << failure.status << '\n';
     return 0;

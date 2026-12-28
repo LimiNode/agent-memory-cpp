@@ -26,7 +26,11 @@ mismatch. Matching bytes elsewhere are not evidence of inclusion.
 The byte budget covers the final UTF-8 prompt, not tokens or provider
 framing. The host checks exact included block identities and revisions,
 both digests, the unmodified final bytes, and access again at handoff.
-It rejects even a one-byte trim. An expected-head append publishes a
+It rejects even a one-byte trim.
+The CLI writes a status line, the exact approved prompt bytes, then one
+framing LF. Windows pipes use binary output to avoid expanding the prompt
+after the byte check. A local grant cannot guarantee transport success.
+An expected-head append publishes a
 **local handoff** only while the same approval is live. Revocation between
 preparation and handoff prevents disclosure. No partial prompt is printed
 on refusal. A handoff is neither provider delivery nor model use; the host
