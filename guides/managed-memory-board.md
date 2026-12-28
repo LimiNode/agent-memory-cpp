@@ -6,7 +6,11 @@ This example adds a **host protocol** on top of the experimental
 [record profile](durable-record-mdbx-profile.md) and
 [verified recovery](durable-record-verified-recovery.md). It neither selects
 a production format nor adds a task type, policy, worker or second text corpus
-to Agent Memory. Only use fresh disposable files for the fixture.
+to Agent Memory. Only use fresh disposable files for the fixture. The
+completion-aware example uses a separate logical journal identity
+(`assignments-v2`) and payload profile 2. Earlier writers would ignore
+completion and could append further steps. Neither client can reopen
+the other profile; no library format change or migration is involved.
 
 ## Authority and identity
 
@@ -79,6 +83,38 @@ may explicitly adopt the inspected current revision as a **new** source
 with a new ID. That restores service and requires fresh review; the old
 unconfirmed operation stays `Unknown`.
 
+## Read bookmarks and completion
+
+`overview` returns task IDs, not text, notes or command IDs. At one
+verified journal cut it lists:
+
+- `open`: unfinished sources, including assigned ones;
+- `available`: unassigned open tasks; `mine`: my open assignments;
+- `changed`: tasks with new visible events since my last bookmark
+  (initially both), including tasks that have since closed.
+
+The host saves the returned bookmark **after** successful delivery, per
+reader and store incarnation. Reading or losing a bookmark never claims or
+completes work. Each task position sums its append-only source, audit,
+review and progress lengths. Assignment always advances audit. The
+position detects even edits that revert content. Private refusals and
+other workers' access events do not change it. This is a bounded change
+indicator, not a way to reconstruct arbitrary history. The host protects
+bookmark integrity; an invented position is not proof of reading. Wrong
+reader, incarnation, malformed or future positions are rejected. The
+current access policy still applies. A pending source or canonical
+mismatch refuses the whole list instead of advancing a partial bookmark.
+
+`complete` is the final local progress event **for that exact source**.
+It uses the same approval, ownership, previous-step and withdrawal guards
+and the same ID namespace and quota as `progress`. A simultaneous step
+or correction invalidates the append. Recovery checks the recorded source
+and original approval, not just the latest review. A later revocation
+does not undo a completed step. A sibling edit leaves it closed; correcting
+the task reopens it for its owner and requires fresh review. After a lost
+reply the overview shows current state, not who caused an external effect
+or whether a particular completion ID succeeded. Do not retry blindly.
+
 ## Reproduce
 
 Configure with MDBX and tests enabled, then build
@@ -103,11 +139,14 @@ and reuse it on subsequent calls):
 
 ```text
 client FILE INCARNATION A init
+client FILE INCARNATION B overview
 client FILE INCARNATION B view 1
 client FILE INCARNATION B claim op1 1 1 check
 client FILE INCARNATION B resolve op1
 client FILE INCARNATION C approve review1 1 1 0
 client FILE INCARNATION B progress step1 1 1
+client FILE INCARNATION B complete finish1 1 1
+client FILE INCARNATION B overview BOOKMARK_FROM_FIRST_OVERVIEW
 ```
 
 Claim arguments after the ID are task, source event sequence and note;

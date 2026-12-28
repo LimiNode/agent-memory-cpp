@@ -159,6 +159,7 @@ def split(p):
         p.expect("Denied", "B", "inspect", "gap", 1)
         p.expect("Unknown prior=0 observed=1 block=2 text=Inspect delivery", "A", "inspect", "gap", 1)
         p.expect("Unknown", "B", "view", 1)
+        p.expect("Unknown", "B", "overview")
         p.expect("Unknown", "B", "progress", "stale", 1, 1)
         p.expect("Unknown", "A", "edit", "retry", 1, 1, "Inspect delivery")
         p.expect("Denied", "B", "adopt", "adopt", 1, 1, "gap")
@@ -229,6 +230,94 @@ def unicode_task(p):
     print("PASS UTF-8 task, operation ID and claim bytes after reopen")
 
 
+def overview(p, actor, previous=None, *, opened="1,2", available="-", mine="-", changed="-"):
+    args = () if previous is None else (previous,)
+    result = p.finish(p.start(actor, "overview", *args))
+    state, sep, bookmark = result.partition(" bookmark=")
+    expected = f"open={opened} available={available} mine={mine} changed={changed}"
+    check(state == expected and sep and bookmark, (expected, result))
+    return bookmark
+
+
+def bookmarks(p):
+    with p.board():
+        start = overview(p, "B", available="1,2", changed="1,2")
+        other = overview(p, "D", available="1,2", changed="1,2")
+        check(overview(p, "B", start, available="1,2") == start, "reading was an event")
+        p.expect("InvalidBookmark", "D", "overview", start)
+        p.expect("InvalidBookmark", "B", "overview", start[:-1])
+        p.expect("InvalidBookmark", "B", "overview", start[:-1] + "9")
+        p.expect("Denied", "B", "overview", start, fault="deny")
+        with p.paused(("B", "overview", start), ("D", "overview", other)) as readers:
+            p.expect(assigned(), "B", "claim", "own", 1, 1, "private note")
+            prefix = "open=1,2 available=1,2 mine=- changed=- bookmark="
+            check(p.resume(readers) == [prefix + start, prefix + other], "mixed read cuts")
+        claimed = overview(p, "B", start, available="2", mine="1", changed="1")
+        overview(p, "D", other, available="2", changed="1")
+        p.expect("Conflict", "D", "claim", "rejected", 1, 1, "other")
+        check(overview(p, "B", claimed, available="2", mine="1") == claimed,
+              "rejected claim changed a public bookmark")
+        p.expect("Approved", "C", "approve", "accept", 1, 1, 0)
+        seen = overview(p, "B", claimed, available="2", mine="1", changed="1")
+        p.expect(assigned("D", 2, 5), "D", "claim", "second", 2, 1, "other")
+        overview(p, "B", seen, mine="1", changed="2")
+        overview(p, "D", other, mine="2", changed="1,2")
+        p.expect("Withdrawn", "A", "withdraw", "block", "B")
+        p.expect("Denied", "B", "overview", seen)
+        p.expect("Denied", "B", "complete", "late", 1, 1)
+    with p.board():
+        p.expect("InvalidBookmark", "B", "overview", start)
+        with p.paused(("B", "overview")) as readers:
+            p.expect("Published", "A", "edit", "change", 2, 0, "Check the latest package")
+            check(p.resume(readers) == ["Unknown"], "mixed content and journal versions")
+    print("PASS independent read bookmarks, stable pinned views, shared and private changes, access")
+
+
+def completion(p):
+    with p.board():
+        p.expect(assigned(), "B", "claim", "own", 1, 1, "sdk")
+        p.expect("ReviewRequired", "B", "complete", "premature", 1, 0)
+        p.expect("Approved", "C", "approve", "accept", 1, 1, 0)
+        p.expect("Denied", "D", "complete", "other", 1, 1)
+        original = overview(p, "B", available="2", mine="1", changed="1,2")
+        with p.paused(("B", "progress", "active", 1, 1)) as workers:
+            p.expect("", "B", "complete", "finish", 1, 1, fault="lost", code=43)
+            check(p.resume(workers) == ["Conflict"], "continued after completion")
+        closed = overview(p, "B", original, opened="2", available="2", changed="1")
+        p.expect("BudgetExhausted", "B", "overview", original, fault="budget")
+        p.expect("Closed", "B", "complete", "again", 1, 1)
+        p.expect("Closed", "B", "progress", "after", 1, 1)
+        p.expect(task_view(progress=1), "A", "view", 1)
+        p.expect("Published", "A", "edit", "sibling", 2, 0, "Test package")
+        sibling = overview(p, "B", closed, opened="2", available="2", changed="2")
+        p.expect("Revoked", "C", "revoke", "after", 1, 1, 1)
+        seen = overview(p, "B", sibling, opened="2", available="2", changed="1")
+        p.expect("Published", "A", "edit", "correct", 1, 1, "Update instructions")
+        p.expect("Published", "A", "edit", "aba", 1, 2, "Check retry receipts")
+        overview(p, "B", seen, available="2", mine="1", changed="1")
+        p.expect("ReviewRequired", "B", "complete", "finish", 1, 1)
+        p.expect("Approved", "C", "approve", "current", 1, 5, 2)
+        p.expect("ReviewRequired", "B", "complete", "stale", 1, 1)
+        p.expect("Conflict", "B", "complete", "finish", 1, 3)
+        with p.paused(("B", "complete", "pending", 1, 3)) as workers:
+            p.expect("Published", "A", "edit", "again", 1, 3, "Inspect failover")
+            check(p.resume(workers) == ["Conflict"], "completed a corrected task")
+        p.expect("Approved", "C", "approve", "latest", 1, 7, 3)
+        p.expect("Completed", "B", "complete", "latest", 1, 4)
+        overview(p, "B", seen, opened="2", available="2", changed="1")
+        p.expect("Assigned 2 owner=D document=1 block=2 ordinal=17",
+                 "D", "claim", "second", 2, 3, "other")
+        p.expect("Approved", "C", "approve", "second", 2, 3, 0)
+        with p.paused(("D", "complete", "other", 2, 1)) as workers:
+            p.expect("Recorded", "D", "progress", "active", 2, 1)
+            check(p.resume(workers) == ["Conflict"], "failed to compare progress")
+        with p.paused(("D", "complete", "second", 2, 1)) as workers:
+            p.expect("NoChange", "A", "edit", "same", 2, 4, "Test package")
+            check(p.resume(workers) == ["Completed"], "same text revoked completion")
+        overview(p, "A", opened="-", changed="1,2")
+    print("PASS exact closure, lost reply, concurrent progress, correction, ABA and re-review")
+
+
 def capacity(p):
     with p.board():
         original = ("B", "claim", "own", 1, 1, "sdk")
@@ -297,6 +386,8 @@ if __name__ == "__main__":
     overlap(processes)
     withdraw(processes)
     unicode_task(processes)
+    bookmarks(processes)
+    completion(processes)
     capacity(processes)
     races(processes, args.rounds)
     print(f"PASS {processes.count} child processes")
