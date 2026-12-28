@@ -4,6 +4,7 @@
 #include <mdbx_containers/common.hpp>
 
 #include <charconv>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -13,6 +14,8 @@
 #include <variant>
 
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #include <process.h>
 #endif
 
@@ -243,11 +246,18 @@ std::string transition(Sink& sink, Journal& journal, const am::RecordStoreIdenti
     }
     if(command == "verify") {
         require(stage == 3, "Conflict");
+#ifdef _WIN32
+        // Text mode interprets SUB as EOF, which can hide trailing observations.
+        require(_setmode(_fileno(stdin), _O_BINARY) != -1, "Unknown");
+#endif
         // Bound input even if the second service returns an oversized record.
-        const auto expected = evidence(4, incarnation) + "\n";
+        const auto expected = evidence(4, incarnation);
         std::string proof(expected.size(), '\0');
         require(std::cin.read(proof.data(), static_cast<std::streamsize>(proof.size())) &&
-                proof == expected && std::cin.peek() == std::char_traits<char>::eof() &&
+                proof == expected, "Unknown");
+        const auto end = std::cin.get();
+        require((end == '\n' || (end == '\r' && std::cin.get() == '\n')) &&
+                std::cin.peek() == std::char_traits<char>::eof() &&
                 std::cin.eof() && !std::cin.bad(), "Unknown");
         checkpoint(journal, at, 4, incarnation);
         return "Confirmed";

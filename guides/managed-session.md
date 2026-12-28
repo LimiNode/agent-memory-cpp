@@ -69,9 +69,10 @@ After an interrupted report, `resume` returns the last published checkpoint
 without inferring delivery from an orphaned observation. The authorized
 host retries **import of the original report**, not execution. A successful
 observation from the simulator is one exact, newline-terminated line on
-the verifier's stdin followed by EOF. Missing, mismatched, truncated and
-duplicate evidence stays unknown. The simulator models an independently
-observable, successful test run; no real project build is requested.
+the verifier's stdin followed by EOF. The terminator is LF or CRLF;
+trailing bytes (including SUB / 0x1A) are not EOF. Missing, mismatched,
+truncated and duplicate evidence stays unknown. The simulator models an
+independently observable, successful test run; no real build is requested.
 On a task correction the view labels old evidence as historical and
 refuses further actions against the earlier task. The example handles
 one bounded session; it does not solve general checkpoint retention, large

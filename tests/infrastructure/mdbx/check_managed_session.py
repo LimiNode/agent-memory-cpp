@@ -41,8 +41,9 @@ def scenario(client, root):
 
     def expect(result, actor, action, code=0, proof=""):
         proc = subprocess.run([*session, actor, action], capture_output=True, timeout=25,
-                              encoding="utf-8", errors="replace", input=proof)
-        check(proc.returncode == code and proc.stdout == (result + "\n" if result else ""),
+                              input=proof.encode("utf-8"))
+        output = proc.stdout.decode("utf-8").replace("\r\n", "\n")
+        check(proc.returncode == code and output == (result + "\n" if result else ""),
               (actor, action, proc.returncode, result, proc.stdout, proc.stderr))
 
     task = "Test the installed SDK@2"
@@ -90,8 +91,13 @@ def scenario(client, root):
         expect("Unknown", "observer", "verify", proof=receipt.replace(before, after))
     expect("Unknown", "observer", "verify", proof=receipt.rstrip())
     expect("Unknown", "observer", "verify", proof=receipt + receipt)
+    # A Windows text-mode pipe may treat SUB as EOF and hide the second record.
+    for suffix in ("\x1a", "\x1a" + receipt, "\x00", "\n", "\r\n"):
+        expect("Unknown", "observer", "verify", proof=receipt + suffix)
+    for terminator in ("\r", "\r\r\n", "\r\n\x1a", "\r\n" + receipt):
+        expect("Unknown", "observer", "verify", proof=receipt.rstrip("\n") + terminator)
     expect(task + reported, "reviewer", "resume")
-    expect("Confirmed", "observer", "verify", proof=observe())
+    expect("Confirmed", "observer", "verify", proof=observe().replace("\n", "\r\n"))
     expect(task + verified, "reviewer", "resume")
     expect(worker + verified, "worker", "resume")
     expect("Conflict", "observer", "verify", proof=observe())
