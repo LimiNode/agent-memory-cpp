@@ -16,6 +16,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <process.h>
+#endif
+
 namespace {
 namespace am = agent_memory;
 namespace ex = am::experimental;
@@ -33,6 +37,15 @@ constexpr Number stream_slots = 100;
 constexpr Number max_board_records = 2 * (5 * stream_slots + 1) + 2;
 
 struct Refusal { const char* status; };
+
+// MinGW targeting MSVCRT cannot always link the UCRT std::_Exit wrapper.
+[[noreturn]] void exit_without_unwind(int code) {
+#ifdef _WIN32
+    ::_exit(code);
+#else
+    std::_Exit(code);
+#endif
+}
 
 void require(bool ok, const char* status = "Unknown") {
     if(!ok) {
@@ -302,7 +315,7 @@ std::string Board::edit(const std::string& task, const std::string& id, Number e
     const auto result = m_aliases.edit(request);
     require(result.succeeded() && result.reference && result.block);
     if(m_fault == "split") {
-        std::_Exit(42);
+        exit_without_unwind(42);
     }
     const auto after = published(task, result.reference->document_revision, result.block->revision);
     // A failure here cannot undo a canonical commit. Never report a safe-to-retry conflict.
@@ -423,11 +436,11 @@ std::string Board::assign(const Claim& request) {
     }
     barrier();
     if(m_fault == "before") {
-        std::_Exit(41);
+        exit_without_unwind(41);
     }
     const auto status = m_journal.append_batch(batch);
     if(status == Write::Committed && m_fault == "lost") {
-        std::_Exit(43);
+        exit_without_unwind(43);
     }
     if(status != Write::Conflict && status != Write::Indeterminate) {
         check_write(status);
