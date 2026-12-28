@@ -152,6 +152,13 @@ add_executable(agent_memory_managed_memory_facade_test
 target_link_libraries(agent_memory_managed_memory_facade_test PRIVATE agent_memory::agent_memory)
 add_test(NAME agent_memory_managed_memory_facade_test COMMAND agent_memory_managed_memory_facade_test)
 
+add_executable(agent_memory_multi_agent_memory_scenario_test
+    ../examples/multi_agent_memory.cpp
+)
+target_link_libraries(agent_memory_multi_agent_memory_scenario_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_multi_agent_memory_scenario_test COMMAND agent_memory_multi_agent_memory_scenario_test)
+set_tests_properties(agent_memory_multi_agent_memory_scenario_test PROPERTIES TIMEOUT 30)
+
 find_package(Threads REQUIRED)
 add_executable(agent_memory_durable_record_store_test storage/durable_record_store_test.cpp)
 target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memory::agent_memory Threads::Threads)

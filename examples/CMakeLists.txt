@@ -57,6 +57,14 @@ target_link_libraries(agent_memory_managed_memory
         agent_memory::agent_memory
 )
 
+add_executable(agent_memory_multi_agent_memory
+    multi_agent_memory.cpp
+)
+target_link_libraries(agent_memory_multi_agent_memory
+    PRIVATE
+        agent_memory::agent_memory
+)
+
 if(AGENT_MEMORY_ENABLE_MDBX)
     add_executable(agent_memory_conversation_durable conversation_durable.cpp)
     target_link_libraries(agent_memory_conversation_durable PRIVATE
