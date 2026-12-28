@@ -23,5 +23,6 @@
 #include "storage/DerivedPublicationAdmission.hpp"
 #include "storage/IPromptAssemblyProfileStorage.hpp"
 #include "storage/StorageIdentityMapping.hpp"
+#include "storage/ManagedMemoryFacade.hpp"
 
 #endif

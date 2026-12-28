@@ -146,6 +146,12 @@ target_link_libraries(agent_memory_conversation_store_test PRIVATE agent_memory:
 add_test(NAME agent_memory_conversation_store_test COMMAND agent_memory_conversation_store_test)
 set_tests_properties(agent_memory_conversation_store_test PROPERTIES TIMEOUT 60)
 
+add_executable(agent_memory_managed_memory_facade_test
+    storage/managed_memory_facade_test.cpp
+)
+target_link_libraries(agent_memory_managed_memory_facade_test PRIVATE agent_memory::agent_memory)
+add_test(NAME agent_memory_managed_memory_facade_test COMMAND agent_memory_managed_memory_facade_test)
+
 find_package(Threads REQUIRED)
 add_executable(agent_memory_durable_record_store_test storage/durable_record_store_test.cpp)
 target_link_libraries(agent_memory_durable_record_store_test PRIVATE agent_memory::agent_memory Threads::Threads)
