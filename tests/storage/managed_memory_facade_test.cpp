@@ -177,6 +177,101 @@ int main() {
         return 1;
     }
 
+    // A delayed command carries the exact target it observed. Rebinding the
+    // same name must not redirect that command to a different canonical block.
+    ManagedMemoryFacade delayed(content, content, policy, "agent-a-delayed");
+    const ManagedMemoryKey delayed_key{"project", "delayed"};
+    const auto delayed_bound = delayed.bind(
+        delayed_key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"});
+    if(!require(delayed_bound.succeeded() && delayed_bound.reference,
+                "delayed-command binding failed")) {
+        return 1;
+    }
+    const auto delayed_target = *delayed_bound.reference;
+    const auto delayed_rebind = delayed.bind(
+        delayed_key, DocumentId{"managed-memory"}, ContentBlockId{"human"},
+        std::nullopt, delayed_target.binding_revision);
+    if(!require(delayed_rebind.succeeded() && delayed_rebind.reference,
+                "delayed-command rebind failed")) {
+        return 1;
+    }
+    ManagedMemoryEditRequest delayed_edit;
+    delayed_edit.key = delayed_key;
+    delayed_edit.expected_document_revision = delayed_target.document_revision;
+    delayed_edit.expected_binding_revision = delayed_target.binding_revision;
+    delayed_edit.mode = ManagedMemoryEditMode::Replace;
+    delayed_edit.text = "must not redirect";
+    delayed_edit.expected_target = delayed_target;
+    if(!require(delayed.edit(delayed_edit).status == ManagedMemoryStatus::Conflict,
+                "delayed edit was redirected after rebinding")) {
+        return 1;
+    }
+    if(!require(delayed.erase_exact(delayed_key, delayed_target).status ==
+                    ManagedMemoryStatus::Conflict,
+                "delayed erase was redirected after rebinding")) {
+        return 1;
+    }
+    if(!require(delayed.read(delayed_key).block &&
+                delayed.read(delayed_key).block->text == "Human",
+                "rebinding target was unexpectedly modified")) {
+        return 1;
+    }
+
+    // A failed restore must not replace the live alias map or discard retry
+    // receipts. The active last reference is deliberately unavailable in the
+    // lagging canonical store.
+    ManagedMemoryFacade restore_guard(content, content, policy, "agent-a-guard");
+    const ManagedMemoryKey guard_key{"project", "guard"};
+    const auto guard_bound = restore_guard.bind(
+        guard_key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"});
+    if(!require(guard_bound.succeeded() && guard_bound.reference,
+                "restore guard binding failed")) {
+        return 1;
+    }
+    const auto guard_append = restore_guard.append(
+        guard_key, guard_bound.reference->document_revision, " guard", "guard-op");
+    if(!require(guard_append.succeeded() && guard_append.reference,
+                "restore guard append failed")) {
+        return 1;
+    }
+    InMemoryCanonicalContentStore lagging_content;
+    if(!require(lagging_content.create_document(initial_document()),
+                "lagging store setup failed")) {
+        return 1;
+    }
+    ManagedMemoryFacade lagging(
+        lagging_content, lagging_content, policy, "agent-a-guard");
+    const auto lagging_bound = lagging.bind(
+        guard_key, DocumentId{"managed-memory"}, ContentBlockId{"preferences"});
+    if(!require(lagging_bound.succeeded() && lagging_bound.reference,
+                "lagging store binding failed")) {
+        return 1;
+    }
+    const auto lagging_append = lagging.append(
+        guard_key, lagging_bound.reference->document_revision, " lagging", "lagging-op");
+    if(!require(lagging_append.succeeded() && lagging_append.reference,
+                "lagging store append failed")) {
+        return 1;
+    }
+    ManagedMemoryBindingSnapshot unavailable;
+    unavailable.key = guard_key;
+    unavailable.active = true;
+    unavailable.history.push_back(ManagedMemoryRef{
+        DocumentId{"managed-memory"}, ContentBlockId{"preferences"}, 0U, 1U});
+    unavailable.history.push_back(ManagedMemoryRef{
+        DocumentId{"managed-memory"}, ContentBlockId{"preferences"}, 99U, 2U});
+    if(!require(!lagging.restore_bindings({unavailable}),
+                "restore accepted unavailable active head")) {
+        return 1;
+    }
+    const auto lagging_retry = lagging.append(
+        guard_key, lagging_bound.reference->document_revision, " lagging", "lagging-op");
+    if(!require(lagging_retry.succeeded() && lagging_retry.reference &&
+                lagging_retry.reference->document_revision == lagging_append.reference->document_revision,
+                "failed restore discarded operation receipt")) {
+        return 1;
+    }
+
     std::cout << "managed memory facade: ok\n";
     return 0;
 }

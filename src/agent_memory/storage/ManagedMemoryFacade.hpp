@@ -122,6 +122,10 @@ struct ManagedMemoryEditRequest final {
     /// Optional host-issued idempotency key. Equal retries return the same
     /// result; reusing it for different input is a conflict.
     std::string operation_id;
+    /// Optional exact target captured by a delayed command. When supplied,
+    /// document and block identity must still match the current binding in
+    /// addition to the optimistic revisions above.
+    std::optional<ManagedMemoryRef> expected_target;
 };
 
 enum class ManagedMemoryHistoryStatus {
@@ -211,6 +215,14 @@ public:
         const ManagedMemoryKey& key,
         std::uint64_t expected_document_revision);
 
+    /// \brief Strict deletion for a delayed command.
+    ///
+    /// The target identity and both revisions must match the current binding;
+    /// a rebinding of the same name cannot redirect this operation.
+    [[nodiscard]] ManagedMemoryResult erase_exact(
+        const ManagedMemoryKey& key,
+        const ManagedMemoryRef& expected_target);
+
     /// \brief Reads bounded exact historical snapshots of a binding.
     [[nodiscard]] ManagedMemoryHistoryResult history(
         const ManagedMemoryKey& key,
@@ -246,6 +258,10 @@ private:
     [[nodiscard]] std::string operation_key(std::string_view operation_id) const;
     [[nodiscard]] std::string operation_fingerprint(const ManagedMemoryEditRequest&) const;
     [[nodiscard]] ManagedMemoryResult edit_locked(const ManagedMemoryEditRequest& request);
+    [[nodiscard]] ManagedMemoryResult erase_locked(
+        const ManagedMemoryKey&,
+        std::uint64_t,
+        const std::optional<ManagedMemoryRef>&);
     [[nodiscard]] ManagedMemoryResult finish_edit(
         const ManagedMemoryKey&, BindingEntry&, const ManagedMemoryEditRequest&,
         const ContentBlock&, const CanonicalEditResult&);

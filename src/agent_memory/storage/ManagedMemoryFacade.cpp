@@ -74,6 +74,17 @@ std::string ManagedMemoryFacade::operation_fingerprint(
     result.append(std::to_string(static_cast<int>(request.mode)));
     result.push_back('|');
     append(request.text);
+    if(request.expected_target) {
+        result.push_back('1');
+        result.push_back('|');
+        append(request.expected_target->document_id.value());
+        append(request.expected_target->block_id.value());
+        result.append(std::to_string(request.expected_target->document_revision));
+        result.push_back('|');
+        result.append(std::to_string(request.expected_target->binding_revision));
+    } else {
+        result.append("0|");
+    }
     return result;
 }
 
@@ -226,6 +237,17 @@ ManagedMemoryResult ManagedMemoryFacade::edit_locked(
         return result;
     }
     auto& entry = found->second;
+    if(request.expected_target &&
+       (entry.reference.document_id != request.expected_target->document_id ||
+        entry.reference.block_id != request.expected_target->block_id ||
+        entry.reference.document_revision != request.expected_target->document_revision ||
+        entry.reference.binding_revision != request.expected_target->binding_revision)) {
+        ManagedMemoryResult result;
+        result.status = ManagedMemoryStatus::Conflict;
+        result.reference = entry.reference;
+        result.message = "exact edit target does not match the current binding";
+        return result;
+    }
     const auto operation = operation_key(request.operation_id);
     const auto fingerprint = operation_fingerprint(request);
     if(!operation.empty()) {
@@ -445,6 +467,20 @@ ManagedMemoryResult ManagedMemoryFacade::erase(
     const ManagedMemoryKey& key,
     std::uint64_t expected_document_revision) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    return erase_locked(key, expected_document_revision, std::nullopt);
+}
+
+ManagedMemoryResult ManagedMemoryFacade::erase_exact(
+    const ManagedMemoryKey& key,
+    const ManagedMemoryRef& expected_target) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return erase_locked(key, expected_target.document_revision, expected_target);
+}
+
+ManagedMemoryResult ManagedMemoryFacade::erase_locked(
+    const ManagedMemoryKey& key,
+    std::uint64_t expected_document_revision,
+    const std::optional<ManagedMemoryRef>& expected_target) {
     const auto found = m_bindings.find(key);
     if(key.empty() || found == m_bindings.end() || !found->second.active) {
         ManagedMemoryResult result;
@@ -453,6 +489,17 @@ ManagedMemoryResult ManagedMemoryFacade::erase(
         return result;
     }
     auto& entry = found->second;
+    if(expected_target &&
+       (entry.reference.document_id != expected_target->document_id ||
+        entry.reference.block_id != expected_target->block_id ||
+        entry.reference.document_revision != expected_target->document_revision ||
+        entry.reference.binding_revision != expected_target->binding_revision)) {
+        ManagedMemoryResult result;
+        result.status = ManagedMemoryStatus::Conflict;
+        result.reference = entry.reference;
+        result.message = "exact erase target does not match the current binding";
+        return result;
+    }
     if(entry.reference.document_revision != expected_document_revision) {
         ManagedMemoryResult result;
         result.status = ManagedMemoryStatus::Conflict;
@@ -587,6 +634,7 @@ bool ManagedMemoryFacade::restore_bindings(
         entry.active = snapshot.active;
         std::uint64_t previous_binding_revision = 0U;
         bool found_canonical_history = false;
+        bool last_reference_available = false;
         for(const auto& reference : snapshot.history) {
             if(reference.document_id.empty() || reference.block_id.empty() ||
                reference.binding_revision == 0U ||
@@ -594,15 +642,17 @@ bool ManagedMemoryFacade::restore_bindings(
                 return false;
             }
             previous_binding_revision = reference.binding_revision;
-            if(m_content->read_block(
-                   reference.document_id,
-                   reference.block_id,
-                   reference.document_revision)) {
+            const bool available = static_cast<bool>(m_content->read_block(
+                reference.document_id,
+                reference.block_id,
+                reference.document_revision));
+            if(available) {
                 found_canonical_history = true;
             }
+            last_reference_available = available;
             entry.history.push_back(BindingSnapshot{reference});
         }
-        if(!found_canonical_history) {
+        if(!found_canonical_history || (snapshot.active && !last_reference_available)) {
             return false;
         }
         entry.reference = entry.history.back().reference;
