@@ -44,10 +44,13 @@ history. Rebinding a key is also separate from editing its target.
 
 The facade stores bindings and operation receipts in the facade instance. The
 canonical content store remains the source of truth for text and revisions.
-The current slice therefore proves the public C++17 API, conflict semantics,
-idempotent append, history reads, and policy separation. Durable persistence of
-the binding table and operation receipts is a follow-up adapter task; it must
-reuse the canonical/MDBX profile and must not introduce a second text corpus.
+`snapshot_bindings()` and `restore_bindings()` export and validate only exact
+references, so a host can persist alias metadata in its selected durable-record
+backend and reopen the facade without copying the canonical text. Operation
+receipts are intentionally not part of this snapshot; a host that needs
+cross-process retry idempotency persists them separately. A durable MDBX
+binding adapter remains a follow-up task and must not introduce a second text
+corpus.
 
 Prompt compilation remains a separate pure operation. A key read or edit does
 not make a block `required`, activate a profile, or guarantee delivery. A host

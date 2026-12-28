@@ -143,6 +143,40 @@ int main() {
         return 1;
     }
 
+    const auto persisted_bindings = facade.snapshot_bindings();
+    InMemoryCanonicalContentStore reopened_content;
+    if(!require(reopened_content.create_document(initial_document()),
+                "reopen document setup failed")) {
+        return 1;
+    }
+    // Reproduce the canonical revisions before restoring alias metadata. A
+    // binding snapshot never contains the text corpus itself.
+    if(!require(reopened_content.commit(CanonicalEditRequest{
+            DocumentId{"managed-memory"}, 0U,
+            {ReplaceBlockText{ContentBlockId{"preferences"},
+                "Uses C++17 and keeps history."}}
+        }).succeeded(), "reopen revision one failed")) {
+        return 1;
+    }
+    if(!require(reopened_content.commit(CanonicalEditRequest{
+            DocumentId{"managed-memory"}, 1U,
+            {ReplaceBlockText{ContentBlockId{"preferences"},
+                "Uses C++17 and keeps history.\nReview is required."}}
+        }).succeeded(), "reopen revision two failed")) {
+        return 1;
+    }
+    ManagedMemoryFacade reopened(
+        reopened_content, reopened_content, policy, "agent-a");
+    if(!require(reopened.restore_bindings(persisted_bindings),
+                "binding snapshot restore failed")) {
+        return 1;
+    }
+    if(!require(reopened.read(preferences).status == ManagedMemoryStatus::NotFound &&
+                reopened.history(preferences, 8U).entries.size() >= 3U,
+                "restored detached binding lost history")) {
+        return 1;
+    }
+
     std::cout << "managed memory facade: ok\n";
     return 0;
 }

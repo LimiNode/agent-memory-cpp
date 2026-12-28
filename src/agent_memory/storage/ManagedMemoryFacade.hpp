@@ -143,6 +143,17 @@ struct ManagedMemoryHistoryResult final {
     std::string message;
 };
 
+/// \brief Host-persistable alias state without canonical text duplication.
+///
+/// The history contains exact canonical references only. The host may encode
+/// these records into its selected durable record backend and restore them
+/// after constructing a new facade over the same canonical store.
+struct ManagedMemoryBindingSnapshot final {
+    ManagedMemoryKey key;
+    bool active = true;
+    std::vector<ManagedMemoryRef> history;
+};
+
 /// \brief Small high-level facade over one canonical content store.
 ///
 /// The facade owns only scoped bindings and operation receipts. Text, history,
@@ -204,6 +215,18 @@ public:
     [[nodiscard]] ManagedMemoryHistoryResult history(
         const ManagedMemoryKey& key,
         std::size_t max_entries = 64) const;
+
+    /// \brief Exports deterministic alias metadata for host persistence.
+    [[nodiscard]] std::vector<ManagedMemoryBindingSnapshot> snapshot_bindings() const;
+
+    /// \brief Restores alias metadata after validating canonical references.
+    ///
+    /// The operation is all-or-nothing. Operation receipts are intentionally
+    /// not restored because they are host-owned retry metadata; a durable
+    /// adapter must persist them separately when cross-process idempotency is
+    /// required.
+    [[nodiscard]] bool restore_bindings(
+        const std::vector<ManagedMemoryBindingSnapshot>& snapshots);
 
 private:
     struct BindingSnapshot final {
