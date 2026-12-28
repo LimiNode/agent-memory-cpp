@@ -27,6 +27,8 @@ def main(executable: str) -> None:
         root = Path(directory)
         mark(root)
         print(run(root, "parity"))
+        run(root, "reconnect")
+        run(root, "verify-reconnect")
         run(root, "init")
         for mode, code in (("before-writes", 41), ("partial", 42), ("precommit", 43)):
             expect(run(root, mode, code), "")

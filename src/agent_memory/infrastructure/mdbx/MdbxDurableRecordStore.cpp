@@ -4,9 +4,10 @@
 #include <agent_memory/domain/Sha256.hpp>
 #include <agent_memory/storage/DurableRecordRecoveryInternal.hpp>
 #include <agent_memory/storage/RecordLogicalCharge.hpp>
-#include <mdbx_containers/common.hpp>
+#include <mdbx_containers/KeyValueTable.hpp>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <string_view>
@@ -25,24 +26,14 @@ constexpr std::size_t kFrontierOutputCharge = sizeof(std::uint64_t);
 using Digest = std::array<std::uint8_t, 32>;
 
 struct ReadFailure final { RecordReadStatus status; };
-struct NativeFailure final { int code; };
-
 [[noreturn]] void corrupt() { throw ReadFailure{RecordReadStatus::Corrupt}; }
 
-void check(int rc) {
-    if (rc != MDBX_SUCCESS) throw NativeFailure{rc};
-}
-
-bool native_capacity(int rc) noexcept {
-    return rc == MDBX_MAP_FULL || rc == MDBX_TXN_FULL || rc == MDBX_DBS_FULL;
-}
-
-RecordReadStatus native_read_status(int rc) noexcept {
-    if (rc == MDBX_CORRUPTED || rc == MDBX_PAGE_NOTFOUND || rc == MDBX_INVALID)
-        return RecordReadStatus::Corrupt;
-    if (rc == MDBX_INCOMPATIBLE || rc == MDBX_VERSION_MISMATCH)
-        return RecordReadStatus::IncompatibleProfile;
-    return RecordReadStatus::Unavailable;
+RecordReadStatus storage_status(const mdbxc::MdbxException& error) noexcept {
+    switch (error.failure()) {
+        case mdbxc::StorageFailure::Corrupt: return RecordReadStatus::Corrupt;
+        case mdbxc::StorageFailure::Incompatible: return RecordReadStatus::IncompatibleProfile;
+        default: return RecordReadStatus::Unavailable;
+    }
 }
 
 template<typename Result>
@@ -56,7 +47,7 @@ template<typename Result, typename Function>
 Result read_call(Function&& operation) {
     try { return operation(); }
     catch (ReadFailure failure) { return refusal<Result>(failure.status); }
-    catch (NativeFailure failure) { return refusal<Result>(native_read_status(failure.code)); }
+    catch (const mdbxc::MdbxException& error) { return refusal<Result>(storage_status(error)); }
     catch (const std::bad_alloc&) { return refusal<Result>(RecordReadStatus::BudgetExhausted); }
     catch (const std::runtime_error&) { return refusal<Result>(RecordReadStatus::Unavailable); }
 }
@@ -70,16 +61,13 @@ std::string_view bytes(const Digest& value) noexcept {
     return {reinterpret_cast<const char*>(value.data()), value.size()};
 }
 
-std::string_view bytes(const MDBX_val& value) noexcept {
-    return value.iov_len ? std::string_view(static_cast<const char*>(value.iov_base), value.iov_len) :
+std::string_view bytes(mdbxc::MappedBytes value) noexcept {
+    return value.size ? std::string_view(reinterpret_cast<const char*>(value.data), value.size) :
         std::string_view{};
 }
 
-MDBX_val raw(std::string_view value) noexcept {
-    MDBX_val result{};
-    result.iov_base = const_cast<char*>(value.data());
-    result.iov_len = value.size();
-    return result;
+mdbxc::MappedBytes mapped(std::string_view value) noexcept {
+    return {reinterpret_cast<const unsigned char*>(value.data()), value.size()};
 }
 
 ByteBuffer copy_bytes(std::string_view value) {
@@ -132,11 +120,17 @@ struct Reader final {
     void end() const { if (!data.empty()) corrupt(); }
 };
 
-Digest row_digest(std::string_view profile, char family, std::string_view key,
-                  std::string_view body) noexcept {
+// The descriptor uses the bare domain. All other seals begin with
+// the same immutable domain and digest of the complete descriptor.
+Sha256Accumulator row_prefix(std::string_view profile) noexcept {
     Sha256Accumulator accumulator;
     accumulator.update("agent_memory.experimental.mdbx.record.v1");
     accumulator.update(profile);
+    return accumulator;
+}
+
+Digest row_digest(Sha256Accumulator accumulator, char family, std::string_view key,
+                  std::string_view body) noexcept {
     accumulator.update({&family, 1});
     const std::array<char, 2> size{static_cast<char>(key.size() >> 8), static_cast<char>(key.size())};
     accumulator.update({size.data(), size.size()});
@@ -145,14 +139,14 @@ Digest row_digest(std::string_view profile, char family, std::string_view key,
     return accumulator.finish();
 }
 
-void seal(Writer& writer, std::string_view profile, char family, std::string_view key) {
-    writer.put(bytes(row_digest(profile, family, key, bytes(writer.data))));
+void seal(Writer& writer, const Sha256Accumulator& prefix, char family, std::string_view key) {
+    writer.put(bytes(row_digest(prefix, family, key, bytes(writer.data))));
 }
 
-Reader unseal(std::string_view profile, char family, std::string_view key, std::string_view row) {
+Reader unseal(const Sha256Accumulator& prefix, char family, std::string_view key, std::string_view row) {
     if (row.size() < 32) corrupt();
     const auto body = row.substr(0, row.size() - 32);
-    if (row.substr(body.size()) != bytes(row_digest(profile, family, key, body))) corrupt();
+    if (row.substr(body.size()) != bytes(row_digest(prefix, family, key, body))) corrupt();
     return {body};
 }
 
@@ -245,62 +239,70 @@ struct Work final {
     }
 };
 
-std::optional<std::string_view> get(MDBX_txn* tx, MDBX_dbi table, std::string_view key, Work& work) {
-    auto input = raw(key);
-    MDBX_val value{};
-    auto rc = mdbx_get(tx, table, &input, &value);
-    if (rc == MDBX_NOTFOUND) {
-        work.consume(key.size(), 0);
-        return std::nullopt;
-    }
-    check(rc);
-    work.consume(key.size(), value.iov_len);
-    return bytes(value);
+using PhysicalTable = mdbxc::KeyValueTable<std::string, std::string>;
+struct RecordTxn final {
+    const mdbxc::Transaction& guard;
+    const std::vector<PhysicalTable>& tables;
+
+    RecordTxn(const mdbxc::Transaction& input, const std::vector<PhysicalTable>& handles)
+        : guard(input), tables(handles) {}
+};
+
+void check_read(mdbxc::ReadStatus status) {
+    if (status == mdbxc::ReadStatus::LimitExceeded)
+        throw ReadFailure{RecordReadStatus::BudgetExhausted};
+    if (status != mdbxc::ReadStatus::Complete && status != mdbxc::ReadStatus::Stopped)
+        throw ReadFailure{RecordReadStatus::Unavailable};
 }
 
 template<typename Visitor>
-void for_each_row(MDBX_txn* tx, MDBX_dbi table, Work& work, Visitor&& visit) {
-    MDBX_cursor* opened = nullptr;
-    check(mdbx_cursor_open(tx, table, &opened));
-    std::unique_ptr<MDBX_cursor, decltype(&mdbx_cursor_close)> cursor(opened, mdbx_cursor_close);
-    MDBX_val key{};
-    MDBX_val value{};
-    auto rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_FIRST);
-    while (rc != MDBX_NOTFOUND) {
-        check(rc);
-        work.consume(key.iov_len, value.iov_len);
-        visit(bytes(key), bytes(value));
-        rc = mdbx_cursor_get(cursor.get(), &key, &value, MDBX_NEXT);
-    }
-}
-
-void put(MDBX_txn* tx, MDBX_dbi table, std::string_view key, const Writer& writer,
-         MDBX_put_flags_t flags = MDBX_NOOVERWRITE) {
-    auto k = raw(key);
-    auto v = raw(bytes(writer.data));
-    check(mdbx_put(tx, table, &k, &v, flags));
-}
-
-bool key_has_prefix(MDBX_txn* tx, MDBX_dbi table, std::string_view key, std::string_view prefix, Work& work) {
-    MDBX_cursor* opened = nullptr;
-    check(mdbx_cursor_open(tx, table, &opened));
-    std::unique_ptr<MDBX_cursor, decltype(&mdbx_cursor_close)> cursor(opened, mdbx_cursor_close);
-    auto k = raw(key);
-    MDBX_val v{};
-    const int rc = mdbx_cursor_get(cursor.get(), &k, &v, MDBX_SET_RANGE);
-    if (rc == MDBX_NOTFOUND) {
+bool get(const RecordTxn& tx, std::size_t table, std::string_view key, Work& work, Visitor&& visit) {
+    mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, work.rows, work.remaining_bytes, 1});
+    const auto status = tx.tables[table].with_bytes(mapped(key), budget, [&](mdbxc::MappedBytes value) {
+        work.consume(key.size(), value.size);
+        visit(bytes(value));
+        return true;
+    }, tx.guard);
+    if (status == mdbxc::ReadStatus::NotFound) {
         work.consume(key.size(), 0);
         return false;
     }
-    check(rc);
-    work.consume(k.iov_len, 0);
-    return bytes(k).substr(0, prefix.size()) == prefix;
+    check_read(status);
+    return true;
 }
 
-std::uint64_t rows(MDBX_txn* tx, MDBX_dbi table) {
-    MDBX_stat stat{};
-    check(mdbx_dbi_stat(tx, table, &stat, sizeof(stat)));
-    return stat.ms_entries;
+template<typename Visitor>
+void for_each_row(const RecordTxn& tx, std::size_t table, Work& work, Visitor&& visit) {
+    mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, work.rows, work.remaining_bytes, work.rows + 1});
+    check_read(tx.tables[table].scan_prefix({}, budget, [&](auto key, auto value) {
+        work.consume(key.size, value.size);
+        visit(bytes(key), bytes(value));
+        return true;
+    }, tx.guard));
+}
+
+void put(const RecordTxn& tx, std::size_t table, std::string_view key, const Writer& writer, bool replace = false) {
+    const auto value = mapped(bytes(writer.data));
+    const auto& binding = tx.tables[table];
+    const bool inserted = replace ? binding.store_bytes(mapped(key), value, tx.guard) :
+        binding.insert_bytes(mapped(key), value, tx.guard);
+    if (!inserted) corrupt();
+}
+
+bool key_has_prefix(const RecordTxn& tx, std::size_t table, std::string_view key,
+                    std::string_view prefix, Work& work) {
+    // The existing guard budget charges this boundary key only. Never
+    // decode or copy a value belonging to an unrelated stream.
+    mdbxc::ReadBudget budget({SIZE_MAX, SIZE_MAX, 1, SIZE_MAX, 1});
+    bool found = false, match = false;
+    check_read(tx.tables[table].scan_from(mapped(key), budget, [&](auto actual, auto) {
+        work.consume(actual.size, 0);
+        found = true;
+        match = bytes(actual).substr(0, prefix.size()) == prefix;
+        return false;
+    }, tx.guard));
+    if (!found) work.consume(key.size(), 0);
+    return match;
 }
 
 bool valid_limits(const RecordReadLimits& limits) noexcept {
@@ -328,7 +330,7 @@ struct MdbxDurableRecordStore::Impl final {
 
     struct VerifiedRow final {
         // The metadata has no owning payload. Use it for chain/receipt checks
-        // and materialize only an admitted result, inside the read transaction.
+        // and materialize only an admitted result, inside the mapped callback.
         StoredRecord metadata;
         std::string_view payload;
         std::uint64_t ordinal;
@@ -344,9 +346,10 @@ struct MdbxDurableRecordStore::Impl final {
     };
 
     MdbxDurableRecordOptions options;
-    std::array<MDBX_dbi, 3> tables{};
     ByteBuffer descriptor;
-    Digest binding{};
+    Sha256Accumulator bound_prefix;
+    std::array<std::string, 3> table_names;
+    std::vector<PhysicalTable> tables;
     std::shared_ptr<const void> instance = std::make_shared<const bool>(true);
     void (*write_checkpoint)(WriteStage) = nullptr;
     bool break_native_commit = false;
@@ -367,64 +370,73 @@ struct MdbxDurableRecordStore::Impl final {
         for (auto v : {limits.max_streams, limits.max_records, limits.max_commits, limits.max_record_bytes,
                        limits.max_batch_records, limits.max_expected_heads, limits.max_batch_bytes,
                        limits.max_retained_bytes}) encoded.u64(v);
-        seal(encoded, {}, 'D', kDescriptorKey);
+        seal(encoded, row_prefix({}), 'D', kDescriptorKey);
         descriptor = std::move(encoded.data);
-        binding = sha256(bytes(descriptor));
+        bound_prefix = row_prefix(bytes(sha256(bytes(descriptor))));
+        table_names = {options.table_prefix + "_dr_meta_exp1", options.table_prefix + "_dr_records_exp1",
+                       options.table_prefix + "_dr_receipts_exp1"};
 
         const bool create = mode == RecordProfileOpenMode::CreateOnly;
         bool committing = false;
         try {
             auto transaction = options.context->connection()->transaction(create ?
                 mdbxc::TransactionMode::WRITABLE : mdbxc::TransactionMode::READ_ONLY);
-            auto* tx = transaction.handle();
-            validate_native(tx);
-            constexpr std::array<std::string_view, 3> suffixes{
-                "_dr_meta_exp1", "_dr_records_exp1", "_dr_receipts_exp1"};
-            const auto open_tables = [&](MDBX_db_flags_t flags) {
-                std::size_t missing = 0;
-                for (std::size_t i = 0; i < tables.size(); ++i) {
-                    const auto name = options.table_prefix + std::string(suffixes[i]);
-                    const int rc = mdbx_dbi_open_ex(tx, name.c_str(), flags, &tables[i],
-                        mdbx_get_keycmp(MDBX_DB_DEFAULTS), mdbx_get_datacmp(MDBX_DB_DEFAULTS));
-                    if (rc == MDBX_NOTFOUND && flags == MDBX_DB_DEFAULTS) { ++missing; continue; }
-                    check(rc);
-                    unsigned actual = 0;
-                    check(mdbx_dbi_flags(tx, tables[i], &actual));
-                    if (actual != MDBX_DB_DEFAULTS)
-                        throw RecordProfileError(RecordProfileRefusal::Incompatible, "record DBI flags differ");
-                }
-                return missing;
-            };
-            const auto missing = open_tables(MDBX_DB_DEFAULTS);
-            if (missing && missing != tables.size())
+            RecordTxn tx{transaction, tables};
+            const auto info = inspect(tx);
+            const auto connection = options.context->connection();
+            std::size_t missing = 0;
+            for (const auto& name : table_names) {
+                const auto status = connection->inspect_table_for<std::string>(name, transaction).status;
+                if (status == mdbxc::TableStatus::Missing) ++missing;
+                else if (status != mdbxc::TableStatus::FlagsMatch) throw ReadFailure{RecordReadStatus::IncompatibleProfile};
+            }
+            if (missing && missing != table_names.size())
                 throw RecordProfileError(RecordProfileRefusal::Incompatible, "partial record profile");
-            if (create && !missing)
-                throw RecordProfileError(RecordProfileRefusal::AlreadyExists, "record profile already exists");
             if (!create && missing)
                 throw RecordProfileError(RecordProfileRefusal::Missing, "record profile not found");
-            validate_capacity(tx, missing);
-            if (create) {
-                open_tables(MDBX_CREATE);
-                Writer initial{descriptor};
-                put(tx, tables[0], kDescriptorKey, initial);
-                write_state(tx, {});
-            } else {
-                Work work{2, kMaxExternalObjectRefBytes + 1024};
-                static_cast<void>(snapshot(tx, work));
+            if (create && missing) {
+                validate_capacity(info, missing);
+                const auto initial = encode_state({});
+                PhysicalTable::create_only(connection, table_names[0], transaction, {
+                    {std::string(kDescriptorKey), std::string(bytes(descriptor))},
+                    {std::string(kStateKey), std::string(bytes(initial.data))}
+                });
+                for (std::size_t i = 1; i < table_names.size(); ++i)
+                    PhysicalTable::create_only(connection, table_names[i], transaction);
+                committing = true;
             }
-            committing = create;
-            transaction.commit();
+            const auto open = [&](const RecordTxn& reading) {
+                tables.reserve(table_names.size());
+                for (const auto& name : table_names)
+                    tables.push_back(PhysicalTable::open_existing(connection, name, reading.guard));
+                if (create && !missing)
+                    throw RecordProfileError(RecordProfileRefusal::AlreadyExists, "record profile already exists");
+                validate_capacity(create ? inspect(reading) : info, 0);
+                Work work{2, kMaxExternalObjectRefBytes + 1024};
+                static_cast<void>(snapshot(reading, work));
+            };
+            if (create) {
+                if (missing) {
+                    transaction.commit();
+                    committing = false;
+                } else transaction.rollback();
+                auto reader = connection->transaction(mdbxc::TransactionMode::READ_ONLY);
+                open(RecordTxn{reader, tables});
+                reader.commit();
+            } else {
+                open(tx);
+                transaction.commit();
+            }
         } catch (ReadFailure failure) {
             throw RecordProfileError(failure.status == RecordReadStatus::IncompatibleProfile ?
                 RecordProfileRefusal::Incompatible : RecordProfileRefusal::Corrupt, "record profile validation refused");
-        } catch (NativeFailure failure) {
+        } catch (const mdbxc::MdbxException& error) {
             const auto refusal = committing ? RecordProfileRefusal::Indeterminate :
-                native_capacity(failure.code) ? RecordProfileRefusal::Capacity :
-                native_read_status(failure.code) == RecordReadStatus::IncompatibleProfile ?
-                    RecordProfileRefusal::Incompatible :
-                native_read_status(failure.code) == RecordReadStatus::Corrupt ?
-                    RecordProfileRefusal::Corrupt : RecordProfileRefusal::Unavailable;
-            throw RecordProfileError(refusal, mdbx_strerror(failure.code));
+                error.failure() == mdbxc::StorageFailure::Capacity ? RecordProfileRefusal::Capacity :
+                storage_status(error) == RecordReadStatus::IncompatibleProfile ? RecordProfileRefusal::Incompatible :
+                storage_status(error) == RecordReadStatus::Corrupt ? RecordProfileRefusal::Corrupt :
+                    RecordProfileRefusal::Unavailable;
+            throw RecordProfileError(refusal, error.what());
         } catch (const RecordProfileError&) {
             throw;
         } catch (const std::runtime_error&) {
@@ -460,70 +472,72 @@ struct MdbxDurableRecordStore::Impl final {
         }
     }
 
-    void validate_native(MDBX_txn* tx) const {
-        const auto* env = options.context->connection()->env_handle();
-        unsigned flags = 0;
-        check(mdbx_env_get_flags(env, &flags));
-        if (mdbx_txn_env(tx) != env ||
-            (flags & (MDBX_RDONLY | MDBX_NOMETASYNC | MDBX_SAFE_NOSYNC | MDBX_UTTERLY_NOSYNC | MDBX_WRITEMAP)))
+    mdbxc::EnvironmentInfo inspect(const RecordTxn& tx) const {
+        const auto info = options.context->connection()->inspect_environment(tx.guard);
+        if (info.read_only || info.relaxed_sync || info.write_map || info.transaction_relaxed_sync)
             throw RecordProfileError(RecordProfileRefusal::Incompatible, "unsupported record MDBX environment");
-        const auto key_limit = mdbx_env_get_maxkeysize_ex(env, MDBX_DB_DEFAULTS);
-        if (key_limit < kMaxKey)
+        if (info.max_key_bytes < kMaxKey)
             throw RecordProfileError(RecordProfileRefusal::Incompatible, "MDBX key limit below record profile minimum");
+        return info;
     }
 
-    void validate_capacity(MDBX_txn* tx, std::uint64_t missing) const {
-        MDBX_dbi maximum = 0, main = 0;
-        check(mdbx_env_get_maxdbs(options.context->connection()->env_handle(), &maximum));
-        check(mdbx_dbi_open(tx, nullptr, MDBX_DB_DEFAULTS, &main));
-        const auto declared = options.companion_peak_dbis + tables.size();
-        if (declared + 16 > maximum || rows(tx, main) > declared - missing)
+    void validate_capacity(const mdbxc::EnvironmentInfo& info, std::uint64_t missing) const {
+        const auto declared = options.companion_peak_dbis + 3;
+        if (declared + 16 > info.max_dbs || info.catalog_entries > declared - missing)
             throw RecordProfileError(RecordProfileRefusal::Capacity, "insufficient shared record DBI budget");
     }
 
-    State snapshot(MDBX_txn* tx, Work& work) const {
-        const auto descriptor_row = get(tx, tables[0], kDescriptorKey, work);
-        if (!descriptor_row) corrupt();
-        if (descriptor_row->substr(0, kMarker.size()) != kMarker)
-            throw ReadFailure{RecordReadStatus::IncompatibleProfile};
-        static_cast<void>(unseal({}, 'D', kDescriptorKey, *descriptor_row));
-        if (*descriptor_row != bytes(descriptor)) throw ReadFailure{RecordReadStatus::IncompatibleProfile};
-        const auto state_row = get(tx, tables[0], kStateKey, work);
-        if (!state_row) corrupt();
-        auto value = unseal(bytes(binding), 'S', kStateKey, *state_row);
-        State state{value.u64(), value.u64(), value.u64(), value.u64()};
-        value.end();
+    State snapshot(const RecordTxn& tx, Work& work) const {
+        if (!get(tx, 0, kDescriptorKey, work, [&](std::string_view row) {
+            if (row.substr(0, kMarker.size()) != kMarker)
+                throw ReadFailure{RecordReadStatus::IncompatibleProfile};
+            static_cast<void>(unseal(row_prefix({}), 'D', kDescriptorKey, row));
+            if (row != bytes(descriptor)) throw ReadFailure{RecordReadStatus::IncompatibleProfile};
+        })) corrupt();
+        State state;
+        if (!get(tx, 0, kStateKey, work, [&](std::string_view row) {
+            auto value = unseal(bound_prefix, 'S', kStateKey, row);
+            state = {value.u64(), value.u64(), value.u64(), value.u64()};
+            value.end();
+        })) corrupt();
         if (state.frontier > options.limits.max_commits || state.stream_count > options.limits.max_streams ||
             state.record_count > options.limits.max_records || state.retained_bytes > options.limits.max_retained_bytes ||
             state.frontier > state.record_count || state.stream_count > state.record_count ||
             (state.frontier == 0) != (state.record_count == 0) ||
             (state.stream_count == 0) != (state.record_count == 0) ||
-            rows(tx, tables[0]) != state.stream_count + 2 || rows(tx, tables[1]) != state.record_count ||
-            rows(tx, tables[2]) != state.frontier) corrupt();
+            tx.tables[0].count(tx.guard) != state.stream_count + 2 ||
+            tx.tables[1].count(tx.guard) != state.record_count ||
+            tx.tables[2].count(tx.guard) != state.frontier) corrupt();
         return state;
     }
 
-    void write_state(MDBX_txn* tx, const State& state) const {
+    Writer encode_state(const State& state) const {
         Writer writer;
         writer.u64(state.frontier);
         writer.u64(state.stream_count);
         writer.u64(state.record_count);
         writer.u64(state.retained_bytes);
-        seal(writer, bytes(binding), 'S', kStateKey);
-        put(tx, tables[0], kStateKey, writer, MDBX_UPSERT);
+        seal(writer, bound_prefix, 'S', kStateKey);
+        return writer;
     }
 
-    std::optional<RecordCommit> receipt(MDBX_txn* tx, const RecordBatchId& id, const State& state,
+    void write_state(const RecordTxn& tx, const State& state) const {
+        put(tx, 0, kStateKey, encode_state(state), true);
+    }
+
+    std::optional<RecordCommit> receipt(const RecordTxn& tx, const RecordBatchId& id, const State& state,
                                        Work& work) const {
         const auto key = name_key('B', id.name);
-        const auto value = get(tx, tables[2], bytes(key.data), work);
-        if (!value) return std::nullopt;
-        return decode_receipt(id, bytes(key.data), *value, state);
+        std::optional<RecordCommit> result;
+        get(tx, 2, bytes(key.data), work, [&](std::string_view value) {
+            result = decode_receipt(id, bytes(key.data), value, state);
+        });
+        return result;
     }
 
     RecordCommit decode_receipt(const RecordBatchId& id, std::string_view key, std::string_view value,
                                  const State& state) const {
-        auto row = unseal(bytes(binding), 'B', key, value);
+        auto row = unseal(bound_prefix, 'B', key, value);
         RecordCommit result;
         result.publication_ordinal = row.u64();
         result.batch = {scope(), row.name()};
@@ -552,7 +566,7 @@ struct MdbxDurableRecordStore::Impl final {
         return result;
     }
 
-    void write_receipt(MDBX_txn* tx, const RecordBatch& batch, std::uint64_t ordinal) const {
+    void write_receipt(const RecordTxn& tx, const RecordBatch& batch, std::uint64_t ordinal) const {
         const auto key = name_key('B', batch.id.name);
         Writer writer;
         writer.u64(ordinal);
@@ -561,44 +575,52 @@ struct MdbxDurableRecordStore::Impl final {
         writer.integer(batch.appends.size(), 4);
         for (const auto& guard : batch.expected_heads) put_head(writer, guard);
         for (const auto& record : batch.appends) put_ref(writer, record.ref);
-        seal(writer, bytes(binding), 'B', bytes(key.data));
-        put(tx, tables[2], bytes(key.data), writer);
+        seal(writer, bound_prefix, 'B', bytes(key.data));
+        put(tx, 2, bytes(key.data), writer);
     }
 
-    VerifiedRow read_row(MDBX_txn* tx, const RecordRef& expected, const State& state, Work& work,
-                         const RecordCommit* known_receipt = nullptr) const {
+    // The view expires at the end of get(). Never re-enter the managed
+    // transaction from a callback. Keep only the membership needed to check
+    // the receipt afterwards. All visitors below are internal: their results
+    // remain provisional until this function succeeds in full.
+    template<typename Visitor>
+    void read_row(const RecordTxn& tx, const RecordRef& expected, const State& state, Work& work,
+                  Visitor&& visit, const RecordCommit* known_receipt = nullptr) const {
         const auto key = name_key('R', expected.stream.name, expected.sequence);
-        const auto value = get(tx, tables[1], bytes(key.data), work);
-        if (!value) corrupt();
-        auto row = unseal(bytes(binding), 'R', bytes(key.data), *value);
-        const auto ordinal = row.u64();
-        auto ref = get_ref(row, scope());
-        RecordBatchId batch{scope(), row.name()};
-        const auto index = row.integer(4), count = row.integer(4);
-        auto digest = get_digest(row);
-        auto predecessor = get_optional(row);
-        const auto size = row.integer(4);
-        if (!(ref == expected) || ordinal == 0 || ordinal > state.frontier || index >= count ||
-            count > options.limits.max_batch_records || size > options.limits.max_record_bytes) corrupt();
-        const auto payload = row.take(size);
-        row.end();
-        if (sha256(payload) != digest.bytes) corrupt();
-
-        std::optional<RecordCommit> commit;
+        RecordBatchMembership membership;
+        std::uint64_t ordinal = 0;
+        const auto verify = [&](const RecordCommit& commit) {
+            if (!(commit.batch == membership.batch) || commit.publication_ordinal != ordinal ||
+                commit.ordered_records.size() != membership.record_count ||
+                !(commit.ordered_records[membership.record_index] == expected)) corrupt();
+        };
+        if (!get(tx, 1, bytes(key.data), work, [&](std::string_view value) {
+            auto row = unseal(bound_prefix, 'R', bytes(key.data), value);
+            ordinal = row.u64();
+            auto ref = get_ref(row, scope());
+            RecordBatchId batch{scope(), row.name()};
+            const auto index = row.integer(4), count = row.integer(4);
+            auto digest = get_digest(row);
+            auto predecessor = get_optional(row);
+            const auto size = row.integer(4);
+            if (!(ref == expected) || ordinal == 0 || ordinal > state.frontier || index >= count ||
+                count > options.limits.max_batch_records || size > options.limits.max_record_bytes) corrupt();
+            const auto payload = row.take(size);
+            row.end();
+            if (sha256(payload) != digest.bytes) corrupt();
+            membership = {std::move(batch), static_cast<std::size_t>(index), static_cast<std::size_t>(count)};
+            if (known_receipt) verify(*known_receipt);
+            visit(VerifiedRow{{{std::move(ref), std::move(digest), {}, std::move(predecessor)}, membership},
+                              payload, ordinal});
+        })) corrupt();
         if (!known_receipt) {
-            commit = receipt(tx, batch, state, work);
+            const auto commit = receipt(tx, membership.batch, state, work);
             if (!commit) corrupt();
-            known_receipt = &*commit;
+            verify(*commit);
         }
-        if (!(known_receipt->batch == batch) || known_receipt->publication_ordinal != ordinal ||
-            known_receipt->ordered_records.size() != count ||
-            !(known_receipt->ordered_records[static_cast<std::size_t>(index)] == ref)) corrupt();
-        return {{{std::move(ref), std::move(digest), {}, std::move(predecessor)},
-                 {std::move(batch), static_cast<std::size_t>(index), static_cast<std::size_t>(count)}},
-                payload, ordinal};
     }
 
-    void write_row(MDBX_txn* tx, const RecordBatch& batch, std::size_t index, std::uint64_t ordinal) const {
+    void write_row(const RecordTxn& tx, const RecordBatch& batch, std::size_t index, std::uint64_t ordinal) const {
         const auto& record = batch.appends[index];
         const auto key = name_key('R', record.ref.stream.name, record.ref.sequence);
         Writer writer;
@@ -611,29 +633,30 @@ struct MdbxDurableRecordStore::Impl final {
         put_digest(writer, record.content_digest);
         put_optional(writer, record.predecessor);
         writer.sized(bytes(record.canonical_payload));
-        seal(writer, bytes(binding), 'R', bytes(key.data));
-        put(tx, tables[1], bytes(key.data), writer);
+        seal(writer, bound_prefix, 'R', bytes(key.data));
+        put(tx, 1, bytes(key.data), writer);
     }
 
-    RecordStreamHead declared_head(MDBX_txn* tx, const RecordStreamId& stream, const State& state,
+    RecordStreamHead declared_head(const RecordTxn& tx, const RecordStreamId& stream, const State& state,
                                    Work& work) const {
         const auto key = name_key('H', stream.name);
-        const auto value = get(tx, tables[0], bytes(key.data), work);
-        if (!value) return {stream, 1, std::nullopt};
-        auto row = unseal(bytes(binding), 'H', bytes(key.data), *value);
-        auto result = get_head(row, scope());
-        row.end();
-        if (!(result.stream == stream) || result.next_sequence == 1 ||
-            result.next_sequence - 1 > state.record_count) corrupt();
+        RecordStreamHead result{stream, 1, std::nullopt};
+        get(tx, 0, bytes(key.data), work, [&](std::string_view value) {
+            auto row = unseal(bound_prefix, 'H', bytes(key.data), value);
+            result = get_head(row, scope());
+            row.end();
+            if (!(result.stream == stream) || result.next_sequence == 1 ||
+                result.next_sequence - 1 > state.record_count) corrupt();
+        });
         return result;
     }
 
-    void write_head(MDBX_txn* tx, const RecordStreamHead& head) const {
+    void write_head(const RecordTxn& tx, const RecordStreamHead& head) const {
         const auto key = name_key('H', head.stream.name);
         Writer writer;
         put_head(writer, head);
-        seal(writer, bytes(binding), 'H', bytes(key.data));
-        put(tx, tables[0], bytes(key.data), writer, MDBX_UPSERT);
+        seal(writer, bound_prefix, 'H', bytes(key.data));
+        put(tx, 0, bytes(key.data), writer, true);
     }
 
     void checkpoint(WriteStage stage) const {
@@ -641,27 +664,30 @@ struct MdbxDurableRecordStore::Impl final {
     }
 
     template<typename Visitor>
-    RecordStreamHead scan(MDBX_txn* tx, const RecordStreamId& stream, const State& state,
+    RecordStreamHead scan(const RecordTxn& tx, const RecordStreamId& stream, const State& state,
                           Work& work, Visitor&& visit) const {
         auto head = declared_head(tx, stream, state, work);
         std::optional<QualifiedRecordDigest> predecessor;
         std::uint64_t last_ordinal = 0;
         for (std::uint64_t i = 1; i < head.next_sequence; ++i) {
-            auto data = read_row(tx, {stream, i}, state, work);
-            const auto& record = data.metadata.envelope;
-            if (!(record.predecessor == predecessor) || data.ordinal < last_ordinal) corrupt();
-            if (i + 1 == head.next_sequence && !(record.content_digest == *head.last_digest)) corrupt();
-            predecessor = record.content_digest;
-            last_ordinal = data.ordinal;
-            if (!visit(std::move(data)) && i + 1 < head.next_sequence) return head;
+            bool more = false;
+            read_row(tx, {stream, i}, state, work, [&](VerifiedRow data) {
+                const auto& record = data.metadata.envelope;
+                if (!(record.predecessor == predecessor) || data.ordinal < last_ordinal) corrupt();
+                if (i + 1 == head.next_sequence && !(record.content_digest == *head.last_digest)) corrupt();
+                predecessor = record.content_digest;
+                last_ordinal = data.ordinal;
+                more = visit(std::move(data));
+            });
+            if (!more && i + 1 < head.next_sequence) return head;
         }
         const auto prefix = name_key('R', stream.name);
         const auto end = name_key('R', stream.name, head.next_sequence);
-        if (key_has_prefix(tx, tables[1], bytes(end.data), bytes(prefix.data), work)) corrupt();
+        if (key_has_prefix(tx, 1, bytes(end.data), bytes(prefix.data), work)) corrupt();
         return head;
     }
 
-    void verify_receipt(MDBX_txn* tx, const RecordCommit& commit, const State& state, Work& work) const {
+    void verify_receipt(const RecordTxn& tx, const RecordCommit& commit, const State& state, Work& work) const {
         // Verify each original guard at the commit boundary, including streams
         // with no published member. Never substitute the live stream head.
         std::map<std::string_view, std::vector<std::size_t>> members;
@@ -750,9 +776,8 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
             return Status::ResourceLimit;
 
         auto transaction = options.context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
-        auto* tx = transaction.handle();
-        store.validate_native(tx);
-        store.validate_capacity(tx, 0);
+        RecordTxn tx{transaction, store.tables};
+        store.validate_capacity(store.inspect(tx), 0);
         Work work{options.max_guard_rows, options.max_guard_bytes};
         auto state = store.snapshot(tx, work);
         if (const auto prior = store.receipt(tx, batch.id, state, work)) {
@@ -817,7 +842,7 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
         store.checkpoint(WriteStage::BeforeCommit);
         // The private fixture arms MDBX's native broken-transaction state.
         // Still call commit through the ordinary wrapper and classify its result.
-        if (store.break_native_commit) check(mdbx_txn_break(tx));
+        if (store.break_native_commit) transaction.mark_uncommittable();
         committing = true;
         transaction.commit();
         store.checkpoint(WriteStage::AfterCommit);
@@ -833,12 +858,11 @@ RecordMutationStatus MdbxDurableRecordStore::append_batch(const RecordBatch& bat
     } catch (const RecordProfileError& failure) {
         return failure.code() == RecordProfileRefusal::Capacity ?
             Status::ResourceLimit : Status::IncompatibleProfile;
-    } catch (NativeFailure failure) {
+    } catch (const mdbxc::MdbxException& error) {
         if (committing) return Status::Indeterminate;
-        if (native_capacity(failure.code)) return Status::ResourceLimit;
-        if (failure.code == MDBX_KEYEXIST) return Status::IntegrityMismatch;
-        if (native_read_status(failure.code) == RecordReadStatus::Corrupt) return Status::IntegrityMismatch;
-        if (native_read_status(failure.code) == RecordReadStatus::IncompatibleProfile)
+        if (error.failure() == mdbxc::StorageFailure::Capacity) return Status::ResourceLimit;
+        if (storage_status(error) == RecordReadStatus::Corrupt) return Status::IntegrityMismatch;
+        if (storage_status(error) == RecordReadStatus::IncompatibleProfile)
             return Status::IncompatibleProfile;
         return Status::Unavailable;
     } catch (const std::bad_alloc&) {
@@ -853,9 +877,10 @@ RecordHeadResult MdbxDurableRecordStore::head(const RecordStreamId& stream, cons
     if (!store.accepts(stream) || !valid_limits(limits)) return {};
     return read_call<RecordHeadResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
-        const auto state = store.snapshot(txn.handle(), work);
-        auto found = store.scan(txn.handle(), stream, state, work,
+        const auto state = store.snapshot(tx, work);
+        auto found = store.scan(tx, stream, state, work,
             [](const Impl::VerifiedRow&) { return true; });
         if (!limits.max_items || charge::head_charge(found) > limits.max_output_bytes)
             return refusal<RecordHeadResult>(RecordReadStatus::BudgetExhausted);
@@ -871,16 +896,17 @@ RecordCommitResult MdbxDurableRecordStore::lookup_commit(const RecordBatchId& id
     if (frontier && !pin) return refusal<RecordCommitResult>(RecordReadStatus::InvalidFrontier);
     return read_call<RecordCommitResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
-        const auto state = store.snapshot(txn.handle(), work);
+        const auto state = store.snapshot(tx, work);
         if (pin && *pin > state.frontier) return refusal<RecordCommitResult>(RecordReadStatus::InvalidFrontier);
-        auto found = store.receipt(txn.handle(), id, state, work);
+        auto found = store.receipt(tx, id, state, work);
         if (!found || (pin && found->publication_ordinal > *pin))
             return refusal<RecordCommitResult>(RecordReadStatus::NotFound);
         if (found->expected_heads.size() + found->ordered_records.size() > limits.max_items ||
             !charge::receipt_fits(*found, limits.max_output_bytes))
             return refusal<RecordCommitResult>(RecordReadStatus::BudgetExhausted);
-        store.verify_receipt(txn.handle(), *found, state, work);
+        store.verify_receipt(tx, *found, state, work);
         return RecordCommitResult{RecordReadStatus::Found, std::move(found)};
     });
 }
@@ -893,11 +919,12 @@ ExactRecordResult MdbxDurableRecordStore::read_exact(const RecordRef& ref, const
     if (frontier && !pin) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
     return read_call<ExactRecordResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
-        const auto state = store.snapshot(txn.handle(), work);
+        const auto state = store.snapshot(tx, work);
         if (pin && *pin > state.frontier) return refusal<ExactRecordResult>(RecordReadStatus::InvalidFrontier);
         auto result = refusal<ExactRecordResult>(RecordReadStatus::NotFound);
-        store.scan(txn.handle(), ref.stream, state, work, [&](Impl::VerifiedRow row) {
+        store.scan(tx, ref.stream, state, work, [&](Impl::VerifiedRow row) {
             if (pin && row.ordinal > *pin) return false;
             if (row.metadata.envelope.ref.sequence < ref.sequence) return true;
             if (!limits.max_items || row.output_charge() > limits.max_output_bytes)
@@ -923,8 +950,9 @@ RecordFrontierResult MdbxDurableRecordStore::capture_frontier(const RecordReadLi
         return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
-        const auto state = store.snapshot(txn.handle(), work);
+        const auto state = store.snapshot(tx, work);
         return RecordFrontierResult{RecordReadStatus::Found, make_frontier(store.instance, state.frontier)};
     });
 }
@@ -939,13 +967,14 @@ RecordFrontierResult MdbxDurableRecordStore::resolve_frontier(const RecordHistor
         return refusal<RecordFrontierResult>(RecordReadStatus::BudgetExhausted);
     return read_call<RecordFrontierResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
-        const auto state = store.snapshot(txn.handle(), work);
-        const auto commit = store.receipt(txn.handle(), ref.batch, state, work);
+        const auto state = store.snapshot(tx, work);
+        const auto commit = store.receipt(tx, ref.batch, state, work);
         if (!commit) return refusal<RecordFrontierResult>(RecordReadStatus::NotFound);
         if (commit->publication_ordinal != ref.publication_ordinal)
             return refusal<RecordFrontierResult>(RecordReadStatus::InvalidFrontier);
-        store.verify_receipt(txn.handle(), *commit, state, work);
+        store.verify_receipt(tx, *commit, state, work);
         return RecordFrontierResult{RecordReadStatus::Found, make_frontier(store.instance, ref.publication_ordinal)};
     });
 }
@@ -958,12 +987,13 @@ RecordRangeResult MdbxDurableRecordStore::read_range(const RecordStreamId& strea
     if (!pin) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
     return read_call<RecordRangeResult>([&] {
         auto txn = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        RecordTxn tx{txn, store.tables};
         Work work{limits.max_work_items, limits.max_work_bytes};
-        const auto state = store.snapshot(txn.handle(), work);
+        const auto state = store.snapshot(tx, work);
         if (*pin > state.frontier) return refusal<RecordRangeResult>(RecordReadStatus::InvalidFrontier);
         auto result = refusal<RecordRangeResult>(RecordReadStatus::NotFound);
         std::size_t returned_bytes = 0;
-        store.scan(txn.handle(), stream, state, work, [&](Impl::VerifiedRow row) {
+        store.scan(tx, stream, state, work, [&](Impl::VerifiedRow row) {
             if (row.ordinal > *pin) return false;
             const auto sequence = row.metadata.envelope.ref.sequence;
             if (sequence < first) return true;
@@ -988,7 +1018,7 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
         agent_memory::detail::RecordRecoveryAudit audit(request, store.scope());
         if (!(request.store == store.options.identity)) return {Status::ForeignStore, std::nullopt};
         auto transaction = store.options.context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
-        const auto tx = transaction.handle();
+        RecordTxn tx{transaction, store.tables};
         Work work{request.max_work_items, request.max_work_bytes};
         const auto state = store.snapshot(tx, work);
         if (state.frontier > request.max_batches || state.record_count > request.max_records ||
@@ -997,7 +1027,7 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
         // Physical keys are ordered by exact batch ID, not publication ordinal.
         // The bounded slot vector proves unique, gap-free publication ordinals.
         std::vector<std::optional<RecordCommit>> ordered(static_cast<std::size_t>(state.frontier));
-        for_each_row(tx, store.tables[2], work, [&](std::string_view key, std::string_view value) {
+        for_each_row(tx, 2, work, [&](std::string_view key, std::string_view value) {
             Reader identity{key};
             if (identity.u8() != 'B') corrupt();
             const RecordBatchId id{store.scope(), identity.name()};
@@ -1018,14 +1048,15 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
             }
             std::size_t new_stream_bytes = 0;
             for (const auto& ref : receipt->ordered_records) {
-                const auto row = store.read_row(tx, ref, state, work, &*receipt);
-                audit.accept_member(row.metadata);
-                // Membership and the payload digest passed above. Recount the
-                // verified borrowed wire payload, not the empty owning buffer.
-                if (!charge::add_record(logical_charge, row.metadata.envelope, receipt->batch,
-                        row.payload.size(), limits.max_batch_bytes) ||
-                    (ref.sequence == 1 && !charge::add_new_stream(new_stream_bytes, ref.stream,
-                        limits.max_batch_bytes))) corrupt();
+                store.read_row(tx, ref, state, work, [&](const Impl::VerifiedRow& row) {
+                    audit.accept_member(row.metadata);
+                    // Membership and the payload digest passed above. Recount the
+                    // verified borrowed wire payload, not the empty owning buffer.
+                    if (!charge::add_record(logical_charge, row.metadata.envelope, receipt->batch,
+                            row.payload.size(), limits.max_batch_bytes) ||
+                        (ref.sequence == 1 && !charge::add_new_stream(new_stream_bytes, ref.stream,
+                            limits.max_batch_bytes))) corrupt();
+                }, &*receipt);
             }
             std::size_t batch_bytes = 0;
             if (!charge::total_without_new_streams(logical_charge, receipt->batch, limits.max_batch_bytes, batch_bytes) ||
@@ -1035,13 +1066,13 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
         }
 
         std::size_t heads = 0;
-        for_each_row(tx, store.tables[0], work, [&](std::string_view key, std::string_view value) {
+        for_each_row(tx, 0, work, [&](std::string_view key, std::string_view value) {
             if (key == Impl::kDescriptorKey || key == Impl::kStateKey) return;
             Reader identity{key};
             if (identity.u8() != 'H') corrupt();
             const auto name = identity.name();
             identity.end();
-            auto body = unseal(bytes(store.binding), 'H', key, value);
+            auto body = unseal(store.bound_prefix, 'H', key, value);
             const auto head = get_head(body, store.scope());
             body.end();
             if (head.stream.name != name || head.next_sequence == 1) corrupt();
@@ -1059,8 +1090,8 @@ RecordRecoveryResult MdbxDurableRecordStore::recover_journal(const RecordRecover
         return {failure.status, std::nullopt};
     } catch (ReadFailure failure) {
         return {agent_memory::detail::recover_status(failure.status), std::nullopt};
-    } catch (NativeFailure failure) {
-        return {agent_memory::detail::recover_status(native_read_status(failure.code)), std::nullopt};
+    } catch (const mdbxc::MdbxException& error) {
+        return {agent_memory::detail::recover_status(storage_status(error)), std::nullopt};
     } catch (const std::bad_alloc&) {
         return {Status::BudgetExhausted, std::nullopt};
     } catch (const std::runtime_error&) {

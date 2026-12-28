@@ -261,6 +261,11 @@ DerivedPublicationRequest deserialize_manifest(std::string_view payload,
     if(direct) {
         auto& evidence = request.direct_evidence.emplace();
         evidence.recipe_id = read_string(payload, position, kMaxDirectProfileBytes, "recipe");
+        // Even empty length-prefixed strings consume two bytes ("0:").
+        // Reject impossible counts before reserving decoded objects.
+        constexpr std::size_t minimum_direct_bytes = 2U + 2U + 32U;
+        if(count > (payload.size() - position) / minimum_direct_bytes)
+            throw std::runtime_error("derived publication direct input list is truncated");
         evidence.ordered_inputs.reserve(static_cast<std::size_t>(count));
         for(std::uint64_t i = 0; i < count; ++i) {
             auto profile = read_string(payload, position, kMaxDirectProfileBytes, "source profile");
@@ -269,6 +274,9 @@ DerivedPublicationRequest deserialize_manifest(std::string_view payload,
                 read_digest(payload, position)});
         }
     } else {
+        constexpr std::size_t minimum_input_bytes = 3U * 8U + 2U;
+        if(count > (payload.size() - position) / minimum_input_bytes)
+            throw std::runtime_error("derived publication unit input list is truncated");
         request.inputs.reserve(static_cast<std::size_t>(count));
         for(std::uint64_t i = 0; i < count; ++i) {
             DerivedPublicationInput input;
@@ -330,8 +338,13 @@ bool same_root_revision(const ResourceRevisionRef& left, const ResourceRevision&
         && left.body_digest.bytes == right.body_digest->bytes;
 }
 
-bool validate_marker(std::string_view payload, std::string_view manifest, std::string_view body) {
-    if(payload.size() > kMaxMarkerBytes || manifest.size() > kMaxManifestBytes || body.size() > kMaxBodyBytes)
+struct PublicationMarker final {
+    bool fenced;
+    std::array<std::uint8_t, 32> manifest, body;
+};
+
+PublicationMarker decode_marker(std::string_view payload) {
+    if(payload.size() > kMaxMarkerBytes)
         throw std::runtime_error("derived publication payload exceeds its byte budget");
     std::size_t position = 0;
     const auto version = read_string(payload, position, kFencedPayloadVersion.size(), "payload version");
@@ -340,10 +353,10 @@ bool validate_marker(std::string_view payload, std::string_view manifest, std::s
         throw std::runtime_error("derived publication marker is not active");
     if(fenced && read_u8(payload, position) != 1U)
         throw std::runtime_error("derived publication marker is not fenced");
-    if(read_digest(payload, position) != sha256(manifest) || read_digest(payload, position) != sha256(body) ||
-       position != payload.size())
-        throw std::runtime_error("derived publication marker integrity mismatch");
-    return fenced;
+    const auto manifest = read_digest(payload, position);
+    const auto body = read_digest(payload, position);
+    if(position != payload.size()) throw std::runtime_error("derived publication marker integrity mismatch");
+    return {fenced, manifest, body};
 }
 
 bool same_inputs(const std::vector<DerivedPublicationInput>& left,
@@ -374,42 +387,52 @@ public:
     DerivedPublicationReadResult read_in_transaction(
         const ScopeId& access_scope,
         const std::string& publication_id,
-        const mdbxc::Transaction& txn
+        const mdbxc::Transaction& txn,
+        mdbx_detail::DestinationReadBudget* shared = nullptr
     ) const {
-        const auto body = table.find(field_key(publication_id, 'b'), txn);
-        const auto manifest = table.find(field_key(publication_id, 'm'), txn);
-        const auto marker = table.find(field_key(publication_id, 'a'), txn);
-        return decode_rows(access_scope, publication_id,
-            body ? std::optional<std::string_view>{*body} : std::nullopt,
-            manifest ? std::optional<std::string_view>{*manifest} : std::nullopt,
-            marker ? std::optional<std::string_view>{*marker} : std::nullopt);
-    }
-
-    DerivedPublicationReadResult decode_rows(const ScopeId& access_scope, const std::string& publication_id,
-        std::optional<std::string_view> body, std::optional<std::string_view> manifest,
-        std::optional<std::string_view> marker) const {
-        if(!body && !manifest && !marker)
-            return {DerivedPublicationReadStatus::NotFound, std::nullopt};
-        if(!body || !manifest || !marker)
-            return {DerivedPublicationReadStatus::Unavailable, std::nullopt};
+        mdbx_detail::DestinationReadBudget local{3, SIZE_MAX, kMaxSerializedBytes};
+        auto& remaining = shared ? *shared : local;
+        const auto cap = shared ? 128U * 1024U : kMaxSerializedBytes;
+        std::size_t available = kMaxSerializedBytes;
+        const auto read = [&](char tag, std::size_t maximum, auto&& visitor) {
+            return mdbx_detail::bounded_destination_value(txn, table, field_key(publication_id, tag),
+                std::min({maximum, cap, available}), remaining, [&](std::string_view value) {
+                    available -= value.size();
+                    visitor(value);
+                });
+        };
         try {
-            if(body->size() > kMaxBodyBytes || manifest->size() > kMaxManifestBytes ||
-               marker->size() > kMaxMarkerBytes || body->size() > kMaxSerializedBytes - manifest->size() ||
-               marker->size() > kMaxSerializedBytes - body->size() - manifest->size())
-                throw std::runtime_error("derived publication serialized payload exceeds its byte budget");
-            const auto fenced = validate_marker(*marker, *manifest, *body);
-            std::array<std::uint8_t, 32> body_digest{};
-            auto request = deserialize_manifest(*manifest, body_digest);
-            request.body = *body;
+            // Validate each borrowed row against the marker in this snapshot.
+            // Retain only fixed digests and decoded output, never a mapped view.
+            PublicationMarker marker{};
+            const bool active = read('a', kMaxMarkerBytes, [&](std::string_view bytes) {
+                marker = decode_marker(bytes);
+            });
+            DerivedPublicationRequest request;
+            const bool manifest = read('m', kMaxManifestBytes, [&](std::string_view bytes) {
+                if(!active || sha256(bytes) != marker.manifest)
+                    throw std::runtime_error("derived publication manifest integrity mismatch");
+                std::array<std::uint8_t, 32> body_digest{};
+                request = deserialize_manifest(bytes, body_digest);
+                if(body_digest != marker.body || request.publication_id != publication_id)
+                    throw std::runtime_error("derived publication body identity mismatch");
+            });
+            const bool body = read('b', kMaxBodyBytes, [&](std::string_view bytes) {
+                if(!manifest || sha256(bytes) != marker.body)
+                    throw std::runtime_error("derived publication body integrity mismatch");
+                request.body.assign(bytes.data(), bytes.size());
+            });
+            if(!active && !manifest && !body)
+                return {DerivedPublicationReadStatus::NotFound, std::nullopt};
+            if(!active || !manifest || !body)
+                return {DerivedPublicationReadStatus::Unavailable, std::nullopt};
             validate_request(request);
-            if(fenced && request.direct_evidence)
+            if(marker.fenced && request.direct_evidence)
                 throw std::runtime_error("direct evidence cannot claim fenced unit admission");
-            if(body_digest != sha256(*body) || request.publication_id != publication_id)
-                throw std::runtime_error("derived publication body identity mismatch");
             if(request.scope_id != access_scope)
                 return {DerivedPublicationReadStatus::ScopeMismatch, std::nullopt};
             DerivedPublication publication{std::move(request)};
-            publication.fenced_admission = fenced;
+            publication.fenced_admission = marker.fenced;
             return {DerivedPublicationReadStatus::StoredMatch, std::move(publication)};
         } catch(const std::exception&) {
             return {DerivedPublicationReadStatus::Unavailable, std::nullopt};
@@ -634,6 +657,8 @@ DerivedPublicationReadResult MdbxDerivedPublicationStore::read_in_transaction(
     if(access_scope.empty() || publication_id.empty() || access_scope.value().size() > kMaxScopeBytes ||
        publication_id.size() > kMaxPublicationIdBytes)
         throw std::invalid_argument("invalid derived publication read identity or byte budget");
+    if(!m_impl->context->connection()->owns_active_transaction(transaction))
+        throw std::invalid_argument("publication read requires a local active transaction");
     return m_impl->read_in_transaction(access_scope, publication_id, transaction);
 }
 
@@ -643,11 +668,7 @@ DerivedPublicationReadResult mdbx_detail::BoundedDestinationReadAccess::publicat
     if(scope.empty() || id.empty() || scope.value().size() > kMaxScopeBytes || id.size() > kMaxPublicationIdBytes)
         throw std::invalid_argument("invalid bounded publication identity");
     require_destination_snapshot(txn, *store.m_impl->context);
-    const auto name = table_name(store.m_impl->table_prefix);
-    const auto body = bounded_destination_value(txn, name, field_key(id, 'b'), 128U * 1024U, remaining);
-    const auto manifest = bounded_destination_value(txn, name, field_key(id, 'm'), 128U * 1024U, remaining);
-    const auto marker = bounded_destination_value(txn, name, field_key(id, 'a'), kMaxMarkerBytes, remaining);
-    return store.m_impl->decode_rows(scope, id, body, manifest, marker);
+    return store.m_impl->read_in_transaction(scope, id, txn, &remaining);
 }
 
 } // namespace agent_memory

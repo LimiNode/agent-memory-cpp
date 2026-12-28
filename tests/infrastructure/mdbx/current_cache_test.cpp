@@ -272,6 +272,27 @@ void output_limits_and_complete_input_before_cache() {
     const auto retry = cached.read_current(access(), conversation(), output, oversized.continuation);
     expect(last_work.cache_hit && retry.messages.front().origin.entry == am::EntryId{std::uint64_t{1}},
         "oversized continuation does not skip an item");
+
+    // A cached page must be sized from admitted folds, never the caller's
+    // item limit alone. A one-byte shortage stops before the second item.
+    const auto full = baseline.read_current(access(), conversation());
+    output.max_items = 64;
+    output.max_output_bytes = full.output_bytes;
+    same_page(cached.read_current(access(), conversation(), output), full);
+    expect(last_work.cache_hit && full.messages.size() == 2 && full.output_bytes > retry.output_bytes,
+        "exact cached output admits the complete page");
+    --output.max_output_bytes;
+    const auto prefix = cached.read_current(access(), conversation(), output);
+    same_page(prefix, baseline.read_current(access(), conversation(), output));
+    expect(last_work.cache_hit && prefix.status == am::ConversationReadStatus::Partial &&
+        prefix.continuation && prefix.messages.size() == 1 && prefix.output_bytes == retry.output_bytes,
+        "cached output stops at the last complete item");
+    output.max_output_bytes = full.output_bytes - prefix.output_bytes;
+    const auto tail = cached.read_current(access(), conversation(), output, prefix.continuation);
+    expect(last_work.cache_hit && tail.status == am::ConversationReadStatus::Complete &&
+        tail.messages.size() == 1 && tail.messages.front().origin == full.messages.back().origin &&
+        tail.output_bytes == output.max_output_bytes && !tail.continuation,
+        "the exact remaining budget resumes at the second item");
 }
 
 void source_state_prefixes_and_exact_content_are_cached_losslessly() {
@@ -514,6 +535,8 @@ void phase_diagnostics_are_opt_in_and_preserve_pages() {
     same_page(profiled.read_current(access(), conversation()), expected);
     expect(last_work.cache_hit && !last_work.frame_decodes && last_work.phase_clock_reads > 2,
         "profiled hit does not decode frames");
+    expect(last_work.physical_rows == 2 && last_work.digest_calls == 0,
+        "profiled hit charges profile and metadata without counting event digests");
 }
 } // namespace
 

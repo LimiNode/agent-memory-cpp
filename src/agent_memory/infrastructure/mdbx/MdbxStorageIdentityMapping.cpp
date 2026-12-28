@@ -115,15 +115,10 @@ void validate_transaction(
     const mdbxc::Transaction& transaction,
     bool writable
 ) {
-    const auto handle = transaction.handle();
-    if(!handle || mdbx_txn_env(handle) != context.connection()->env_handle()) {
+    if(!context.connection()->owns_active_transaction(transaction)) {
         throw std::invalid_argument("identity mapping transaction belongs to another context or is inactive");
     }
-    const auto flags = mdbx_txn_flags(handle);
-    if(flags == MDBX_TXN_INVALID || (flags & MDBX_TXN_BLOCKED) != 0) {
-        throw std::invalid_argument("identity mapping transaction is inactive or blocked");
-    }
-    if(writable && (flags & MDBX_TXN_RDONLY) != 0) {
+    if(writable && transaction.mode() != mdbxc::TransactionMode::WRITABLE) {
         throw std::invalid_argument("identity mapping requires a writable transaction");
     }
 }

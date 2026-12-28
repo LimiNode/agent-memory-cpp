@@ -372,13 +372,8 @@ public:
             diagnostic = "artifact catalog key size arithmetic overflow";
             return ArtifactCatalogStatus::InvalidArgument;
         }
-        const auto limit = mdbx_env_get_maxkeysize_ex(
-            context->connection()->env_handle(), MDBX_DB_DEFAULTS);
-        if(limit < 0) {
-            diagnostic = "artifact catalog could not read the native MDBX key limit";
-            return ArtifactCatalogStatus::IoError;
-        }
-        if(*required > static_cast<std::size_t>(limit)) {
+        const auto limit = max_key_bytes;
+        if(*required > limit) {
             diagnostic = "artifact catalog key requires " + std::to_string(*required) +
                 " bytes; the current MDBX key limit is " + std::to_string(limit) + " bytes";
             return ArtifactCatalogStatus::InvalidArgument;
@@ -557,6 +552,7 @@ public:
 
     void initialize_schema() {
         auto read = context->connection()->transaction(mdbxc::TransactionMode::READ_ONLY);
+        max_key_bytes = context->connection()->inspect_environment(read).max_key_bytes;
         const auto stored = marker.find(std::string{kSchemaKey}, read);
         read.rollback();
         if(stored) {
@@ -615,6 +611,7 @@ public:
 
     std::shared_ptr<MdbxStorageContext> context;
     std::string prefix;
+    std::size_t max_key_bytes = 0;
     mutable std::mutex mutex;
     mdbxc::KeyValueTable<std::string, std::string> marker;
     mdbxc::KeyValueTable<std::string, std::string> artifacts;

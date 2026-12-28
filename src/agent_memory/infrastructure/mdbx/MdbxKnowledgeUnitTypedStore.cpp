@@ -506,25 +506,29 @@ std::optional<KnowledgeUnitEnvelope> mdbx_detail::BoundedDestinationReadAccess::
     if(id.empty()) return std::nullopt;
     const auto& impl = *store.m_impl;
     require_destination_snapshot(txn, *impl.context);
-    const auto find = [&](std::string_view suffix, std::string_view key, std::size_t cap) {
-        const bool numeric = suffix == "ku_typed_v1" || suffix == "ku_typed_v1_used";
-        return bounded_destination_value(txn, table_name(impl.prefix, suffix), key, cap, remaining,
-            numeric ? MDBX_INTEGERKEY : MDBX_DB_DEFAULTS);
+    const auto matches = [&](const auto& table, const auto& key, std::string_view expected) {
+        bool match = false;
+        bounded_destination_value(txn, table, key, expected.size(), remaining,
+            [&](std::string_view value) { match = value == expected; });
+        return match;
     };
-    const auto schema = find("ku_typed_v1_meta", kSchemaKey, kSchemaVersion.size());
-    if(!schema || *schema != kSchemaVersion) throw std::runtime_error("typed unit schema unavailable");
+    if(!matches(impl.metadata, std::string{kSchemaKey}, kSchemaVersion))
+        throw std::runtime_error("typed unit schema unavailable");
     const auto number = id.value();
-    const auto key = destination_numeric_key(number);
-    const auto value = find("ku_typed_v1", key, 128U * 1024U);
-    if(!value) return std::nullopt;
-    auto envelope = MdbxKnowledgeUnitStore::decode_envelope_payload(*value);
-    if(envelope.id != id) throw std::runtime_error("typed unit key and envelope identity mismatch");
-    const auto marker = find("ku_typed_v1_used", key, kUsedMarker.size());
-    if(!marker || *marker != kUsedMarker) throw std::runtime_error("typed unit no-reuse ledger mismatch");
-    const auto content = content_key({envelope.kind, envelope.scope_id, envelope.content_hash});
-    const auto kind = index_row_key(envelope.scope_id, envelope.kind, id);
-    if(!destination_id_matches(find("ku_typed_v1_content", content, sizeof(number)), number) ||
-        !destination_id_matches(find("ku_typed_v1_kind", kind, sizeof(number)), number))
+    std::optional<KnowledgeUnitEnvelope> envelope;
+    if(!bounded_destination_value(txn, impl.records, number, 128U * 1024U, remaining,
+        [&](std::string_view value) { envelope = MdbxKnowledgeUnitStore::decode_envelope_payload(value); }))
+        return std::nullopt;
+    if(envelope->id != id) throw std::runtime_error("typed unit key and envelope identity mismatch");
+    if(!matches(impl.used_ids, number, kUsedMarker)) throw std::runtime_error("typed unit no-reuse ledger mismatch");
+    const auto indexed = [&](const auto& table, const auto& key) {
+        bool match = false;
+        bounded_destination_value(txn, table, key, sizeof(number), remaining,
+            [&](std::string_view value) { match = destination_id_matches(value, number); });
+        return match;
+    };
+    if(!indexed(impl.content_keys, content_key({envelope->kind, envelope->scope_id, envelope->content_hash})) ||
+        !indexed(impl.kind_index, index_row_key(envelope->scope_id, envelope->kind, id)))
         throw std::runtime_error("typed unit content/kind index mismatch");
     return envelope;
 }
