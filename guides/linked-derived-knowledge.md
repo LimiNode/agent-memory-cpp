@@ -39,6 +39,17 @@ multi-level construction and mixed-level retrieval reference. Their model
 prompts, clustering choices and routing policies remain external adapters or
 research implementations.
 
+An optional [reference projection experiment](experiments/adaptive-evidence-bridges.md)
+uses the same exact input set for ordinary search, role filters, bounded
+joins and adjacency. Project only the typed value or reference needed for
+discovery. A local element ID needs its owning exact revision; a global
+target still needs scope and authority. Re-open the containing composite
+to bind other roles, times and co-arguments of an optional N-ary fact.
+Do not require every representation to be a relation or triple. Separate
+navigation, semantic relations, evidence, technical lineage and
+supersession; discovering a neighbor cannot grant access or retire an
+input. No specialized graph store is required by these controls.
+
 ## Existing substrate and verified gap
 
 The repository already defines `Summary`, `Note`, `Playbook`, `DomainMap` and

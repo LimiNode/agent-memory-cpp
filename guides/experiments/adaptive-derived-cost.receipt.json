@@ -1,0 +1,608 @@
+{
+  "protocol": "fb672363",
+  "navigation": {
+    "add": {
+      "bytes": 13154,
+      "edges": 37
+    },
+    "affected": "canonical-content-storage-roadmap.md",
+    "arms": {
+      "eager": {
+        "bootstrap": {
+          "adds": 3798,
+          "bytes": 3019395,
+          "pairs": 3994,
+          "written": 3019395
+        },
+        "revision": {
+          "adds": 567,
+          "bytes_after": 3019395,
+          "incident_scans": 364,
+          "invalidations": 567,
+          "pairs": 924,
+          "removed": 475012,
+          "written": 475012
+        },
+        "rounds": [
+          {
+            "bridge_bytes": 3019395,
+            "bytes": 9001708,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 0
+          },
+          {
+            "bridge_bytes": 3019395,
+            "bytes": 9001708,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 0
+          },
+          {
+            "bridge_bytes": 3019395,
+            "bytes": 9002065,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 0
+          },
+          {
+            "bridge_bytes": 3019395,
+            "bytes": 9002065,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 0
+          }
+        ]
+      },
+      "lazy": {
+        "bootstrap": {
+          "bytes": 0
+        },
+        "revision": {
+          "bytes_after": 37004,
+          "invalidations": 17,
+          "removed": 14871
+        },
+        "rounds": [
+          {
+            "adds": 64,
+            "bridge_bytes": 51875,
+            "bytes": 9001708,
+            "entries": 769,
+            "lookups": 192,
+            "misses": 64,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 222,
+            "written": 51875
+          },
+          {
+            "bridge_bytes": 51875,
+            "bytes": 9001708,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 0
+          },
+          {
+            "adds": 17,
+            "bridge_bytes": 51875,
+            "bytes": 9002065,
+            "entries": 234,
+            "hits": 47,
+            "lookups": 98,
+            "misses": 17,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 48,
+            "written": 14871
+          },
+          {
+            "bridge_bytes": 51875,
+            "bytes": 9002065,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 0
+          }
+        ]
+      },
+      "online": {
+        "bootstrap": {
+          "bytes": 0
+        },
+        "revision": {
+          "bytes_after": 0
+        },
+        "rounds": [
+          {
+            "bridge_bytes": 0,
+            "bytes": 9001708,
+            "entries": 1096,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 383
+          },
+          {
+            "bridge_bytes": 0,
+            "bytes": 9001708,
+            "entries": 1096,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 383
+          },
+          {
+            "bridge_bytes": 0,
+            "bytes": 9002065,
+            "entries": 1096,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 383
+          },
+          {
+            "bridge_bytes": 0,
+            "bytes": 9002065,
+            "entries": 1096,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 383
+          }
+        ]
+      },
+      "second": {
+        "bootstrap": {
+          "bytes": 0
+        },
+        "revision": {
+          "bytes_after": 37004,
+          "invalidations": 17,
+          "removed": 14871
+        },
+        "rounds": [
+          {
+            "bridge_bytes": 0,
+            "bytes": 9001708,
+            "entries": 769,
+            "lookups": 192,
+            "misses": 64,
+            "opens": 192,
+            "popularity_bytes": 4383,
+            "popularity_written": 4383,
+            "steps": 222
+          },
+          {
+            "adds": 64,
+            "bridge_bytes": 51875,
+            "bytes": 9001708,
+            "entries": 769,
+            "lookups": 192,
+            "misses": 64,
+            "opens": 192,
+            "popularity_bytes": 4383,
+            "steps": 222,
+            "written": 51875
+          },
+          {
+            "adds": 17,
+            "bridge_bytes": 51875,
+            "bytes": 9002065,
+            "entries": 234,
+            "hits": 47,
+            "lookups": 98,
+            "misses": 17,
+            "opens": 192,
+            "popularity_bytes": 4383,
+            "steps": 48,
+            "written": 14871
+          },
+          {
+            "bridge_bytes": 51875,
+            "bytes": 9002065,
+            "entries": 128,
+            "hits": 64,
+            "lookups": 64,
+            "opens": 192,
+            "popularity_bytes": 4383
+          }
+        ]
+      },
+      "typed": {
+        "bootstrap": {
+          "bytes": 0
+        },
+        "revision": {
+          "bytes_after": 0
+        },
+        "rounds": [
+          {
+            "bridge_bytes": 0,
+            "bytes": 9001708,
+            "entries": 769,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 222
+          },
+          {
+            "bridge_bytes": 0,
+            "bytes": 9001708,
+            "entries": 769,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 222
+          },
+          {
+            "bridge_bytes": 0,
+            "bytes": 9002065,
+            "entries": 769,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 222
+          },
+          {
+            "bridge_bytes": 0,
+            "bytes": 9002065,
+            "entries": 769,
+            "lookups": 128,
+            "opens": 192,
+            "popularity_bytes": 0,
+            "steps": 222
+          }
+        ]
+      }
+    },
+    "common": {
+      "bytes": 84620,
+      "edges": 488,
+      "incoming_bytes": 40981,
+      "outgoing_bytes": 40826
+    },
+    "queries": 256,
+    "remove": {
+      "bytes": 13154,
+      "edges": 37
+    },
+    "replacement_source_bytes": 57366
+  },
+  "qa": {
+    "arms": {
+      "closed": {
+        "calls": 64,
+        "em": 6,
+        "f1": 6.790849673202615,
+        "joint": 0,
+        "n": 64,
+        "seconds": 80.22541549801826,
+        "support": 0,
+        "titles": 0,
+        "tokens_in": 5275,
+        "tokens_out": 213,
+        "unknown": 46
+      },
+      "eager": {
+        "bytes_written": 70944,
+        "calls": 64,
+        "changed": 26,
+        "em": 8,
+        "f1": 10.744444444444445,
+        "joint": 5,
+        "links": 45,
+        "n": 64,
+        "opened_bytes": 68842,
+        "paragraphs": 640,
+        "queries": 64,
+        "seconds": 216.76518309861422,
+        "sentences": 411,
+        "support": 19,
+        "title_probes": 5760,
+        "titles": 20,
+        "tokens_in": 22091,
+        "tokens_out": 234,
+        "unknown": 34,
+        "with_links": 34,
+        "written": 311
+      },
+      "follow": {
+        "blank_queries": 0,
+        "calls": 128,
+        "em": 10,
+        "f1": 12.694444444444445,
+        "joint": 5,
+        "n": 64,
+        "opened_bytes": 71432,
+        "paragraphs": 1280,
+        "queries": 128,
+        "seconds": 554.428013398312,
+        "sentences": 412,
+        "support": 11,
+        "titles": 13,
+        "tokens_in": 36087,
+        "tokens_out": 1378,
+        "unknown": 33
+      },
+      "lazy": {
+        "bytes_written": 9520,
+        "calls": 64,
+        "changed": 26,
+        "em": 8,
+        "f1": 10.744444444444445,
+        "joint": 5,
+        "links": 45,
+        "n": 64,
+        "opened_bytes": 68842,
+        "paragraphs": 640,
+        "queries": 64,
+        "seconds": 213.44620539899915,
+        "sentences": 411,
+        "support": 19,
+        "title_probes": 576,
+        "titles": 20,
+        "tokens_in": 22091,
+        "tokens_out": 234,
+        "unknown": 34,
+        "with_links": 34,
+        "written": 45
+      },
+      "lexical": {
+        "calls": 64,
+        "em": 9,
+        "f1": 11.444444444444445,
+        "joint": 5,
+        "n": 64,
+        "opened_bytes": 71895,
+        "paragraphs": 640,
+        "queries": 64,
+        "seconds": 210.56647109985352,
+        "sentences": 420,
+        "support": 12,
+        "titles": 13,
+        "tokens_in": 22943,
+        "tokens_out": 222,
+        "unknown": 36
+      },
+      "role": {
+        "calls": 64,
+        "changed": 26,
+        "em": 8,
+        "f1": 10.744444444444445,
+        "joint": 5,
+        "links": 45,
+        "n": 64,
+        "opened_bytes": 68842,
+        "paragraphs": 640,
+        "queries": 64,
+        "seconds": 210.5614444995299,
+        "sentences": 411,
+        "support": 19,
+        "title_probes": 576,
+        "titles": 20,
+        "tokens_in": 22091,
+        "tokens_out": 234,
+        "unknown": 34,
+        "with_links": 34
+      },
+      "second": {
+        "calls": 64,
+        "changed": 26,
+        "em": 8,
+        "f1": 10.744444444444445,
+        "joint": 5,
+        "links": 45,
+        "n": 64,
+        "opened_bytes": 68842,
+        "paragraphs": 640,
+        "popularity_written": 1644,
+        "queries": 64,
+        "seconds": 215.78101789951324,
+        "sentences": 411,
+        "support": 19,
+        "title_probes": 576,
+        "titles": 20,
+        "tokens_in": 22091,
+        "tokens_out": 234,
+        "unknown": 34,
+        "with_links": 34
+      }
+    },
+    "by_kind": {
+      "closed": {
+        "bridge": {
+          "em": 0,
+          "f1": 0.45751633986928103,
+          "joint": 0,
+          "n": 48,
+          "support": 0,
+          "titles": 0,
+          "unknown": 37
+        },
+        "comparison": {
+          "em": 6,
+          "f1": 6.333333333333334,
+          "joint": 0,
+          "n": 16,
+          "support": 0,
+          "titles": 0,
+          "unknown": 9
+        }
+      },
+      "eager": {
+        "bridge": {
+          "em": 5,
+          "f1": 6.3,
+          "joint": 3,
+          "n": 48,
+          "support": 12,
+          "titles": 13,
+          "unknown": 26
+        },
+        "comparison": {
+          "em": 3,
+          "f1": 4.444444444444445,
+          "joint": 2,
+          "n": 16,
+          "support": 7,
+          "titles": 7,
+          "unknown": 8
+        }
+      },
+      "follow": {
+        "bridge": {
+          "em": 5,
+          "f1": 6.25,
+          "joint": 2,
+          "n": 48,
+          "support": 4,
+          "titles": 6,
+          "unknown": 29
+        },
+        "comparison": {
+          "em": 5,
+          "f1": 6.444444444444445,
+          "joint": 3,
+          "n": 16,
+          "support": 7,
+          "titles": 7,
+          "unknown": 4
+        }
+      },
+      "lazy": {
+        "bridge": {
+          "em": 5,
+          "f1": 6.3,
+          "joint": 3,
+          "n": 48,
+          "support": 12,
+          "titles": 13,
+          "unknown": 26
+        },
+        "comparison": {
+          "em": 3,
+          "f1": 4.444444444444445,
+          "joint": 2,
+          "n": 16,
+          "support": 7,
+          "titles": 7,
+          "unknown": 8
+        }
+      },
+      "lexical": {
+        "bridge": {
+          "em": 4,
+          "f1": 5,
+          "joint": 2,
+          "n": 48,
+          "support": 4,
+          "titles": 5,
+          "unknown": 31
+        },
+        "comparison": {
+          "em": 5,
+          "f1": 6.444444444444445,
+          "joint": 3,
+          "n": 16,
+          "support": 8,
+          "titles": 8,
+          "unknown": 5
+        }
+      },
+      "role": {
+        "bridge": {
+          "em": 5,
+          "f1": 6.3,
+          "joint": 3,
+          "n": 48,
+          "support": 12,
+          "titles": 13,
+          "unknown": 26
+        },
+        "comparison": {
+          "em": 3,
+          "f1": 4.444444444444445,
+          "joint": 2,
+          "n": 16,
+          "support": 7,
+          "titles": 7,
+          "unknown": 8
+        }
+      },
+      "second": {
+        "bridge": {
+          "em": 5,
+          "f1": 6.3,
+          "joint": 3,
+          "n": 48,
+          "support": 12,
+          "titles": 13,
+          "unknown": 26
+        },
+        "comparison": {
+          "em": 3,
+          "f1": 4.444444444444445,
+          "joint": 2,
+          "n": 16,
+          "support": 7,
+          "titles": 7,
+          "unknown": 8
+        }
+      }
+    },
+    "changes_vs_lexical": {
+      "eager": {
+        "em_gained": 1,
+        "em_lost": 2,
+        "joint_gained": 1,
+        "joint_lost": 1,
+        "support_gained": 8,
+        "support_lost": 1
+      },
+      "follow": {
+        "em_gained": 1,
+        "support_gained": 1,
+        "support_lost": 2
+      },
+      "lazy": {
+        "em_gained": 1,
+        "em_lost": 2,
+        "joint_gained": 1,
+        "joint_lost": 1,
+        "support_gained": 8,
+        "support_lost": 1
+      },
+      "role": {
+        "em_gained": 1,
+        "em_lost": 2,
+        "joint_gained": 1,
+        "joint_lost": 1,
+        "support_gained": 8,
+        "support_lost": 1
+      },
+      "second": {
+        "em_gained": 1,
+        "em_lost": 2,
+        "joint_gained": 1,
+        "joint_lost": 1,
+        "support_gained": 8,
+        "support_lost": 1
+      }
+    },
+    "selected": "2f27778c8104b3d57a814f90960fd611528691de73f51c427c3298020934126d",
+    "sha256": "4d4ee354ca469e37ccd93b6581f6380966e7ee12adb70415c20b80fa2abed23d"
+  },
+  "repeat_prior_sha256": "3728561e2e550441851de8b09faee995b9c7b3318bcb83a0f9e7b63522b8d25f"
+}

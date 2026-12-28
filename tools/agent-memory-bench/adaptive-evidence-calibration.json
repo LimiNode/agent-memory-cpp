@@ -1,0 +1,18 @@
+{
+  "commit": "5f868beba8dcfcced86146e4b04d7dcfc42e71b0",
+  "tree": "ad85e5760da4ef47af8bfd0f65d1afec15285e58",
+  "sources": {
+    "src/agent_memory/retrieval/HybridRetrievalEngine.cpp": "f002b18b3795f2046ba890d335532da07ca09f7c",
+    "guides/product-lexical-path-proposal.md": "c92f08e2ed420929b5fceb80b02a9f8c31355988",
+    "guides/product-search-host-authority-proposal.md": "dbeb8f66ea1bfae31bb6380b535b95e2b2f71c4a",
+    "src/agent_memory/domain/PromptComposition.hpp": "050cb60afe74b16f19970133063abcebd331f74b",
+    "guides/context-building.md": "49675412a4134db26315f41c5b2a118b4ce40e1e",
+    "guides/retrieval-execution-roadmap.md": "6a9687c2d84fb07db9e561bd0a3ec0e60ba50c31"
+  },
+  "tasks": [
+    {"id": "C01", "question": "Can the legacy HybridRetrievalEngine reranker receive hits beyond request.limit from the lexical backend?", "cues": ["m_reranker resize lexical_query"]},
+    {"id": "C02", "question": "Where is bounded CAS byte verification relative to T0 and T1, and is a copied revocable host decision an acceptable grant?", "cues": ["T0 capture bounded CAS verification outside transaction", "revocable live local policy immutable host decision"]},
+    {"id": "C03", "question": "Can compile_prompt substitute for the proposed ContextPack selector after retrieval?", "cues": ["CanonicalDocumentRevision PromptAssemblyProfile compile_prompt", "ContextPack ContextOmission token-budget selection provenance"]},
+    {"id": "C04", "question": "What exact text did the provider receive after substitutions in this interaction, without an effective-context artifact?", "cues": ["ContextFingerprint final provider payload effective-context"]}
+  ]
+}
