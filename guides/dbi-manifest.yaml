@@ -254,7 +254,7 @@ profile_deltas:
     migration_peak: 3
     default: false
     activation: explicit_experimental_only
-    schema_status: proposal_not_deployed
+    schema_status: implemented_experimental_not_deployed
     schema_version: AMDR0002
     schema_marker_key: 'D'
     names_are_suffixes: true
@@ -301,19 +301,21 @@ profile_deltas:
     dbis: 3
     migration_peak: 3
     default: false
-    activation: internal_qualification_only
-    schema_status: internal_p4_4_not_deployed
+    activation: explicit_experimental_only
+    schema_status: implemented_experimental_not_deployed
     schema_version: conversation_durable.v2.be.keys.sha256.values.witness2
     default_table_prefix: agent_memory
     names_are_suffixes: true
     names: [conversation_meta_v1, conversation_events_v1, conversation_sources_v1]
     note: >-
-      P4-1 internal qualification only, not a default or deployed schema. See
-      conversation-durable-physical-contract.md for key/value/witness grammar,
+      Public opt-in durable importer on fresh witness2; no serving, default
+      or deployment approval. See conversation-durable-physical-contract.md for grammar,
       scope/allocator/generation atomicity and full-key collision checks. Does
       not reuse conversation_episode_payloads or change expanded_peak_reference.
       Expanded 76 + 3 fits 96 with 17 free; expanded numeric 89 + 3 needs 108
-      to retain 16 free slots. Multiple prefixes add three slots each.
+      to retain 16 free slots. With one additional AMDR0002 instance require
+      at least 98 (76 + 3 + 3 + 16) or 111 (89 + 3 + 3 + 16), respectively.
+      Each additional prefix consumes another three named slots.
     dbi_entries:
       - name: conversation_meta_v1
         owner: conversation_storage
@@ -1135,9 +1137,9 @@ profile_deltas:
     schema_status: capacity_reserve_only
 
 expanded_peak_reference:
-  # Optional numeric pilots are not part of this default reference.  Enabling
-  # both consumes an additional seven DBI slots (3 + 4) and must be checked
-  # against max_dbs_default and minimum_free_slots before activation.
+  # Not inclusive of the separate numeric (13), Conversation (3) or R2 (3)
+  # deltas. Recompute the simultaneous peak and free slots for the actual
+  # host. The arithmetic below does not enable any optional profile.
   canonical_full_inventory: 30
   legacy_document_resource_adapter: 6
   shared_runtime_queue: 5

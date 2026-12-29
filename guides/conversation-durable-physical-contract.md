@@ -1,8 +1,10 @@
 # Conversation Phase 4: approved MDBX physical contract (P4-0)
 
-- Status: **PRIVATE WITNESS2 FUNCTIONAL IMPLEMENTATION INTEGRATED; NOT DEPLOYED**.
-  #715 integrated the internal canonical store at `69bab513`. Optimized serving is
-  HOLD; no published durable API or deployed-schema freeze.
+- Status: **FRESH OPT-IN WITNESS2 IMPLEMENTED; NOT DEPLOYED**.
+  #715 integrated the private canonical store at `69bab513`. Since #732
+  the [strict create/open factories](../src/agent_memory/infrastructure/mdbx/MdbxConversationImportSink.hpp)
+  are public with MDBX enabled. Implementation and codecs remain private.
+  Optimized serving is HOLD; no deployed-schema freeze.
 - Date: 2026-11-24. Owner: conversation storage/ingestion.
 - Base: integrated Phase 2/3 tree `00cbb85105cb57a5a455dbb0e380238edef74cfa`,
   `main@77a278bef338074227efa05365e83e967334f429`, promotion PR #698.
@@ -20,8 +22,8 @@ authority; the [physical guide](mdbx-containers-extension-tz.md) contains its
 checked review projection. P4-1 executable evidence and its unrun gates are
 tracked in the [qualification note](experiments/2026-11-25-conversation-durable-p4-1.md).
 P4-2 crash/race qualification and P4-3 private corrections/frontiers are integrated
-through #702/#703. P4-4 adds coordinated state-event admission and bounded
-Current in a separate internal Draft. The
+through #702/#703. P4-4 added coordinated state-event admission and bounded
+Current to that implementation. The
 [dated qualification](experiments/2026-11-27-conversation-durable-p4-4.md)
 records measured full-fold/cache results and a HOLD for state-heavy fresh-process
 latency; full scale/public-profile qualification remains gated. Complete
@@ -46,7 +48,8 @@ authorized for automatic merge. P4-1/P4-2/P4-3 use private physical codecs and
 a private optional MDBX vertical, not an incomplete installed
 `IConversationStore`/`IConversationImportSink`. P4-4 extends that internal
 vertical with coordinated admission, bounded Current and read-only continuations;
-its headers remain excluded from install and no public durable API is advertised.
+those internal headers remain excluded from install. The later public
+factories expose the importer contract, not the physical API.
 
 P4-2 passed at `b546791191bb15b89436b7b09e25de08035a234b` (#702),
 CI 45850534246 / Packaging 45850534204, with source-bound local and independent
@@ -55,8 +58,8 @@ P4-3's accepted private correction/history slice is tracked in the
 [P4-3 note](experiments/2026-11-26-conversation-durable-p4-3.md). Both are merged;
 the [integration receipt](audits/2026-11-26-conversation-p4-2-p4-3-integration.md)
 records final main `8a092d515f99ed34e50ffbc7642cd2fb80e4ef8d`, unchanged accepted
-tree and post-main checks. No Current or full public store is advertised. This
-status update does not amend the physical grammar, schema marker, witness or
+tree and post-main checks. That cut did not expose Current or a public
+store. Its receipt does not amend the physical grammar, schema marker, witness or
 DBI manifest; P4-4 contract approval is recorded above, separately from
 implementation qualification.
 
@@ -113,10 +116,10 @@ KV mirroring is not logical replication. Sync activation is DEFERRED.
 
 ### DBI capacity proposal
 
-The delta is optional, `default: false`, and used only by the internal P4-1
-qualification slice. It adds three steady/peak named DBIs; it does not alter
-existing reference totals or activate a default/public capability. Named-DBI
-capacity excludes MDBX's main DB.
+The explicit fresh profile is optional, `default: false`. It adds three
+steady/peak named DBIs; public factory availability does not alter reference
+totals or activate a default capability. Named-DBI capacity excludes MDBX's
+main DB.
 
 | Composition | Accounted peak | Required max_dbs for 16 free | Result |
 | --- | ---: | ---: | --- |
@@ -124,6 +127,8 @@ capacity excludes MDBX's main DB.
 | Existing expanded reference 76 + Conversation | 79 | 95 | Default 96 leaves 17 |
 | Existing expanded+numeric 89 + Conversation | 92 | 108 | Existing explicit 105 is insufficient |
 | Expanded reference + two independent Conversation prefixes | 82 | 98 | Default 96 is insufficient |
+| Expanded reference + Conversation + R2 | 82 | 98 | Explicit host required |
+| Expanded+numeric + Conversation + R2 | 95 | 111 | Explicit host required |
 
 The existing expanded 76 includes its eight-slot migration reserve. This delta
 does not earmark those eight slots exclusively for Conversation. A future
@@ -131,7 +136,7 @@ dual-layout migration needs a separately reviewed simultaneous peak. Profile
 composition must fail before writes when the reserve/capacity is insufficient;
 never silently increase the default 96. The existing validator checks inventory,
 counts and projection, but does not yet validate arbitrary compositions of this
-proposed profile; arithmetic above is review evidence, not runtime enforcement.
+profile; arithmetic above is review evidence, not runtime enforcement.
 
 ## 2. Byte-level keys and ordering
 

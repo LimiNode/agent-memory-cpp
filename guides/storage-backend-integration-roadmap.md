@@ -2,8 +2,9 @@
 
 **Status:** Normative architecture boundaries and roadmap, with a historical
 baseline audit and the dated implementation correction below. This guide itself
-introduces no production API. Context/canonical-content slices now exist;
-bundle, SQLite and durable Conversation integrations are not implied.
+introduces no production API. Context/canonical-content slices and the
+experimental Conversation and Runtime journals exist; bundle and SQLite
+integrations are not implied. See the [current qualification cut](storage-release-qualification.md).
 
 This guide owns the backend integration boundary:
 
@@ -37,8 +38,10 @@ context from the older conceptual sketch. This correction does not claim that
 every legacy adapter, read-only option or bundle has been converted. Section 13
 is likewise the historical roadmap inventory where not superseded by this
 dated note or the implemented R0/R1 sections. The separate
-[Conversation P4-0 physical proposal](conversation-durable-physical-contract.md)
-reuses the existing context; its durable journal is NOT IMPLEMENTED.
+[Conversation physical contract](conversation-durable-physical-contract.md)
+reuses the existing context. Its durable journal was not implemented at
+that historical cut. Fresh witness2 and opt-in factories subsequently
+landed through #715 and #732.
 
 The audit was performed against:
 
@@ -137,8 +140,9 @@ semantic contracts, not a reason to erase each backend's useful transaction and
 session model.
 
 The [Early Opt-in Runtime Core](early-runtime-core.md#r2-physical-feasibility-and-r4-boundary)
-adds a candidate coarse immutable-record batch operation, not a caller-owned
-transaction interface. Its optional MDBX feasibility slice reuses the existing
+adds a coarse immutable-record batch operation, not a caller-owned
+transaction interface. Its [experimental MDBX implementation](durable-record-mdbx-profile.md)
+reuses the existing
 context and owns one write transaction. No generic cross-DB/file atomicity, new
 production DBI allocation, or change to a specialized store follows from it.
 

@@ -1,7 +1,7 @@
 # Early Opt-in Runtime Core and Durable Record Memory
 
-- Date: 2026-12-10. Status: **SPECIFIED PROPOSAL (Runtime R0)**. No new runtime
-  code, persisted format, DBI, migration, activation, merge or release approval.
+- Original decision: 2026-12-10, **Runtime R0 proposal**. The baseline,
+  examples and planning status below are retained for design history.
 - Evidence baseline: agent-memory-cpp `main@07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5`.
   ADELIA `main@30a27a22e4163e505ee7b6cae04667b7dd6d3186`; its planning
   [Draft #325](https://github.com/LimiNode/adelia-cpp/pull/325) is pinned at
@@ -10,6 +10,18 @@
   [identity](identity-policy.md), and [A-lane/W0](agent-runtime-integration-roadmap.md)
   retain their respective contracts. This guide owns the proposed narrow
   neutral record operation, not those broader domains.
+
+## Implementation checkpoint (2026-12-15)
+
+At main `3a24d614`, R1 (in-memory reference and conformance), the
+[experimental R2 MDBX journal](durable-record-mdbx-profile.md) including
+`AMDR0002` and Verified Recovery (#799), and the independent Conversation
+episode destination (#785) are integrated. They do not make ADELIA a
+mandatory dependency. R3 integration, hosted private D1 qualification and
+runtime episode publication remain separate gates. The R0 table and
+feasibility sketch below are not current status or wire format definitions.
+Use [storage qualification](storage-release-qualification.md) and the
+[manifest](dbi-manifest.yaml) for the implementation and capacity cut.
 
 ## Decision and gap
 
@@ -331,6 +343,9 @@ power loss. R3: verify conversion against both ADELIA test sets (mode A and
 mode B additionally require their specific outbox/reconciliation semantics).
 
 ## R2 physical feasibility and R4 boundary
+
+The following is the original R0 sizing rationale; the implemented journal
+and its current byte grammar are specified in the R2 profile linked above.
 
 Reuse the existing optional `MdbxStorageContext` and bounded table operations
 in one backend-owned write transaction: propose a tagged profile/head

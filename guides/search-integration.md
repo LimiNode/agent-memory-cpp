@@ -3,6 +3,18 @@
 Status: staged implementation; no release/default activation.
 Initial implementation baseline: `acd5ad5545386b3feeaa79f8a587855b60801b4d`.
 
+The [current program](first-release-profile.md#release-program-and-profile-boundaries-2026-12-15)
+requires full-text, vector, hybrid and compact paths. Modern R4, PR-IVF,
+THQ/ADC, model/layout identity, bounded incremental maintenance and
+requalification are in scope. This changes neither the historical receipts
+below nor the default capability set. The reviewed
+[compact plan](https://github.com/LimiNode/agent-memory-cpp/blob/93802f4a5bfaa8dd8e4226b7ec4ed18445be87c9/guides/compact-search-release-plan.md)
+includes a bounded in-memory discovery check: lexical and FP32 arms,
+RRF and optional candidate-only reranking with a shared allowance.
+It is not an installed backend. Discovery still requires evidence
+opening before final K; a denied or out-of-budget input cannot be
+promoted to a verified hit.
+
 This work reuses existing algorithms in the product path. It does not promote
 research conclusions to production readiness or replace the normative
 [milestones](milestones.md). Persistent lexical retrieval is the first
@@ -196,10 +208,11 @@ Scope membership and `Current` freshness are not authorization; `SummaryOnly`
 is not a hydrated product hit. The existing KB-0 completion semantics remain
 unchanged while the stricter product composition is under review.
 
-BM25F remains deferred: `FlatLexicalUnitStats` and postings lack per-field
-lengths/TF. Implementing title/heading/body today would require a reviewed
-persisted-layout delta, not merely a new scorer flag. No BM25+/BM25L/WAND,
-new schema, ID change, migration or production-default change is included.
+BM25, BM25+, BM25L and opt-in field-aware BM25F are in the release program.
+The existing flat statistics/postings lack per-field lengths and TF. A
+title/heading/body path requires reviewed field semantics and persisted
+layout, not just a scorer flag. This implementation step enables no new
+scorer, WAND, schema, ID, migration or production default.
 
 ## Phase 1 closure gates
 

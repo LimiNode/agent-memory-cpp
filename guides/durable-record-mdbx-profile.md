@@ -1,6 +1,8 @@
 # R2 neutral record journal: experimental MDBX profile
 
-Status: **experimental proposal and implementation candidate**. This layout is
+Status: **integrated experimental implementation** (#799, including
+`AMDR0002` and Verified Recovery). The [qualification cut](storage-release-qualification.md)
+tracks separate deployment and consumer gates. This layout is
 for fresh, explicitly created experimental environments only. It does not
 approve a deployed schema, migrate existing storage, join a default profile,
 or qualify an ADELIA backend. The fixed transaction probe in #731 remains a
