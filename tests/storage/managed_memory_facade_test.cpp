@@ -1,6 +1,7 @@
 #include <agent_memory/storage/ManagedMemoryFacade.hpp>
 
 #include <iostream>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -11,6 +12,8 @@ class TestAccessPolicy final : public IManagedMemoryAccessPolicy {
 public:
     bool allow_edit = false;
     std::optional<std::uint64_t> denied_read;
+    std::optional<ContentBlockId> denied_target;
+    std::optional<std::uint64_t> denied_destination_revision;
     [[nodiscard]] bool can_read(
         std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef& ref) const override {
         return !denied_read || ref.document_revision != *denied_read;
@@ -20,8 +23,10 @@ public:
         return allow_edit;
     }
     [[nodiscard]] bool can_rebind(
-        std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef&) const override {
-        return true;
+        std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef& ref) const override {
+        return (!denied_target || ref.block_id != *denied_target) &&
+            (ref.binding_revision == 0U || !denied_destination_revision ||
+             ref.document_revision != *denied_destination_revision);
     }
     [[nodiscard]] bool can_delete(
         std::string_view, const ManagedMemoryKey&, const ManagedMemoryRef&) const override {
@@ -64,6 +69,80 @@ public:
         return content.commit(request);
     }
 };
+
+bool check_binding_authority() {
+    InMemoryCanonicalContentStore content;
+    if(!require(content.create_document(initial_document()), "binding setup failed")) return false;
+    TestAccessPolicy policy;
+    policy.allow_edit = true;
+    ManagedMemoryFacade facade(content, content, policy, "author");
+    const ManagedMemoryKey key{"project", "work"};
+    const ManagedMemoryKey fresh{"project", "new"};
+    const DocumentId doc{"managed-memory"};
+    const ContentBlockId one{"preferences"}, two{"human"};
+    const auto denied = ManagedMemoryStatus::Denied;
+    policy.denied_target = two;
+    if(!require(facade.bind(key, doc, two).status == denied &&
+                facade.bind(key, doc, one).succeeded() &&
+                facade.append(key, 0U, " change", "id").succeeded(),
+                "initial binding policy failed")) return false;
+
+    const auto refused = facade.bind(key, doc, two, 0U, 1U);
+    policy.denied_target = one;
+    if(!require(refused.status == denied && !refused.block &&
+                facade.bind(key, doc, two, 0U, 1U).status == denied,
+                "binding ignored source or destination policy")) return false;
+    policy.denied_target.reset();
+    policy.denied_destination_revision = 1U;
+    if(!require(facade.bind(fresh, doc, one).status == denied &&
+                facade.read(fresh).status == ManagedMemoryStatus::NotFound &&
+                facade.bind(key, doc, two).status == ManagedMemoryStatus::Conflict &&
+                facade.append(key, 0U, " change", "id").succeeded(),
+                "denied binding changed alias or receipt")) return false;
+
+    policy.denied_destination_revision.reset();
+    const auto old = facade.bind(key, doc, two, 0U, 1U);
+    policy.denied_destination_revision = 1U;
+    const auto implicit = facade.bind(key, doc, two, std::nullopt, 2U);
+    const auto history = facade.snapshot_bindings();
+    return require(old.reference && old.reference->binding_revision == 2U &&
+                   implicit.status == denied && !implicit.block &&
+                   history.size() == 1U && history.front().history.size() == 3U &&
+                   history.front().history.back().document_revision == 0U,
+                   "implicit rebind skipped resolved destination check");
+}
+
+bool check_last_generation() {
+    CountingEditor editor;
+    if(!require(editor.create_document(initial_document()), "edge setup failed")) return false;
+    AllowAllManagedMemoryAccessPolicy policy;
+    ManagedMemoryFacade facade(editor.content, editor, policy, "author");
+    const ManagedMemoryKey key{"project", "work"};
+    const DocumentId doc{"managed-memory"};
+    const ContentBlockId one{"preferences"}, two{"human"};
+    constexpr auto last = (std::numeric_limits<std::uint64_t>::max)();
+    const auto conflict = ManagedMemoryStatus::Conflict;
+    const auto noop = ManagedMemoryStatus::NoChange;
+    const ManagedMemoryBindingSnapshot previous{key, true, {{doc, one, 0U, last - 1U}}};
+    const ManagedMemoryBindingSnapshot retired{key, false, {{doc, two, 1U, last}}};
+    if(!require(facade.restore_bindings({previous}),
+                "restore near limit failed")) return false;
+    const auto final = facade.bind(key, doc, two, 0U, last - 1U);
+    if(!require(final.succeeded() && final.reference && final.reference->binding_revision == last &&
+                facade.bind(key, doc, two, 0U, last).status == noop &&
+                facade.bind(key, doc, one, 0U, last).status == conflict &&
+                facade.detach(key, last).status == conflict &&
+                facade.erase_exact(key, *final.reference).status == conflict &&
+                facade.erase(key, 0U).status == conflict && editor.commits == 0U,
+                "generation wrapped or erase reached canonical content")) return false;
+    return require(facade.append(key, 0U, " edit").succeeded() &&
+                   facade.restore_bindings(facade.snapshot_bindings()) &&
+                   facade.restore_bindings({retired}) &&
+                   facade.detach(key, last).status == noop &&
+                   facade.bind(key, doc, two, 1U, last).status == conflict &&
+                   facade.read(key).status == ManagedMemoryStatus::NotFound,
+                   "final generation round trip or reactivation failed");
+}
 
 bool check_new_edit_and_replay() {
     CountingEditor editor;
@@ -506,7 +585,8 @@ int main() {
     if(!check_new_edit_and_replay() || !check_exact_targets() || !check_exact_retries()) {
         return 1;
     }
-    if(!check_restore_lineage() || !check_read_permissions()) {
+    if(!check_binding_authority() || !check_last_generation() ||
+       !check_restore_lineage() || !check_read_permissions()) {
         return 1;
     }
 

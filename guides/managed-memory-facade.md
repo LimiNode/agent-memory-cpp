@@ -23,6 +23,30 @@ A history request checks each requested revision and fails with `Denied`
 and no entries if any of them is forbidden. Only the trusted host may
 export or supply binding metadata; a snapshot is not an access token.
 
+### Authorizing a binding transition
+
+The host's `can_rebind` is a predicate, not a notification. A transition
+must be allowed on the existing reference (even a detached one) **and**
+the new destination. A source grant cannot authorize a different block.
+Before looking up the destination the facade checks the proposed document
+and block with binding generation zero. This preliminary check uses the
+requested document revision or zero for an implicit head. Zero here cannot
+distinguish a current lookup from an explicit revision zero. Policies that
+restrict revisions should allow the preliminary lookup of permitted targets
+and check the exact revision on the nonzero generation.
+
+The facade checks the actual destination with its resolved document revision
+and assigned nonzero generation before installing it. A denied transition
+returns no destination text and leaves bindings, history and receipts intact.
+An identical active binding retains its generation. Detach checks the source
+only. This policy does not grant read or edit access.
+
+Generation zero is never issued. A snapshot can retain the final unsigned
+64-bit generation. Rebinding to a different target, reactivating, detaching
+or deleting when no successor exists returns `Conflict` without changing
+the binding or canonical content. Reads, edits within that generation and
+idempotent binding operations remain available subject to their usual checks.
+
 ## Two API levels
 
 The convenience methods are:
