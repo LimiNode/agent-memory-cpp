@@ -370,6 +370,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Cache checked JSON source archive
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: build/downloads/nlohmann_json/json.tar.xz
+          key: json-source-v1-${{ runner.os }}-${{ hashFiles('cmake/AgentMemoryJson.cmake') }}
+
       - name: Configure
         run: >
           cmake -S . -B build
