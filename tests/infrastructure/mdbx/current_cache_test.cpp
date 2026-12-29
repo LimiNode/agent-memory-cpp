@@ -347,6 +347,66 @@ void source_state_prefixes_and_exact_content_are_cached_losslessly() {
         !ambiguous.messages.front().content, "cached sibling ambiguity never selects a branch");
 }
 
+void restore_edit_across_growth_and_correction() {
+    Fixture fixture;
+    cd::MdbxConversationDurable store(fixture.options(true));
+    create(store);
+    const auto root = admit(store, observation(1, "origin"));
+    auto edit = observation(2);
+    edit.payload = am::ConversationEdited{root, {std::string{"exact edit"}, {}}};
+    const auto edited = admit(store, edit);
+    for(std::uint64_t id = 3; id <= 32; ++id) admit(store, observation(id));
+
+    auto deletion = observation(33);
+    deletion.payload = am::ConversationTombstoned{edited};
+    const auto deleted = admit(store, deletion);
+    auto restore = observation(34);
+    restore.payload = am::ConversationRestored{deleted, edited};
+    const auto first_restore = admit(store, restore);
+    for(std::uint64_t id = 35; id <= 64; ++id) admit(store, observation(id));
+    auto another_deletion = observation(65);
+    another_deletion.payload = am::ConversationTombstoned{first_restore};
+    const auto deleted_again = admit(store, another_deletion);
+    auto another_restore = observation(66);
+    another_restore.payload = am::ConversationRestored{deleted_again, first_restore};
+    const auto last_restore = admit(store, another_restore);
+
+    am::ConversationReadLimits page;
+    page.max_items = 1;
+    const auto frozen = store.read_current(access(), conversation(), page);
+    expect(frozen.status == am::ConversationReadStatus::Partial && frozen.messages.size() == 1 &&
+        frozen.continuation && frozen.messages.front().origin == root &&
+        frozen.messages.front().state == last_restore && frozen.messages.front().content_ref == edited &&
+        frozen.messages.front().content && frozen.messages.front().content->text == "exact edit",
+        "restore of restore names the original edit across intervening roots");
+    auto correction = am::copy_conversation_envelope(store.read_exact(access(), edited).records.front().envelope);
+    correction.metadata.ref.revision = am::EventRevision{std::uint64_t{2}};
+    std::get<am::ConversationEdited>(std::get<am::ConversationPayload>(correction.payload)).replacement.text =
+        "corrected representation";
+    expect(store.correct(access(), correction, edited.revision, "edit-representation").status ==
+        am::ConversationWriteStatus::Applied, "correct the retained edit");
+    const auto after = store.read_current(access(), conversation(), page);
+    expect(after.commit_generation > frozen.commit_generation && after.messages.size() == 1 &&
+        after.messages.front().content_ref == edited && after.messages.front().content &&
+        after.messages.front().content->text == "exact edit", "correction cannot retarget the restore");
+    const auto pinned = store.read_current(access(), conversation(), page, frozen.continuation);
+    expect(pinned.commit_generation == frozen.commit_generation && pinned.messages.size() == 1 &&
+        pinned.messages.front().origin.entry == am::EntryId{std::uint64_t{3}},
+        "old cursor skips non-root occurrences and stays on its frontier");
+    expect(after.visited_records >= 66, "complete fold includes every occurrence");
+    page.max_visited_records = after.visited_records - 1;
+    const auto short_read = store.read_current(access(), conversation(), page);
+    expect(short_read.status == am::ConversationReadStatus::BudgetExhausted && short_read.messages.empty(),
+        "one missing input cannot expose a prefix");
+    page.max_visited_records = after.visited_records;
+    auto options = fixture.options();
+    options.max_current_cache_bytes = kMiB;
+    cd::MdbxConversationDurable cached(options, hooks());
+    same_page(cached.read_current(access(), conversation(), page), after);
+    same_page(cached.read_current(access(), conversation(), page), after);
+    expect(last_work.cache_hit, "the admitted exact edit survives cache promotion");
+}
+
 void live_capacity_falls_back_without_skipping_output() {
     Fixture fixture;
     cd::MdbxConversationDurable writer(fixture.options(true));
@@ -552,6 +612,7 @@ int main(int argc, char** argv) {
         run("frontier", frontier_correction_eviction_and_read_authority);
         run("limits", output_limits_and_complete_input_before_cache);
         run("source", source_state_prefixes_and_exact_content_are_cached_losslessly);
+        run("growth", restore_edit_across_growth_and_correction);
         run("fallback", live_capacity_falls_back_without_skipping_output);
         run("vector", baseline_vector_growth_charges_old_and_new_storage);
         run("concurrent", conversation_keys_concurrent_hits_and_owning_results);
