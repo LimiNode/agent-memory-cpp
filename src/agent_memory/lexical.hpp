@@ -23,6 +23,7 @@
 #include "lexical/StandardTokenizer.hpp"
 #include "lexical/TokenDictionary.hpp"
 #include "lexical/Tokenizer.hpp"
+#include "lexical/UnicodeTokenizer.hpp"
 
 
 #endif

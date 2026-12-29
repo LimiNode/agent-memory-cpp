@@ -92,6 +92,7 @@ add_library(agent_memory STATIC
     src/agent_memory/lexical/Lexical.cpp
     src/agent_memory/lexical/PersistentLexicalIndex.cpp
     src/agent_memory/lexical/StandardTokenizer.cpp
+    src/agent_memory/lexical/UnicodeTokenizer.cpp
     src/agent_memory/lexical/TokenDictionary.cpp
     src/agent_memory/lexical/Tokenizer.cpp
     src/agent_memory/memory/MemoryObject.cpp
@@ -159,6 +160,20 @@ target_compile_definitions(agent_memory
         AGENT_MEMORY_VERSION_PATCH=${PROJECT_VERSION_PATCH}
         AGENT_MEMORY_ENABLE_ZSTD=$<BOOL:${AGENT_MEMORY_ENABLE_ZSTD}>
 )
+
+target_compile_definitions(agent_memory PRIVATE
+    AGENT_MEMORY_ENABLE_UTF8PROC=$<BOOL:${AGENT_MEMORY_ENABLE_UTF8PROC}>)
+if(AGENT_MEMORY_ENABLE_UTF8PROC)
+    if(NOT TARGET utf8proc::utf8proc)
+        find_package(utf8proc 2.10 CONFIG REQUIRED)
+    endif()
+    # A parent-owned non-imported target need not be in any export set.
+    # Reconnect the static link dependency at package consumption time.
+    add_library(agent_memory_utf8proc_dependency INTERFACE IMPORTED GLOBAL)
+    set_property(TARGET agent_memory_utf8proc_dependency PROPERTY
+        INTERFACE_LINK_LIBRARIES utf8proc::utf8proc)
+    target_link_libraries(agent_memory PRIVATE agent_memory_utf8proc_dependency)
+endif()
 
 set_target_properties(agent_memory PROPERTIES
     OUTPUT_NAME agent_memory

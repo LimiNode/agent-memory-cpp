@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,56 @@ namespace {
             texts.push_back(token.text);
         }
         return texts;
+    }
+
+    int unicode_lookup() {
+        using namespace agent_memory;
+        if(!UnicodeTokenizer::available()) {
+            try { (void)UnicodeTokenizer{}; }
+            catch(const std::logic_error&) { return 0; }
+            return fail("disabled Unicode support silently fell back");
+        }
+        UnicodeTokenizer words;
+        TokenizeOptions options;
+        options.emit_identifier_parts = false;
+        const std::string source = u8"\u0401\u0416\u2014Stra\u00dfe\u00a0CAFE\u0301 a\u0430";
+        const auto result = words.tokenize(source, options);
+        const std::vector<std::string> expected{u8"\u0451\u0436", "strasse", u8"caf\u00e9", u8"a\u0430"};
+        if(token_texts(result) != expected) return fail("unexpected multilingual normalization");
+        std::size_t position = 0;
+        for(const auto& token : result.tokens) {
+            const auto bytes = source.substr(token.source_range.offset, token.source_range.length);
+            if(token.position != position++ || words.tokenize(bytes, options).tokens.at(0).text != token.text)
+                return fail("source byte range lost after normalization");
+        }
+        if(result.tokens[1].source_range.offset != 7 || result.tokens[1].source_range.length != 7 ||
+           result.tokens[2].source_range.length != 6 || result.tokens[2].text.size() != 5)
+            return fail("combined marks changed original offsets");
+        if(words.tokenize(u8"\u0415\u0308\u0416", options).tokens.at(0).text != expected[0])
+            return fail("canonical equivalents do not match");
+        const auto profile = words.fingerprint(options);
+        options.emit_symbol_tokens = true;
+        const auto symbols = words.tokenize(source, options);
+        if(symbols.tokens.at(1).kind != TokenKind::Symbol || symbols.tokens[1].source_range.length != 3 ||
+           profile == words.fingerprint(options)) return fail("Unicode symbols and recipe");
+        const auto technical = words.tokenize("HTTPServer /tmp/Name.cpp 3.14");
+        if(token_texts(technical) != std::vector<std::string>{"httpserver", "http", "server", "/tmp/name.cpp", "3.14"}
+            || technical.tokens[3].kind != TokenKind::Path || technical.tokens[4].kind != TokenKind::Number)
+            return fail("technical token support");
+        UnicodeTokenizer compatibility(UnicodeForm::NFKC);
+        if(compatibility.fingerprint() == words.fingerprint() ||
+            words.tokenize(u8"\uff21").tokens.at(0).text == "a" ||
+            compatibility.tokenize(u8"\uff21").tokens.at(0).text != "a") return fail("NFKC must be explicit");
+        UnicodeTokenizer exact(UnicodeForm::NFC, false);
+        options.lowercase_ascii = false;
+        if(exact.tokenize("MixedCase", options).tokens.at(0).text != "MixedCase")
+            return fail("case sensitive profile");
+        for(const auto* invalid : {"\xc0\x80", "\xe2", "\x80", "\xed\xa0\x80", "ok \xf4\x90\x80\x80"}) {
+            try { (void)words.tokenize(invalid); }
+            catch(const std::invalid_argument&) { continue; }
+            return fail("invalid UTF-8 accepted");
+        }
+        return 0;
     }
 
     struct ExpectedToken final {
@@ -596,6 +647,7 @@ int main() {
     }
 
     failures += run_test("test_tokenize_empty_input", test_tokenize_empty_input);
+    failures += unicode_lookup();
     failures += run_test("test_tokenize_whitespace_only", test_tokenize_whitespace_only);
 
     failures += run_test("test_tokenize_leading_dot", test_tokenize_leading_dot);
