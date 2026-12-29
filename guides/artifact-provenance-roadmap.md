@@ -1340,6 +1340,11 @@ original quote.
 
 ## 7. Persistence, Retention And Backup
 
+The [Recovery Artifact Storage proposal](recovery-artifact-storage-proposal.md)
+specifies an optional local Raw profile for named runtime retention
+obligations. It does not change current catalog/GC behavior, require Runtime
+Core of an existing profile, or qualify cross-backend or power-loss durability.
+
 Artifact provenance is an application-owned profile capability, not a new
 generic `mdbx-containers` domain API. A future MDBX profile may use a compact
 typed catalog table plus application-owned lineage and segment-to-unit indexes.
