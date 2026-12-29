@@ -57,6 +57,9 @@ public:
     [[nodiscard]] virtual bool can_edit(
         std::string_view principal,
         const ManagedMemoryKey&, const ManagedMemoryRef&) const = 0;
+    /// Predicate on the previous reference, the proposed target before
+    /// lookup (generation zero), and the exact installed destination.
+    /// See guides/managed-memory-facade.md, "Authorizing a binding transition".
     [[nodiscard]] virtual bool can_rebind(
         std::string_view principal,
         const ManagedMemoryKey&, const ManagedMemoryRef&) const = 0;
@@ -183,7 +186,8 @@ public:
     /// \brief Creates or explicitly rebinds a scoped key to a block.
     ///
     /// A zero expected binding revision is valid only for a new key. Rebinding
-    /// and editing the target are separate operations.
+    /// and editing the target are separate operations. Transitions requiring
+    /// a new generation conflict instead of wrapping, including detach and erase.
     [[nodiscard]] ManagedMemoryResult bind(
         const ManagedMemoryKey& key,
         const DocumentId& document_id,

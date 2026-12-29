@@ -2,10 +2,25 @@
 
 #include <agent_memory/domain/CanonicalContent.hpp>
 
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
 namespace agent_memory {
+
+namespace {
+
+constexpr auto last_binding_revision = (std::numeric_limits<std::uint64_t>::max)();
+
+ManagedMemoryResult exhausted_binding(const ManagedMemoryRef& reference) {
+    ManagedMemoryResult result;
+    result.status = ManagedMemoryStatus::Conflict;
+    result.reference = reference;
+    result.message = "binding revision exhausted";
+    return result;
+}
+
+} // namespace
 
 bool operator==(const ManagedMemoryKey& left, const ManagedMemoryKey& right) noexcept {
     return left.scope == right.scope && left.name == right.name;
@@ -107,14 +122,6 @@ ManagedMemoryResult ManagedMemoryFacade::bind(
             result.message = "new binding requires zero expected binding revision";
             return result;
         }
-        const ManagedMemoryRef candidate{
-            document_id, block_id, document_revision.value_or(0U), 0U};
-        if(!m_policy->can_rebind(m_principal, key, candidate)) {
-            ManagedMemoryResult result;
-            result.status = ManagedMemoryStatus::Denied;
-            result.message = "binding is denied by host policy";
-            return result;
-        }
     } else {
         auto& entry = found->second;
         if(expected_binding_revision != entry.reference.binding_revision) {
@@ -133,6 +140,16 @@ ManagedMemoryResult ManagedMemoryFacade::bind(
         }
     }
 
+    ManagedMemoryRef candidate{document_id, block_id, document_revision.value_or(0U), 0U};
+    const auto denied = [] {
+        ManagedMemoryResult result;
+        result.status = ManagedMemoryStatus::Denied;
+        result.message = "binding destination is denied by host policy";
+        return result;
+    };
+    if(!m_policy->can_rebind(m_principal, key, candidate)) {
+        return denied();
+    }
     const auto document = document_revision
         ? m_content->read_revision(document_id, *document_revision)
         : m_content->read_current(document_id);
@@ -141,6 +158,18 @@ ManagedMemoryResult ManagedMemoryFacade::bind(
         result.status = ManagedMemoryStatus::NotFound;
         result.message = "canonical document revision not found";
         return result;
+    }
+    const bool unchanged = found != m_bindings.end() && found->second.active &&
+        found->second.reference.document_id == document_id &&
+        found->second.reference.block_id == block_id &&
+        found->second.reference.document_revision == document->revision;
+    if(found != m_bindings.end() && !unchanged && expected_binding_revision == last_binding_revision) {
+        return exhausted_binding(found->second.reference);
+    }
+    candidate.document_revision = document->revision;
+    candidate.binding_revision = unchanged ? expected_binding_revision : expected_binding_revision + 1U;
+    if(!m_policy->can_rebind(m_principal, key, candidate)) {
+        return denied();
     }
     const auto block = m_content->read_block(document_id, block_id, document->revision);
     if(!block) {
@@ -160,28 +189,20 @@ ManagedMemoryResult ManagedMemoryFacade::bind(
         return result;
     };
     if(found == m_bindings.end()) {
-        ManagedMemoryRef reference{document_id, block_id, document->revision, 1U};
         BindingEntry entry;
-        entry.reference = reference;
-        entry.history.push_back(BindingSnapshot{reference});
+        entry.reference = candidate;
+        entry.history.push_back(BindingSnapshot{candidate});
         m_bindings.emplace(key, std::move(entry));
-        return bound(ManagedMemoryStatus::Applied, reference);
+        return bound(ManagedMemoryStatus::Applied, candidate);
     }
 
     auto& entry = found->second;
-    if(entry.active && entry.reference.document_id == document_id &&
-       entry.reference.block_id == block_id &&
-       entry.reference.document_revision == document->revision) {
+    if(unchanged) {
         return bound(ManagedMemoryStatus::NoChange, entry.reference);
     }
 
     entry.active = true;
-    entry.reference = ManagedMemoryRef{
-        document_id,
-        block_id,
-        document->revision,
-        entry.reference.binding_revision + 1U
-    };
+    entry.reference = candidate;
     entry.history.push_back(BindingSnapshot{entry.reference});
     return bound(ManagedMemoryStatus::Applied, entry.reference);
 }
@@ -456,6 +477,9 @@ ManagedMemoryResult ManagedMemoryFacade::detach(
         result.reference = entry.reference;
         return result;
     }
+    if(entry.reference.binding_revision == last_binding_revision) {
+        return exhausted_binding(entry.reference);
+    }
     entry.active = false;
     ++entry.reference.binding_revision;
     entry.history.push_back(BindingSnapshot{entry.reference});
@@ -515,6 +539,10 @@ ManagedMemoryResult ManagedMemoryFacade::erase_locked(
         result.reference = entry.reference;
         result.message = "deletion is denied by host policy";
         return result;
+    }
+    // Reserve the retiring generation before deleting canonical content.
+    if(entry.reference.binding_revision == last_binding_revision) {
+        return exhausted_binding(entry.reference);
     }
     CanonicalEditRequest request;
     request.document_id = entry.reference.document_id;
