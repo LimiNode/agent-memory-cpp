@@ -3,6 +3,9 @@
 #if AGENT_MEMORY_HAS_MDBX
 
 #include <mdbx_containers/KeyValueTable.hpp>
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+#include "MdbxPopulationInternal.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -552,6 +555,9 @@ namespace agent_memory {
                                             options.relative_to_exe,
                                             options.max_dbs))
             , m_units(m_context->connection(), table_name(m_prefix, "knowledge_units"))
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            , m_population(m_context->connection(), table_name(m_prefix, "population_exp1"))
+#endif
             , m_content_keys(
                 m_context->connection(),
                 table_name(m_prefix, "content_key_to_unit_id")
@@ -603,6 +609,7 @@ namespace agent_memory {
             };
             const auto key_payload = content_key(key);
             auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            [[maybe_unused]] const auto prior_catalog = prior_modification(txn);
             const auto existing_payload = m_units.find(id_key(envelope.id), txn);
             if(existing_payload) {
                 const auto existing = deserialize_envelope(*existing_payload);
@@ -617,7 +624,9 @@ namespace agent_memory {
                         "Knowledge-unit content index does not match its envelope"
                     );
                 }
+#ifndef AGENT_MEMORY_HAS_MDBX_POPULATION
                 m_units.insert_or_assign(id_key(envelope.id), serialize_envelope(envelope), txn);
+#endif
                 txn.commit();
                 return;
             }
@@ -643,12 +652,16 @@ namespace agent_memory {
             m_content_keys.insert_or_assign(key_payload, id_key(envelope.id), txn);
             append_index_entries(envelope, envelope.id, txn);
             advance_next_id(envelope.id, txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, prior_catalog, nullptr, &envelope);
+#endif
             txn.commit();
         }
 
         bool erase(const KnowledgeUnitId& id) {
             if(id.empty()) return false;
             auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            [[maybe_unused]] const auto prior_catalog = prior_modification(txn);
             const auto payload = m_units.find(id_key(id), txn);
             if(!payload) {
                 txn.commit();
@@ -663,6 +676,9 @@ namespace agent_memory {
             remove_index_entry(index_key(envelope.scope_id, envelope.kind), id, txn);
             m_content_keys.erase(content_key(key), txn);
             m_units.erase(id_key(id), txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, prior_catalog, &envelope, nullptr);
+#endif
             txn.commit();
             return true;
         }
@@ -711,8 +727,9 @@ namespace agent_memory {
         ) {
             validate_guard_resource_binding(request, guard);
             auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            [[maybe_unused]] const auto prior_catalog = prior_modification(txn);
             validate_publication_guard(guard, txn);
-            auto envelope = create_or_get_unit_in_transaction(std::move(request), txn);
+            auto envelope = create_or_get_unit_in_transaction(std::move(request), txn, prior_catalog);
             txn.commit();
             return envelope;
         }
@@ -731,12 +748,13 @@ namespace agent_memory {
                 validate_guard_resource_binding(request, guard);
             }
             auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            [[maybe_unused]] const auto prior_catalog = prior_modification(txn);
             validate_publication_guard(guard, txn);
             std::vector<KnowledgeUnitEnvelope> envelopes;
             envelopes.reserve(requests.size());
             for(auto& request : requests) {
                 envelopes.push_back(create_or_get_unit_in_transaction(
-                    std::move(request), txn
+                    std::move(request), txn, prior_catalog
                 ));
             }
             txn.commit();
@@ -745,7 +763,8 @@ namespace agent_memory {
 
         KnowledgeUnitEnvelope create_or_get_unit_in_transaction(
             KnowledgeUnitCreateRequest request,
-            const mdbxc::Transaction& txn
+            const mdbxc::Transaction& txn,
+            [[maybe_unused]] std::uint64_t prior_catalog
         ) {
             const auto content_hash = validate_create_request(request);
             const KnowledgeUnitKey key{request.kind, request.scope_id, content_hash};
@@ -790,6 +809,9 @@ namespace agent_memory {
             m_content_keys.insert_or_assign(key_payload, id_key(id), txn);
 
             append_index_entries(envelope, id, txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, prior_catalog, nullptr, &envelope);
+#endif
             return envelope;
         }
 
@@ -877,6 +899,7 @@ namespace agent_memory {
         ) {
             if(id.empty()) throw std::invalid_argument("Knowledge-unit id must not be empty");
             auto txn = m_context->connection()->transaction(mdbxc::TransactionMode::WRITABLE);
+            [[maybe_unused]] const auto prior_catalog = prior_modification(txn);
             const auto payload = m_units.find(id_key(id), txn);
             if(!payload) throw std::invalid_argument("Unknown knowledge-unit id");
             auto envelope = deserialize_envelope(*payload);
@@ -943,11 +966,24 @@ namespace agent_memory {
                 throw std::invalid_argument("Invalid mutable knowledge-unit patch");
             }
             m_units.insert_or_assign(id_key(id), serialize_envelope(envelope), txn);
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            population::changed(m_population, txn, prior_catalog, &previous, &envelope);
+#endif
             txn.commit();
             return envelope;
         }
 
     private:
+        // Inspect before the first write, including ID allocation. A
+        // batch shares one predecessor; do not sample after local writes.
+        std::uint64_t prior_modification([[maybe_unused]] const mdbxc::Transaction& txn) const {
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+            return m_context->connection()->inspect_environment(txn).catalog_last_modification;
+#else
+            return 0;
+#endif
+        }
+
         void append_index_entry(
             const std::string& key,
             KnowledgeUnitId id,
@@ -1138,6 +1174,9 @@ namespace agent_memory {
         std::string m_prefix;
         std::shared_ptr<MdbxStorageContext> m_context;
         mdbxc::KeyValueTable<std::string, std::string> m_units;
+#ifdef AGENT_MEMORY_HAS_MDBX_POPULATION
+        population::Table m_population;
+#endif
         mdbxc::KeyValueTable<std::string, std::string> m_content_keys;
         mdbxc::KeyValueTable<std::string, std::string> m_kind_index;
         std::string m_publication_token_guard_table_name;
