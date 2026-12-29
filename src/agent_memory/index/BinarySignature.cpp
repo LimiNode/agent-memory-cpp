@@ -184,10 +184,11 @@ namespace agent_memory {
         }
 
 #if AGENT_MEMORY_HAS_GNU_X86_INTRINSICS || AGENT_MEMORY_HAS_MSVC_X86_INTRINSICS
+        [[nodiscard]]
 #if AGENT_MEMORY_HAS_GNU_X86_INTRINSICS
         __attribute__((target("popcnt")))
 #endif
-        [[nodiscard]] std::size_t hamming_distance_words_popcnt(
+        std::size_t hamming_distance_words_popcnt(
             const std::uint64_t* lhs,
             const std::uint64_t* rhs,
             std::size_t word_count
