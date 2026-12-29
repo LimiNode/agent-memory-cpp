@@ -6,7 +6,9 @@ import hashlib
 from pathlib import Path
 
 
-SOURCE_SHA256 = "77e3dda6f814265d0476c5bdc02af69ee2a18159c6cb5244171a26b7813a5efb"
+# Requalified after mandatory analyzer constraints (5918600b). The admission
+# body is unchanged; every generated variant inherits the same prefilter.
+SOURCE_SHA256 = "803db13a156784da8227e10d465ed747f58fa94c7e3d51661121c6921df7837c"
 HEADER_SHA256 = "b2a83f2c2665073f47d3556d51774276133f915dfa67d2fdba1b51a7cc763915"
 ANCHOR = "        [[nodiscard]] std::vector<LexicalSearchResult> admit_reranked_hits("
 

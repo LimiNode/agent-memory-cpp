@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -274,6 +275,8 @@ namespace {
 
     class InMemoryLexicalIndex final : public agent_memory::ILexicalIndex {
     public:
+        bool ignore_filters = false;
+
         [[nodiscard]] std::size_t size() const noexcept override {
             return m_records.size();
         }
@@ -330,7 +333,7 @@ namespace {
             std::vector<agent_memory::LexicalSearchResult> results;
             for(const auto& item : m_records) {
                 const auto& record = item.second;
-                if(!agent_memory::matches_metadata_filters(record.metadata, query.metadata_filters)) {
+                if(!ignore_filters && !agent_memory::matches_metadata_filters(record.metadata, query.metadata_filters)) {
                     continue;
                 }
                 float score = 0.0F;
@@ -423,6 +426,58 @@ namespace {
             position,
             agent_memory::TokenKind::Word
         };
+    }
+
+    int analyzer_constraints() {
+        using namespace agent_memory;
+        class Restrict final : public IQueryAnalyzer {
+        public:
+            QueryAnalysis analyze(const std::string& text) const override {
+                QueryAnalysis result;
+                result.original = text;
+                result.rewritten = "planet";
+                result.required_filters.push_back({"topic", "science"});
+                if(text == "exclude") result.exclude_terms.push_back("planet");
+                if(text == "include") result.include_terms.push_back("moon");
+                return result;
+            }
+        };
+        ExactLexicalIndex index;
+        InMemoryLexicalIndex faulty;
+        faulty.ignore_filters = true;
+        for(const auto* name : {"fiction", "science"}) {
+            LexicalDocumentRecord record;
+            record.chunk_id = ChunkId{name};
+            record.revision = ResourceRevision{ResourceId{"books"}, 1, 11, 17};
+            record.tokens = {make_token("planet", 0)};
+            record.metadata.set("topic", name);
+            faulty.upsert(record);
+            index.upsert(std::move(record));
+        }
+        HybridRetrievalEngine engine(index);
+        engine.set_query_analyzer(std::make_unique<Restrict>());
+        if(!engine.retrieve({"planet", 8, {{"topic", "fiction"}}}).empty())
+            return fail("required analyzer filter dropped before retrieval");
+        const auto actual = engine.retrieve({"orbit", 8, {}});
+        if(actual.size() != 1 || actual.items.front().lexical.chunk_id != ChunkId{"science"})
+            return fail("analyzer rewrite or positive filter lost");
+        for(const auto* constraint : {"include", "exclude"}) {
+            try { (void)engine.retrieve({constraint, 8, {}}); }
+            catch(const std::invalid_argument&) { continue; }
+            return fail("unsupported obligatory term constraint ignored");
+        }
+        class Unreachable final : public IReranker {
+        public:
+            std::vector<LexicalSearchResult> rerank(
+                const std::string&, std::vector<LexicalSearchResult>) const override {
+                throw std::logic_error("unfiltered hit reached reranker");
+            }
+        };
+        engine.set_lexical_index(faulty);
+        engine.set_reranker(std::make_unique<Unreachable>());
+        if(!engine.retrieve({"orbit", 8, {}}).empty())
+            return fail("index ignored mandatory filter");
+        return 0;
     }
 
     int test_hybrid_retrieval_engine_returns_index_results() {
@@ -555,6 +610,7 @@ int main() {
     failures += test_thread_id_and_author_id_inequality();
     failures += test_lexical_document_record_carries_section_and_enrichment();
     failures += test_lexical_search_result_carries_section_resource_tier();
+    failures += analyzer_constraints();
     failures += test_hybrid_retrieval_engine_returns_index_results();
     failures += test_hybrid_retrieval_engine_respects_zero_limit();
     failures += test_exact_lexical_index_populates_search_result_fields();
