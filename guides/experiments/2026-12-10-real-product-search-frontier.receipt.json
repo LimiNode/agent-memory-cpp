@@ -1,0 +1,44 @@
+{
+  "protocol": "real_product_search_frontier_controls_v1",
+  "source_commit": "86fb12ed71e088163051ed005ca30ee5c92f2c05",
+  "base_commit": "07b2039ea8895cd79a9b39cf1ec16b50b1a4cbe5",
+  "build": "Windows, GNU/MinGW 15.2.0, Ninja, C++17 Release, JSON disabled",
+  "local_output": "E:/_repoz/agent-memory-cpp/.build/real-product-search-frontier-standalone",
+  "binary": {
+    "relative_path": "bin/real_product_search_frontier.exe",
+    "sha256": "552a3b30128c6354eafcf8d204a4810081446ec6a75a2c2aa159e3e96f6cbedd"
+  },
+  "source_worktree_sha256": {
+    "tools/real-product-search-frontier/frontier.cpp": "43f0fc6dfa93963a441cfea1a873c72e48ed3bfe424bf224a2ddaf70f44ac680",
+    "tools/real-product-search-frontier/run-controls.py": "9f51c7be40676ea1e2b0875cdb384237493c1905ede53d5d76a8f27f54358958"
+  },
+  "dependency_gitlinks": {
+    "libmdbx": "fc8b8e4697e0ef8b2cd5aee1f2d9fb0974fc665f",
+    "mdbx-containers": "b28ce3a969ccde427e699cbb3ece74d35acc08c5"
+  },
+  "fixture_output": { "relative_path": "receipt-fixtures", "file_count": 66, "logical_bytes": 1246720 },
+  "exit_code": 0,
+  "passed_controls": [
+    "coherent",
+    "late-k",
+    "posting-budget",
+    "omitted-nonwinner",
+    "selected-update",
+    "new-winner",
+    "nonselected-update",
+    "canonical-only",
+    "stale-original",
+    "canonical-delete",
+    "interrupted-join-at-t0",
+    "typed-join-substitution",
+    "wrong-posting-at-t0",
+    "cas-mismatch",
+    "aba",
+    "unrelated-write",
+    "confirmed-no-match",
+    "retired-dictionary-term",
+    "external-new-winner"
+  ],
+  "decision": "CONDITIONAL_MULTI_READ_FIXTURE_ONLY",
+  "product_shared_snapshot_and_authority": "HOLD"
+}
