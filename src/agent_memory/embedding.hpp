@@ -7,6 +7,7 @@
 
 #include "embedding/enums.hpp"
 #include "embedding/embedding_types.hpp"
+#include "embedding/EmbeddingRecipe.hpp"
 #include "embedding/IEmbedder.hpp"
 
 #endif
