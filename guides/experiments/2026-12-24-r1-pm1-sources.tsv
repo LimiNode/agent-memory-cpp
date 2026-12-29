@@ -1,0 +1,20 @@
+kind	name	revision_or_identifier	url	license_note
+paper	WAND	doi:10.1145/956863.956944	https://doi.org/10.1145/956863.956944	metadata/abstract only
+paper	block-max indexes	doi:10.1145/2009916.2010048	https://doi.org/10.1145/2009916.2010048	metadata/abstract only
+paper	RRF	doi:10.1145/1571941.1572114	https://doi.org/10.1145/1571941.1572114	metadata/abstract only
+paper	BM25 reproducibility	doi:10.1007/978-3-030-45442-5_4	https://doi.org/10.1007/978-3-030-45442-5_4	metadata/abstract only
+paper	provenance semirings	doi:10.1145/1265530.1265535	https://doi.org/10.1145/1265530.1265535	metadata/abstract only
+paper	temporal data management	doi:10.1109/69.755613	https://doi.org/10.1109/69.755613	metadata/abstract only
+paper	SQL isolation critique	doi:10.1145/223784.223785	https://doi.org/10.1145/223784.223785	metadata/abstract only
+web	PROV-DM	2013 REC	https://www.w3.org/TR/2013/REC-prov-dm-20130430/	W3C recommendation
+web	N-ary relations	2006 note	https://www.w3.org/TR/2006/NOTE-swbp-n-aryRelations-20060412/	W3C note
+web	UAX #15	current report	https://www.unicode.org/reports/tr15/	Unicode terms apply
+web	UAX #29	current report	https://www.unicode.org/reports/tr29/	Unicode terms apply
+code	Xapian query parser	80bcf04c9024ccc146e320a7da4565888d487a18	https://github.com/xapian/xapian/blob/80bcf04c9024ccc146e320a7da4565888d487a18/xapian-core/include/xapian/queryparser.h	GPL-2+
+code	Lucene PhraseQuery	022ac7163bb080fdbfd9a4c65c4a8d945444f00d	https://github.com/apache/lucene/blob/022ac7163bb080fdbfd9a4c65c4a8d945444f00d/lucene/core/src/java/org/apache/lucene/search/PhraseQuery.java	Apache-2.0
+code	Tantivy tokenizer	472077abd060cb38b266de61a5aa7cafc793617e	https://github.com/quickwit-oss/tantivy/blob/472077abd060cb38b266de61a5aa7cafc793617e/src/tokenizer/tokenizer.rs	Apache-2.0
+code	Snowball C API	3f31e45e03642292243cf45aa75b53a9b104bbdd	https://github.com/snowballstem/snowball/blob/3f31e45e03642292243cf45aa75b53a9b104bbdd/include/libstemmer.h	BSD-3-Clause
+code	SQLite FTS5 tokenizer	9c488afe6367398d55235aa8cc542c7fada4f2d0	https://github.com/sqlite/sqlite/blob/9c488afe6367398d55235aa8cc542c7fada4f2d0/ext/fts5/fts5_tokenize.c	SQLite public domain
+code	utf8proc README	79cdd5ab40c79afa559f689ffc13b76812dee1ac	https://github.com/JuliaStrings/utf8proc/blob/79cdd5ab40c79afa559f689ffc13b76812dee1ac/README.md	MIT plus Unicode terms
+code	simdutf README	4cbcc805536102caf33745a581835f115a16cd90	https://github.com/simdutf/simdutf/blob/4cbcc805536102caf33745a581835f115a16cd90/README.md	MIT
+code	ICU license	37111b824325da8a7d0500c7073372d2d65c0334	https://github.com/unicode-org/icu/blob/37111b824325da8a7d0500c7073372d2d65c0334/LICENSE	Unicode-3.0 style terms
