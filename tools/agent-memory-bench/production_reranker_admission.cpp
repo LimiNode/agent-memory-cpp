@@ -25,6 +25,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -356,14 +357,15 @@ namespace {
 
     class MatchedAdmissionReranker final : public agent_memory::IReranker {
     public:
-        explicit MatchedAdmissionReranker(const Mutation mutation)
-            : m_mutation(mutation) {}
+        MatchedAdmissionReranker(const Mutation mutation, std::size_t returned)
+            : m_mutation(mutation), m_returned(returned) {}
 
         [[nodiscard]] std::vector<agent_memory::LexicalSearchResult> rerank(
             const std::string&,
             std::vector<agent_memory::LexicalSearchResult> candidates
         ) const override {
             std::reverse(candidates.begin(), candidates.end());
+            if(candidates.size() > m_returned) candidates.resize(m_returned);
             for(std::size_t index = 0; index < candidates.size(); ++index) {
                 candidates[index].score = 1000.0F - static_cast<float>(index);
             }
@@ -425,6 +427,7 @@ namespace {
         }
 
         Mutation m_mutation;
+        std::size_t m_returned;
     };
 
     struct RunResult final {
@@ -486,12 +489,13 @@ namespace {
     [[nodiscard]] RunResult run_engine(
         const Mutation mutation,
         const std::vector<agent_memory::LexicalSearchResult>& admitted,
-        const std::size_t limit
+        const std::size_t limit,
+        const std::size_t returned = std::numeric_limits<std::size_t>::max()
     ) {
         FixtureIndex index(admitted);
         g_indexed_admission_calls = 0;
         agent_memory_research::admission_profile = {};
-        auto reranker = std::make_unique<MatchedAdmissionReranker>(mutation);
+        auto reranker = std::make_unique<MatchedAdmissionReranker>(mutation, returned);
         Engine engine(index);
         engine.set_reranker(std::move(reranker));
         agent_memory::RetrievalRequest request;
@@ -532,24 +536,25 @@ namespace {
         const Mutation mutation,
         const std::vector<agent_memory::LexicalSearchResult>& admitted,
         const std::size_t limit,
-        const bool profiled = false
+        const bool profiled = false,
+        const std::size_t returned = std::numeric_limits<std::size_t>::max()
     ) {
         switch(variant) {
             case Variant::Linear:
                 if(profiled) {
-                    return run_engine<agent_memory::ProfiledLinearResearchHybridRetrievalEngine>(mutation, admitted, limit);
+                    return run_engine<agent_memory::ProfiledLinearResearchHybridRetrievalEngine>(mutation, admitted, limit, returned);
                 }
-                return run_engine<agent_memory::LinearResearchHybridRetrievalEngine>(mutation, admitted, limit);
+                return run_engine<agent_memory::LinearResearchHybridRetrievalEngine>(mutation, admitted, limit, returned);
             case Variant::Sorted:
                 if(profiled) {
-                    return run_engine<agent_memory::ProfiledSortedResearchHybridRetrievalEngine>(mutation, admitted, limit);
+                    return run_engine<agent_memory::ProfiledSortedResearchHybridRetrievalEngine>(mutation, admitted, limit, returned);
                 }
-                return run_engine<agent_memory::SortedResearchHybridRetrievalEngine>(mutation, admitted, limit);
+                return run_engine<agent_memory::SortedResearchHybridRetrievalEngine>(mutation, admitted, limit, returned);
             case Variant::Hash:
                 if(profiled) {
-                    return run_engine<agent_memory::ProfiledHashResearchHybridRetrievalEngine>(mutation, admitted, limit);
+                    return run_engine<agent_memory::ProfiledHashResearchHybridRetrievalEngine>(mutation, admitted, limit, returned);
                 }
-                return run_engine<agent_memory::HashResearchHybridRetrievalEngine>(mutation, admitted, limit);
+                return run_engine<agent_memory::HashResearchHybridRetrievalEngine>(mutation, admitted, limit, returned);
         }
         throw std::runtime_error("unknown admission variant");
     }
@@ -592,7 +597,8 @@ namespace {
         const Mutation mutation,
         const std::vector<agent_memory::LexicalSearchResult>& admitted,
         const std::size_t candidate_count,
-        const std::vector<agent_memory::LexicalSearchResult>& expected
+        const std::vector<agent_memory::LexicalSearchResult>& expected,
+        const std::size_t returned = std::numeric_limits<std::size_t>::max()
     ) {
         constexpr auto stage_count = static_cast<std::size_t>(agent_memory_research::AdmissionStage::Count);
         constexpr std::array<const char*, stage_count> names{{
@@ -606,7 +612,7 @@ namespace {
         std::vector<std::size_t> allocations;
         std::vector<std::size_t> allocated_bytes;
         for(std::size_t repeat = 0; repeat < kProfileRepeats + 1U; ++repeat) {
-            const auto result = run_variant(variant, mutation, admitted, candidate_count, true);
+            const auto result = run_variant(variant, mutation, admitted, candidate_count, true, returned);
             if((mutation == Mutation::None && !response_matches(result.response, expected))
                || (mutation != Mutation::None && !result.response.empty())
                || result.indexed_admission_calls != (variant == Variant::Linear ? 0U : 1U)) {
@@ -644,7 +650,8 @@ namespace {
     [[nodiscard]] Json run_case(
         const std::size_t candidate_count,
         const std::size_t metadata_width,
-        const bool identity_sorted = false
+        const bool identity_sorted = false,
+        const std::size_t returned = std::numeric_limits<std::size_t>::max()
     ) {
         std::vector<agent_memory::LexicalSearchResult> admitted;
         admitted.reserve(candidate_count + 1U);
@@ -658,6 +665,7 @@ namespace {
         }
         auto expected = admitted;
         std::reverse(expected.begin(), expected.end());
+        if(expected.size() > returned) expected.resize(returned);
         for(std::size_t index = 0; index < expected.size(); ++index) {
             expected[index].score = 1000.0F - static_cast<float>(index);
         }
@@ -682,7 +690,7 @@ namespace {
             for(const unsigned variant : order) {
                 const auto measured_result = measured([&] {
                     return run_variant(
-                        static_cast<Variant>(variant), Mutation::None, admitted, candidate_count
+                        static_cast<Variant>(variant), Mutation::None, admitted, candidate_count, false, returned
                     );
                 });
                 if(!response_matches(measured_result.first.response, expected)
@@ -734,7 +742,7 @@ namespace {
                 {"fail_closed_controls_checked", true}
             });
             variants.back()["stage_profile"] = profile_runs(
-                static_cast<Variant>(variant), Mutation::None, admitted, candidate_count, expected);
+                static_cast<Variant>(variant), Mutation::None, admitted, candidate_count, expected, returned);
         }
         return Json{
             {"candidate_count", candidate_count},
@@ -790,6 +798,45 @@ namespace {
         return result;
     }
 
+    // Vary the number of untrusted outputs independently of the admitted
+    // pool. The original qualification receipt has a different, fixed grid.
+    [[nodiscard]] Json window_sweep() {
+        Json cases = Json::array();
+        for(const auto width : {2U, 32U}) {
+            for(const auto count : {10U, 100U, 500U, 2000U}) {
+                std::vector<agent_memory::LexicalSearchResult> pool;
+                for(std::size_t i = 0; i < count; ++i) pool.push_back(make_hit(i, width));
+                for(const auto returned : std::set<std::size_t>{1U, 10U, count}) {
+                    auto row = run_case(count, width, false, returned);
+                    row["returned"] = returned;
+                    const auto baseline = run_engine<agent_memory::HybridRetrievalEngine>(
+                        Mutation::None, pool, count, returned);
+                    auto expected = pool;
+                    std::reverse(expected.begin(), expected.end());
+                    expected.resize(returned);
+                    for(std::size_t n = 0; n < returned; ++n)
+                        expected[n].score = 1000.0F - static_cast<float>(n);
+                    if(!response_matches(baseline.response, expected))
+                        throw std::runtime_error("bounded output diverges from original retrieve");
+                    for(unsigned i = 0; i < 3; ++i) {
+                        auto& item = row["variants"][i];
+                        const auto variant = static_cast<Variant>(i);
+                        item["foreign"] = profile_runs(variant, Mutation::ForeignChunk, pool, count, {}, returned);
+                        if(returned > 1)
+                            item["late_duplicate"] = profile_runs(
+                                variant, Mutation::LateDuplicateId, pool, count, {}, returned);
+                    }
+                    cases.push_back(std::move(row));
+                }
+            }
+        }
+        return Json{{"scope", "output-window diagnostic; no dispatch"}, {"cases", std::move(cases)},
+                    {"clean", AGENT_MEMORY_PRODUCTION_RERANKER_SOURCE_WORKTREE_CLEAN == 1},
+                    {"expected", AGENT_MEMORY_PRODUCTION_RERANKER_EXPECTED_PR_HEAD_SHA},
+                    {"manifest", AGENT_MEMORY_PRODUCTION_RERANKER_SOURCE_MANIFEST_SHA256},
+                    {"head", AGENT_MEMORY_PRODUCTION_RERANKER_SOURCE_COMMIT}};
+    }
+
     [[nodiscard]] bool self_test() {
         std::vector<agent_memory::LexicalSearchResult> admitted{
             make_hit(0U, 2U), make_hit(1U, 2U), make_hit(2U, 2U), make_hit(3U, 2U)
@@ -808,6 +855,8 @@ namespace {
         decoy.metadata.set("scope", "foreign-scope");
         admitted.insert(admitted.begin(), std::move(decoy));
         for(unsigned variant = 0; variant < 3U; ++variant) {
+            const auto one = run_variant(static_cast<Variant>(variant), Mutation::None, admitted, 4U, false, 1U);
+            if(!response_matches(one.response, {expected.front()})) return false;
             const auto valid = run_variant(static_cast<Variant>(variant), Mutation::None, admitted, 4U);
             if(!response_matches(valid.response, expected)
                || valid.search_calls != 1U
@@ -900,6 +949,15 @@ int main(int argc, char** argv) {
     try {
         if(!self_test()) {
             throw std::runtime_error("fail-closed or materialization controls failed");
+        }
+        if(argc >= 2 && std::string_view(argv[1]) == "--output-windows") {
+            if(argc != 3) throw std::invalid_argument("expected --output-windows PATH");
+            const auto sweep = window_sweep();
+            if(std::ifstream(argv[2]).good()) throw std::runtime_error("use a new window receipt path");
+            std::ofstream output(argv[2]);
+            output << sweep.dump() << '\n';
+            if(!output.flush()) throw std::runtime_error("cannot write output-window receipt");
+            return 0;
         }
         Json cases = Json::array();
         Json sorted_input_cases = Json::array();
