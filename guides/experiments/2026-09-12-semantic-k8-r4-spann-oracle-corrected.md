@@ -1,7 +1,8 @@
 # Corrected semantic posting oracle
 
 Date: 2026-09-12. This corrective replay supersedes the initial #382 receipt
-(`2026-09-12-semantic-k8-r4-spann-oracle-result.json`) as authoritative evidence.
+([original control](2026-09-12-semantic-k8-r4-spann-oracle.md),
+[receipt](2026-09-12-semantic-k8-r4-spann-oracle-result.json)) as authoritative evidence.
 The initial run was a hybrid Euclidean-trained/raw-dot control and was
 mislabelled as cosine K-means; its values remain preserved for history only.
 

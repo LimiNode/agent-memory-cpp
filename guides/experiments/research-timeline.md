@@ -5,6 +5,10 @@ stack. It is deliberately a narrative timeline, not a copy of raw benchmark
 reports. Individual experiment notes remain the source for setup and numbers;
 Evidence Releases remain the source for large reproducibility bundles.
 
+For decisions beyond this historical ledger, start with the
+[evidence index](evidence-index.md). A preserved result, a replay and a
+qualified feature are different claims.
+
 The historical backlog `#176--#310` is now closed: every unique experiment is
 landed on `main`, or its PR is explicitly closed as superseded, duplicate,
 gated-off, or protocol-only.  The objective remains to preserve negative

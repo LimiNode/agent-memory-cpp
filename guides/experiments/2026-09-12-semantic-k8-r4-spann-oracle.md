@@ -1,7 +1,7 @@
 # Superseded initial semantic posting oracle
 
 Status: SUPERSEDED HYBRID CONTROL (corrected by
-`2026-09-12-semantic-k8-r4-spann-oracle-corrected.md`). Date: 2026-09-12.
+[the matched-score replay](2026-09-12-semantic-k8-r4-spann-oracle-corrected.md)). Date: 2026-09-12.
 This experiment tests whether a semantic coarse partition
 can turn the strong full-dimensional THQ-ADC geometry into compact postings.
 It is an in-memory oracle: no MDBX backend, physical page claim, payload

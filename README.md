@@ -133,6 +133,7 @@ For the full semantic cases, see the [canonical-content contract](guides/canonic
 - [Milestones](guides/milestones.md) — normative implementation scope.
 - [Coverage audit](guides/retrieval-roadmap-coverage.md) — implemented slices versus contracts and research.
 - [Storage topology](guides/storage-backend-integration-roadmap.md) — contexts, placement, identity and federation boundaries.
+- [Research evidence index](guides/experiments/evidence-index.md) — routing profiles, codecs, storage results, corrections and limits on reuse.
 - [Evaluation roadmap](guides/evaluation-roadmap.md) and [experiments](guides/experiments/) — baselines, receipts and reproducibility.
 - [Memory-feedback stability F0](guides/experiments/2026-10-07-memory-feedback-stability-protocol.md) — protocol, not a completed experiment.
 - [Temporal navigation and durable working context](guides/memory-lifecycle-governance-roadmap.md) and [runtime integration](guides/agent-runtime-integration-roadmap.md) — historical reads, resumable context and crash-boundary semantics.

@@ -40,7 +40,13 @@ counts.
 
 The committed machine-readable summary is
 [`2026-10-04-mdbx-finalist-storage-bakeoff.summary.json`](2026-10-04-mdbx-finalist-storage-bakeoff.summary.json).
-Summary SHA-256: `b4bf0aa3b4302437e86ee8030261f0ea9f8d2f30319e2bc97a7a5646e8e5c46c`.
+Summary SHA-256 (CRLF representation, as originally reported):
+`b4bf0aa3b4302437e86ee8030261f0ea9f8d2f30319e2bc97a7a5646e8e5c46c`.
+The [Git blob at 6b00ae61](https://github.com/LimiNode/agent-memory-cpp/blob/6b00ae611251631f371f0bfa81d2ac49934d1239/guides/experiments/2026-10-04-mdbx-finalist-storage-bakeoff.summary.json)
+uses LF and has SHA-256
+`9bce7146ebcb4211c5647d513ccd2503d806a30fe38cee24aeb196fb0568a350`.
+Changing only its line endings to CRLF reproduces the first digest.
+Neither hash identifies the raw timing receipt or its archive.
 The full raw receipt (including every timing/I/O sample) is retained in the
 research workspace at `tmp/mdbx-finalist-batch/mdbx-finalist-storage.corrected.result.json`.
 Its SHA-256 is:
