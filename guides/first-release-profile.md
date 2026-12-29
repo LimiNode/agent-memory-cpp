@@ -28,6 +28,15 @@ The external capability comparison and the corresponding release/post-release
 decisions are recorded in
 [`ragflow-capability-and-release-roadmap.md`](ragflow-capability-and-release-roadmap.md).
 
+## Revisable knowledge is required for the first product release
+
+The [R1 capability rows](milestones.md#first-product-release-revisable-knowledge-r1)
+are additional release gates, independent of the historical preview. They
+require a durable installed C++17 path, three retention modes, forgetting,
+two-time reads, explanation and access-aware search through delivery. Neither
+a lab replay nor a successful model run qualifies this path. Existing formats
+and defaults are not silently upgraded. Release remains on hold.
+
 ## Required guarantees
 
 1. A canonical normalized UTF-8 representation has a stable logical source

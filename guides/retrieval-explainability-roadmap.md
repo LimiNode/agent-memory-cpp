@@ -5,6 +5,14 @@ slow the normal retrieval path unless explicitly requested.
 
 ## Stable diagnostic shape
 
+The [R1](memory-lifecycle-governance-roadmap.md#r1) explanation of a changed
+answer is required on request; optional ranking diagnostics are separate.
+Compare both directions at two explicit cuts and one valid time. Include
+the original role and indirect decisions, not just endpoint versions.
+Deny hidden causes, distinguish lost history from an absent match, and
+charge intermediate lookups and proof traversal against a caller budget.
+Routine ranking does not compute this audit.
+
 An explain record may contain:
 
 ```text

@@ -8,6 +8,23 @@ Use a DDD-like architecture with small domain slices and explicit dependency
 boundaries. The project is a static C++17 library first; optional infrastructure
 should not leak into core APIs.
 
+## Stable records, revisable knowledge
+
+> Идентичность записи устойчива. Любое утверждение о том, какую сущность она представляет, какими свойствами та обладает и в каких отношениях участвует, допускает пересмотр с сохранением оснований и истории.
+
+A record's identity is stable. Every assertion about the entity it represents,
+its properties and its relationships is revisable, preserving grounds and
+history to the extent permitted by retention, erasure and current access.
+
+> Актуальность производного знания зависит от актуальности его оснований, контекста и способа получения.
+
+A derived answer is current only while its grounds, interpretation context and
+derivation method remain current. A byte-identical input need not have the same
+meaning. Do not edit an accurate observation to repair its interpretation.
+A claim, its support, an acceptance decision and its serving view have distinct
+roles; this does not require separate engines. Neither identity nor belief
+confers access. See the [R1 contract](memory-lifecycle-governance-roadmap.md#r1).
+
 ## Dependency Direction
 
 Dependencies should point inward (DDD layering):

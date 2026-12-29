@@ -19,6 +19,14 @@ to preserve the candidate with its evidence status.
 
 ## Evidence ancestry and corroboration
 
+For [R1](memory-lifecycle-governance-roadmap.md#r1), distinguish what was
+said from its extraction, a proposed interpretation and its acceptance.
+A corrected diagnosis is not a correction of the quotation. A mistaken
+extraction from a statement about a relative was never a self-report.
+Count alternative sufficient proofs independently of retrieval paths;
+citations through a summary cannot corroborate the summary itself. Record
+an authorized public withdrawal separately from confidential grounds.
+
 `ProvenanceRef` records the immediate inputs of a derived unit or projection.
 Evidence-aware policy may additionally follow those links transitively to the
 available source roots or an equivalent ancestry summary. These are two

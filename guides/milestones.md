@@ -8,6 +8,23 @@ other guide is updated. Other roadmap documents may be `Normative`,
 `Informational`, `Proposal`, `Experiment`, or `Superseded`; this file is
 `Normative`.
 
+## First product release: revisable knowledge (R1)
+
+**Required, not qualified.** R1 denotes the next product release, not a version
+or a change to an already published preview. This slice overrides later
+milestone labels for these requirements only. The rest of AM-13 through AM-24
+retains its own schedule. See the [owner and cases](memory-lifecycle-governance-roadmap.md#r1).
+
+| Capability | Required API / profile | Acceptance | Exclusions / status |
+|---|---|---|---|
+| AM-13/T0, AM-18, AM-19 | Typed observation/claim revisions, scope-local cuts, reverse lookup, explanation | R1-01–08, R1-14; both orders and fresh-process reopen | No automatic acceptance or universal entity resolver; required |
+| AM-14, AM-23, AM-24 | Exact supports, conditional publication, current access through delivery, lexical/vector/hybrid and context | R1-09–11, R1-14–16; stale worker, negative result and permission changes | No inference service; required |
+| Retention and forgetting | Opt-in revision profile, current/history, cleanup and restore admission | R1-12–14, R1-16; installed C++17 consumer with MDBX and build without it | No physical media or independent backup deletion promise; required |
+
+No release, migration, production Current or Product Search activation follows
+from this contract. Measure cold/warm serving, changes, rebuilds and cleanup
+separately before making any service-level claim.
+
 ## Milestone Ladder
 
 Every row in a "Required capabilities" table is a release gate for that
@@ -151,7 +168,9 @@ frozen by this table, and no implementation is authorized by a roadmap edit.
 
 Automatic relation extraction, semantic graph reasoning, multi-aspect
 embeddings, intelligent dialogue compaction, arbitrary episode reconstruction,
-GraphRAG and bi-temporal logic remain later M2/M2+ work. The core journal and
+GraphRAG and general bi-temporal logic remain later M2/M2+ work. The R1
+slice above requires valid-time and as-known decisions independently of
+the conversation journal. The core journal and
 later technical provenance must work without a graph backend. The separate
 Phase 2 draft includes typed tool-call/result observations; future
 Patch/Compaction schemas remain reserved and their illustrative artifact-only
@@ -285,7 +304,8 @@ are adapters, and provider/runtime integrations remain optional.
 
 ### M2+ - Research / Optional
 
-Bi-temporal storage, abstraction graphs, causal relations, entity resolution,
+Beyond the required R1 decision profile, general bi-temporal storage,
+abstraction graphs, causal relations, automatic entity resolution,
 the optional `TemporalContextGraphMemory` profile, logical sync adoption, late
 interaction, learned sparse backends, and advanced binary document encoders
 live here until they receive DBI budget rows, acceptance tests, and explicit
@@ -401,7 +421,7 @@ incomparable vector-search score.
 | `knowledge-activation-roadmap.md` | Normative for activation/planning concepts; implementation staged by this file | Domain maps, playbooks, soft routing |
 | `agent-runtime-integration-roadmap.md` | Proposal / A-lane | Cognitive runtime integration without core execution |
 | `mdbx-containers-extension-tz.md` | Normative for physical DBI manifest and upstream primitive contracts | Must track exact upstream compatibility snapshots |
-| `memory-lifecycle-governance-roadmap.md` | Proposal / M2+ | AM-13..AM-21 are not M1 scope |
+| `memory-lifecycle-governance-roadmap.md` | Required R1 slice above; otherwise proposal / M2+ | No promotion of general AM-13..AM-24 to M1 scope |
 | `evaluation-roadmap.md` | Normative | Evidence required for retrieval and index claims; no mandatory runtime dependency |
 | `index-lifecycle-roadmap.md` | Proposal | Generation, publication, tombstone, rebuild, and crash contracts for derived indexes |
 | `source-trust-roadmap.md` | Normative | Provenance and trust propagation for raw and derived memory |
