@@ -2,6 +2,8 @@
 
 #if AGENT_MEMORY_HAS_MDBX
 
+#include "MdbxPersistentLexicalReadInternal.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -69,64 +71,57 @@ bool matches_current_projection_observation(
     return false;
 }
 
-} // namespace
-
-MdbxPersistentLexicalCandidateAdapter::MdbxPersistentLexicalCandidateAdapter(
-    MdbxPersistentLexicalIndex& index,
-    ITokenizer& tokenizer,
-    PersistentLexicalCandidateOptions options
-) : m_index(&index), m_tokenizer(&tokenizer), m_options(std::move(options)) {
-    if(m_options.max_candidates == 0 ||
-       m_options.max_postings_per_term == 0 ||
-       m_options.max_query_terms == 0) {
+void validate_options(const PersistentLexicalCandidateOptions& options) {
+    if(options.max_candidates == 0 ||
+       options.max_postings_per_term == 0 ||
+       options.max_query_terms == 0) {
         throw std::invalid_argument("persistent candidate limits must be non-zero");
     }
-    if(m_options.scoring != PersistentLexicalScoring::TermFrequency &&
-       m_options.scoring != PersistentLexicalScoring::Bm25) {
+    if(options.scoring != PersistentLexicalScoring::TermFrequency &&
+       options.scoring != PersistentLexicalScoring::Bm25) {
         throw std::invalid_argument("unknown persistent lexical scoring policy");
     }
-    if(m_options.scoring == PersistentLexicalScoring::Bm25 && !is_valid(m_options.bm25)) {
+    if(options.scoring == PersistentLexicalScoring::Bm25 && !is_valid(options.bm25)) {
         throw std::invalid_argument("invalid persistent lexical BM25 options");
     }
 }
 
-PersistentLexicalCandidateResponse
-MdbxPersistentLexicalCandidateAdapter::generate(const RetrievalQuery& query) const {
-    return generate_impl(query, true);
-}
-
-PersistentLexicalCandidateResponse
-MdbxPersistentLexicalCandidateAdapter::generate_window(const RetrievalQuery& query) const {
-    return generate_impl(query, false);
-}
-
-PersistentLexicalCandidateResponse
-MdbxPersistentLexicalCandidateAdapter::generate_impl(
-    const RetrievalQuery& query, const bool apply_query_limit
-) const {
-    PersistentLexicalCandidateResponse response;
+std::vector<Token> query_tokens(
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    std::size_t max_query_terms,
+    PersistentLexicalCandidateResponse& response
+) {
     if(query.limit == 0 || !query.has_text() || !query.metadata_filters.empty()) {
         response.completeness = PersistentLexicalCandidateCompleteness::UnsupportedQuery;
         response.diagnostic = query.metadata_filters.empty()
             ? "empty persistent lexical query"
             : "persistent lexical candidate generation does not support metadata filters";
-        return response;
+        return {};
     }
 
-    const auto tokens = m_tokenizer->tokenize(query.text);
-    if(tokens.tokens.empty() || tokens.tokens.size() > m_options.max_query_terms) {
+    auto tokens = tokenizer.tokenize(query.text);
+    if(tokens.tokens.empty() || tokens.tokens.size() > max_query_terms) {
         response.completeness = PersistentLexicalCandidateCompleteness::UnsupportedQuery;
         response.diagnostic = tokens.tokens.empty()
             ? "query produced no normalized terms"
             : "query term count exceeds persistent candidate budget";
-        return response;
+        return {};
     }
+    return std::move(tokens.tokens);
+}
 
-    const auto snapshot = m_index->read_snapshot();
-    response.frontier = snapshot.frontier;
-    const auto collection = snapshot.index.collection_stats();
-    if(m_options.scoring == PersistentLexicalScoring::Bm25 &&
-       (collection.unit_count != snapshot.index.size() ||
+PersistentLexicalCandidateResponse score_terms(
+    const FlatLexicalIndex& view,
+    const LexicalReadFrontier& frontier,
+    const std::vector<Token>& tokens,
+    const PersistentLexicalCandidateOptions& options
+) {
+    PersistentLexicalCandidateResponse response;
+    response.frontier = frontier;
+    const auto collection = view.collection_stats();
+    if(options.scoring == PersistentLexicalScoring::Bm25 &&
+       (collection.unit_count != view.size() ||
         collection.total_token_count < collection.unit_count)) {
         response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
         response.diagnostic = "persistent lexical collection statistics are inconsistent";
@@ -134,11 +129,11 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
     }
 
     std::map<KnowledgeUnitId, AccumulatedCandidate> accumulated;
-    for(const auto& token : tokens.tokens) {
-        const auto token_id = snapshot.index.find_token_id(token.text);
+    for(const auto& token : tokens) {
+        const auto token_id = view.find_token_id(token.text);
         if(!token_id) continue;
-        const auto token_stats = snapshot.index.find_token_stats(*token_id);
-        const auto physical_posting_count = snapshot.index.posting_count(*token_id);
+        const auto token_stats = view.find_token_stats(*token_id);
+        const auto physical_posting_count = view.posting_count(*token_id);
         if(!token_stats) {
             // The dictionary retains retired IDs. Only independent posting
             // membership can distinguish retirement from lost statistics.
@@ -158,18 +153,18 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
                 "persistent lexical posting/statistics counts disagree";
             return response;
         }
-        const auto posting_limit = posting_count > m_options.max_postings_per_term
-            ? m_options.max_postings_per_term
+        const auto posting_limit = posting_count > options.max_postings_per_term
+            ? options.max_postings_per_term
             : static_cast<std::size_t>(posting_count);
-        if(posting_count > m_options.max_postings_per_term) {
+        if(posting_count > options.max_postings_per_term) {
             response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
         }
-        const auto postings = snapshot.index.postings_prefix(
+        const auto postings = view.postings_prefix(
             *token_id, posting_limit);
         const auto window_completeness =
             persistent_lexical_candidate_detail::classify_posting_window(
                 posting_limit, postings.size(),
-                posting_count > m_options.max_postings_per_term);
+                posting_count > options.max_postings_per_term);
         if(window_completeness ==
            PersistentLexicalCandidateCompleteness::InconsistentSnapshot) {
             // The flat snapshot normally keeps DF and physical membership in
@@ -190,7 +185,7 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
             const auto& posting = postings[index];
             auto found = accumulated.find(posting.unit_id);
             if(found == accumulated.end()) {
-                if(accumulated.size() >= m_options.max_candidates) {
+                if(accumulated.size() >= options.max_candidates) {
                     response.completeness = PersistentLexicalCandidateCompleteness::Truncated;
                     continue;
                 }
@@ -199,8 +194,8 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
                 candidate.identity.unit_revision =
                     posting.projection_version.unit_revision_at_build;
                 candidate.identity.projection_kind =
-                    snapshot.frontier.index_descriptor.ref.projection_kind;
-                candidate.scope_id = snapshot.frontier.index_descriptor.ref.scope_id;
+                    frontier.index_descriptor.ref.projection_kind;
+                candidate.scope_id = frontier.index_descriptor.ref.scope_id;
                 candidate.resource_id = posting.resource_id;
                 candidate.resource_generation = posting.resource_generation;
                 candidate.projection_version = posting.projection_version;
@@ -211,7 +206,7 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
             } else if(!same_candidate_observation(
                           found->second.candidate, PersistentLexicalCandidate{
                               found->second.candidate.identity,
-                              snapshot.frontier.index_descriptor.ref.scope_id,
+                              frontier.index_descriptor.ref.scope_id,
                               posting.resource_id,
                               posting.resource_generation,
                               posting.projection_version
@@ -224,8 +219,8 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
                 return response;
             }
             float contribution = static_cast<float>(posting.term_frequency);
-            if(m_options.scoring == PersistentLexicalScoring::Bm25) {
-                const auto stats = snapshot.index.find_unit_stats(posting.unit_id);
+            if(options.scoring == PersistentLexicalScoring::Bm25) {
+                const auto stats = view.find_unit_stats(posting.unit_id);
                 if(!stats || stats->resource_id != posting.resource_id ||
                    stats->resource_generation != posting.resource_generation ||
                    stats->unit_revision != posting.projection_version.unit_revision_at_build ||
@@ -237,7 +232,7 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
                 try {
                     contribution = bm25_term_score(
                         posting.term_frequency, posting_count, stats->token_count,
-                        collection.unit_count, collection.total_token_count, m_options.bm25);
+                        collection.unit_count, collection.total_token_count, options.bm25);
                 } catch(const std::invalid_argument&) {
                     response.completeness = PersistentLexicalCandidateCompleteness::InconsistentSnapshot;
                     response.diagnostic = "persistent lexical BM25 statistics are inconsistent";
@@ -267,10 +262,55 @@ MdbxPersistentLexicalCandidateAdapter::generate_impl(
                 rhs.identity.knowledge_unit_id.value();
         }
     );
+    return response;
+}
+
+} // namespace
+
+MdbxPersistentLexicalCandidateAdapter::MdbxPersistentLexicalCandidateAdapter(
+    MdbxPersistentLexicalIndex& index,
+    ITokenizer& tokenizer,
+    PersistentLexicalCandidateOptions options
+) : m_index(&index), m_tokenizer(&tokenizer), m_options(std::move(options)) {
+    validate_options(m_options);
+}
+
+PersistentLexicalCandidateResponse
+MdbxPersistentLexicalCandidateAdapter::generate(const RetrievalQuery& query) const {
+    return generate_impl(query, true);
+}
+
+PersistentLexicalCandidateResponse
+MdbxPersistentLexicalCandidateAdapter::generate_window(const RetrievalQuery& query) const {
+    return generate_impl(query, false);
+}
+
+PersistentLexicalCandidateResponse
+MdbxPersistentLexicalCandidateAdapter::generate_impl(
+    const RetrievalQuery& query, const bool apply_query_limit
+) const {
+    PersistentLexicalCandidateResponse response;
+    const auto terms = query_tokens(query, *m_tokenizer, m_options.max_query_terms, response);
+    if(terms.empty()) return response;
+    const auto snapshot = m_index->read_snapshot();
+    response = score_terms(snapshot.index, snapshot.frontier, terms, m_options);
     if(apply_query_limit && response.candidates.size() > query.limit) {
         response.candidates.resize(query.limit);
     }
     return response;
+}
+
+PersistentLexicalCandidateResponse mdbx_detail::score_persistent_lexical_window(
+    const OwnedPersistentLexicalView& view,
+    const RetrievalQuery& query,
+    ITokenizer& tokenizer,
+    const PersistentLexicalCandidateOptions& options
+) {
+    validate_options(options);
+    PersistentLexicalCandidateResponse response;
+    const auto terms = query_tokens(query, tokenizer, options.max_query_terms, response);
+    if(terms.empty()) return response;
+    return score_terms(view.index, view.frontier, terms, options);
 }
 
 RevisionBoundRetrievalResponse admit_persistent_lexical_candidates(
